@@ -1252,6 +1252,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * default, but pinned here for clarity and to forestall future global flag
      * changes. */
     argv_buf[ai++] = "-fvisibility=default";
+    argv_buf[ai++] = "-DIRON_BUILDING_ARCHIVE";
     argv_buf[ai++] = c_file;
     argv_buf[ai++] = "-o";
     argv_buf[ai++] = obj_path;
@@ -2175,9 +2176,16 @@ int iron_build(const char *source_path, const char *output_path,
                             line_markers);
 
     } else {
-        /* Phase 94 LIB-03 polyfill-duplication fix: emit_archive mode skipped
-         * the stdlib auto-prepend region. Free the detect arena that the
-         * skipped region would otherwise have freed at line ~1191. */
+        /* Task[T] and Pool are compiler-recognized, but their owning value
+         * layouts live in the concurrency prelude. This conservative check
+         * also picks up uses inside interpolations and packed package sources. */
+        if (strstr(source, "spawn") || strstr(source, "Task") || strstr(source, "Pool")) {
+            bool line_markers = prepend_user_line_marker(
+                &source, source_path, iron_file_markers_packed_source()) == 1;
+            if (line_markers) stdlib_prepended_lines++;
+            stdlib_prepended_lines += prepend_marked_file(
+                &source, base_dir, "stdlib/concurrency.iron", line_markers);
+        }
         iron_arena_free(&detect_arena);
     }
 

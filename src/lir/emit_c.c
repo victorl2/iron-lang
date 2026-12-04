@@ -10851,6 +10851,11 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                             "__attribute__((target(\"%s\")))\n#endif\n",
                             simd_targets[i].arch, simd_targets[i].attr);
     }
+    /* Each archive and its consumer synthesize independent closure/worker
+     * entries and Pool lifecycle bodies. Keep those copies TU-local. */
+    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) ||
+        strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0))
+        iron_strbuf_appendf(sb, "IRON_ARCHIVE_LOCAL ");
     if (!fn->is_extern && !fn->public_api && !is_lifted_func(fn->name)) {
         bool simd_signature = fn->return_type && fn->return_type->kind == IRON_TYPE_SIMD;
         for (int i = 0; !simd_signature && i < fn->param_count; i++)

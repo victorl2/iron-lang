@@ -1475,35 +1475,11 @@ static void stub_emit_params(FILE *out, Iron_Node **params, int count) {
 }
 
 static void stub_emit_type_ann(FILE *out, Iron_Node *node) {
-    if (!node || node->kind != IRON_NODE_TYPE_ANNOTATION) return;
-    Iron_TypeAnnotation *t = (Iron_TypeAnnotation *)node;
-    if (t->is_rc || t->is_weak_rc) {
-        fprintf(out, t->is_rc ? "rc " : "weak rc ");
-        stub_emit_type_ann(out, t->is_rc ? t->rc_inner : t->weak_rc_inner);
-        return;
-    }
-    /* Phase 20 PTR-13/14: pointer-type stub emission. */
-    if (t->is_pointer) {
-        if (t->is_nullable) fprintf(out, "?");
-        fprintf(out, "*");
-        if (t->is_var_pointer) fprintf(out, "var ");
-        stub_emit_type_ann(out, t->pointer_pointee);
-        return;
-    }
-    if (t->is_array) {
-        fprintf(out, "[%s]", t->name ? t->name : "");
-    } else {
-        fprintf(out, "%s", t->name ? t->name : "");
-        if (t->is_nullable) fprintf(out, "?");
-        if (t->generic_arg_count > 0) {
-            fprintf(out, "[");
-            for (int i = 0; i < t->generic_arg_count; i++) {
-                if (i > 0) fprintf(out, ", ");
-                stub_emit_type_ann(out, t->generic_args[i]);
-            }
-            fprintf(out, "]");
-        }
-    }
+    Iron_StrBuf buf = iron_strbuf_create(64);
+    PrintCtx ctx = { .sb = &buf };
+    print_type_ann(&ctx, node);
+    fputs(iron_strbuf_get(&buf), out);
+    iron_strbuf_free(&buf);
 }
 
 static void stub_emit_generic_params(FILE *out, Iron_Node **gps, int count) {
