@@ -226,6 +226,25 @@ static void collect_package_dir(const char *dir, bool vendor, char ***out) {
     closedir(dp);
 }
 
+bool ilsp_package_source_root(const char *path, char *root, size_t cap) {
+    /* The nearest directory above the file that holds an iron.toml. */
+    if (strlen(path) >= cap) return false;
+    memcpy(root, path, strlen(path) + 1);
+    const char *rel = NULL;
+    for (;;) {
+        char *slash = strrchr(root, '/');
+        if (!slash || slash == root) return false;
+        *slash = '\0';
+        char manifest[4200];
+        snprintf(manifest, sizeof(manifest), "%s/iron.toml", root);
+        if (path_is_file(manifest)) {
+            rel = path + strlen(root) + 1;
+            break;
+        }
+    }
+    return strncmp(rel, "src/", 4) == 0 || strncmp(rel, "vendor/", 7) == 0;
+}
+
 /* When the document is a source file of a package (under the src/ or
  * vendor/ of the nearest directory with an iron.toml), prepend the
  * package's other files to *source_io, each under a marker naming its
@@ -246,21 +265,7 @@ static bool package_prepend(char **source_io, const char *doc_file) {
         }
     }
 
-    /* The nearest directory above the file that holds an iron.toml. */
-    snprintf(root, sizeof(root), "%s", path);
-    const char *rel = NULL;
-    for (;;) {
-        char *slash = strrchr(root, '/');
-        if (!slash || slash == root) return false;
-        *slash = '\0';
-        char manifest[4200];
-        snprintf(manifest, sizeof(manifest), "%s/iron.toml", root);
-        if (path_is_file(manifest)) {
-            rel = path + strlen(root) + 1;
-            break;
-        }
-    }
-    if (strncmp(rel, "src/", 4) != 0 && strncmp(rel, "vendor/", 7) != 0) return false;
+    if (!ilsp_package_source_root(path, root, sizeof(root))) return false;
 
     char **files = NULL;
     char dir[4200];

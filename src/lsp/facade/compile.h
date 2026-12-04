@@ -45,6 +45,9 @@ struct IronLsp_Document;
 extern "C" {
 #endif
 
+/* Nearest package compiling this canonical file under src/ or vendor/. */
+bool ilsp_package_source_root(const char *path, char *root, size_t cap);
+
 typedef struct IronLsp_CompileRequest {
     int32_t       version;
     _Atomic bool *cancel_flag;   /* NULL means never cancel */

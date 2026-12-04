@@ -549,6 +549,8 @@ typedef struct {
     IronLsp_NameOcc        *occs;
     size_t                  n, cap;
     struct { uint64_t key; bool value; } *seen;  /* stb_ds: line << 32 | col */
+    const Iron_Node *assignment_target;
+    const Iron_Node *current;
 } OccCtx;
 
 /* Byte offset of a 1-based (line, col) in the document; SIZE_MAX when
@@ -614,6 +616,7 @@ static void occ_push(OccCtx *c, size_t off, const Iron_Node *decl, const char *n
     o->decl = decl;
     o->name = name;
     o->is_decl = is_decl;
+    o->is_write = is_decl || c->current == c->assignment_target;
 }
 
 /* `.name` after `object` (spaces and line breaks allowed around the
@@ -698,7 +701,11 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0)
         return true;
     const IronLsp_Document *doc = c->doc;
+    c->current = n;
     switch ((int)n->kind) {
+        case IRON_NODE_ASSIGN:
+            c->assignment_target = ((Iron_AssignStmt *)n)->target;
+            break;
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)n;
             Iron_Symbol *sym = id->resolved_sym;
@@ -833,7 +840,7 @@ IronLsp_NameOcc *ilsp_nav_name_occurrences(const IronLsp_Document *doc,
                                            size_t                 *out_n) {
     if (out_n) *out_n = 0;
     if (!doc || !doc->text || !program || !arena) return NULL;
-    OccCtx c = { doc, program, arena, NULL, 0, 0, NULL };
+    OccCtx c = { .doc = doc, .program = program, .arena = arena };
     Iron_Visitor v = { .ctx = &c, .visit_node = occ_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
         if (program->decls[i]) iron_ast_walk(program->decls[i], &v);

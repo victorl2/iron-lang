@@ -86,3 +86,28 @@ async def test_highlight_marks_the_declared_name(client, tmp_path):
     hl = await client.text_document_document_highlight_async(types.DocumentHighlightParams(
         text_document=types.TextDocumentIdentifier(uri=uri), position=_at(8, "total", 1)))
     assert _starts(hl) == [(7, 9), (8, 5), (8, 13), (9, 5), (9, 13), (10, 15)]
+
+
+@pytest.mark.asyncio
+async def test_highlight_classifies_field_accesses_by_declaration(client, tmp_path):
+    src = """object Point { var x: Int }
+object Other { var x: Int }
+func main() {
+    var p = Point(1)
+    val q = Other(2)
+    p.x = p.x + q.x
+}
+"""
+    uri = (tmp_path / "fields.iron").as_uri()
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=src)))
+    for col in (6, 12):
+        highlights = await client.text_document_document_highlight_async(
+            types.DocumentHighlightParams(text_document=types.TextDocumentIdentifier(uri=uri),
+                                         position=types.Position(line=5, character=col)))
+        assert sorted((h.range.start.line, h.range.start.character, h.kind)
+                      for h in highlights) == [
+            (0, 19, types.DocumentHighlightKind.Write),
+            (5, 6, types.DocumentHighlightKind.Write),
+            (5, 12, types.DocumentHighlightKind.Read),
+        ]

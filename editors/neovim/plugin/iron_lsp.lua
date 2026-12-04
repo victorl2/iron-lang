@@ -24,7 +24,9 @@ end
 
 local function client_log_path()
   local dir = xdg_state_home() .. '/iron-lsp'
-  vim.fn.mkdir(dir, 'p')
+  -- Another client or ironls can create this directory concurrently.
+  -- A logging error must not prevent the plugin from loading.
+  if vim.fn.isdirectory(dir) == 0 then pcall(vim.fn.mkdir, dir, 'p') end
   return dir .. '/client-nvim.log'
 end
 M._client_log_path = client_log_path
