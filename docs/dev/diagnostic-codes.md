@@ -167,9 +167,17 @@ the invalid internal state being reported.
 | E0359 | `IRON_ERR_COMPTIME_CONDITION` | `comptime if` condition is not a reflection-time constant. | `comptime if x > 0` with a runtime `x`. | emitted |
 | E0360 | `IRON_ERR_COMPTIME_MATCH` | No `comptime match` arm applies to the concrete type. | `comptime match T { Int -> ... }` instantiated with `String` and no `else`. | emitted |
 | E0361 | `IRON_ERR_FIELDS_DEFAULT` | `Fields[T]` cannot give every field a safe initial value. | A recursive required field whose type has no zero-argument init. | emitted |
+| E0362 | `IRON_ERR_SIMD_LANE_COUNT` | A vector constructor needs one argument per lane. | Give three arguments to `U32x4`. | emitted |
+| E0363 | `IRON_ERR_SIMD_DIVISION` | Division requires floating-point vector lanes. | Divide two `U32x4` values. | emitted |
+| E0364 | `IRON_ERR_SIMD_SHUFFLE` | A shuffle index must be constant and in range. | Select a lane using a runtime index in `Simd.shuffle`. | emitted |
+| E0365 | `IRON_ERR_SIMD_CONVERT` | The vector shapes are incompatible for the conversion. | Bitcast 16 bytes to a 32-byte type. | emitted |
+| E0366 | `IRON_ERR_SIMD_TARGET` | A target declaration or call requires unavailable features. | Call a v3-only function from baseline code. | emitted |
+| E0367 | `IRON_ERR_SIMD_ABI` | A wide vector crosses a target feature boundary. | Pass a 32-byte vector to a multiversion entry point. | emitted |
 | E0368 | `IRON_ERR_ALIGN_VALUE` | `//iron:align` is invalid or cannot be honored. | Alignment 3, or below the natural alignment. | emitted |
 | E0369 | `IRON_ERR_VIEW_ESCAPE` | A borrowed view escapes its block. | Store a view in an object field or return it. | emitted |
 | E0370 | `IRON_ERR_VIEW_SOURCE` | A view's borrowed source is invalid or changed. | Mutate the source list while the view is live. | emitted |
+| E0371 | `IRON_ERR_SIMD_SHAPE` | The lane type or count is invalid for this vector or mask. | Declare `Simd[UInt8, 3]`. | emitted |
+| E0372 | `IRON_ERR_SIMD_CONDITION` | A lane mask requires a reduction before use as a condition. | Write `if a == b` for two vectors. | emitted |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
 | E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Reserved lowering check for invalid assignment targets. | No current trigger. | reserved |

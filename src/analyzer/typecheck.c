@@ -2780,7 +2780,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 base = iron_type_make_simd(ctx->arena, elem, (unsigned)lanes, !strcmp(name, "Mask"));
         }
         if (!base) {
-            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann_node->span,
+            emit_error(ctx, IRON_ERR_SIMD_SHAPE, ann_node->span,
                        "invalid SIMD lane type or count", "use a fixed-width numeric lane and a supported power-of-two count");
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
@@ -11298,6 +11298,15 @@ static void check_pool(TypeCtx *ctx, Iron_Node *expr) {
     }
 }
 
+static void check_bool_condition(TypeCtx *ctx, Iron_Type *type, Iron_Span span, const char *message) {
+    if (!type || type->kind == IRON_TYPE_BOOL || type->kind == IRON_TYPE_ERROR) return;
+    if (type->kind == IRON_TYPE_SIMD && type->simd.mask) {
+        emit_error(ctx, IRON_ERR_SIMD_CONDITION, span, message, "use m.any(), m.all() or m.none()");
+    } else {
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, message, NULL);
+    }
+}
+
 static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at recursive statement walker entry. */
@@ -12607,13 +12616,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             int if_kill_mark = narrowing_mark(ctx);
             for (int i = 0; i < n_conds; i++) {
                 Iron_Type *cond_type = check_expr(ctx, conds[i]);
-                if (cond_type && cond_type->kind != IRON_TYPE_BOOL &&
-                    cond_type->kind != IRON_TYPE_ERROR) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, conds[i]->span,
-                               i == 0 ? "if condition must be Bool"
-                                      : "elif condition must be Bool",
-                               NULL);
-                }
+                check_bool_condition(ctx, cond_type, conds[i]->span,
+                                     i == 0 ? "if condition must be Bool" : "elif condition must be Bool");
                 if (track_init) {
                     shfree(ctx->unassigned_fields);
                     init_unassigned_clone(&ctx->unassigned_fields, pre);
@@ -12681,11 +12685,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
             Iron_Type *cond_type = check_expr(ctx, ws->condition);
-            if (cond_type && cond_type->kind != IRON_TYPE_BOOL &&
-                cond_type->kind != IRON_TYPE_ERROR) {
-                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ws->span,
-                           "while condition must be Bool", NULL);
-            }
+            check_bool_condition(ctx, cond_type, ws->condition->span, "while condition must be Bool");
             /* Phase 85 INIT-04/06: while bodies may execute zero times, so
              * writes inside the body do NOT remove fields from the outer
              * unassigned set. Snapshot the set, traverse the body (so E0246
