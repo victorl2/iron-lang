@@ -8,13 +8,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Diagnose native adapter and Python transport
-        shell: pwsh
-        run: python tests/integration/debug/win_diagnose.py
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Build the launcher
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang && cmake --build build --target iron
-      - name: Diagnose native launcher transport
-        run: python tests/integration/debug/win_diagnose.py build/iron.exe
+      - name: Inspect Windows debugger dependencies
+        run: python tests/integration/debug/win_deps.py
