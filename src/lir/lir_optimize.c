@@ -3029,6 +3029,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             /* PARALLEL_FOR range_val and captures: emit_instr uses emit_val */
             if (in->kind == IRON_LIR_PARALLEL_FOR) {
+                if (in->parallel_for.pool_val != IRON_LIR_VALUE_INVALID)
+                    hmput(excluded, in->parallel_for.pool_val, true);
                 if (in->parallel_for.range_val != IRON_LIR_VALUE_INVALID)
                     hmput(excluded, in->parallel_for.range_val, true);
                 for (int ci = 0; ci < in->parallel_for.capture_count; ci++) {

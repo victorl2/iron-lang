@@ -1,0 +1,28 @@
+// A single worker runs queued jobs FIFO. Dropping a pool drains detached jobs.
+func main() {
+    val counts = Mutex(0)
+    {
+        val io = Pool("io workers", 1)
+        spawn("before", io) {
+            val guard = counts.lock()
+            guard.set(7)
+        }
+        val h = spawn("read", io) {
+            val guard = counts.lock()
+            return guard.get()
+        }
+        println("{await h}")
+        val message = spawn("plain", io) { return "result" }
+        println("{await message}")
+        for i in range(4) parallel(io) {
+            val guard = counts.lock()
+            guard.set(guard.get() + i)
+        }
+        spawn("last", io) {
+            val guard = counts.lock()
+            guard.set(guard.get() + 10)
+        }
+    }
+    val guard = counts.lock()
+    println("{guard.get()}")
+}

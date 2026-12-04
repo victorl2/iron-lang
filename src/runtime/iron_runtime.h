@@ -1566,12 +1566,19 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
+    bool            pooled;
     bool            done;
     void           *result;
     iron_mutex_t    lock;
     iron_cond_t     cond;
     char           *panic_msg;
 } Iron_Handle;
+
+uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
+void IronWorkerPoolClose(uint8_t *handle);
+Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
+                               void (*result_fn)(void *, Iron_Handle *),
+                               void *arg, bool pass_handle);
 
 /* Handle API */
 Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg);

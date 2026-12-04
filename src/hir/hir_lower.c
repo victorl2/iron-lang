@@ -1191,6 +1191,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Block *spawn_body = iron_hir_block_create(mod);
 
             IronHIR_Stmt *spawn_s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
+            if (ss->pool_expr) spawn_s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
             spawn_s->spawn.handle_var = id;  /* bind spawn result to h */
 
             /* Module globals are NOT captures — the spawned body reads the
@@ -1462,6 +1463,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                                                                    range_expr,
                                                                    pfor_body,
                                                                    void_ty, name_copy, span);
+            if (fs->pool_expr) pfor_expr->parallel_for.pool = lower_expr_hir(ctx, fs->pool_expr);
 
             /* Module globals are NOT captures — the chunk body reads the
              * file-scope static directly (compact the AST list in place). */
@@ -1908,6 +1910,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_Block *spawn_body = iron_hir_block_create(mod);
 
         IronHIR_Stmt *s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
+        if (ss->pool_expr) s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
 
         /* Module globals are NOT captures — the spawned body reads the
          * file-scope static directly (compact the AST list in place). */

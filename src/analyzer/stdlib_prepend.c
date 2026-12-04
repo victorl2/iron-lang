@@ -465,6 +465,9 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
         check_prepend_marked_file(source_io, base_dir, "stdlib/channel.iron",
                                   line_markers);
     stdlib_prepended_lines +=
+        check_prepend_marked_file(source_io, base_dir, "stdlib/concurrency.iron",
+                                  line_markers);
+    stdlib_prepended_lines +=
         check_prepend_marked_file(source_io, base_dir, "stdlib/filehandle.iron",
                                   line_markers);
 

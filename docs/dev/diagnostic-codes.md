@@ -142,7 +142,7 @@ the invalid internal state being reported.
 | E0323 | `IRON_ERR_MATCH_SUBJECT_UNSUPPORTED` | Match subject type is unsupported. | Match on `String`. | emitted |
 | E0324 | `IRON_ERR_LAMBDA_PARAM_TYPE` | Lambda parameter type cannot be inferred here. | Store `func(x) {}` without an expected function type. | emitted |
 | E0325 | `IRON_ERR_AWAIT_TWICE` | Spawn handle is awaited more than once. | `await task` twice. | emitted |
-| E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Thread-pool syntax is not implemented. | `spawn("x", pool) {}` | emitted |
+| E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Worker pool argument has the wrong type. | `spawn("x", 1) {}` | emitted |
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |
 | E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | List operation would implicitly copy owned elements. | Assign a list containing nocopy elements. | emitted |
 | E0329 | `IRON_ERR_UNORDERED_POSITION` | Unordered list is indexed by position. | Read `xs[0]` from `[I, unordered]`. | emitted |

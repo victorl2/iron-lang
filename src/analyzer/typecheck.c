@@ -10920,6 +10920,17 @@ static bool is_spawn_handle_expr(TypeCtx *ctx, Iron_Node *node) {
     return init && init->kind == IRON_NODE_SPAWN;
 }
 
+static void check_pool(TypeCtx *ctx, Iron_Node *expr) {
+    if (!expr) return;
+    Iron_Type *type = check_expr(ctx, expr);
+    if (!type || type->kind != IRON_TYPE_OBJECT || !type->object.decl ||
+        strcmp(type->object.decl->name, "Pool") != 0) {
+        emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, expr->span,
+                   "expected a Pool for the worker pool argument",
+                   "create a worker pool with Pool(name, workers)");
+    }
+}
+
 static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at recursive statement walker entry. */
@@ -12390,13 +12401,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             rc_list_unwrap_expr(ctx, &fs->iterable);
             ctx->for_iterable = fs->iterable;
             Iron_Type *iter_t = check_expr(ctx, fs->iterable);
-            if (fs->is_parallel && fs->pool_expr) {
-                /* The pool expression was never resolved or type-checked:
-                 * `parallel(totally_bogus + 3)` compiled. */
-                emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, fs->pool_expr->span,
-                           "thread pools are not supported for parallel for",
-                           "write `for i in range(n) parallel { ... }`");
-            }
+            if (fs->is_parallel) check_pool(ctx, fs->pool_expr);
             /* The chunked parallel loop runs over indices, so a list is
              * iterated as `for i in range(len(xs)) parallel { val x = xs[i]
              * ... }`; the list is then captured like any other binding the
@@ -13112,13 +13117,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
-            if (ss->pool_expr) {
-                check_expr(ctx, ss->pool_expr);
-                emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, ss->pool_expr->span,
-                           "thread pools are not supported; spawn runs the task "
-                           "on its own thread",
-                           "remove the pool argument: spawn(\"name\") { ... }");
-            }
+            check_pool(ctx, ss->pool_expr);
             {
                 /* A `return` in the body ends the task, not the enclosing
                  * function: it is not checked against that function's

@@ -142,6 +142,8 @@ const char *emit_c_user_member_path(const char *path, Iron_Arena *arena) {
 }
 
 const char *emit_mangle_name(const char *name, Iron_Arena *arena) {
+    /* Keep the Pool value distinct from the runtime worker pool. */
+    if (name && strcmp(name, "Pool") == 0) return "iron__Pool";
     /* __RcList is a compiler-synthesized generic wrapper, not a spelling
      * selected by an Iron program. Keep its established generated-C ABI;
      * source identifiers with reserved prefixes still go through the

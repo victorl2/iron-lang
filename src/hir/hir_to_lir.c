@@ -4577,10 +4577,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             }
         }
 
+        IronLIR_ValueId pool = expr->parallel_for.pool ? lower_expr(ctx, expr->parallel_for.pool)
+                                                       : IRON_LIR_VALUE_INVALID;
         IronLIR_ValueId result = iron_lir_parallel_for(ctx->current_func, ctx->current_block,
                                       var_name ? var_name : "i",
-                                      range_val, chunk_name,
-                                      IRON_LIR_VALUE_INVALID,
+                                      range_val, chunk_name, pool,
                                       pfor_cap_vals, pfor_cap_count, pfor_cap_meta,
                                       span)->id;
         if (pfor_cap_vals) arrfree(pfor_cap_vals);
@@ -6403,9 +6404,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
             }
 
+            IronLIR_ValueId pool = stmt->spawn.pool ? lower_expr(ctx, stmt->spawn.pool)
+                                                    : IRON_LIR_VALUE_INVALID;
             IronLIR_Instr *spawn_instr =
                 iron_lir_spawn(ctx->current_func, ctx->current_block,
-                               lifted_name, IRON_LIR_VALUE_INVALID,
+                               lifted_name, pool,
                                stmt->spawn.handle_name,
                                spawn_type, span,
                                cap_vals, cap_count, cap_meta);

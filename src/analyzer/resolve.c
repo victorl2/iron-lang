@@ -1054,6 +1054,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             if (fs->is_comptime) break;
             /* Resolve iterable in current scope (not the for's inner scope) */
             resolve_expr(ctx, fs->iterable);
+            if (fs->pool_expr) resolve_expr(ctx, fs->pool_expr);
             push_scope(ctx, IRON_SCOPE_BLOCK);
             /* Define loop variable in the inner scope. It is a fresh copy of
              * the current element, so it is immutable: a mutating method call

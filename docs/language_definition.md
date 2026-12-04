@@ -166,8 +166,7 @@ val       var       weak      while
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
 valid use: the compiler rejects them with an explanation (`extends` and
 `super` because Iron has no inheritance, `mut` and `private` because `var`
-and default privacy replaced them, `pool` because thread pools are not
-implemented). `init`, `copy`, `drop`, `null` and `free` may additionally
+and default privacy replaced them, `pool` because named pools use the `Pool` constructor). `init`, `copy`, `drop`, `null` and `free` may additionally
 appear as method names after a `.` or after `func` inside an object body,
 which is how `Box.null()` and `b.free()` are spelled.
 
@@ -2935,8 +2934,14 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it. Named thread pools
-are not implemented: `spawn("name", pool)` is rejected (`E0326`).
+with it.
+
+`Pool(name, workers)` creates a named, fixed-size worker pool. The worker
+count must be a positive integer. A pool owns its workers and cannot be
+copied. Its destructor waits for submitted jobs before joining the workers.
+Both a spawn statement and a bound spawn accept a pool as their second
+argument, for example `val h = spawn("fetch", io) { return fetch() }`.
+A blocked task occupies one of the pool's workers until it can resume.
 
 ```iron
 func sum_to(n: Int) -> Int {
@@ -3078,8 +3083,7 @@ enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
 capture a `nocopy` value (`E0286`): share it as `rc` and guard it with a
-`Mutex`, since several worker threads may use it. The `parallel(pool)` form
-parses but pools are not implemented (`E0326`).
+`Mutex`, since several worker threads may use it. The `parallel(io)` form runs the loop on the named `Pool` bound to `io`.
 
 ```iron
 func main() {
@@ -4448,7 +4452,6 @@ codes cited in this manual:
 Settled design decisions that the compiler does not implement yet, listed
 so that older material is not mistaken for the current language:
 
-- Thread pools: the `pool` keyword, `spawn("name", pool)` and `for ... parallel(pool)`.
 - Reading and writing a primitive through a pointer (`*p`).
 - Lambda parameter inference outside a function-typed parameter position.
 - `String`, `Bool` and `Float` subjects in `match`.
