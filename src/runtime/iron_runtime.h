@@ -1210,26 +1210,26 @@ void iron_rwlock_destroy(iron_rwlock_t *l);
  */
 #define IRON_STRING_SSO_MAX 23
 
+/* Distinct tags preserve both union member types in Windows CodeView/PDB.
+ * LLDB can otherwise resolve both unnamed structs to the heap layout. */
+struct iron_string_heap_storage {
+    char    *data;
+    uint32_t byte_length;
+    uint32_t codepoint_count;
+    uint8_t  _padding[7];
+    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned */
+};
+
+struct iron_string_sso_storage {
+    /* data[len] holds the terminator, including for a 23-byte string. */
+    char    data[IRON_STRING_SSO_MAX + 1];
+    uint8_t len;
+};
+
 typedef struct {
     union {
-        /* Heap variant (is_heap flag set) */
-        struct {
-            char    *data;
-            uint32_t byte_length;
-            uint32_t codepoint_count;
-            uint8_t  _padding[7];
-            uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned */
-        } heap;
-
-        /* SSO variant (is_heap flag clear).
-         * data[0..len-1] holds the string bytes; data[len] is always '\0'.
-         * data has SSO_MAX+1 slots so a 23-byte string fits with terminator.
-         * The union is padded to 25 bytes by the compiler to accommodate this.
-         */
-        struct {
-            char    data[IRON_STRING_SSO_MAX + 1]; /* +1 for null terminator */
-            uint8_t len; /* byte length (0..IRON_STRING_SSO_MAX) */
-        } sso;
+        struct iron_string_heap_storage heap;
+        struct iron_string_sso_storage sso;
     };
 } Iron_String;
 
