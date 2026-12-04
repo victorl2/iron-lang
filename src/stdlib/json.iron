@@ -126,6 +126,7 @@ func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
+func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
 func JsonNative.w_new(indent: Int) -> Int {}
 func JsonNative.w_free(h: Int) {}
 func JsonNative.w_begin_object(h: Int) {}
@@ -405,7 +406,8 @@ val JSON_POW10: [Float; 23] = [
 
 // Parse a whole numeric atom. Small decimals have an exact significand
 // and exact power of ten, so one IEEE operation rounds the result.
-// Larger and halfway cases use the language's correctly rounded parser.
+// Wider significands use Eisel-Lemire; the general parser handles long
+// decimals, subnormals and overflow.
 func Json.number_op(text: String, start: Int, end: Int, var ops: [Int], var floats: [Float]) -> Bool {
     val negative = text.byte_at(start) == 45
     var p = start
@@ -437,7 +439,7 @@ func Json.number_op(text: String, start: Int, end: Int, var ops: [Int], var floa
         while p < end {
             val d = text.byte_at(p) - 48
             if d < 0 or d > 9 { break }
-            if v <= 900719925474099 { v = v * 10 + UInt64(d) }
+            if v < 1000000000000000000 { v = v * 10 + UInt64(d) }
             else { exact = false }
             p += 1
         }
@@ -467,8 +469,13 @@ func Json.number_op(text: String, start: Int, end: Int, var ops: [Int], var floa
         else { f *= JSON_POW10[decimal] }
         if negative { f = -f }
     } else {
-        f = text.byte_slice(start, end).to_float()
-        if (f.to_bits() & 0x7fffffffffffffff) >= 0x7ff0000000000000 { return false }
+        var bits: UInt64 = 0
+        if exact { bits = JsonNative.decimal_bits(v, decimal, negative) }
+        if bits != 0 { f = Float.from_bits(bits) }
+        else {
+            f = text.byte_slice(start, end).to_float()
+            if (f.to_bits() & 0x7fffffffffffffff) >= 0x7ff0000000000000 { return false }
+        }
     }
     ops.push(4)
     floats.push(f)
