@@ -34,6 +34,13 @@ func duplicate_keys(t: Tally) {
     ok(t, "dup keys", v.keys().len() == 3, "keys() lists every member")
     ok(t, "dup serialize", v.to_string() == "\{\"a\":1,\"b\":2,\"a\":3}", "to_string keeps both: {v}")
     ok(t, "dup sorted", v.format(0, true) == "\{\"a\":3,\"b\":2}", "sorted output has the last value once: {v.format(0, true)}")
+    -- Mixed containers cross the direct traversal's depth limit. Each
+    -- enclosing object and array must still emit its remaining sibling.
+    val opening = "[\{\"a\":".repeat(20)
+    val closing = ",\"b\":null},false]".repeat(20)
+    val nested = parsed(opening + v.to_string() + closing)
+    ok(t, "nested dup serialize", nested.to_string() == opening + v.to_string() + closing, "insertion order")
+    ok(t, "nested dup sorted", nested.format(0, true) == opening + v.format(0, true) + closing, "sorted keys")
     ok(t, "dup equals", v.equals(parsed("\{\"b\":2,\"a\":3}")), "equal to the object of the last values")
     ok(t, "dup not equals", not v.equals(parsed("\{\"b\":2,\"a\":1}")), "not equal to the first value")
     ok(t, "dup pointer", v.path("a") != null and v.get("a").int_or(0) == 3, "pointer finds the last")
