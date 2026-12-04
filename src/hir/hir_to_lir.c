@@ -2761,11 +2761,12 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
         case IRON_INTR_BYTE_SWAP:      r = intr_call(ctx, "iron_bswap", sfx, args, argc, type, false, span); break;
         case IRON_INTR_PREFIX_XOR:     r = intr_call(ctx, "iron_simd_prefix_xor", sfx, args, argc, type, false, span); break;
         case IRON_INTR_MUL_HIGH:       r = intr_call(ctx, "iron_mul_hi", sfx, args, argc, type, false, span); break;
-        case IRON_INTR_MUL_WIDE:
-            r = intr_tuple(ctx, type,
-                           intr_call(ctx, "iron_mul_hi", sfx, args, argc, t0, false, span),
-                           intr_call(ctx, "iron_mul_lo", sfx, args, argc, t1, false, span), span);
+        case IRON_INTR_MUL_WIDE: {
+            IronLIR_ValueId high = intr_call(ctx, "iron_mul_hi", sfx, args, argc, t0, false, span);
+            IronLIR_ValueId low = intr_call(ctx, "iron_mul_lo", sfx, args, argc, t1, false, span);
+            r = intr_tuple(ctx, type, high, low, span);
             break;
+        }
         case IRON_INTR_ADD_OVERFLOW:
         case IRON_INTR_SUB_OVERFLOW:
         case IRON_INTR_MUL_OVERFLOW:
@@ -2776,9 +2777,9 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             const char *o = id == IRON_INTR_ADD_OVERFLOW ? "iron_add_ovf"
                           : id == IRON_INTR_SUB_OVERFLOW ? "iron_sub_ovf"
                           : id == IRON_INTR_MUL_OVERFLOW ? "iron_mul_ovf" : "iron_add_carry_ovf";
-            r = intr_tuple(ctx, type,
-                           intr_call(ctx, w, sfx, args, argc, t0, false, span),
-                           intr_call(ctx, o, sfx, args, argc, t1, false, span), span);
+            IronLIR_ValueId wrapped = intr_call(ctx, w, sfx, args, argc, t0, false, span);
+            IronLIR_ValueId overflow = intr_call(ctx, o, sfx, args, argc, t1, false, span);
+            r = intr_tuple(ctx, type, wrapped, overflow, span);
             break;
         }
         case IRON_INTR_TO_BITS: {
