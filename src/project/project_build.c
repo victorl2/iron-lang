@@ -640,7 +640,8 @@ static int reject_unknown_args(const char *cmd, int argc, char **argv,
             continue;
         }
         bool takes_value = strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
-                           strcmp(argv[i], "--target") == 0;
+                           strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
+                           strcmp(argv[i], "--simd") == 0;
         bool ok = false;
         for (int k = 0; allowed[k]; k++) {
             size_t al = strlen(allowed[k]);
@@ -1219,12 +1220,12 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* The flags `iron build --help` and `iron run --help` list (manual
      * 10.4); the ones iron does not act on itself go to ironc as given. */
     static const char *const allowed_build[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--simd=", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break", NULL };
     static const char *const allowed_run[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--simd=", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break", NULL };
@@ -1237,6 +1238,8 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     bool release = false;
     bool debug = g_debug_session; /* --debug: debug info on Iron lines (#312) */
     const char *target = NULL;   /* --target=<name>: web or a cross target, forwarded to ironc */
+    const char *target_cpu = NULL;
+    const char *simd_mode = NULL;
     const char *output_override = NULL;   /* -o / --output */
     const char *passthrough[16];
     int passthrough_count = 0;
@@ -1245,6 +1248,10 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0) {
             output_override = argv[++i];
+        } else if (strcmp(argv[i], "--target-cpu") == 0 || strncmp(argv[i], "--target-cpu=", 13) == 0) {
+            target_cpu = argv[i][12] == '=' ? argv[i] + 13 : argv[++i];
+        } else if (strcmp(argv[i], "--simd") == 0 || strncmp(argv[i], "--simd=", 7) == 0) {
+            simd_mode = argv[i][6] == '=' ? argv[i] + 7 : argv[++i];
         } else if (strcmp(argv[i], "--target") == 0) {
             target = argv[++i];
             if (strcmp(target, "native") == 0) target = NULL;
@@ -1503,16 +1510,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
      * clang -c invocation. Applies to both type=bin and type=lib builds. */
     if (release) path_list_add(&args, "--release");
     if (debug) path_list_add(&args, "--debug");
-    /* CLI options follow manifest defaults so the last setting wins. */
-    if (proj->target_cpu) {
-        char flag[1100];
-        snprintf(flag, sizeof(flag), "--target-cpu=%s", proj->target_cpu);
-        path_list_add(&args, flag);
+    if (!target_cpu) target_cpu = proj->target_cpu;
+    if (!simd_mode) simd_mode = proj->simd;
+    if (target_cpu) {
+        path_list_add(&args, "--target-cpu");
+        path_list_add(&args, target_cpu);
     }
-    if (proj->simd) {
-        char flag[1100];
-        snprintf(flag, sizeof(flag), "--simd=%s", proj->simd);
-        path_list_add(&args, flag);
+    if (simd_mode) {
+        path_list_add(&args, "--simd");
+        path_list_add(&args, simd_mode);
     }
     for (int i = 0; i < passthrough_count; i++) path_list_add(&args, passthrough[i]);
     if (target) {

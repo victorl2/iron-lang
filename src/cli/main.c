@@ -237,6 +237,14 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "%s: --output requires a path argument\n", IRON_BINARY_NAME);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--target-cpu") == 0 || strcmp(argv[i], "--simd") == 0) {
+            const char *option = argv[i];
+            if (i + 1 == argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "%s: %s requires a value\n", IRON_BINARY_NAME, option);
+                return 1;
+            }
+            if (strcmp(option, "--simd") == 0) simd_mode = argv[++i];
+            else target_cpu = argv[++i];
         } else if (strncmp(argv[i], "--target-cpu=", 13) == 0) {
             target_cpu = argv[i] + 13;
         } else if (strncmp(argv[i], "--simd=", 7) == 0) {
