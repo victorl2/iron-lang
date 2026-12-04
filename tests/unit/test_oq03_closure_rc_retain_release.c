@@ -181,7 +181,8 @@ void test_oq03_retain_release_balance(void) {
 
     int retain_count  = count_occurrences(c_src, "iron_rc_retain(");
     int release_count = count_occurrences(c_src, "iron_rc_release(");
-    int alloc_count   = count_occurrences(c_src, "iron_rc_alloc(");
+    int alloc_count   = count_occurrences(c_src, "iron_rc_alloc(")
+                      + count_occurrences(c_src, "iron_rc_alloc_aligned(");
 
     /* count(release) == count(retain) + count(alloc) — every reference
      * dropped, no leaks, no double-frees. Each alloc contributes one
