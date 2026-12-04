@@ -126,6 +126,41 @@ static char *fmt_find_iron_toml(const char *source_path) {
     return NULL;   /* depth cap hit -- DoS guard */
 }
 
+/* Only replace the source after the complete output has been closed. */
+static bool fmt_write_file(const char *path, const char *text, size_t len) {
+    static const char suffix[] = ".iron.XXXXXX";
+    size_t path_len = strlen(path);
+    char *tmp = malloc(path_len + sizeof(suffix));
+    if (!tmp) return false;
+    memcpy(tmp, path, path_len);
+    memcpy(tmp + path_len, suffix, sizeof(suffix));
+
+    int fd = mkstemp(tmp);
+    if (fd < 0) { free(tmp); return false; }
+    FILE *file = fdopen(fd, "wb");
+    bool ok = false;
+    if (file) {
+        ok = fwrite(text, 1, len, file) == len;
+#ifndef _WIN32
+        struct stat original;
+        ok = ok && stat(path, &original) == 0 && fchmod(fd, original.st_mode & 0777) == 0;
+#endif
+        if (fclose(file) != 0) ok = false;
+    } else {
+        close(fd);
+    }
+    if (ok) {
+#ifdef _WIN32
+        ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+        ok = rename(tmp, path) == 0;
+#endif
+    }
+    if (!ok) remove(tmp);
+    free(tmp);
+    return ok;
+}
+
 /* ── iron_fmt: format a .iron file in-place ──────────────────────────────── */
 
 int iron_fmt(const char *source_path) {
@@ -159,69 +194,13 @@ int iron_fmt(const char *source_path) {
         return 1;
     }
 
-    /* 5. Write formatted output to a temporary file */
-    /* Construct temp path: <source_path>.iron.tmp */
-    size_t path_len = strlen(source_path);
-    char *tmp_path = (char *)malloc(path_len + 10); /* ".iron.tmp" + NUL */
-    if (!tmp_path) {
-        fprintf(stderr, "iron fmt: out of memory\n");
-        iron_diaglist_free(&diags);
-        iron_arena_free(&arena);
-        free(source);
-        if (proj) iron_toml_free(proj);
-        return 1;
-    }
-    memcpy(tmp_path, source_path, path_len);
-    memcpy(tmp_path + path_len, ".iron.tmp", 10);
-
-    FILE *tmp_f = fopen(tmp_path, "wb");
-    if (!tmp_f) {
-        fprintf(stderr, "iron fmt: cannot create temp file '%s': %s\n",
-                tmp_path, strerror(errno));
-        free(tmp_path);
-        iron_diaglist_free(&diags);
-        iron_arena_free(&arena);
-        free(source);
-        if (proj) iron_toml_free(proj);
-        return 1;
-    }
-
-    size_t written   = fwrite(r.formatted, 1, r.formatted_len, tmp_f);
-    int    flush_err = fflush(tmp_f);
-    fclose(tmp_f);
-
-    /* 6. Verify temp file was written successfully */
-    if (written != r.formatted_len || flush_err != 0) {
-        fprintf(stderr, "iron fmt: failed to write temp file '%s'\n", tmp_path);
-        remove(tmp_path);
-        free(tmp_path);
-        iron_diaglist_free(&diags);
-        iron_arena_free(&arena);
-        free(source);
-        if (proj) iron_toml_free(proj);
-        return 1;
-    }
-
-    /* 7. Atomically rename temp file to original */
-    if (rename(tmp_path, source_path) != 0) {
-        fprintf(stderr, "iron fmt: cannot replace '%s': %s\n",
-                source_path, strerror(errno));
-        remove(tmp_path);
-        free(tmp_path);
-        iron_diaglist_free(&diags);
-        iron_arena_free(&arena);
-        free(source);
-        if (proj) iron_toml_free(proj);
-        return 1;
-    }
-
-    /* 8. Clean up */
-    free(tmp_path);
+    bool written = fmt_write_file(source_path, r.formatted, r.formatted_len);
+    if (!written) fprintf(stderr, "iron fmt: cannot write '%s'\n", source_path);
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);
     free(source);
     if (proj) iron_toml_free(proj);
-    return 0;
+    return written ? 0 : 1;
 }
 
 /* ── iron_fmt_check: D-15 non-mutating check mode ─────────────────────────── */
@@ -276,26 +255,6 @@ typedef struct {
     int  files, changed, failed, comments, hints;
 } MigrateStats;
 
-static bool migrate_write(const char *path, const char *text, size_t len) {
-    size_t pl = strlen(path);
-    char *tmp = (char *)malloc(pl + 10);
-    if (!tmp) return false;
-    memcpy(tmp, path, pl);
-    memcpy(tmp + pl, ".iron.tmp", 10);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) { free(tmp); return false; }
-    size_t w = fwrite(text, 1, len, f);
-    int fe = fflush(f);
-    fclose(f);
-    if (w != len || fe != 0 || rename(tmp, path) != 0) {
-        remove(tmp);
-        free(tmp);
-        return false;
-    }
-    free(tmp);
-    return true;
-}
-
 static void migrate_file(const char *path, MigrateStats *st) {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -331,7 +290,7 @@ static void migrate_file(const char *path, MigrateStats *st) {
         st->hints += r.hints;
         if (st->check) {
             fprintf(stderr, "would migrate %s\n", path);
-        } else if (!migrate_write(path, r.text, r.len)) {
+        } else if (!fmt_write_file(path, r.text, r.len)) {
             fprintf(stderr, "iron fmt: cannot write '%s'\n", path);
             st->failed++;
         } else {
