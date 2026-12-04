@@ -18,6 +18,7 @@ LIBS = ["iron", "iron_o3", "simdjson_dom", "simdjson_od", "yyjson", "rapidjson"]
 LIB_NAMES = {"iron": "Iron (-O2)", "iron_o3": "Iron (-O3)", "simdjson_dom": "simdjson DOM",
              "simdjson_od": "simdjson On-Demand", "yyjson": "yyjson", "rapidjson": "RapidJSON"}
 MODES = [("parse", "Parse to a tree"), ("validate", "Validation only"), ("serialize", "Serialize a parsed tree"),
+         ("tape", "Native tape parser"), ("tape_vector", "Iron SIMD tape parser"),
          ("traverse", "Parse and visit every value"), ("parse_cold", "Parse, cold caches"),
          ("small_parse", "Many small documents: parse each"), ("small_validate", "Many small documents: validate each"),
          ("small_select", "Many small documents: parse, read 3 fields"),
