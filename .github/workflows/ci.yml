@@ -29,6 +29,8 @@ jobs:
       ci: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.suites), 'core') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -267,9 +269,9 @@ jobs:
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
           ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
-  build-and-test-release:
+  native-release:
     needs: changes
-    if: ${{ !cancelled() }}
+    if: needs.changes.outputs.ci == 'true'
     # REG-01 (Phase 66): Linux Release CI job — the missing signal that would
     # have caught the Phase 65/66 motivating SIGSEGV months earlier. The
     # existing build-and-test job runs Debug with ASan/UBSan and catches
@@ -291,26 +293,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Report native CI scope
-        if: needs.changes.result != 'success' || needs.changes.outputs.ci != 'true'
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          CORE: ${{ needs.changes.outputs.ci }}
-        run: |
-          if [[ "$CHANGES_RESULT" != success || "$CORE" != false ]]; then
-            echo "::error::Native CI scope or its workflow contract check failed."
-            exit 1
-          fi
-          echo "Native builds are outside this change's scope."
-
       - uses: actions/checkout@v4
-        if: needs.changes.outputs.ci == 'true'
 
       - uses: ./.github/actions/toolchain
-        if: needs.changes.outputs.ci == 'true'
 
       - name: Install dependencies (Linux)
-        if: needs.changes.outputs.ci == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build clang gdb \
@@ -319,13 +306,11 @@ jobs:
             libxcursor-dev libxi-dev libasound2-dev
 
       - name: Install pytest-lsp
-        if: needs.changes.outputs.ci == 'true'
         # Phase 2 M1 LSP Core: Release job mirrors Debug job pytest-lsp
         # install so tests/lsp/smoke/ can run under both configurations.
         run: python3 -m pip install --pre 'pytest-lsp>=1.0.0b1' 'pytest>=7' || python3 -m pip install --pre --break-system-packages 'pytest-lsp>=1.0.0b1' 'pytest>=7'
 
       - name: Configure (Release, no sanitizers)
-        if: needs.changes.outputs.ci == 'true'
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -333,24 +318,62 @@ jobs:
             -G Ninja
 
       - name: Build
-        if: needs.changes.outputs.ci == 'true'
         run: cmake --build build
 
       - name: Run unit tests
-        if: needs.changes.outputs.ci == 'true'
         run: ctest --test-dir build --output-on-failure -j4 -E "benchmark"
 
       - name: Verify binaries exist
-        if: needs.changes.outputs.ci == 'true'
         run: |
           test -x build/iron && echo "iron binary OK"
           test -x build/ironc && echo "ironc binary OK"
 
       - name: Run integration tests
-        if: needs.changes.outputs.ci == 'true'
         run: |
           chmod +x tests/integration/run_integration.sh
           tests/integration/run_integration.sh build/iron
+
+  # This exact check name is required by branch protection. Include each
+  # selected owner's result so package-only changes are gated by their tests.
+  build-and-test-release:
+    if: ${{ always() }}
+    needs: [scope, changes, native-release, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify selected CI results
+        shell: python
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          import json
+          import os
+          import sys
+
+          jobs = json.loads(os.environ["JOBS"])
+          for prerequisite in ("scope", "changes"):
+              if jobs[prerequisite]["result"] != "success":
+                  sys.exit(f"CI prerequisite {prerequisite} ended with {jobs[prerequisite]['result']}")
+
+          suites = json.loads(jobs["scope"]["outputs"]["suites"])
+          owners = {
+              "native-release": "core",
+              "tree-sitter-wasm": "grammar",
+              "textmate": "textmate",
+              "vscode-package-dryrun": "vscode",
+              "vscode-e2e": "vscode",
+              "neovim-e2e": "neovim",
+              "zed-package-validate": "zed",
+              "zed-e2e": "zed_e2e",
+          }
+          errors = []
+          for job, suite in owners.items():
+              expected = "success" if suite in suites else "skipped"
+              actual = jobs[job]["result"]
+              if actual != expected:
+                  errors.append(f"{job} ended with {actual}, expected {expected}")
+          if errors:
+              sys.exit("\n".join(errors))
+          print("All selected CI jobs passed.")
 
   textmate:
     needs: scope
