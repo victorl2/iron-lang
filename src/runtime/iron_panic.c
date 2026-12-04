@@ -29,6 +29,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Panic diagnostics must be writable without allocating, including when the
+ * original failure was an allocation failure. Preserve UTF-8 bytes verbatim. */
+static void write_json_string(const char *text) {
+    fputc('"', stderr);
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if (*p == '"' || *p == '\\') {
+            fputc('\\', stderr);
+            fputc(*p, stderr);
+        } else if (*p < 0x20) {
+            fprintf(stderr, "\\u%04x", (unsigned)*p);
+        } else {
+            fputc(*p, stderr);
+        }
+    }
+    fputc('"', stderr);
+}
+
+static void write_json_site(const char *file, long long line) {
+    fputs("{\"file\":", stderr);
+    write_json_string(file);
+    fprintf(stderr, ",\"line\":%lld}", line);
+}
+
 /* Cached at iron_runtime_init time. 0 = text (default), 1 = json.
  * File-scope static; never re-read on the panic path. */
 static int s_iron_panic_format = 0;
@@ -96,9 +119,8 @@ void iron_panic_stale_stack_pointer(const char *deref_file,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"stack_pointer" tag. */
-        fputs("{\"panic\":\"stack_pointer\",", stderr);
-        fprintf(stderr, "\"deref_site\":{\"file\":\"%s\",\"line\":%d}",
-                df, deref_line);
+        fputs("{\"panic\":\"stack_pointer\",\"deref_site\":", stderr);
+        write_json_site(df, deref_line);
         fprintf(stderr,
                 ",\"captured_frame_gen\":%llu,\"current_stack_gen\":%llu",
                 (unsigned long long)captured_frame_gen,
@@ -163,8 +185,8 @@ void iron_panic_bvec_oob(const char *deref_file,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"bvec_oob" tag */
-        fputs("{\"panic\":\"bvec_oob\",", stderr);
-        fprintf(stderr, "\"deref_site\":{\"file\":\"%s\",\"line\":%d}", df, deref_line);
+        fputs("{\"panic\":\"bvec_oob\",\"deref_site\":", stderr);
+        write_json_site(df, deref_line);
         fprintf(stderr, ",\"index\":%lld,\"bound\":%lld",
                 (long long)index, (long long)bound);
         fputc('}', stderr);
@@ -209,8 +231,8 @@ void iron_panic_index_oob_unchecked(const char *site_file, int site_line,
     const char *sf = site_file ? site_file : "<unknown>";
 
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"index_oob_unchecked\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}", sf, site_line);
+        fputs("{\"panic\":\"index_oob_unchecked\",\"site\":", stderr);
+        write_json_site(sf, site_line);
         fprintf(stderr, ",\"index\":%lld,\"bound\":%lld",
                 (long long)index, (long long)bound);
         fputc('}', stderr);
@@ -270,8 +292,9 @@ void iron_panic_index_oob(const char *site_file, int site_line,
 
     if (empty_pop) {
         if (s_iron_panic_format == 1) {
-            fputs("{\"panic\":\"pop_empty\",", stderr);
-            fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}}\n", sf, site_line);
+            fputs("{\"panic\":\"pop_empty\",\"site\":", stderr);
+            write_json_site(sf, site_line);
+            fputs("}\n", stderr);
         } else {
             fputs("iron: pop from an empty list\n", stderr);
             fprintf(stderr, "  site: %s:%d\n", sf, site_line);
@@ -282,8 +305,8 @@ void iron_panic_index_oob(const char *site_file, int site_line,
     }
 
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"index_oob\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}", sf, site_line);
+        fputs("{\"panic\":\"index_oob\",\"site\":", stderr);
+        write_json_site(sf, site_line);
         fprintf(stderr, ",\"index\":%lld,\"bound\":%lld",
                 (long long)index, (long long)bound);
         fputc('}', stderr);
@@ -312,8 +335,8 @@ void iron_panic_view_range(const char *site_file, int site_line,
     }
     const char *sf = site_file ? site_file : "<unknown>";
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"view_range\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}", sf, site_line);
+        fputs("{\"panic\":\"view_range\",\"site\":", stderr);
+        write_json_site(sf, site_line);
         fprintf(stderr, ",\"start\":%lld,\"end\":%lld,\"length\":%lld}\n",
                 (long long)start, (long long)end, (long long)len);
     } else {
@@ -336,8 +359,9 @@ void iron_panic_key_missing(const char *site_file, int site_line) {
     }
     const char *sf = site_file ? site_file : "<unknown>";
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"key_missing\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}}\n", sf, site_line);
+        fputs("{\"panic\":\"key_missing\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
     } else {
         fputs("iron: key not found in map\n", stderr);
         fprintf(stderr, "  site: %s:%d\n", sf, site_line);
@@ -361,9 +385,12 @@ void iron_panic_iface_rebound(const char *site_file, int site_line,
     const char *ei = expected_impl ? expected_impl : "<type>";
 
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"iface_rebound\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}", sf, site_line);
-        fprintf(stderr, ",\"interface\":\"%s\",\"expected\":\"%s\"", in, ei);
+        fputs("{\"panic\":\"iface_rebound\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fputs(",\"interface\":", stderr);
+        write_json_string(in);
+        fputs(",\"expected\":", stderr);
+        write_json_string(ei);
         fputc('}', stderr);
         fputc('\n', stderr);
     } else {
@@ -388,8 +415,8 @@ void iron_panic_div_by_zero(const char *site_file, int site_line) {
     const char *sf = site_file ? site_file : "<unknown>";
 
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"div_by_zero\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d}", sf, site_line);
+        fputs("{\"panic\":\"div_by_zero\",\"site\":", stderr);
+        write_json_site(sf, site_line);
         fputc('}', stderr);
         fputc('\n', stderr);
     } else {
@@ -417,9 +444,9 @@ void iron_panic_negative_shift(const char *site_file, int site_line, int64_t cou
     }
     const char *sf = site_file ? site_file : "<unknown>";
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"negative_shift\",", stderr);
-        fprintf(stderr, "\"site\":{\"file\":\"%s\",\"line\":%d},\"count\":%lld}\n",
-                sf, site_line, (long long)count);
+        fputs("{\"panic\":\"negative_shift\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"count\":%lld}\n", (long long)count);
     } else {
         fputs("iron: shift by a negative count\n", stderr);
         fprintf(stderr, "  site: %s:%d\n  count: %lld\n", sf, site_line, (long long)count);
@@ -475,11 +502,15 @@ void iron_panic_destructor_aborted(const char *type_name,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"destructor_aborted" tag */
-        fputs("{\"panic\":\"destructor_aborted\",", stderr);
-        fprintf(stderr, "\"type\":\"%s\",", tn);
-        if (s_dtor_cause) fprintf(stderr, "\"cause\":\"%s\",", s_dtor_cause);
-        fprintf(stderr, "\"drop_site\":{\"file\":\"%s\",\"line\":%d}",
-                df, drop_site_line);
+        fputs("{\"panic\":\"destructor_aborted\",\"type\":", stderr);
+        write_json_string(tn);
+        if (s_dtor_cause) {
+            fputs(",\"cause\":", stderr);
+            write_json_string(s_dtor_cause);
+        }
+        fputc(',', stderr);
+        fputs("\"drop_site\":", stderr);
+        write_json_site(df, drop_site_line);
         fputc('}', stderr);
         fputc('\n', stderr);
     } else {
@@ -523,9 +554,8 @@ void iron_panic_arena_stale(const char *deref_file,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"arena_pointer" tag. */
-        fputs("{\"panic\":\"arena_pointer\",", stderr);
-        fprintf(stderr, "\"deref_site\":{\"file\":\"%s\",\"line\":%d}",
-                df, deref_line);
+        fputs("{\"panic\":\"arena_pointer\",\"deref_site\":", stderr);
+        write_json_site(df, deref_line);
         if (hdr) {
             fprintf(stderr, ",\"allocation\":{\"size\":%llu}",
                     (unsigned long long)hdr->size);
@@ -622,7 +652,9 @@ void iron_panic_arena_stale_save(const char *arena_name) {
     }
     const char *an = arena_name ? arena_name : "<unnamed>";
     if (s_iron_panic_format == 1) {
-        fprintf(stderr, "{\"panic\":\"arena_stale_save\",\"arena\":\"%s\"}\n", an);
+        fputs("{\"panic\":\"arena_stale_save\",\"arena\":", stderr);
+        write_json_string(an);
+        fputs("}\n", stderr);
     } else {
         fputs("iron: arena restored to a stale save point\n", stderr);
         fprintf(stderr, "  arena: %s (reset, or restored to an earlier save point, after the save,"
@@ -654,8 +686,8 @@ void iron_panic_arena_oom(const char *arena_name,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"arena_oom" tag. */
-        fputs("{\"panic\":\"arena_oom\",", stderr);
-        fprintf(stderr, "\"arena\":\"%s\"", an);
+        fputs("{\"panic\":\"arena_oom\",\"arena\":", stderr);
+        write_json_string(an);
         fprintf(stderr, ",\"requested\":%llu,\"capacity\":%llu",
                 (unsigned long long)requested_size,
                 (unsigned long long)capacity);
@@ -708,17 +740,16 @@ void iron_panic_double_free(const char *first_free_file,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — distinct "panic":"double_free" tag with both sites. */
-        fputs("{\"panic\":\"double_free\",", stderr);
-        fprintf(stderr, "\"first_free\":{\"file\":\"%s\",\"line\":%d}",
-                ff, first_free_line);
-        fprintf(stderr, ",\"second_free\":{\"file\":\"%s\",\"line\":%d}",
-                sf, second_free_line);
+        fputs("{\"panic\":\"double_free\",\"first_free\":", stderr);
+        write_json_site(ff, first_free_line);
+        fputs(",\"second_free\":", stderr);
+        write_json_site(sf, second_free_line);
 #ifdef IRON_DEBUG_ALLOCATOR
         if (hdr) {
             const char *af = hdr->alloc_site_file ? hdr->alloc_site_file
                                                   : "<unknown>";
-            fprintf(stderr, ",\"alloc_site\":{\"file\":\"%s\",\"line\":%u}",
-                    af, (unsigned)hdr->alloc_site_line);
+            fputs(",\"alloc_site\":", stderr);
+            write_json_site(af, hdr->alloc_site_line);
         } else {
             fputs(",\"alloc_site\":null", stderr);
         }
@@ -765,15 +796,14 @@ void iron_panic_stale_pointer(const char *deref_file,
 
     if (s_iron_panic_format == 1) {
         /* JSON line — alloc_site/allocation are null in release builds. */
-        fputs("{\"kind\":\"stale_pointer\",", stderr);
-        fprintf(stderr, "\"deref_site\":{\"file\":\"%s\",\"line\":%d}",
-                df, deref_line);
+        fputs("{\"kind\":\"stale_pointer\",\"deref_site\":", stderr);
+        write_json_site(df, deref_line);
 #ifdef IRON_DEBUG_ALLOCATOR
         if (hdr) {
             const char *af = hdr->alloc_site_file ? hdr->alloc_site_file
                                                   : "<unknown>";
-            fprintf(stderr, ",\"alloc_site\":{\"file\":\"%s\",\"line\":%u}",
-                    af, (unsigned)hdr->alloc_site_line);
+            fputs(",\"alloc_site\":", stderr);
+            write_json_site(af, hdr->alloc_site_line);
             fprintf(stderr, ",\"allocation\":{\"id\":%u,\"size\":%llu}",
                     (unsigned)hdr->alloc_id,
                     (unsigned long long)(hdr->size & ~IRON_ALLOC_PADDED));

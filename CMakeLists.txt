@@ -3583,6 +3583,9 @@ if(Python3_EXECUTABLE)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/test_iron_eval.py
                    ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py)
   set_tests_properties(debug_iron_eval PROPERTIES TIMEOUT 180)
+  add_test(NAME panic_json_path
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/panic_json_path.py
+                   $<TARGET_FILE:ironc>)
   # What the adapter says about its debugger: missing, misnamed, no Python.
   add_test(NAME debug_dap_setup
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/test_dap_setup.py
