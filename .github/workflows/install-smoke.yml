@@ -88,6 +88,11 @@ jobs:
           echo "Installed to: $PREFIX"
           ls -la "$PREFIX/lib/"
 
+      - name: Load the installed debugger adapter and its helpers
+        env:
+          PREFIX: ${{ steps.install.outputs.PREFIX }}
+        run: python3 "$PREFIX/lib/debug/iron_dap.py" --help
+
       - name: Verify required directories present
         env:
           PREFIX: ${{ steps.install.outputs.PREFIX }}
