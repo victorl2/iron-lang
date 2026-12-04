@@ -9,7 +9,7 @@ import os
 import pytest
 from lsprotocol import types
 
-from conftest import _default_init_params, _install_register_capability_handler
+from smoke_client_setup import default_init_params, install_register_capability_handler
 
 
 def _open(client, uri, text, version=1):
@@ -94,8 +94,8 @@ async def test_utf8_positions_count_bytes(client, tmp_path):
 async def _utf16_client(lsp_binary):
     from pytest_lsp import ClientServerConfig
     c = await ClientServerConfig(server_command=[lsp_binary]).start()
-    _install_register_capability_handler(c)
-    params = _default_init_params()
+    install_register_capability_handler(c)
+    params = default_init_params()
     params.capabilities.general.position_encodings = [types.PositionEncodingKind.Utf16]
     await c.initialize_session(params)
     return c
@@ -104,8 +104,8 @@ async def _utf16_client(lsp_binary):
 async def _utf16_workspace_client(lsp_binary, root):
     from pytest_lsp import ClientServerConfig
     c = await ClientServerConfig(server_command=[lsp_binary]).start()
-    _install_register_capability_handler(c)
-    params = _default_init_params()
+    install_register_capability_handler(c)
+    params = default_init_params()
     params.capabilities.general.position_encodings = [types.PositionEncodingKind.Utf16]
     params.root_uri = root.as_uri()
     params.workspace_folders = [
@@ -205,8 +205,8 @@ async def test_pull_diagnostics_always_answered(lsp_binary, tmp_path):
     # waited) got no response at all.
     from pytest_lsp import ClientServerConfig
     c = await ClientServerConfig(server_command=[lsp_binary]).start()
-    _install_register_capability_handler(c)
-    params = _default_init_params()
+    install_register_capability_handler(c)
+    params = default_init_params()
     params.capabilities.text_document.diagnostic = types.DiagnosticClientCapabilities()
     await c.initialize_session(params)
     try:
@@ -236,8 +236,8 @@ async def test_defer_free_snippet_with_other_candidates(lsp_binary, tmp_path):
     # heap corruption (a UBSan pointer overflow under the sanitizers).
     from pytest_lsp import ClientServerConfig
     c = await ClientServerConfig(server_command=[lsp_binary]).start()
-    _install_register_capability_handler(c)
-    params = _default_init_params()
+    install_register_capability_handler(c)
+    params = default_init_params()
     params.capabilities.text_document.completion = types.CompletionClientCapabilities(
         completion_item=types.ClientCompletionItemOptions(snippet_support=True))
     await c.initialize_session(params)
@@ -372,8 +372,8 @@ async def test_workspace_symbol_uses_unsaved_document_ranges(lsp_binary, tmp_pat
     source.write_text(saved, encoding="utf-8")
 
     c = await ClientServerConfig(server_command=[lsp_binary]).start()
-    _install_register_capability_handler(c)
-    params = _default_init_params()
+    install_register_capability_handler(c)
+    params = default_init_params()
     params.capabilities.general.position_encodings = [types.PositionEncodingKind.Utf16]
     params.root_uri = tmp_path.as_uri()
     params.workspace_folders = [

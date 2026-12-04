@@ -76,7 +76,6 @@ def _init_params_with_snippet(snippet_support: bool):
 @pytest_asyncio.fixture
 async def client_snippet_on(lsp_binary):
     """Client whose initialize params advertise snippetSupport=True."""
-    from tests.lsp.smoke.conftest import _install_register_capability_handler  # type: ignore
     return await _make_client(lsp_binary, snippet_support=True)
 
 
