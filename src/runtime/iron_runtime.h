@@ -2054,6 +2054,31 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
         self->items = NULL; self->count = 0; self->capacity = 0; \
     }
 
+/* SIMD clones can use different register conventions for wide arguments.
+ * These adapters keep vector arguments and results in memory at the boundary
+ * between an instruction-set-specific clone and the baseline list helpers. */
+#define IRON_SIMD_LIST_ADAPTERS(T, suffix) \
+    static inline void Iron_List_##suffix##_push_from(Iron_List_##suffix *self, const T *v) { \
+        Iron_List_##suffix##_push(self, *v); \
+    } \
+    static inline void Iron_List_##suffix##_insert_from(Iron_List_##suffix *self, int64_t i, const T *v) { \
+        Iron_List_##suffix##_insert(self, i, *v); \
+    } \
+    static inline void Iron_List_##suffix##_set_from(Iron_List_##suffix *self, int64_t i, const T *v) { \
+        Iron_List_##suffix##_set(self, i, *v); \
+    } \
+    static inline void Iron_List_##suffix##_get_into(const Iron_List_##suffix *self, int64_t i, T *out) { \
+        *out = Iron_List_##suffix##_get(self, i); \
+    } \
+    static inline void Iron_List_##suffix##_remove_into(Iron_List_##suffix *self, int64_t i, T *out) { \
+        *out = Iron_List_##suffix##_remove(self, i); \
+    } \
+    static inline void Iron_List_##suffix##_pop_into(Iron_List_##suffix *self, T *out) { \
+        *out = Iron_List_##suffix##_pop(self); \
+    }
+#define IRON_SIMD_LIST_READ(T, read_into, ...) \
+    __extension__ ({ T _iron_list_result; read_into(__VA_ARGS__, &_iron_list_result); _iron_list_result; })
+
 /* ── Collection method macros (map, filter, reduce, forEach, sum) ────────────
  * These macros generate the higher-order collection operations for List[T].
  * The closures follow Iron's uniform calling convention:

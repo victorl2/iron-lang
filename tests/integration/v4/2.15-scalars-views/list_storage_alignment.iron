@@ -6,7 +6,20 @@ func grow(var xs: [UInt8]) {
 
 func replace(var xs: [UInt8]) { xs = [UInt8(42)] }
 
+func transfer(var dest: [UInt8], var src: [UInt8]) { dest = src.take() }
+
 func size(xs: [UInt8, align: 64]) -> Int { return xs.len() }
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func edit(var xs: [U8x32], fill: UInt8) -> Int {
+    xs.push(U8x32.splat(fill))
+    xs.insert(0, U8x32.splat(23))
+    xs[0] = U8x32.splat(41)
+    val head = xs[0]
+    val next = xs.remove(1)
+    val last = xs.pop()
+    return Int(head[31]) + Int(next[31]) + Int(last[31])
+}
 
 func main() {
     var xs: [UInt8, align: 64] = [1, 2]
@@ -17,11 +30,17 @@ func main() {
     println("{size(dup)} {size(moved)} {size(xs)}")
     replace(xs)
     println("{xs[0]} {size(xs)}")
+    var wide: [UInt8, align: 128] = [75, 76, 77]
+    transfer(xs, wide)
+    wide.push(99)
+    println("{xs[2]} {size(xs)} {wide[0]}")
     var bytes: [UInt8, align: cacheline] = []
     val spare = bytes.spare(4)
     spare[0] = UInt8(57)
     bytes.commit(1)
     println("{bytes[0]}")
+    var rows: [U8x32] = []
+    println("{edit(rows, 17)} {edit(rows, 81)}")
     var vectors: [U8x64] = []
     vectors.push(U8x64.splat(7))
     val v = vectors.pop()

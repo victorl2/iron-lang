@@ -1728,6 +1728,9 @@ spelling match the alignment directive. Growing, copying, and taking a
 list preserve its storage alignment, including the empty list left by
 `take()`. A `[UInt8]` parameter can borrow a list with any storage
 alignment. A `[UInt8, align: 64]` parameter expects that exact list type.
+The native list descriptor carries the storage alignment after capacity.
+Rebuild previously generated native archives that exchange lists, or
+objects containing lists, when upgrading to this descriptor layout.
 
 **Methods** are declared inside the object body with `func`, take an
 implicit receiver `self` of the object type, and are called as

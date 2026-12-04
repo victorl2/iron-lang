@@ -931,6 +931,11 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                         iron_strbuf_appendf(&ctx->struct_bodies,
                             "typedef %s %s __attribute__((aligned(sizeof(%s))));\n", pe, aligned, pe);
                         storage = aligned;
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "#pragma clang diagnostic push\n"
+                            "#pragma clang diagnostic ignored \"-Wpsabi\"\n"
+                            "#pragma clang diagnostic ignored \"-Wunused-function\"\n"
+                            "#pragma clang attribute push (__attribute__((internal_linkage)), apply_to = function)\n");
                     }
                     iron_strbuf_appendf(&ctx->struct_bodies,
                         "typedef struct %s {\n"
@@ -941,6 +946,19 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                         "IRON_LIST_DECL(%s, %s)\n"
                         "IRON_LIST_IMPL(%s, %s)\n",
                         res, storage, res, storage, suffix, storage, suffix);
+                    if (t->array.elem->kind == IRON_TYPE_SIMD) {
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "IRON_SIMD_LIST_ADAPTERS(%s, %s)\n"
+                            "#pragma clang attribute pop\n#pragma clang diagnostic pop\n"
+                            "#define %s_push(s, v) %s_push_from((s), (const %s[]){(v)})\n"
+                            "#define %s_insert(s, i, v) %s_insert_from((s), (i), (const %s[]){(v)})\n"
+                            "#define %s_set(s, i, v) %s_set_from((s), (i), (const %s[]){(v)})\n"
+                            "#define %s_get(s, i) IRON_SIMD_LIST_READ(%s, %s_get_into, (s), (i))\n"
+                            "#define %s_remove(s, i) IRON_SIMD_LIST_READ(%s, %s_remove_into, (s), (i))\n"
+                            "#define %s_pop(s) IRON_SIMD_LIST_READ(%s, %s_pop_into, (s))\n",
+                            pe, suffix, res, res, pe, res, res, pe, res, res, pe,
+                            res, pe, res, res, pe, res, res, pe, res);
+                    }
                 }
                 return res;
             }
