@@ -345,58 +345,114 @@ object JsonStructuralCursor {
     }
 }
 
-// Decode an already validated string. Ordinary strings only need a
-// slice. For escaped strings copy each intervening run to one builder.
-func Json.decode_string(text: String, quote: Int, close: Int) -> String {
-    val bytes = text.bytes()
+// Skip ordinary ASCII in groups of eight. A possible special byte in a
+// group falls through to the exact byte check. Both scans stop at limit.
+//iron:inline
+func Json.ascii_run(data: Bytes, start: Int, limit: Int) -> Int {
+    var p = start
+    val ones: UInt64 = 0x0101010101010101
+    while limit - p >= 8 {
+        val w = data.load_u64_le_or(p, 0)
+        val quote = w ^ 0x2222222222222222
+        val slash = w ^ 0x5c5c5c5c5c5c5c5c
+        val special = w | ((w - 0x2020202020202020) & ~w) |
+                      ((quote - ones) & ~quote) | ((slash - ones) & ~slash)
+        if (special & 0x8080808080808080) != 0 { break }
+        p += 8
+    }
+    while p < limit {
+        val c = data[p]
+        if c < 32 or c == 34 or c == 92 or c >= 128 { break }
+        p += 1
+    }
+    return p
+}
+
+func Json.utf8_width(data: Bytes, p: Int, limit: Int) -> Int {
+    val c = data[p]
+    if c < 194 or c > 244 { return 0 }
+    var width = 2
+    if c >= 240 { width = 4 }
+    elif c >= 224 { width = 3 }
+    if limit - p < width { return 0 }
+    val first = data[p + 1]
+    if (c == 224 and first < 160) or (c == 237 and first >= 160) or
+       (c == 240 and first < 144) or (c == 244 and first >= 144) { return 0 }
+    for j in range(width - 1) {
+        if (data[p + 1 + j] & 192) != 128 { return 0 }
+    }
+    return width
+}
+
+// Return the decoded scalar and the next offset. A negative scalar
+// reports invalid input without looking beyond the current string.
+func Json.escape_codepoint(text: String, slash: Int, limit: Int) -> (Int, Int) {
+    var p = slash + 1
+    if p >= limit { return (-1, p) }
+    val e = text.byte_at(p)
+    p += 1
+    if e == 34 or e == 47 or e == 92 { return (e, p) }
+    if e == 98 { return (8, p) }
+    if e == 102 { return (12, p) }
+    if e == 110 { return (10, p) }
+    if e == 114 { return (13, p) }
+    if e == 116 { return (9, p) }
+    if e != 117 or limit - p < 4 { return (-1, p) }
+    val cp = Json.hex_quad(text, p)
+    p += 4
+    if cp < 0 or (cp >= 0xdc00 and cp <= 0xdfff) { return (-1, p) }
+    if cp < 0xd800 or cp > 0xdbff { return (cp, p) }
+    if limit - p < 6 or text.byte_at(p) != 92 or text.byte_at(p + 1) != 117 { return (-1, p) }
+    val low = Json.hex_quad(text, p + 2)
+    if low < 0xdc00 or low > 0xdfff { return (-1, p) }
+    return (0x10000 + ((cp - 0xd800) << 10) + low - 0xdc00, p + 6)
+}
+
+// Validate and decode each byte once. Unescaped strings only need a
+// slice, including those containing well-formed, unescaped UTF-8.
+func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var strings: [String]) -> Bool {
+    if data[close] != 34 { return false }
+    var out = StringBuilder()
     var p = quote + 1
     var run = p
-    while p < close and text.byte_at(p) != 92 { p += 1 }
-    if p == close { return text.byte_slice(run, close) }
-    var out = StringBuilder.with_capacity(close - run)
     while p < close {
-        if text.byte_at(p) != 92 {
-            p += 1
+        p = Json.ascii_run(data, p, close)
+        if p == close { break }
+        val c = data[p]
+        if c >= 128 {
+            val width = Json.utf8_width(data, p, close)
+            if width == 0 { return false }
+            p += width
             continue
         }
-        out.push_bytes(bytes.slice(run, p))
-        val e = text.byte_at(p + 1)
-        p += 2
-        if e == 117 {
-            var cp = Json.hex_quad(text, p)
-            p += 4
-            if cp >= 0xd800 and cp <= 0xdbff {
-                cp = 0x10000 + ((cp - 0xd800) << 10) + Json.hex_quad(text, p + 2) - 0xdc00
-                p += 6
-            }
-            if cp < 128 {
-                out.push_byte(UInt8(cp))
-            } elif cp < 2048 {
-                out.push_byte(UInt8(192 | (cp >> 6)))
-                out.push_byte(UInt8(128 | (cp & 63)))
-            } else {
-                if cp >= 65536 {
-                    out.push_byte(UInt8(240 | (cp >> 18)))
-                    out.push_byte(UInt8(128 | ((cp >> 12) & 63)))
-                } else {
-                    out.push_byte(UInt8(224 | (cp >> 12)))
-                }
-                out.push_byte(UInt8(128 | ((cp >> 6) & 63)))
-                out.push_byte(UInt8(128 | (cp & 63)))
-            }
+        if c != 92 { return false }
+        val (cp, next) = Json.escape_codepoint(text, p, close)
+        if cp < 0 { return false }
+        if run == quote + 1 { out.reserve(close - run) }
+        out.push_bytes(data.slice(run, p))
+        if cp < 128 { out.push_byte(UInt8(cp)) }
+        elif cp < 2048 {
+            out.push_byte(UInt8(192 | (cp >> 6)))
+            out.push_byte(UInt8(128 | (cp & 63)))
         } else {
-            var b = e
-            if e == 98 { b = 8 }
-            elif e == 102 { b = 12 }
-            elif e == 110 { b = 10 }
-            elif e == 114 { b = 13 }
-            elif e == 116 { b = 9 }
-            out.push_byte(UInt8(b))
+            if cp >= 65536 {
+                out.push_byte(UInt8(240 | (cp >> 18)))
+                out.push_byte(UInt8(128 | ((cp >> 12) & 63)))
+            } else {
+                out.push_byte(UInt8(224 | (cp >> 12)))
+            }
+            out.push_byte(UInt8(128 | ((cp >> 6) & 63)))
+            out.push_byte(UInt8(128 | (cp & 63)))
         }
+        p = next
         run = p
     }
-    out.push_bytes(bytes.slice(run, close))
-    return out.finish()
+    if run == quote + 1 { strings.push(text.byte_slice(run, close)) }
+    else {
+        out.push_bytes(data.slice(run, close))
+        strings.push(out.finish())
+    }
+    return true
 }
 
 val JSON_POW10: [Float; 23] = [
@@ -545,7 +601,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
         if c == 34 {
             if next == n { break }
             val close = next
-            if Json.string_end(text, p) != close + 1 { break }
+            if not Json.append_string(text, bytes, p, close, strs) { break }
             next = cursor.next(bytes)
             if state == JsonValidationState.Key {
                 ops.push(9)
@@ -554,7 +610,6 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                 ops.push(5)
                 state = JsonValidationState.AfterValue
             }
-            strs.push(Json.decode_string(text, p, close))
         } elif c == 123 or c == 91 {
             if closes.len() >= max_depth { break }
             if c == 123 {
@@ -598,44 +653,23 @@ func Json.hex_quad(text: String, p: Int) -> Int {
 }
 
 func Json.string_end(text: String, quote: Int) -> Int {
-    val n = text.byte_len()
+    val data = text.bytes()
+    val n = data.len()
     var p = quote + 1
     while p < n {
-        val c = text.byte_at(p)
-        p += 1
-        if c == 34 { return p }
-        if c < 32 { return -1 }
+        p = Json.ascii_run(data, p, n)
+        if p == n { break }
+        val c = data[p]
+        if c == 34 { return p + 1 }
         if c == 92 {
-            if p == n { return -1 }
-            val e = text.byte_at(p)
-            p += 1
-            if e == 117 {
-                val cp = Json.hex_quad(text, p)
-                if cp < 0 or (cp >= 0xdc00 and cp <= 0xdfff) { return -1 }
-                p += 4
-                if cp >= 0xd800 and cp <= 0xdbff {
-                    if n - p < 6 or text.byte_at(p) != 92 or text.byte_at(p + 1) != 117 { return -1 }
-                    val low = Json.hex_quad(text, p + 2)
-                    if low < 0xdc00 or low > 0xdfff { return -1 }
-                    p += 6
-                }
-            } elif e != 34 and e != 92 and e != 47 and e != 98 and e != 102 and e != 110 and e != 114 and e != 116 {
-                return -1
-            }
+            val (cp, next) = Json.escape_codepoint(text, p, n)
+            if cp < 0 { return -1 }
+            p = next
         } elif c >= 128 {
-            if c < 194 or c > 244 { return -1 }
-            var count = 1
-            if c >= 240 { count = 3 }
-            elif c >= 224 { count = 2 }
-            if n - p < count { return -1 }
-            val first = text.byte_at(p)
-            if (c == 224 and first < 160) or (c == 237 and first >= 160) or
-               (c == 240 and first < 144) or (c == 244 and first >= 144) { return -1 }
-            for j in range(count) {
-                if (text.byte_at(p + j) & 192) != 128 { return -1 }
-            }
-            p += count
-        }
+            val width = Json.utf8_width(data, p, n)
+            if width == 0 { return -1 }
+            p += width
+        } else { return -1 }
     }
     return -1
 }
