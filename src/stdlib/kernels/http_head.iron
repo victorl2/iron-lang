@@ -71,3 +71,44 @@ pub func http_kernel_status_line(line: Bytes, var status: Int) -> Int {
     status = code
     return version
 }
+
+// Validate all field names and values in one pass. Return the Host
+// count (two also represents duplicates) and the trimmed first value's
+// length. A parsed header block excludes the final CRLF, while raw
+// headers supplied to the public writing API may include it.
+pub func http_kernel_headers(data: Bytes, trailing_crlf: Bool, var host_len: Int) -> Int {
+    var pos = 0
+    var hosts = 0
+    host_len = 0
+    while pos < data.len() {
+        val name = pos
+        while pos < data.len() and http_kernel_tchar(data[pos]) { pos += 1 }
+        if pos == name or pos == data.len() or data[pos] != 58 { return -1 }
+        val host = pos - name == 4 and (data[name] | 32) == 104 and
+                   (data[name+1] | 32) == 111 and (data[name+2] | 32) == 115 and
+                   (data[name+3] | 32) == 116
+        pos += 1
+        val value = pos
+        while pos < data.len() and data[pos] != 13 {
+            val c = data[pos]
+            if c == 127 or (c < 32 and c != 9) { return -1 }
+            pos += 1
+        }
+        if host {
+            if hosts == 0 {
+                var first = value
+                var end = pos
+                while first < end and (data[first] == 32 or data[first] == 9) { first += 1 }
+                while first < end and (data[end-1] == 32 or data[end-1] == 9) { end -= 1 }
+                host_len = end - first
+            }
+            if hosts < 2 { hosts += 1 }
+        }
+        if pos < data.len() {
+            if data.len() - pos < 2 or data[pos+1] != 10 { return -1 }
+            pos += 2
+            if pos == data.len() and not trailing_crlf { return -1 }
+        }
+    }
+    return hosts
+}
