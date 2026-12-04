@@ -384,6 +384,9 @@ def debugger_env(kind):
     if os.name != "nt" or kind != "lldb-dap":
         return None
     env = dict(os.environ)
+    # DIA can abort the backend when a formatter calls into the debuggee.
+    # The native reader handles Clang/CodeView records and function calls.
+    env.setdefault("LLDB_USE_NATIVE_PDB_READER", "1")
     env["PATH"] = windows_python_dir() + os.pathsep + env.get("PATH", "")
     return env
 
@@ -1042,11 +1045,58 @@ class IronEval:
         self.proxy = proxy
         self.frame_id = frame_id
 
+        self.bindings = None
+        self.global_scopes = []
+
+    def windows_binding(self, name):
+        """Read CodeView bindings through DAP variables. Asking LLDB's C++
+        parser to compile speculative names can terminate the Windows backend."""
+        if self.bindings is None:
+            self.bindings = {}
+            scopes = self.proxy.request("scopes", {"frameId": self.frame_id})
+            for scope in (scopes.get("body") or {}).get("scopes", []):
+                kind = scope.get("name", "").lower()
+                if kind in ("globals", "statics"):
+                    self.global_scopes.append(scope["variablesReference"])
+                if kind not in ("locals", "arguments"):
+                    continue
+                reply = self.proxy.request("variables", {"variablesReference": scope["variablesReference"]})
+                for var in (reply.get("body") or {}).get("variables", []):
+                    self.bindings.setdefault(var.get("name"), var)
+        item = self.bindings.get(name) or self.bindings.get("Iron_g_" + name)
+        if item is None:
+            cell = self.bindings.get("_ref_" + name)
+            if cell and cell.get("variablesReference"):
+                reply = self.proxy.request("variables", {"variablesReference": cell["variablesReference"]})
+                children = (reply.get("body") or {}).get("variables", [])
+                if len(children) == 1:
+                    item = children[0]
+        if item is None:
+            symbol = "Iron_g_" + name
+            for ref in self.global_scopes:
+                reply = self.proxy.request("variables", {"variablesReference": ref})
+                for var in (reply.get("body") or {}).get("variables", []):
+                    if var.get("name", "").rsplit("`", 1)[-1] == symbol:
+                        item = var
+                        break
+                if item is not None:
+                    break
+            if item is None:
+                # File-static symbols may have no DAP global scope entry.
+                reply = self.ask(symbol)
+                if reply.get("success"):
+                    b = reply.get("body") or {}
+                    return self.value(name, b.get("result", ""), b.get("variablesReference", 0), b.get("type"))
+                raise IronEvalError("no variable `%s` here" % name)
+        return self.value(name, item.get("value", ""), item.get("variablesReference", 0), item.get("type"))
+
     def ask(self, path):
         return self.proxy.request("evaluate", {"expression": path, "frameId": self.frame_id,
                                                "context": "watch"})
 
     def fetch(self, path):
+        if os.name == "nt" and getattr(self.proxy, "kind", None) == "lldb-dap" and re.fullmatch(r"[A-Za-z_]\w*", path):
+            return self.windows_binding(path)
         r = self.ask(path)
         if not r.get("success") and re.fullmatch(r"[A-Za-z_]\w*", path):
             # A var captured by a closure lives behind `_ref_<name>` (the
@@ -2119,7 +2169,8 @@ class Proxy:
                 tree = Parser(text).parse()
             except (IronEvalError, RecursionError):
                 tree = None
-        if tree is not None and not is_field_path(tree):
+        if tree is not None and (not is_field_path(tree) or
+                                 (os.name == "nt" and self.kind == "lldb-dap")):
             self.evaluate_iron(req, tree, frame_id)
             return
         if a.get("context") == "hover":
