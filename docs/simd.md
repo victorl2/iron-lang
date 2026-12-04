@@ -22,6 +22,10 @@ func main() {
 }
 ```
 
+```output
+2
+```
+
 Save this as `commas.iron` and run `iron run commas.iron`. It prints `2`.
 A String argument lends its bytes for the call. The final block fills missing lanes
 with zero, which cannot match a comma. To count zero bytes, use a nonzero fill.
@@ -85,17 +89,17 @@ func scan(input: Bytes) -> Int {
     if input.len() == 0 { return 0 }
     return (U8x64.load_or(input, 0, 0) == 97).count()
 }
-```
 
-Save the scanner in `scan.iron` with this entry point.
-
-```iron
 func main() {
     println("{scan("banana")}")
 }
 ```
 
-Running `iron run scan.iron` prints `3`. The function counts ASCII `a` in the first 64 bytes. On a short view the
+```output
+3
+```
+
+Save this example as `scan.iron` and run `iron run scan.iron`. The function counts ASCII `a` in the first 64 bytes. On a short view the
 zero-filled lanes compare false. On x86-64 the dispatcher tries v3, then v2,
 then the program baseline. On arm64 the optional AES/PMULL copy requires OS
 support. Other architectures use the baseline. Add `x86-64-v4` to request
@@ -142,13 +146,22 @@ Build a vector with one argument per lane, or load a fixed array with
 `U8x8.from_array(a)`. `to_array()` returns a fixed array of the same length.
 
 ```iron
-val v = U8x8(1, 2, 3, 4, 5, 6, 7, 8)
-val wide = v.convert[U16x8]() + 249
-val bytes = wide.narrow_sat[U8x8]()
-val total = v.reduce_add()                  // 36
-val tail = v.prev(2, bytes)                 // starts with 255, 255, 1
-val both = Simd.concat(v, bytes)            // U8x16
-val part = Simd.shuffle(v, bytes, [0, 8, 15, 7, 3, 11, 10, 4])
+import simd
+
+func main() {
+    val v = U8x8(1, 2, 3, 4, 5, 6, 7, 8)
+    val wide = v.convert[U16x8]() + 249
+    val bytes = wide.narrow_sat[U8x8]()
+    val total = v.reduce_add()
+    val tail = v.prev(2, bytes)
+    val both = Simd.concat(v, bytes)
+    val part = Simd.shuffle(v, bytes, [0, 8, 15, 7, 3, 11, 10, 4])
+    println("{total} {tail[0]} {both[8]} {part[1]}")
+}
+```
+
+```output
+36 255 250 250
 ```
 
 `min`, `max`, `abs`, `reverse`, `low`, and `high` operate on numeric
