@@ -713,17 +713,26 @@ static void test_caching_sha2_full_path_with_public_key(void) {
     cfg.allow_public_key_retrieval = true;
     Iron_MysqlTestBytes written;
     Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, 17, cfg, &written);
-    TEST_ASSERT_EQUAL_INT64(0, e.code);
+    TEST_ASSERT_TRUE(written.len >= 4);
     size_t off = ((size_t)written.data[0] | ((size_t)written.data[1] << 8) |
                   ((size_t)written.data[2] << 16)) + 4;
+    TEST_ASSERT_TRUE(off + 5 <= written.len);
     TEST_ASSERT_EQUAL_UINT8(1, written.data[off]);
     TEST_ASSERT_EQUAL_UINT8(3, written.data[off + 3]);
     TEST_ASSERT_EQUAL_UINT8(2, written.data[off + 4]);
     off += 5;
+#ifdef IRON_HAVE_OPENSSL
+    TEST_ASSERT_EQUAL_INT64(0, e.code);
+    TEST_ASSERT_EQUAL_size_t(off + 4 + 256, written.len);
     size_t encrypted = (size_t)written.data[off] | ((size_t)written.data[off + 1] << 8) |
                        ((size_t)written.data[off + 2] << 16);
     TEST_ASSERT_EQUAL_size_t(256, encrypted);
     TEST_ASSERT_EQUAL_UINT8(5, written.data[off + 3]);
+#else
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_AUTH, e.code);
+    /* Without RSA support the client must stop after requesting the key. */
+    TEST_ASSERT_EQUAL_size_t(off, written.len);
+#endif
     err_free(&e); iron_mysql_test_bytes_free(&written); config_free(&cfg);
     free(base.p); free(wire.p); free(p.p);
 }

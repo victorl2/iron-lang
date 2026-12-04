@@ -359,6 +359,9 @@ set_tests_properties(test_stdlib_mysql PROPERTIES LABELS "unit;networking;mysql"
 
 add_executable(test_mysql_conformance ${CMAKE_SOURCE_DIR}/tests/mysql/conformance.c)
 target_link_libraries(test_mysql_conformance iron_stdlib iron_runtime unity)
+if(OpenSSL_FOUND)
+    target_compile_definitions(test_mysql_conformance PRIVATE IRON_HAVE_OPENSSL=1)
+endif()
 if(WIN32)
     target_link_libraries(test_mysql_conformance ws2_32 iphlpapi)
 endif()
