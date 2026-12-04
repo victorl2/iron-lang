@@ -1,65 +1,20 @@
-name: Windows CTest verification
+name: Windows DAP diagnosis
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/toolchain
-
-      # The compiler is built with the runner's clang; the MSVC environment
-      # provides the C library the compiled Iron programs link against.
+      - name: Diagnose native adapter and Python transport
+        shell: pwsh
+        run: python tests/integration/debug/win_diagnose.py
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-
-      - name: Install build tools
-        run: choco install ninja nasm -y --no-progress
-
-      - name: Install pytest-lsp
-        run: python -m pip install --pre "pytest-lsp>=1.0.0b1" "pytest>=7"
-
-      - name: Configure (Release)
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
-
-      - name: Build
-        run: cmake --build build --target iron ironc ironls
-
-      - name: Verify version output
-        run: |
-          .\build\ironc.exe --version
-          .\build\iron.exe --version
-
-      - name: Build the matching Windows runtime once for the test corpus
-        id: runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(./build/ironc.exe --version | tr -d '\r' | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
-          IRON_TOOLCHAIN="$(cygpath -u "$(./build/ironc.exe toolchain path | tr -d '\r')")"
-          export IRON_TOOLCHAIN
-          rt_root="$(cygpath -u "$RUNNER_TEMP")/iron-ci-runtime"
-          scripts/rt/build_windows_bundle.sh windows-x86_64 "$version" "$rt_root"
-          mv "$rt_root/iron-rt-$version-windows-x86_64" "$rt_root/windows-x86_64"
-          echo "IRON_RT_DIR=$(cygpath -w "$rt_root")" >> "$GITHUB_ENV"
-
-      - name: Build Windows test programs
-        run: cmake --build build -- -k 0
-      - name: Check formatting and comment migration
-        shell: pwsh
-        run: |
-          $src = Join-Path $env:RUNNER_TEMP 'format sample.iron'
-          Set-Content -Path $src -Value "func main() {`n-- hello`nprintln(1)`n}"
-          & .\build\iron.exe fmt --migrate-comments $src
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\build\iron.exe fmt $src
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\build\iron.exe fmt --check $src
-          exit $LASTEXITCODE
-      - name: Run debugger, LSP, MySQL, and I/O regression tests
-        if: ${{ !cancelled() }}
-        run: ctest --test-dir build -j 4 --timeout 300 --output-on-failure -R '^(debug_dap_.*|lsp_package_files|test_mysql_conformance|test_cov_stdlib_io|test_weak_rc_upgrade_race)$'
+      - name: Build the launcher
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang && cmake --build build --target iron
+      - name: Diagnose native launcher transport
+        run: python tests/integration/debug/win_diagnose.py build/iron.exe

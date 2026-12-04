@@ -2471,6 +2471,8 @@ def main(argv):
         else:
             sys.stderr.write("iron dap: unknown argument %s\n" % argv[i])
             return 2
+    import faulthandler
+    faulthandler.dump_traceback_later(6)
     Proxy(iron, adapter).run()
     return 0
 
