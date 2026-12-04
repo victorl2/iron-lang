@@ -124,7 +124,7 @@ class RequiredWorkflowTests(unittest.TestCase):
 
     def test_coverage_has_manual_dependencies_and_runtime_budget(self):
         coverage = read_workflow("coverage.yml")["jobs"]["coverage"]
-        self.assertGreaterEqual(int(coverage["timeout-minutes"]), 120)
+        self.assertGreaterEqual(int(coverage["timeout-minutes"]), 210)
         install = next(step["run"] for step in coverage["steps"]
                        if step.get("name") == "Install dependencies")
         for package in ("libgl1-mesa-dev", "libx11-dev", "libxrandr-dev",

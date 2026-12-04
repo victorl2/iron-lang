@@ -51,10 +51,9 @@ permissions:
 jobs:
   coverage:
     runs-on: ubuntu-latest
-    # Instrumented builds and the full acceptance corpus are substantially
-    # slower than regular CI. The limit guards against hangs while leaving
-    # enough time to render and upload the coverage report.
-    timeout-minutes: 120
+    # The instrumented corpus takes about 108 minutes before the serial
+    # optimizer parity test starts. Leave time for parity and report upload.
+    timeout-minutes: 210
 
     steps:
       - uses: actions/checkout@v4

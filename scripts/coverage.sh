@@ -115,11 +115,11 @@ else
     echo "[2/5] --skip-build: skipping build"
 fi
 
-# 2) Run ctest with LLVM_PROFILE_FILE pointing to a per-test profraw template.
-#    %p = PID, %m = binary signature -- handles parallel + multi-binary collisions.
+# 2) Keep four LLVM-managed profile files per binary signature. The runtime
+#    locks and merges counters as concurrent compiler invocations exit.
 echo "[3/5] Running ctest -LE benchmark with LLVM_PROFILE_FILE ..."
 mkdir -p "$BUILD_DIR/profraw"
-export LLVM_PROFILE_FILE="$BUILD_DIR/profraw/%p-%m.profraw"
+export LLVM_PROFILE_FILE="$BUILD_DIR/profraw/%4m.profraw"
 # ASAN_OPTIONS only matters if a downstream wrapper accidentally re-enables
 # sanitizers — with IRON_ENABLE_COVERAGE=ON the mutex prevents ASAN anyway.
 ctest --test-dir "$BUILD_DIR" --output-on-failure -j4 -LE benchmark
