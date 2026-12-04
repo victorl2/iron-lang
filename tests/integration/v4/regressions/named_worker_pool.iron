@@ -12,6 +12,11 @@ func main() {
             return guard.get()
         }
         println("{await h}")
+        val outer = spawn("outer", io) {
+            val inner = spawn("inner", io) { return 42 }
+            return await inner
+        }
+        println("{await outer}")
         val message = spawn("plain", io) { return "result" }
         println("{await message}")
         for i in range(4) parallel(io) {

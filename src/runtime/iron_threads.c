@@ -138,9 +138,26 @@ static void pool_queue_grow(Iron_Pool *pool) {
     pool->queue_capacity = new_cap;
 }
 
+/* Remove an item out of FIFO order while its waiter owns the pool lock. */
+static Iron_WorkItem pool_take_queued_locked(Iron_Pool *pool, int k) {
+    Iron_WorkItem item = pool->queue[(pool->queue_head + k) % pool->queue_capacity];
+    for (int j = k; j < pool->queue_count - 1; j++) {
+        pool->queue[(pool->queue_head + j) % pool->queue_capacity] =
+            pool->queue[(pool->queue_head + j + 1) % pool->queue_capacity];
+    }
+    pool->queue_tail = (pool->queue_tail + pool->queue_capacity - 1) % pool->queue_capacity;
+    pool->queue_count--;
+    return item;
+}
+
+/* Only a worker can help a nested await on its own named pool. An external
+ * caller must not run queued tasks on its thread. */
+static _Thread_local Iron_Pool *current_worker_pool;
+
 /* Worker thread entry point (fixed-size pools) */
 static void *pool_worker(void *arg) {
     Iron_Pool *pool = (Iron_Pool *)arg;
+    current_worker_pool = pool;
     iron_thread_set_name(pool->name);
 
     for (;;) {
@@ -364,13 +381,7 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
             IRON_COND_WAIT(pool->work_done, pool->lock);
             continue;
         }
-        Iron_WorkItem item = pool->queue[(pool->queue_head + k) % pool->queue_capacity];
-        for (int j = k; j < pool->queue_count - 1; j++) {
-            pool->queue[(pool->queue_head + j) % pool->queue_capacity] =
-                pool->queue[(pool->queue_head + j + 1) % pool->queue_capacity];
-        }
-        pool->queue_tail = (pool->queue_tail + pool->queue_capacity - 1) % pool->queue_capacity;
-        pool->queue_count--;
+        Iron_WorkItem item = pool_take_queued_locked(pool, k);
         IRON_MUTEX_UNLOCK(pool->lock);
 
         item.fn(item.arg);
@@ -822,8 +833,29 @@ Iron_Handle *Iron_handle_create_result(void (*fn)(void *, Iron_Handle *), void *
     return iron_handle_start(NULL, NULL, fn, arg, false);
 }
 
+/* If all workers are running parent tasks, the particular child being
+ * awaited may still be queued. Execute just that child: unrelated tasks
+ * can themselves block, and an external caller must respect the pool size. */
+static void help_queued_handle(Iron_Pool *pool, Iron_Handle *handle) {
+    IRON_MUTEX_LOCK(pool->lock);
+    for (int i = 0; i < pool->queue_count; i++) {
+        Iron_WorkItem *queued = &pool->queue[(pool->queue_head + i) % pool->queue_capacity];
+        if (queued->fn != run_pool_handle ||
+            ((HandleWrapper *)queued->arg)->handle != handle) continue;
+
+        Iron_WorkItem item = pool_take_queued_locked(pool, i);
+        IRON_MUTEX_UNLOCK(pool->lock);
+        item.fn(item.arg);
+        IRON_MUTEX_LOCK(pool->lock);
+        if (--pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
+        break;
+    }
+    IRON_MUTEX_UNLOCK(pool->lock);
+}
+
 void Iron_handle_wait(Iron_Handle *handle) {
     if (!handle) return;
+    if (handle->pooled && current_worker_pool) help_queued_handle(current_worker_pool, handle);
 
     IRON_MUTEX_LOCK(handle->lock);
     while (!handle->done) {
