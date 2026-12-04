@@ -340,6 +340,27 @@ void test_io_read_lines(void) {
     release_string_list(&empty);
 }
 
+void test_io_read_lines_mixed_endings(void) {
+    Iron_String path = mkpath("lines.txt");
+    const uint8_t input[] = "\r\none\r\r\na\0b\n\nlast\r";
+    TEST_ASSERT_EQUAL_INT(0, Iron_io_write_bytes_raw(path, input, sizeof(input) - 1).code);
+    Iron_List_Iron_String lines = Iron_io_read_lines(path);
+    TEST_ASSERT_EQUAL_INT64(5, lines.count);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&lines.items[0]));
+    TEST_ASSERT_EQUAL_STRING("one\r", iron_string_cstr(&lines.items[1]));
+    TEST_ASSERT_EQUAL_size_t(3, iron_string_byte_len(&lines.items[2]));
+    TEST_ASSERT_EQUAL_MEMORY("a\0b", iron_string_cstr(&lines.items[2]), 3);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&lines.items[3]));
+    TEST_ASSERT_EQUAL_STRING("last\r", iron_string_cstr(&lines.items[4]));
+    release_string_list(&lines);
+
+    TEST_ASSERT_EQUAL_INT(0, Iron_io_write_bytes_raw(path, input, 0).code);
+    lines = Iron_io_read_lines(path);
+    TEST_ASSERT_EQUAL_INT64(0, lines.count);
+    release_string_list(&lines);
+    iron_string_release(&path);
+}
+
 void test_io_bounded_binary_roundtrip(void) {
     Iron_String path = mkpath("bounded.bin");
     const uint8_t payload[] = {0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff};
@@ -611,6 +632,7 @@ int main(void) {
     RUN_TEST(test_io_extension);
     RUN_TEST(test_io_is_dir);
     RUN_TEST(test_io_read_lines);
+    RUN_TEST(test_io_read_lines_mixed_endings);
     RUN_TEST(test_io_bounded_binary_roundtrip);
     RUN_TEST(test_io_text_append_info_copy_move);
     RUN_TEST(test_io_no_overwrite_move_is_atomic_against_creator);

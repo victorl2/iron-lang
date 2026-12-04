@@ -314,22 +314,20 @@ bool Iron_io_is_dir(Iron_String path) {
 }
 
 Iron_List_Iron_String Iron_io_read_lines(Iron_String path) {
-    /* Read file content then split on newline. Strip trailing empty element. */
+    Iron_List_Iron_String lines = Iron_List_Iron_String_create();
     Iron_Result_String_Error res = Iron_io_read_file_result(path);
-    if (!iron_error_is_ok(res.v1)) {
-        return Iron_List_Iron_String_create();
+    if (!iron_error_is_ok(res.v1)) return lines;
+    const char *start = iron_string_cstr(&res.v0);
+    const char *end = start + iron_string_byte_len(&res.v0);
+    while (start < end) {
+        const char *lf = memchr(start, '\n', (size_t)(end - start));
+        const char *line_end = lf ? lf : end;
+        if (lf && lf > start && lf[-1] == '\r') line_end--;
+        Iron_List_Iron_String_push(&lines, iron_string_from_cstr(start, (size_t)(line_end - start)));
+        if (!lf) break;
+        start = lf + 1;
     }
-    Iron_String sep = iron_string_from_cstr("\n", 1);
-    Iron_List_Iron_String lines = Iron_string_split(res.v0, sep);
     iron_string_release(&res.v0);
-    /* Remove trailing empty string if file ended with \n (common case) */
-    if (lines.count > 0) {
-        Iron_String last = lines.items[lines.count - 1];
-        if (iron_string_byte_len(&last) == 0) {
-            iron_string_release(&lines.items[lines.count - 1]);
-            lines.count--;
-        }
-    }
     return lines;
 }
 
