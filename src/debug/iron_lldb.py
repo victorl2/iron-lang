@@ -17,6 +17,7 @@ Code launch configurations in the guide do it).
 The `locals` command lists the selected frame's Iron bindings without the
 compiler's temporaries (see iron_variables).
 """
+import os
 import lldb
 import re
 
@@ -45,7 +46,25 @@ def _iron_name(name):
     return _ENCODED_IRON_NAME.sub(decode, name or "")
 
 
+_probe_seen = set()
+def _probe_string(v):
+    try:
+        data = v.GetData().ReadRawData(lldb.SBError(),0,v.GetByteSize())
+        sample = (v.GetTypeName(),v.GetByteSize(),str(data)[:100])
+        if sample in _probe_seen or len(_probe_seen)>12: return
+        _probe_seen.add(sample)
+        def tree(obj,level=0):
+            rows=[(level,obj.GetName(),obj.GetTypeName(),obj.GetByteSize(),obj.GetNumChildren(),obj.GetValue())]
+            if level<3 and "*" not in str(obj.GetTypeName()) and "[" not in str(obj.GetTypeName()):
+                for n in range(min(12,obj.GetNumChildren())): rows+=tree(obj.GetChildAtIndex(n),level+1)
+            return rows
+        with open(os.path.join(os.environ['RUNNER_TEMP'],'iron-sb-probe.txt'),'a') as f:
+            print('STRING',sample,'TREE',tree(v),'HEAP',v.GetChildMemberWithName("heap").IsValid(),'SSO',v.GetChildMemberWithName("sso").IsValid(),file=f)
+    except Exception as e:
+        with open(os.path.join(os.environ['RUNNER_TEMP'],'iron-sb-probe.txt'),'a') as f: print('PROBE ERROR',repr(e),file=f)
+
 def _string(valobj):
+    _probe_string(valobj)
     heap = valobj.GetChildMemberWithName("heap")
     flags = heap.GetChildMemberWithName("flags").GetValueAsUnsigned(0)
     err = lldb.SBError()
