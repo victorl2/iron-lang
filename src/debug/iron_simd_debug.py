@@ -27,3 +27,10 @@ def simd_summary(shape, lanes):
             return f"{lane} {chr(lane)!r}"
         return str(lane)
     return f"{alias} [" + ", ".join(display(x) for x in lanes) + "]"
+
+
+def bytes_summary(length, prefix):
+    """Only the readable part of the view is passed to the preview."""
+    import json
+    shown = bytes(prefix).decode("ascii", errors="backslashreplace")
+    return f"Bytes(len {length}) {json.dumps(shown)}" + ("…" if length > len(prefix) else "")

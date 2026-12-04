@@ -900,6 +900,19 @@ def _lookup(val):
     return SafePrinter(p) if p is not None else None
 
 
+class ViewPrinter:
+    def __init__(self, value, name):
+        self.value = value
+        self.byte_view = name == "Iron_View_uint8_t"
+
+    def to_string(self):
+        length = int(self.value["len"])
+        if length < 0 or not self.byte_view:
+            return "View(len %d)" % length
+        prefix = gdb.selected_inferior().read_memory(self.value["ptr"], min(length, 32)) if length else b""
+        return _simd.bytes_summary(length, prefix)
+
+
 class SimdPrinter:
     def __init__(self, value, shape):
         self.shape = shape
@@ -919,6 +932,8 @@ def _lookup_printer(val):
     # carry their name on the typedef, not on the stripped type.
     t = val.type.strip_typedefs()
     name = t.tag or t.name or val.type.name or str(val.type)
+    if name.startswith("Iron_View_"):
+        return ViewPrinter(val, name)
     shape = _simd.simd_type(val.type.name or name)
     if shape:
         return SimdPrinter(val, shape)

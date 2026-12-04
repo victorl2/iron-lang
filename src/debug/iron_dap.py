@@ -2377,8 +2377,10 @@ class Proxy:
             return v
         n = int(lengths[0])
         text, child_ref, count = self.array_view("(%s).ptr" % name, n, frame_id)
-        return dict(v, value="View[size=%d] %s" % (n, text),
-                    variablesReference=child_ref, indexedVariables=count)
+        value = str(v.get("value", ""))
+        if not value.startswith("Bytes(len "):
+            value = "View[size=%d] %s" % (n, text)
+        return dict(v, value=value, variablesReference=child_ref, indexedVariables=count)
 
     def array_view(self, name, n, frame_id):
         """(text, variablesReference, children) of the C array `name` of n

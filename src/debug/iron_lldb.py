@@ -963,6 +963,19 @@ def _command(debugger, cmd):
     return res.Succeeded()
 
 
+def view_summary(valobj, _dict):
+    value = valobj.GetNonSyntheticValue()
+    length = value.GetChildMemberWithName("len").GetValueAsSigned(-1)
+    if length < 0:
+        return None
+    if value.GetTypeName() != "Iron_View_uint8_t":
+        return "View(len %d)" % length
+    ptr = value.GetChildMemberWithName("ptr").GetValueAsUnsigned()
+    err = lldb.SBError()
+    prefix = value.GetProcess().ReadMemory(ptr, min(length, 32), err) if length else b""
+    return None if err.Fail() else _simd.bytes_summary(length, prefix)
+
+
 def simd_summary(valobj, _dict):
     import struct
     value = valobj.GetNonSyntheticValue()
@@ -991,6 +1004,7 @@ def __lldb_init_module(debugger, _dict):
 
     run('command script add -o -f %s.locals_command locals' % m)
     run('type summary add -F %s.string_summary "Iron_String"' % m)
+    run('type summary add -e -x "^Iron_View_" -F %s.view_summary' % m)
     run('type summary add -x "^Iron_(Simd|Mask)_" -F %s.simd_summary' % m)
     run('type synthetic add -x "^Iron_List_" -l %s.ListProvider' % m)
     run('type summary add -e -x "^Iron_List_" -F %s.list_summary' % m)
