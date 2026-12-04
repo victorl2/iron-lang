@@ -92,6 +92,34 @@ func main() {
 | 4004 | `IRON_ERR_JSON_BAD_STRING` | bad escape, control character, lone surrogate |
 | 4005 | `IRON_ERR_JSON_BAD_NUMBER` | malformed or out-of-range number |
 
+## Validation and tape-backed access
+
+`Json.validate(text)` returns a Boolean. `Json.validate_with(text, limits)`
+accepts the same limits as `Json.parse_with`. Use `Json.parse` or `JsonDoc`
+when you also need a diagnostic.
+
+`JsonDoc(text)` keeps the scanner's tape. Its `get(key)` and `at(index)`
+methods scan the current container and return an optional child that shares
+ownership of the tape. An object lookup returns the last matching member.
+Use `kind()`, `int()`, `float()`, `bool()` and `string()` to read the
+selected value, or `value()` to build an independent `Json` subtree.
+A present JSON null has kind `JsonKind.Null`. An absent member returns null.
+`JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
+before reading. On failure, `error_message()`, `line()`, `column()` and
+`offset()` provide the same details as `Json.parse_with`.
+
+```iron
+func main() {
+    val doc = JsonDoc("""\{"name":"Ada","notes":["first","last"]}""")
+    val name = doc.get("name")
+    if name != null { println("{name.string()}") }
+}
+```
+
+```output
+Ada
+```
+
 ## Values
 
 A `Json` holds one `JsonNode`:

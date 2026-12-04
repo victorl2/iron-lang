@@ -35,11 +35,11 @@ generates small.ndjson deterministically.
 | Mode | Iron | simdjson DOM | simdjson On-Demand | yyjson | RapidJSON |
 |---|---|---|---|---|---|
 | parse | `Json.parse` (tree) | `dom::parser::parse` | - (lazy: see traverse) | `yyjson_read` | `Document::Parse` |
-| validate | `JsonReader` (scan to a tape, no tree) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
+| validate | `Json.validate_with` (checks structure, text and numeric range) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
 | serialize | `to_string()` of the parsed tree | `minify` of the parsed DOM | - | `yyjson_write` | `Writer` over the parsed `Document` |
 | traverse | parse, then visit every value | parse, visit | iterate, visit (materializing every scalar) | read, visit | parse, visit |
 | small_parse / small_validate | the same per document | same, parser reused | - | same | same |
-| small_select | parse, read `id`, `email`, `active` | same | iterate, find the three fields | `yyjson_obj_get` | `operator[]` |
+| small_select | parse to a `JsonDoc`, read `id`, `email`, `active` | same | iterate, find the three fields | `yyjson_obj_get` | `operator[]` |
 | small_serialize | serialize each parsed document | - (one DOM per parser) | - | same | same |
 
 Every timed iteration includes freeing what it built (an Iron tree is
