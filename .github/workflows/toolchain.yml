@@ -6,6 +6,12 @@ name: Toolchain
 # downloads these on first use and verifies them against
 # src/cli/toolchain_pins.h; after a run, copy the SHA256SUMS into that file.
 #
+# The Linux bundles are built inside the images pinned in
+# scripts/toolchain/linux-images (manylinux_2_28: glibc 2.28 with a current
+# GCC), not on the runner, whose glibc would become the oldest one the
+# tools run on. scripts/toolchain/check_glibc.sh fails the build when a
+# bundle needs a newer glibc than GLIBC_MAX below.
+#
 # One LLVM build from source takes a few hours on a hosted runner; sccache
 # keeps object files in the Actions cache so a rerun after a packaging fix
 # is fast.
@@ -20,7 +26,7 @@ on:
       bundle:
         description: 'Bundle number for this LLVM release'
         required: true
-        default: '1'
+        default: '2'
       hosts:
         description: 'Hosts to build (comma separated, no spaces), or all'
         required: false
@@ -35,6 +41,8 @@ concurrency:
 
 env:
   SCCACHE_GHA_ENABLED: "true"
+  # The newest glibc a Linux bundle may need: the one of the build images.
+  GLIBC_MAX: "2.28"
 
 jobs:
   plan:
@@ -42,15 +50,25 @@ jobs:
     outputs:
       matrix: ${{ steps.hosts.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v4
+
       - id: hosts
         env:
           HOSTS: ${{ github.event.inputs.hosts }}
         run: |
-          all='[{"os":"ubuntu-24.04","host":"linux-x86_64"},
-                {"os":"ubuntu-24.04-arm","host":"linux-arm64"},
-                {"os":"macos-26","host":"macos-arm64"},
-                {"os":"macos-26-intel","host":"macos-x86_64"},
-                {"os":"windows-2025","host":"windows-x86_64"}]'
+          # A Linux host builds in its pinned image; an empty container
+          # means the job runs on the runner itself.
+          image() {
+            i=$(sed -n "s/^$1 //p" scripts/toolchain/linux-images)
+            [ -n "$i" ] || { echo "no image for $1 in scripts/toolchain/linux-images" >&2; exit 1; }
+            echo "$i"
+          }
+          all=$(jq -n --arg x86 "$(image linux-x86_64)" --arg arm "$(image linux-arm64)" '
+               [{"os":"ubuntu-24.04","host":"linux-x86_64","container":$x86},
+                {"os":"ubuntu-24.04-arm","host":"linux-arm64","container":$arm},
+                {"os":"macos-26","host":"macos-arm64","container":""},
+                {"os":"macos-26-intel","host":"macos-x86_64","container":""},
+                {"os":"windows-2025","host":"windows-x86_64","container":""}]')
           if [ "$HOSTS" = all ]; then
             m=$(echo "$all" | jq -c .)
           else
@@ -66,6 +84,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -74,9 +93,11 @@ jobs:
 
       - name: Install build tools (Linux)
         if: runner.os == 'Linux'
+        # The image has cmake, git, python3 and GCC; only ninja is missing.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build python3 g++
+          ldd --version | head -n 1
+          cc --version | head -n 1
+          pipx install ninja
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
@@ -111,6 +132,17 @@ jobs:
             echo "the bundle is missing tools; see pack.log" >&2
             exit 1
           fi
+          # Upload from the workspace: in a container job runner.temp names
+          # the runner's path, which the container does not have.
+          mkdir -p dist
+          cp "$RUNNER_TEMP"/bundle/*.tar.gz "$RUNNER_TEMP"/bundle/*.tar.gz.sha256 dist/
+
+      - name: Check the glibc the bundle needs (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          scripts/toolchain/check_glibc.sh \
+            "$RUNNER_TEMP/bundle/iron-toolchain-${{ github.event.inputs.llvm }}-${{ github.event.inputs.bundle }}-${{ matrix.host }}" \
+            "$GLIBC_MAX"
 
       - name: Smoke test the bundle
         shell: bash
@@ -130,8 +162,8 @@ jobs:
         with:
           name: iron-toolchain-${{ matrix.host }}
           path: |
-            ${{ runner.temp }}/bundle/*.tar.gz
-            ${{ runner.temp }}/bundle/*.tar.gz.sha256
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
           if-no-files-found: error
           retention-days: 7
 

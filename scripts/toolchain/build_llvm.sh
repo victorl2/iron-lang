@@ -82,6 +82,23 @@ case "$host" in
         args+=(-DLLVM_STATIC_LINK_CXX_STDLIB=ON
                -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc"
                -DLLVM_ENABLE_PIC=ON)
+        # compiler-rt is built by the clang built here, which looks for GCC
+        # (crtbegin.o, libgcc, libstdc++) in the system's usual places. Where
+        # the host GCC lives elsewhere (the gcc-toolset of the build image),
+        # clang picks a directory without libstdc++, every sanitizer runtime
+        # is skipped as unsupported and the build still succeeds. A
+        # configuration file beside the built clang points it at the GCC
+        # that builds LLVM; the file stays in the build tree, out of the
+        # install prefix. pack.sh refuses a bundle without the sanitizers.
+        libgcc=$("${CC:-cc}" -print-libgcc-file-name 2>/dev/null || true)
+        if [ "$(basename "$libgcc")" = libgcc.a ]; then
+            gcc_dir=$(cd "$(dirname "$libgcc")" && pwd)
+            echo "== compiler-rt links against the GCC at $gcc_dir"
+            mkdir -p "$build/bin"
+            for driver in clang clang++; do
+                echo "--gcc-install-dir=$gcc_dir" > "$build/bin/$driver.cfg"
+            done
+        fi
         ;;
     macos-*)
         args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
