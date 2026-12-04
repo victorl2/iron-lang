@@ -35,6 +35,10 @@ on:
     paths: *suite_paths
   workflow_dispatch: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   slos:
     runs-on: ubuntu-latest

@@ -43,9 +43,9 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  # Serialise push-to-main baseline writes; PRs run concurrently.
-  group: build-time-baseline-${{ github.event_name == 'push' && 'main' || github.run_id }}
-  cancel-in-progress: false
+  # Serialize baseline writes. Superseded commits of the same PR can stop.
+  group: build-time-baseline-${{ github.event_name == 'push' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
