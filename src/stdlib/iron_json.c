@@ -14,6 +14,17 @@
  * so encoding builds no intermediate tree or strings.
  */
 
+/* Bootstrap builds may use GCC. Its scalar lowering uses the same
+ * generated Iron kernel. Clang builds dispatch the vector clones. */
+#if !defined(__clang__) && defined(__GNUC__)
+#ifndef IRON_SIMD_SCALAR
+#define IRON_SIMD_SCALAR
+#endif
+#ifndef IRON_SIMD_BASELINE
+#define IRON_SIMD_BASELINE
+#endif
+#endif
+
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
 #include "iron_json_ryu.h"
@@ -719,7 +730,7 @@ static inline uint64_t json_umul128(uint64_t a, uint64_t b, uint64_t *hi) {
 #endif
 }
 
-/* Implementations from kernels/json_ryu.iron, compiled into the same
+/* Implementations from kernels/json.iron, compiled into the same
  * translation unit so the optimizer can inline the wide arithmetic. */
 static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
 static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
@@ -1081,4 +1092,14 @@ Iron_String Iron_jsonnative_quote(Iron_String s) {
     return out;
 }
 
-#include "kernels/json_ryu.generated.h"
+static uint64_t Iron_json_kernel_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
+                                        uint64_t *string, uint64_t *atom);
+
+Iron_JsonStructuralBlock Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t escape,
+                                              uint64_t string_mask, uint64_t atom) {
+    Iron_JsonStructuralBlock block = {0, escape, string_mask, atom};
+    block.marks = Iron_json_kernel_marks(data, base, &block.escape, &block.string_mask, &block.atom);
+    return block;
+}
+
+#include "kernels/json.generated.h"

@@ -51,6 +51,13 @@ typedef struct Iron_JsonTape {
  * and offset (0-based byte) locate the problem. */
 Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t max_bytes);
 
+/* SIMD structural mask for one 64-byte block; state carries across blocks. */
+typedef struct Iron_JsonStructuralBlock {
+    uint64_t marks, escape, string_mask, atom;
+} Iron_JsonStructuralBlock;
+Iron_JsonStructuralBlock Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t escape,
+                                              uint64_t string_mask, uint64_t atom);
+
 /* The message for an IRON_ERR_JSON_* code. */
 Iron_String Iron_jsonnative_error_text(int64_t code);
 

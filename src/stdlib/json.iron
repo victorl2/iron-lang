@@ -21,7 +21,6 @@
 --   4006 IRON_ERR_JSON_TYPE        a value has another type than asked for
 --   4007 IRON_ERR_JSON_MISSING     a key or index is not present
 
-import simd
 
 -- ── Types ──────────────────────────────────────────────────────────────────
 
@@ -121,6 +120,15 @@ object JsonWriter {
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
 
+object JsonStructuralBlock {
+    val marks: UInt64
+    val escape: UInt64
+    val string_mask: UInt64
+    val atom: UInt64
+}
+
+func JsonNative.marks(data: Bytes, base: Int, escape: UInt64,
+                      string_mask: UInt64, atom: UInt64) -> JsonStructuralBlock {}
 func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.quote(s: String) -> String {}
@@ -331,40 +339,15 @@ object JsonStructuralCursor {
     }
 
     //iron:inline
-    func block_marks(data: Bytes, base: Int) -> UInt64 {
-        val block = U8x64.load_or(data, base, UInt8(32))
-        val bs = (block == 92).bits()
-        var escaped = self.prev_escape
-        if bs != 0 {
-            val even: UInt64 = 0x5555555555555555
-            val starts = bs & ~(bs << 1)
-            val even_starts = starts & (even ^ self.prev_escape)
-            val odd_starts = starts & ~(even ^ self.prev_escape)
-            val a = bs + even_starts
-            val (b, overflow) = bs.add_overflow(odd_starts)
-            escaped = (a & ~bs & ~even) | ((b | self.prev_escape) & ~bs & even)
-            if overflow { self.prev_escape = 1 } else { self.prev_escape = 0 }
-        } else {
-            self.prev_escape = 0
-        }
-        val quotes = (block == 34).bits() & ~escaped
-        val inside = quotes.prefix_xor() ^ self.prev_string
-        self.prev_string = UInt64(0) - (inside >> 63)
-        val ws = ((block == 32) | (block == 9) | (block == 10) | (block == 13)).bits()
-        val bracket = block | 32
-        val op = ((bracket == 123) | (bracket == 125) | (block == 58) | (block == 44)).bits()
-        val atom = ~(ws | op | quotes | inside)
-        val starts = atom & ~((atom << 1) | self.prev_atom)
-        self.prev_atom = atom >> 63
-        return quotes | (op & ~inside) | starts
-    }
-
-    //iron:inline
     func next(data: Bytes) -> Int {
         while self.marks == 0 {
             self.base += 64
             if self.base >= data.len() { return data.len() }
-            self.marks = self.block_marks(data, self.base)
+            val block = JsonNative.marks(data, self.base, self.prev_escape, self.prev_string, self.prev_atom)
+            self.marks = block.marks
+            self.prev_escape = block.escape
+            self.prev_string = block.string_mask
+            self.prev_atom = block.atom
         }
         val p = self.base + self.marks.trailing_zeros()
         self.marks = self.marks.clear_lowest_bit()
