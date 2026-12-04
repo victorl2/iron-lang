@@ -1801,21 +1801,22 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     return iron_string_compare((const Iron_String *)pa, (const Iron_String *)pb);
 }
 
+#define IRON_ARCHIVE_LOCAL
 #define IRON_LIST_DECL(T, suffix) \
-    Iron_List_##suffix Iron_List_##suffix##_create(void); \
-    Iron_List_##suffix Iron_List_##suffix##_create_with_capacity(int64_t cap); \
-    Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src); \
-    Iron_List_##suffix Iron_List_##suffix##_take(Iron_List_##suffix *self); \
-    void               Iron_List_##suffix##_push(Iron_List_##suffix *self, T item); \
-    T                  Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index); \
-    void               Iron_List_##suffix##_set(Iron_List_##suffix *self, int64_t index, T item); \
-    T                  Iron_List_##suffix##_pop(Iron_List_##suffix *self); \
-    int64_t            Iron_List_##suffix##_len(const Iron_List_##suffix *self); \
-    T                  Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index); \
-    void               Iron_List_##suffix##_insert(Iron_List_##suffix *self, int64_t index, T item); \
-    void               Iron_List_##suffix##_reverse(Iron_List_##suffix *self); \
-    void               Iron_List_##suffix##_clear(Iron_List_##suffix *self); \
-    void               Iron_List_##suffix##_free(Iron_List_##suffix *self);
+    IRON_ARCHIVE_LOCAL Iron_List_##suffix Iron_List_##suffix##_create(void); \
+    IRON_ARCHIVE_LOCAL Iron_List_##suffix Iron_List_##suffix##_create_with_capacity(int64_t cap); \
+    IRON_ARCHIVE_LOCAL Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src); \
+    IRON_ARCHIVE_LOCAL Iron_List_##suffix Iron_List_##suffix##_take(Iron_List_##suffix *self); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_push(Iron_List_##suffix *self, T item); \
+    IRON_ARCHIVE_LOCAL T                  Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_set(Iron_List_##suffix *self, int64_t index, T item); \
+    IRON_ARCHIVE_LOCAL T                  Iron_List_##suffix##_pop(Iron_List_##suffix *self); \
+    IRON_ARCHIVE_LOCAL int64_t            Iron_List_##suffix##_len(const Iron_List_##suffix *self); \
+    IRON_ARCHIVE_LOCAL T                  Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_insert(Iron_List_##suffix *self, int64_t index, T item); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_reverse(Iron_List_##suffix *self); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_clear(Iron_List_##suffix *self); \
+    IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_free(Iron_List_##suffix *self);
 
 /* Phase 33 STDLIB-02 (Plan 33-04): IRON_LIST_IMPL is split into
  *   - IRON_LIST_IMPL_CORE  : create / create_with_capacity / push / get / set /
@@ -2561,5 +2562,13 @@ void                  Iron_string_release(Iron_String self);
 /* Compiler intrinsics: bit operations, wide and overflow arithmetic, bit
  * casts, branch hints, views and StringBuilder (inline helpers). */
 #include "runtime/iron_intrinsics.h"
+
+/* Native runtime list declarations above are shared with libiron_runtime.
+ * Monomorphic list helpers synthesized below this header live in the
+ * archive member that owns their element-specific copy/drop glue. */
+#ifdef IRON_BUILDING_ARCHIVE
+#undef IRON_ARCHIVE_LOCAL
+#define IRON_ARCHIVE_LOCAL static __attribute__((unused))
+#endif
 
 #endif /* IRON_RUNTIME_H */

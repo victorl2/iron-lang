@@ -2574,13 +2574,14 @@ void emit_extern_prototypes(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
     for (int i = 0; i < module->type_decl_count; i++) {
         if (strcmp(module->type_decls[i]->name, "IronTaskHandle") == 0) {
+            const char *handle = emit_object_type_name("IronTaskHandle", ctx);
             iron_strbuf_appendf(&ctx->prototypes,
-                "static inline Iron_IronTaskHandle iron_task_wrap(Iron_Handle *h) {\n"
-                "    return (Iron_IronTaskHandle){ .ticket = iron_task_ticket_create(h) };\n"
+                "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
                 "}\n"
-                "static inline Iron_IronTaskHandle iron_task_take(Iron_IronTaskHandle h) {\n"
-                "    return (Iron_IronTaskHandle){ .ticket = iron_task_ticket_move(h.ticket) };\n"
-                "}\n");
+                "static inline %s iron_task_take(%s h) {\n"
+                "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
+                "}\n", handle, handle, handle, handle, handle);
             break;
         }
     }
