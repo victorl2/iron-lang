@@ -84,10 +84,10 @@ static void emit_spawn_publish_result(Iron_StrBuf *out, EmitCtx *ctx, Iron_Type 
     }
     iron_strbuf_appendf(out,
         "    _h->boxed_result = true;\n"
-        "    %s *_box = (%s *)iron_mem_alloc(sizeof(%s));\n"
+        "    %s *_box = (%s *)iron_mem_alloc_aligned(sizeof(%s), _Alignof(%s));\n"
         "    if (!_box) iron_oom_abort(\"spawn result\");\n"
         "    *_box = _result;\n"
-        "    _h->result = _box;\n", ret_c, ret_c, ret_c);
+        "    _h->result = _box;\n", ret_c, ret_c, ret_c, ret_c);
 }
 
 static void emit_iface_wrap_operand(Iron_StrBuf *sb, IronLIR_ValueId vid, IronLIR_Func *fn,
@@ -10387,7 +10387,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_val(sb, instr->id);
             iron_strbuf_appendf(sb, " = *_box_%u;\n", instr->id);
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_mem_free(_box_%u);\n", instr->id);
+            iron_strbuf_appendf(sb, "iron_mem_free_aligned(_box_%u);\n", instr->id);
             break;
         }
         if (instr->type) {

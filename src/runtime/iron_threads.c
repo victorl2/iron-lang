@@ -756,7 +756,7 @@ typedef struct {
 
 static void destroy_abandoned_task(Iron_Handle *h) {
     if (h->drop_result) h->drop_result(h->boxed_result ? h->result : &h->result);
-    if (h->boxed_result) iron_mem_free(h->result);
+    if (h->boxed_result) iron_mem_free_aligned(h->result);
     Iron_handle_destroy(h);
 }
 

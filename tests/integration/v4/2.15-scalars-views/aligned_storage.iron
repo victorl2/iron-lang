@@ -9,5 +9,8 @@ func main() {
     val arena = Arena(2048)
     val a = heap(in: arena) Block(33)
     println("{h.value} {r.value} {a.value}")
+    val job = spawn("aligned result") { return Block(44) }
+    val result = await job
+    println("{result.value}")
     free h
 }
