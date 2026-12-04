@@ -53,6 +53,7 @@ copy_tool clang-cl no
 copy_tool lld no
 copy_tool ld.lld no
 copy_tool ld64.lld no
+copy_tool dsymutil
 copy_tool lld-link no
 copy_tool wasm-ld no
 copy_tool llvm-ar
