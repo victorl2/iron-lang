@@ -93,7 +93,8 @@ typedef struct {
  * Iron_Arena / Iron_ArenaSave / Iron_Box. */
 bool ir_is_runtime_provided_type(const char *name) {
     if (!name) return false;
-    return strcmp(name, "Arena")     == 0 ||
+    return strcmp(name, "IronTaskTicket") == 0 ||
+           strcmp(name, "Arena")     == 0 ||
            strcmp(name, "ArenaSave") == 0 ||
            strcmp(name, "Box")       == 0 ||
            /* Phase 33 STDLIB-07/08/09 (Plan 33-05): the nocopy resource-type
@@ -377,9 +378,9 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "Iron_List_%s Iron_List_%s_clone(const Iron_List_%s *src) {\n"
             "    Iron_List_%s dst;\n"
             "    dst.count = src->count;\n"
-            "    dst.capacity = src->count;\n"
+            "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
             "    if (src->count > 0) {\n"
-            "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+            "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
             "        if (!dst.items) iron_oom_abort(\"Iron_List_%s_clone\");\n"
             "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
             "            dst.items[_i] = src->items[_i];\n"
@@ -404,9 +405,9 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "Iron_List_%s Iron_List_%s_clone(const Iron_List_%s *src) {\n"
             "    Iron_List_%s dst;\n"
             "    dst.count = src->count;\n"
-            "    dst.capacity = src->count;\n"
+            "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
             "    if (src->count > 0) {\n"
-            "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+            "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
             "        if (!dst.items) iron_oom_abort(\"Iron_List_%s_clone\");\n"
             "        iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(%s));\n"
             "    } else {\n"
@@ -432,7 +433,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "            %s_drop(&self->items[_i]);\n"
             "        }\n"
             "    }\n"
-            "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+            "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
             "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
             "}\n"
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
@@ -451,7 +452,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
     } else {
         iron_strbuf_appendf(&ctx->struct_bodies,
             "void Iron_List_%s_free(Iron_List_%s *self) {\n"
-            "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+            "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
             "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
             "}\n"
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
@@ -663,7 +664,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* Construction and capacity. Growing a soa list moves every column to
      * its place in a block of the new capacity. */
     SOA("@ @_create(void) {\n"
-        "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false;\n"
+        "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
         "@ @_create_soa(void) {\n  @ out = @_create();\n  out.soa = true;\n  return out;\n}\n"
         "static void @_reserve_impl(@ *self, int64_t cap) {\n"
@@ -671,21 +672,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if ((uint64_t)cap > SIZE_MAX / (sizeof($) ? sizeof($) : 1))\n"
         "    iron_oom_abort(\"Iron_List_$_push: capacity overflow\");\n"
         "  if (!self->soa) {\n"
-        "    $ *items = ($ *)iron_mem_realloc(self->items, (size_t)cap * sizeof($));\n"
+        "    $ *items = ($ *)IRON_LIST_REALLOC($, self->storage_align, self->items, (size_t)self->capacity * sizeof($), (size_t)cap * sizeof($));\n"
         "    if (!items) iron_oom_abort(\"Iron_List_$_push\");\n"
         "    self->items = items;\n"
         "    self->capacity = cap;\n"
         "    return;\n  }\n"
         "  @ grown = *self;\n"
         "  grown.capacity = cap;\n"
-        "  grown.items = ($ *)iron_mem_alloc((size_t)cap * (@_ROW ? @_ROW : 1));\n"
+        "  grown.items = ($ *)IRON_LIST_ALLOC($, self->storage_align, (size_t)cap * (@_ROW ? @_ROW : 1));\n"
         "  if (!grown.items) iron_oom_abort(\"Iron_List_$_push\");\n"
         "  if (self->count > 0) {\n");
     EACH iron_strbuf_appendf(sb,
         "    iron_mem_copy(Iron_List_%s_col%d(&grown), Iron_List_%s_col%d(self),"
         " (size_t)self->count * Iron_List_%s_S%d);\n", m, f, m, f, m, f);
     SOA("  }\n"
-        "  iron_mem_free(self->items);\n"
+        "  IRON_LIST_FREE($, self->storage_align, self->items);\n"
         "  *self = grown;\n}\n"
         "@ @_create_with_capacity(int64_t cap) {\n"
         "  @ out = @_create();\n  if (cap > 0) @_reserve_impl(&out, cap);\n  return out;\n}\n");
@@ -744,7 +745,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"
-        "  iron_mem_free(self->items);\n"
+        "  IRON_LIST_FREE($, self->storage_align, self->items);\n"
         "  self->items = NULL; self->capacity = 0;\n}\n"
         "@ @_take(@ *self) {\n"
         "  @ out = *self;\n"
@@ -752,7 +753,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  return out;\n}\n"
         "@ @_clone(const @ *self) {\n"
         "  @ out = @_create();\n"
-        "  out.soa = self->soa;\n"
+        "  out.soa = self->soa; out.storage_align = self->storage_align;\n"
         "  if (self->count <= 0) return out;\n"
         "  @_reserve_impl(&out, self->count);\n"
         "  out.count = self->count;\n"
@@ -795,7 +796,7 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
             "typedef struct Iron_List_%s {\n"
             "    %s    *items;\n"
             "    int64_t count;\n"
-            "    int64_t capacity;\n"
+            "    int64_t capacity;\n    uint16_t storage_align;\n"
             "} Iron_List_%s;\n"
             "IRON_LIST_DECL(%s, %s)\n",
             box_c, box_c, box_c, box_c, box_c, box_c);
@@ -820,7 +821,7 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
             "typedef struct Iron_List_%s {\n"
             "    %s    *items;\n"
             "    int64_t count;\n"
-            "    int64_t capacity;\n"
+            "    int64_t capacity;\n    uint16_t storage_align;\n"
             "} Iron_List_%s;\n"
             "static void %s_free(%s *box);\n"
             "static inline void %s_drop(%s *box) { %s_free(box); }\n"
@@ -870,7 +871,7 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
         "typedef struct Iron_List_%s {\n"
         "    %s    *items;\n"
         "    int64_t count;\n"
-        "    int64_t capacity;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
         "%s"
         "} Iron_List_%s;\n",
         mangled, mangled, mangled,
@@ -916,7 +917,7 @@ static void emit_ensure_enum_list(EmitCtx *ctx, const Iron_Type *et) {
             "typedef struct Iron_List_%s {\n"
             "    %s    *items;\n"
             "    int64_t count;\n"
-            "    int64_t capacity;\n"
+            "    int64_t capacity;\n    uint16_t storage_align;\n"
             "} Iron_List_%s;\n",
             mangled, mangled, mangled);
         iron_strbuf_appendf(&ctx->struct_bodies,
@@ -1137,7 +1138,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                     "typedef struct Iron_List_%s {\n"
                     "    %s    *items;\n"
                     "    int64_t count;\n"
-                    "    int64_t capacity;\n"
+                    "    int64_t capacity;\n    uint16_t storage_align;\n"
                     "} Iron_List_%s;\n",
                     bvec_name, bvec_name, bvec_name, bvec_name);
 
@@ -1177,7 +1178,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                 "typedef struct Iron_List_%s {\n"
                 "    %s    *items;\n"
                 "    int64_t count;\n"
-                "    int64_t capacity;\n"
+                "    int64_t capacity;\n    uint16_t storage_align;\n"
                 "} Iron_List_%s;\n",
                 mangled, mangled, mangled, mangled);
 
@@ -1216,7 +1217,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                         "typedef struct Iron_List_%s {\n"                        \
                         "    %s    *items;\n"                                    \
                         "    int64_t count;\n"                                   \
-                        "    int64_t capacity;\n"                                \
+                        "    int64_t capacity;\n    uint16_t storage_align;\n"                                \
                         "} Iron_List_%s;\n",                                     \
                         __mangled, __mangled, __mangled, __mangled);             \
                     iron_strbuf_appendf(&ctx->struct_bodies,                     \
@@ -1570,12 +1571,12 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 "typedef struct Iron_List_%s {\n"
                 "    %s *items;\n"
                 "    int64_t count;\n"
-                "    int64_t capacity;\n"
+                "    int64_t capacity;\n    uint16_t storage_align;\n"
                 "} Iron_List_%s;\n",
                 mangled, mangled, mangled);
 
         /* Tag enum */
-        iron_strbuf_appendf(&ctx->struct_bodies, "typedef enum {\n");
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef enum %s_Tag {\n", mangled);
         for (int j = 0; j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
@@ -1863,7 +1864,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         if (self_list) emit_ensure_enum_list(ctx, td->type);
     } else {
         /* Plain enum: emit unchanged typedef enum */
-        iron_strbuf_appendf(&ctx->enum_defs, "typedef enum {\n");
+        iron_strbuf_appendf(&ctx->enum_defs, "typedef enum %s {\n", mangled);
         for (int j = 0; j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
@@ -1947,7 +1948,7 @@ void emit_type_decls(EmitCtx *ctx) {
                     "typedef struct Iron_List_%s {\n"
                     "    %s *items;\n"
                     "    int64_t count;\n"
-                    "    int64_t capacity;\n"
+                    "    int64_t capacity;\n    uint16_t storage_align;\n"
                     "%s"
                     "} Iron_List_%s;\n",
                     type_name, type_name,
@@ -2088,7 +2089,7 @@ void emit_type_decls(EmitCtx *ctx) {
                                  "typedef struct %s %s;\n", iface_mangled, iface_mangled);
 
             /* Tag enum — canonical alphabetical order */
-            iron_strbuf_appendf(sb, "typedef enum {\n");
+            iron_strbuf_appendf(sb, "typedef enum %s_Tag {\n", iface_mangled);
             for (int j = 0; j < entry->impl_count; j++) {
                 Iron_IfaceImpl *impl = &entry->impls[j];
                 if (!impl->is_alive) continue;
@@ -2555,7 +2556,8 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
                 const char *pname = fn->params[p].name
                     ? emit_c_user_identifier(fn->params[p].name, ctx->arena)
                     : "";
-                iron_strbuf_appendf(&ctx->prototypes, "%s %s", pt_c, pname);
+                const char *ref = fn->param_is_var && fn->param_is_var[p] ? "*" : "";
+                iron_strbuf_appendf(&ctx->prototypes, "%s %s%s", pt_c, ref, pname);
             }
         }
         iron_strbuf_appendf(&ctx->prototypes, ");\n");
@@ -2563,8 +2565,26 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
     shfree(emitted_fms);
 }
 
+bool emit_extern_string_result(const Iron_Type *type) {
+    if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
+    return type && type->kind == IRON_TYPE_STRING;
+}
+
 void emit_extern_prototypes(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
+    for (int i = 0; i < module->type_decl_count; i++) {
+        if (strcmp(module->type_decls[i]->name, "IronTaskHandle") == 0) {
+            const char *handle = emit_object_type_name("IronTaskHandle", ctx);
+            iron_strbuf_appendf(&ctx->prototypes,
+                "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
+                "}\n"
+                "static inline %s iron_task_take(%s h) {\n"
+                "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
+                "}\n", handle, handle, handle, handle, handle);
+            break;
+        }
+    }
     if (module->extern_decl_count > 0) {
         /* An extern that names a libc function (`extern func strlen`) is
          * declared with its Iron signature, which clang compares with the
@@ -2593,7 +2613,8 @@ void emit_extern_prototypes(EmitCtx *ctx) {
          * that takes or returns `int` is declared with `Int32`. */
         const char *ret_c = "void";
         if (ed->return_type) {
-            if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
+            if (emit_extern_string_result(ed->return_type)) ret_c = "const char *";
+            else if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
             else if (ed->return_type->kind == IRON_TYPE_FLOAT32) ret_c = "float";
             else ret_c = emit_type_to_c(ed->return_type, ctx);
         }

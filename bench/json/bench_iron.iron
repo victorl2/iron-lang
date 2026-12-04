@@ -4,7 +4,7 @@
 --
 -- Prints "RESULT iron <mode> <file> <bytes> <ns>,<ns>,..." (one time per
 -- sample) and "CHECK <value>" (a checksum, so no work is optimized away).
--- Modes on a whole document: parse (to a Json tree), validate (JsonReader:
+-- Modes on a whole document: parse (to a Json tree), validate (Json.validate_with:
 -- scan and check, no tree), serialize (to_string of the parsed tree),
 -- traverse (parse, then visit every value). Modes on a file of one small
 -- document per line (an HTTP service's request bodies): small_parse,
@@ -98,9 +98,14 @@ func main(args: [String]) {
         if mode == "parse" {
             val r = Json.parse(text)
             check += r.error + r.value.len()
+        } elif mode == "tape" {
+            val doc = JsonDoc(text)
+            check += doc.error() + Int(doc.kind() != JsonKind.Null)
+        } elif mode == "tape_vector" {
+            val doc = JsonDoc.vector(text)
+            check += doc.error() + Int(doc.kind() != JsonKind.Null)
         } elif mode == "validate" {
-            val r = JsonReader.with_limits(text, JsonLimits(512, -1))
-            check += r.error + 1
+            if Json.validate_with(text, JsonLimits(512, -1)) { check += 1 }
         } elif mode == "serialize" {
             check += tree.to_string().byte_len()
         } elif mode == "traverse" {
@@ -111,16 +116,25 @@ func main(args: [String]) {
             }
         } elif mode == "small_validate" {
             for d in docs {
-                val r = JsonReader.with_limits(d, JsonLimits(512, -1))
-                check += r.error + 1
+                if Json.validate_with(d, JsonLimits(512, -1)) { check += 1 }
             }
         } elif mode == "small_select" {
             for d in docs {
-                val v = Json.parse(d).value
-                check += v.get("id").int_or(0) & 1023
-                check += v.get("email").string_or("").byte_len()
-                if v.get("active").bool_or(false) {
-                    check += 1
+                val doc = JsonDoc(d)
+                val id = doc.get("id")
+                if id != null {
+                    val n = id.int()
+                    if n != null { check += n & 1023 }
+                }
+                val email = doc.get("email")
+                if email != null {
+                    val s = email.string()
+                    if s != null { check += s.byte_len() }
+                }
+                val active = doc.get("active")
+                if active != null {
+                    val enabled = active.bool()
+                    if enabled != null and enabled { check += 1 }
                 }
             }
         } elif mode == "small_serialize" {

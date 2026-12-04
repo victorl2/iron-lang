@@ -1,0 +1,4 @@
+-- @expected-error: E0368
+func main() {
+    var xs: [UInt64, align: 2] = []
+}

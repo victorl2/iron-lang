@@ -70,6 +70,7 @@ static Iron_Node *type_decl_node(const Iron_Type *t) {
         case IRON_TYPE_BOOL: case IRON_TYPE_STRING: case IRON_TYPE_VOID:
         case IRON_TYPE_NULL: case IRON_TYPE_ERROR:
         case IRON_TYPE_FUNC: case IRON_TYPE_TUPLE:
+        case IRON_TYPE_SIMD:
         case IRON_TYPE_GENERIC_PARAM:
             return NULL;
     }

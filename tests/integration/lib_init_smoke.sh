@@ -71,4 +71,34 @@ set -e
 grep -q 'libraries are not directly runnable' "${run_log}" \
     || { echo "FAIL: iron run on lib missing locked LIB-06 message"; cat "${run_log}"; exit 1; }
 
+# The archive and consumer each synthesize a worker body, a Pool destructor
+# and list methods for Task[Int]. The public stub carries the array type.
+cat >>src/lib.iron <<'IRON'
+
+pub func startJobs(n: Int) -> [Task[Int]] {
+    val workers = Pool("lib", 1)
+    val h = spawn("job", workers) { return n + 1 }
+    var jobs: [Task[Int]] = []
+    jobs.push(h.take())
+    return jobs.take()
+}
+IRON
+"${IRON_BIN_ABS}" build
+{
+    printf '%s\n' '-- @file: "mylib.iron-stub" @line: 1'
+    cat target/mylib.iron-stub
+    printf '%s\n' '-- @file: "app.iron" @line: 1'
+    cat <<'IRON'
+func main() {
+    val workers = Pool("app", 1)
+    val local = spawn("job", workers) { return 5 }
+    var jobs = startJobs(34)
+    val remote = jobs.pop()
+    println("{await local} {await remote}")
+}
+IRON
+} > package.iron
+"${IRON_BIN_DIR}/ironc" build --packed-source package.iron -Ltarget -lmylib -o app
+[[ "$(./app)" == "5 35" ]]
+
 echo "lib_init_smoke OK"

@@ -106,6 +106,14 @@ Iron_Error Iron_io_delete_file(Iron_String path) {
     char *p = io_path_cstr(path);
     if (!p) return iron_error_new(7, "could not delete file");
     int result = remove(p);
+#ifdef _WIN32
+    /* The CRT remove() only unlinks files. POSIX remove() also removes
+     * empty directories, which IO.delete_file has always supported. */
+    if (result != 0 && errno == EACCES) {
+        struct stat st;
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = rmdir(p);
+    }
+#endif
     free(p);
     if (result != 0) {
         return iron_error_new(7, "could not delete file");
@@ -306,22 +314,20 @@ bool Iron_io_is_dir(Iron_String path) {
 }
 
 Iron_List_Iron_String Iron_io_read_lines(Iron_String path) {
-    /* Read file content then split on newline. Strip trailing empty element. */
+    Iron_List_Iron_String lines = Iron_List_Iron_String_create();
     Iron_Result_String_Error res = Iron_io_read_file_result(path);
-    if (!iron_error_is_ok(res.v1)) {
-        return Iron_List_Iron_String_create();
+    if (!iron_error_is_ok(res.v1)) return lines;
+    const char *start = iron_string_cstr(&res.v0);
+    const char *end = start + iron_string_byte_len(&res.v0);
+    while (start < end) {
+        const char *lf = memchr(start, '\n', (size_t)(end - start));
+        const char *line_end = lf ? lf : end;
+        if (lf && lf > start && lf[-1] == '\r') line_end--;
+        Iron_List_Iron_String_push(&lines, iron_string_from_cstr(start, (size_t)(line_end - start)));
+        if (!lf) break;
+        start = lf + 1;
     }
-    Iron_String sep = iron_string_from_cstr("\n", 1);
-    Iron_List_Iron_String lines = Iron_string_split(res.v0, sep);
     iron_string_release(&res.v0);
-    /* Remove trailing empty string if file ended with \n (common case) */
-    if (lines.count > 0) {
-        Iron_String last = lines.items[lines.count - 1];
-        if (iron_string_byte_len(&last) == 0) {
-            iron_string_release(&lines.items[lines.count - 1]);
-            lines.count--;
-        }
-    }
     return lines;
 }
 
@@ -466,6 +472,15 @@ static Iron_FileReadResult io_read_bounded(Iron_String path,
     FILE *file = fopen(path_text, "rb");
     if (!file) {
         int64_t code = io_error_from_errno(errno);
+#ifdef _WIN32
+        /* The Windows CRT rejects a directory at open time with EACCES,
+         * before the descriptor-based directory check below can run. */
+        if (code == IRON_ERR_IO_PERMISSION) {
+            struct stat st;
+            if (stat(path_text, &st) == 0 && S_ISDIR(st.st_mode))
+                code = IRON_ERR_IO_IS_DIRECTORY;
+        }
+#endif
         free(path_text);
         return io_read_error(code);
     }

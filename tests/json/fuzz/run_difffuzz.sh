@@ -17,7 +17,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/iron_json_fuzz_XXXXXX")
 trap 'rm -rf "$work"' EXIT
 (cd "$work" && "$ironc" build "$here/jcanon.iron" -o "$work/jcanon" >"$work/build.log" 2>&1) || {
     echo "difffuzz: building jcanon.iron failed"; cat "$work/build.log"; exit 1; }
-impls=(--impl "iron=$work/jcanon" --impl "python=python3 $here/ref_python.py" --impl "yyjson=$yy")
+impls=(--impl "iron-vector=$work/jcanon --vector" --impl "iron=$work/jcanon" --impl "python=python3 $here/ref_python.py" --impl "yyjson=$yy")
 if [ -n "${SIMDJSON_DIR:-}" ]; then
     ${CXX:-c++} -O2 -std=c++17 -I"$SIMDJSON_DIR" "$here/ref_simdjson.cpp" "$SIMDJSON_DIR/simdjson.cpp" \
         -o "$work/ref_simdjson" || { echo "difffuzz: building ref_simdjson failed"; exit 1; }

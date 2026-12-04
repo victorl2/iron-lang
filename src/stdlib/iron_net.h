@@ -291,6 +291,7 @@ typedef struct Iron_List_Iron_Address {
     Iron_Address *items;
     int64_t       count;
     int64_t       capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Address;
 #endif
 

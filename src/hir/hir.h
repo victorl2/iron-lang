@@ -328,6 +328,7 @@ struct IronHIR_Stmt {
 
         /* IRON_HIR_STMT_SPAWN */
         struct {
+            IronHIR_Expr      *pool;
             const char        *handle_name;
             IronHIR_Block     *body;
             const char        *lifted_name;   /* assigned top-level name e.g. "__spawn_0" */
@@ -516,6 +517,7 @@ struct IronHIR_Expr {
         /* IRON_HIR_EXPR_PARALLEL_FOR */
         struct {
             IronHIR_VarId      var_id;
+            IronHIR_Expr      *pool;
             IronHIR_Expr      *range;
             IronHIR_Block     *body;
             const char        *lifted_name;       /* assigned top-level name e.g. "__pfor_0" */
@@ -626,6 +628,9 @@ struct IronHIR_Func {
      * iron_hir_func_create memset. OQ-E lock: per-call bump semantics. */
     bool               takes_local_addr;
     /* IRON_HINT_* (parser/ast.h) from `//iron:inline` / `noinline` / `cold`. */
+    bool               public_api;
+    uint8_t            target_features;
+    uint8_t            multiversion;
     uint8_t            hints;
     /* Phase 22 READ-08: true when lowered from a readonly FuncDecl/MethodDecl.
      * Consumed by hir_to_lir.c to propagate to IronLIR_Func for sret codegen.

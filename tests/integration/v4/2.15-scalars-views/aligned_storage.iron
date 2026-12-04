@@ -1,0 +1,16 @@
+//iron:align=256
+object Block {
+    val value: Int
+}
+
+func main() {
+    val h = heap Block(11)
+    val r = rc Block(22)
+    val arena = Arena(2048)
+    val a = heap(in: arena) Block(33)
+    println("{h.value} {r.value} {a.value}")
+    val job = spawn("aligned result") { return Block(44) }
+    val result = await job
+    println("{result.value}")
+    free h
+}

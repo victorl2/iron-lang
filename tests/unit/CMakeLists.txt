@@ -359,6 +359,9 @@ set_tests_properties(test_stdlib_mysql PROPERTIES LABELS "unit;networking;mysql"
 
 add_executable(test_mysql_conformance ${CMAKE_SOURCE_DIR}/tests/mysql/conformance.c)
 target_link_libraries(test_mysql_conformance iron_stdlib iron_runtime unity)
+if(OpenSSL_FOUND)
+    target_compile_definitions(test_mysql_conformance PRIVATE IRON_HAVE_OPENSSL=1)
+endif()
 if(WIN32)
     target_link_libraries(test_mysql_conformance ws2_32 iphlpapi)
 endif()
@@ -1304,6 +1307,7 @@ target_compile_definitions(test_runtime_panic_stale_release PRIVATE NDEBUG=1)
 target_compile_options(test_runtime_panic_stale_release PRIVATE -O2)
 add_test(NAME test_runtime_panic_stale_release COMMAND test_runtime_panic_stale_release)
 set_tests_properties(test_runtime_panic_stale_release PROPERTIES
+    RUN_SERIAL TRUE
     LABELS "unit;phase19-invariant"
     TIMEOUT 30
 )

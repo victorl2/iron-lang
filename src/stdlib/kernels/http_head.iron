@@ -1,0 +1,114 @@
+// Return the byte offset of the header delimiter, or -1. A partial
+// delimiter at the end is left to the transport's next read.
+pub func http_kernel_head_end(data: Bytes) -> Int {
+    var i = 0
+    while i + 3 < data.len() {
+        if data[i] == 13 and data[i+1] == 10 and data[i+2] == 13 and data[i+3] == 10 { return i }
+        i += 1
+    }
+    return -1
+}
+
+pub func http_kernel_line_end(data: Bytes, start: Int) -> Int {
+    var i = start
+    while i + 1 < data.len() {
+        if data[i] == 13 and data[i+1] == 10 { return i }
+        i += 1
+    }
+    return -1
+}
+
+// RFC 9110 tchar, including the punctuation allowed in extension methods.
+pub func http_kernel_tchar(c: UInt8) -> Bool {
+    val lower = c | 32
+    return (c >= 48 and c <= 57) or (lower >= 97 and lower <= 122) or
+           c == 33 or (c >= 35 and c <= 39) or c == 42 or c == 43 or
+           c == 45 or c == 46 or c == 94 or c == 95 or c == 96 or
+           c == 124 or c == 126
+}
+
+pub func http_kernel_version(data: Bytes, at: Int) -> Int {
+    if at < 0 or data.len() - at < 8 { return 0 }
+    if data[at] != 72 or data[at+1] != 84 or data[at+2] != 84 or
+       data[at+3] != 80 or data[at+4] != 47 or data[at+5] != 49 or
+       data[at+6] != 46 { return 0 }
+    if data[at+7] == 48 { return 10 }
+    if data[at+7] == 49 { return 11 }
+    return 0
+}
+
+pub func http_kernel_request_line(line: Bytes, var method_end: Int, var target_end: Int) -> Int {
+    var p = 0
+    while p < line.len() and line[p] != 32 {
+        if not http_kernel_tchar(line[p]) { return 0 }
+        p += 1
+    }
+    if p == 0 or p >= line.len() { return 0 }
+    method_end = p
+    p += 1
+    val start = p
+    while p < line.len() and line[p] != 32 { p += 1 }
+    if start == p or line.len() - p != 9 { return 0 }
+    target_end = p
+    return http_kernel_version(line, p + 1)
+}
+
+pub func http_kernel_status_line(line: Bytes, var status: Int) -> Int {
+    if line.len() < 13 or line[8] != 32 or line[12] != 32 { return 0 }
+    val version = http_kernel_version(line, 0)
+    if version == 0 { return 0 }
+    var code = 0
+    for i in range(3) {
+        val digit = Int(line[i + 9]) - 48
+        if digit < 0 or digit > 9 { return 0 }
+        code = code * 10 + digit
+    }
+    if code < 100 or code > 599 { return 0 }
+    for i in range(line.len() - 13) {
+        val c = line[i + 13]
+        if (c < 32 and c != 9) or c == 127 { return 0 }
+    }
+    status = code
+    return version
+}
+
+// Validate all field names and values in one pass. Return the Host
+// count (two also represents duplicates) and the trimmed first value's
+// length. A parsed header block excludes the final CRLF, while raw
+// headers supplied to the public writing API may include it.
+pub func http_kernel_headers(data: Bytes, trailing_crlf: Bool, var host_len: Int) -> Int {
+    var pos = 0
+    var hosts = 0
+    host_len = 0
+    while pos < data.len() {
+        val name = pos
+        while pos < data.len() and http_kernel_tchar(data[pos]) { pos += 1 }
+        if pos == name or pos == data.len() or data[pos] != 58 { return -1 }
+        val host = pos - name == 4 and (data[name] | 32) == 104 and
+                   (data[name+1] | 32) == 111 and (data[name+2] | 32) == 115 and
+                   (data[name+3] | 32) == 116
+        pos += 1
+        val value = pos
+        while pos < data.len() and data[pos] != 13 {
+            val c = data[pos]
+            if c == 127 or (c < 32 and c != 9) { return -1 }
+            pos += 1
+        }
+        if host {
+            if hosts == 0 {
+                var first = value
+                var end = pos
+                while first < end and (data[first] == 32 or data[first] == 9) { first += 1 }
+                while first < end and (data[end-1] == 32 or data[end-1] == 9) { end -= 1 }
+                host_len = end - first
+            }
+            if hosts < 2 { hosts += 1 }
+        }
+        if pos < data.len() {
+            if data.len() - pos < 2 or data[pos+1] != 10 { return -1 }
+            pos += 2
+            if pos == data.len() and not trailing_crlf { return -1 }
+        }
+    }
+    return hosts
+}

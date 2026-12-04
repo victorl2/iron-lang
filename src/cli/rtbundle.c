@@ -31,20 +31,25 @@ static int probe(IronRtBundle *b, const char *dir, const IronCrossTarget *target
     if (!f) return 0;
     char key[32], v1[128], v2[128];
     char version[64] = "", tname[64] = "", libc[64] = "", commit[64] = "";
-    bool magic = false;
+    char abi[32] = "";
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         int n = sscanf(line, "%31s %127s %127s", key, v1, v2);
         if (n < 2) continue;
-        if (strcmp(key, "iron-rt") == 0) magic = strcmp(v1, "1") == 0;
+        if (strcmp(key, "iron-rt") == 0) snprintf(abi, sizeof(abi), "%.31s", v1);
         else if (strcmp(key, "version") == 0) snprintf(version, sizeof(version), "%s", v1);
         else if (strcmp(key, "target") == 0) snprintf(tname, sizeof(tname), "%s", v1);
         else if (strcmp(key, "commit") == 0) snprintf(commit, sizeof(commit), "%s", v1);
         else if (strcmp(key, "libc") == 0) snprintf(libc, sizeof(libc), "%s%s%s", v1, n > 2 ? " " : "", n > 2 ? v2 : "");
     }
     fclose(f);
-    if (!magic) {
+    if (!*abi) {
         fprintf(stderr, "error: %s is not an Iron runtime bundle manifest\n", manifest);
+        return -1;
+    }
+    if (strcmp(abi, "2") != 0) {
+        fprintf(stderr, "error: runtime bundle %s has ABI %s; this ironc needs ABI 2. Rebuild the bundle with the matching compiler sources.\n",
+                dir, abi);
         return -1;
     }
     if (strcmp(tname, target->name) != 0) {

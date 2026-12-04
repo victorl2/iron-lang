@@ -73,7 +73,7 @@ static void arena_seg_end_from(Iron_Arena_RT *a, uint64_t from) {
 
 Iron_Arena_RT *iron_arena_rt_new(uint64_t capacity, bool threadsafe,
                               const char *name) {
-    Iron_Arena_RT *a = (Iron_Arena_RT *)malloc(sizeof *a);
+    Iron_Arena_RT *a = (Iron_Arena_RT *)iron_mem_alloc_aligned(sizeof *a, _Alignof(Iron_Arena_RT));
     if (!a) iron_oom_abort("iron_arena_rt_new");
     a->base = (char *)malloc(capacity ? capacity : 1);
     if (!a->base) iron_panic_arena_oom(name, capacity, 0);  /* ARENA-10 */
@@ -95,6 +95,12 @@ Iron_Arena_RT *iron_arena_rt_new(uint64_t capacity, bool threadsafe,
 }
 
 Iron_FatPtr iron_arena_rt_alloc(Iron_Arena_RT *a, uint64_t size) {
+    return iron_arena_rt_alloc_aligned(a, size, 16);
+}
+
+Iron_FatPtr iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t align) {
+    if (!align || (align & (align - 1))) iron_oom_abort("invalid arena alignment");
+    if (align < 16) align = 16;
     /* header + payload, payload 16B-aligned. Overflow-harden the size math
      * first: a size near UINT64_MAX would wrap `sizeof(hdr) + size` (and the
      * align16 round-up), producing a tiny `need` that slips past the capacity
@@ -106,20 +112,23 @@ Iron_FatPtr iron_arena_rt_alloc(Iron_Arena_RT *a, uint64_t size) {
     }
     uint64_t need = iron_arena_rt_align16(sizeof(IronArenaAllocHdr) + size);
 
-    uint64_t off;
-    if (a->threadsafe) {
-        /* ARENA-02: atomic bump on the DEDICATED offset field. */
-        off = IRON_ATOMIC_U64_FETCH_ADD_RELAXED(a->atomic_offset, need);
-    } else {
-        off = a->offset;
-        a->offset += need;
+    uint64_t off = a->threadsafe ? IRON_ATOMIC_U64_LOAD_ACQUIRE(a->atomic_offset) : a->offset;
+    uint64_t pad;
+    for (;;) {
+        uintptr_t payload = (uintptr_t)a->base + off + sizeof(IronArenaAllocHdr);
+        pad = (-payload) & (align - 1);
+        if (off > a->capacity || pad > a->capacity - off ||
+            need > a->capacity - off - pad)
+            iron_panic_arena_oom(a->name, size, a->capacity);
+        uint64_t next = off + pad + need;
+        if (!a->threadsafe) {
+            a->offset = next;
+            break;
+        }
+        if (IRON_ATOMIC_U64_CAS_WEAK_RELAXED(a->atomic_offset, &off, next)) break;
     }
 
-    if (need > a->capacity || off > a->capacity - need) {
-        iron_panic_arena_oom(a->name, size, a->capacity);  /* ARENA-10, noreturn */
-    }
-
-    IronArenaAllocHdr *hdr = (IronArenaAllocHdr *)(a->base + off);
+    IronArenaAllocHdr *hdr = (IronArenaAllocHdr *)(a->base + off + pad);
     hdr->arena_gen = &a->gen;   /* the arena's current segment generation */
     hdr->size      = size;
 
@@ -203,7 +212,7 @@ void iron_arena_rt_destroy(Iron_Arena_RT *a) {
     arena_seg_end_from(a, 0);
     free(a->segs);
     free(a->base);
-    free(a);
+    iron_mem_free_aligned(a);
 }
 
 /* ── Thread-local active-arena stack (ARENA-11) ────────────────────────────

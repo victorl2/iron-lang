@@ -45,7 +45,7 @@ def main() -> int:
     leak_fixtures: set[Path] = set()
     for name in leaks:
         command = tests[name]["command"]
-        fixtures = {Path(argument) for argument in command[2:]}
+        fixtures = {Path(argument).resolve() for argument in command[2:]}
         assert all(path.suffix == ".iron" for path in fixtures), (
             f"{name} contains a non-fixture argument"
         )

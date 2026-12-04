@@ -3,6 +3,7 @@
 #include "analyzer/unused_var.h"
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <string.h>
@@ -402,6 +403,8 @@ static void check_function_body(UnusedVarCtx *ctx,
                                  Iron_Node **params, int param_count,
                                  Iron_Node *body) {
     if (!body) return;
+    if (body->kind == IRON_NODE_BLOCK && ((Iron_Block *)body)->stmt_count == 0 &&
+        iron_stdlib_origin_is_stub_file(body->span.filename)) return;
     arrsetlen(ctx->trackers, 0);
 
     /* Collect var params (VAL-06). */

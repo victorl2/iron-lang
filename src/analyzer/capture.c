@@ -841,6 +841,7 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)node;
             collect_idents(fs->iterable, locals, captures, seen);
+            collect_idents(fs->pool_expr, locals, captures, seen);
             StrSet *saved = strset_copy(*locals);
             if (fs->var_name) shput(*locals, (char *)fs->var_name, 1);
             if (fs->var_name2) shput(*locals, (char *)fs->var_name2, 1);
@@ -1418,6 +1419,7 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)node;
             walk_node_for_lambdas(ctx, fs->iterable);
+            walk_node_for_lambdas(ctx, fs->pool_expr);
             walk_node_for_lambdas(ctx, fs->body);
             /* Perform capture analysis for parallel-for bodies */
             if (fs->is_parallel) {

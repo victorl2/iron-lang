@@ -1,0 +1,24 @@
+// A native method can update both an addressable local and object fields.
+import json
+
+object Carry {
+    var inside: UInt64
+    var atom: UInt64
+
+    init() {
+        self.inside = 0
+        self.atom = 0
+    }
+}
+
+func main() {
+    var escape: UInt64 = 0
+    var carry = Carry()
+    var block = "\""
+    for i in range(62) { block += "a" }
+    block += "\\"
+    val first = JsonNative.marks(block.bytes(), 0, escape, carry.inside, carry.atom)
+    println("{first} {escape} {carry.inside != 0} {carry.atom}")
+    val second = JsonNative.marks("\"x\",42".bytes(), 0, escape, carry.inside, carry.atom)
+    println("{second} {escape} {carry.inside != 0} {carry.atom}")
+}

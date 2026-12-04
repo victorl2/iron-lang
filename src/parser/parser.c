@@ -409,6 +409,16 @@ static bool iron_doc_slots(Iron_Node *n, const char ***doc,
  *   fusible   on a func or method: same as the `@fusible` annotation.
  * Any other name, or a hint on a declaration it does not apply to, gets
  * W0617 (a typo like `//iron:fusable` must not pass silently). */
+static unsigned parse_alignment(const char *text, size_t length) {
+    if (length == 9 && memcmp(text, "cacheline", 9) == 0) return IRON_ALIGN_CACHELINE;
+    unsigned n = 0;
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] < '0' || text[i] > '9' || n > 4096) return 0;
+        n = n * 10 + (unsigned)(text[i] - '0');
+    }
+    return n && n <= 4096 && (n & (n - 1)) == 0 ? n : 0;
+}
+
 static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                                   const Iron_Directive *dirs, int count) {
     for (int i = 0; i < count; i++) {
@@ -437,6 +447,33 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                                ? "`//iron:fusible` must be above a function or method"
                                : "`//iron:fusible` applies to a function or method",
                            "move it directly above the `func` it is for");
+            continue;
+        }
+        bool target = vl >= 7 && !memcmp(v, "target=", 7);
+        bool multi = vl >= 13 && !memcmp(v, "multiversion=", 13);
+        if (target || multi) {
+            unsigned features = 0;
+            const char *pos = v + (target ? 7 : 13), *end = v + vl;
+            bool valid = pos < end;
+            while (valid && pos < end) {
+                const char *comma = memchr(pos, ',', (size_t)(end - pos));
+                const char *next = comma ? comma : end;
+                size_t n = (size_t)(next - pos);
+                unsigned feature = n == 9 && !memcmp(pos, "x86-64-v2", n) ? IRON_CPU_X86_V2 :
+                                   n == 9 && !memcmp(pos, "x86-64-v3", n) ? IRON_CPU_X86_V3 :
+                                   n == 9 && !memcmp(pos, "x86-64-v4", n) ? IRON_CPU_X86_V4 :
+                                   n == 9 && !memcmp(pos, "arm64+aes", n) ? IRON_CPU_ARM_AES : 0;
+                valid = feature && !(features & feature) && (!comma || (multi && comma + 1 < end));
+                features |= feature;
+                pos = comma ? comma + 1 : end;
+            }
+            Iron_FuncDecl *fd = n->kind == IRON_NODE_FUNC_DECL ? (Iron_FuncDecl *)n : NULL;
+            if (!valid || !fd || fd->is_extern || dirs[i].trailing || fd->target_features || fd->multiversion) {
+                iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_SIMD_TARGET, sp,
+                               "invalid or conflicting SIMD target directive",
+                               "use target=LEVEL or multiversion=LEVEL,... above a function definition");
+            } else if (target) fd->target_features = (uint8_t)features;
+            else fd->multiversion = (uint8_t)features;
             continue;
         }
         uint8_t fhint = (vl == 6 && memcmp(v, "inline", 6) == 0) ? IRON_HINT_INLINE
@@ -472,18 +509,8 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                          : n->kind == IRON_NODE_VAL_DECL ? &((Iron_ValDecl *)n)->align
                          : n->kind == IRON_NODE_VAR_DECL ? &((Iron_VarDecl *)n)->align
                          : NULL;
-            unsigned long val = 0;
-            bool ok = true;
-            if (al == 9 && memcmp(av, "cacheline", 9) == 0) {
-                val = IRON_ALIGN_CACHELINE;
-            } else {
-                for (size_t k = 0; k < al; k++) {
-                    if (av[k] < '0' || av[k] > '9' || val > 100000) { ok = false; break; }
-                    val = val * 10 + (unsigned long)(av[k] - '0');
-                }
-                ok = ok && al > 0 && val >= 1 && val <= 4096 && (val & (val - 1)) == 0;
-            }
-            if (!ok) {
+            unsigned val = parse_alignment(av, al);
+            if (!val) {
                 snprintf(msg, sizeof(msg),
                          "invalid alignment `//iron:%.*s`: use a power of two from 1 to 4096, "
                          "or cacheline", (int)(vl > 120 ? 120 : vl), v);
@@ -509,7 +536,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, align=N");
+                       "the known hints are: fusible, inline, noinline, cold, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 
@@ -1156,6 +1183,20 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                             iron_advance(p);
                         }
                     }
+                } else if (strcmp(attr->value, "align") == 0) {
+                    iron_advance(p);
+                    iron_expect(p, IRON_TOK_COLON);
+                    Iron_Token *v = iron_current(p);
+                    unsigned align = 0;
+                    if (iron_check(p, IRON_TOK_INTEGER) || iron_check(p, IRON_TOK_IDENTIFIER)) {
+                        align = parse_alignment(v->value, strlen(v->value));
+                        iron_advance(p);
+                    }
+                    if (!align || ann->storage_align)
+                        iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_ALIGN_VALUE,
+                                       iron_token_span(p, v), "invalid or repeated list alignment",
+                                       "use one power of two from 1 to 4096, or cacheline");
+                    ann->storage_align = (uint16_t)align;
                 } else if (strcmp(attr->value, "unordered") == 0) {
                     ann->is_unordered = true;
                     iron_advance(p);
@@ -1163,7 +1204,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                     iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
                         IRON_ERR_UNEXPECTED_TOKEN,
                         iron_token_span(p, attr),
-                        "expected 'layout' or 'unordered' in array type attribute", NULL);
+                        "expected 'layout', 'align' or 'unordered' in list type attribute", NULL);
                     iron_advance(p);
                 }
             }
@@ -1189,6 +1230,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                                "`layout:` and `unordered` belong to a list: "
                                "`[T, layout: soa]`, `[T, unordered]`");
                 ann->layout_hint  = IRON_LAYOUT_HINT_NONE;
+                ann->storage_align = 0;
                 ann->is_unordered = false;
             }
         }
@@ -1331,7 +1373,20 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->generic_args = NULL;
         ann->generic_arg_count = 0;
         while (!iron_check(p, IRON_TOK_RBRACKET) && !iron_check(p, IRON_TOK_EOF)) {
-            Iron_Node *arg = iron_parse_type_annotation(p);
+            Iron_Node *arg;
+            if (ann->generic_arg_count == 1 && iron_check(p, IRON_TOK_INTEGER) &&
+                (!strcmp(ann->name, "Simd") || !strcmp(ann->name, "Mask"))) {
+                Iron_Token *tok = iron_advance(p);
+                Iron_TypeAnnotation *width = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
+                if (!width) return iron_make_error(p);
+                memset(width, 0, sizeof(*width));
+                width->kind = IRON_NODE_TYPE_ANNOTATION;
+                width->span = iron_token_span(p, tok);
+                width->name = iron_arena_strdup(p->arena, tok->value, strlen(tok->value));
+                arg = (Iron_Node *)width;
+            } else {
+                arg = iron_parse_type_annotation(p);
+            }
             arrput(ann->generic_args, arg);
             ann->generic_arg_count++;
             iron_skip_newlines(p);
@@ -7649,6 +7704,22 @@ Iron_Node *iron_parse(Iron_Parser *p) {
     Iron_Program *prog  = ARENA_ALLOC(p->arena, Iron_Program);
     if (!prog) { /* HARD-09 REPLACE (iron_parse Program) */ p->in_error_recovery = true; return iron_make_error(p); }
     prog->kind          = IRON_NODE_PROGRAM;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    prog->target_arch = "aarch64";
+#elif defined(__wasm32__)
+    prog->target_arch = "wasm32";
+#else
+    prog->target_arch = "x86_64";
+#endif
+#if defined(_WIN32)
+    prog->target_os = "windows";
+#elif defined(__APPLE__)
+    prog->target_os = "macos";
+#elif defined(__EMSCRIPTEN__)
+    prog->target_os = "web";
+#else
+    prog->target_os = "linux";
+#endif
     prog->span          = iron_span_merge(iron_token_span(p, start),
                                            iron_token_span(p, iron_current(p)));
     prog->decls         = decls;

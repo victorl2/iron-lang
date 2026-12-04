@@ -21,6 +21,13 @@ printf 'func main() {\n    println("ok")\n}\n' > ok.iron
 printf 'test "a" {\n    assert(1 == 2)\n}\ntest "-dash" {\n    assert(true)\n}\n' > t.iron
 mkdir adir
 
+for tool in "${IRONC}" "${IRON}"; do
+    "${tool}" build --simd=baseline --target-cpu=native ok.iron -o "${WORK}/simd-file" >/dev/null 2>&1 || fail "joined vector flags for ${tool}"
+    [ "$("${tool}" run --simd baseline --target-cpu native ok.iron)" = ok ] || fail "separate vector flags for ${tool}"
+    expect_fail 'requires a value' "${tool}" build ok.iron --simd
+    expect_fail 'requires a value' "${tool}" run ok.iron --target-cpu --
+done
+
 expect_fail "unexpected argument 'b.iron'" "${IRONC}" build ok.iron b.iron
 expect_fail "unexpected argument 'x'" "${IRONC}" check ok.iron x
 expect_fail "after --" "${IRONC}" run ok.iron x
@@ -45,6 +52,11 @@ expect_fail "unknown target" "${IRON}" build --target=../escape
 "${IRON}" build -o "${WORK}/custom bin" --no-optimize --debug-build --force-comptime >/dev/null 2>&1 || fail "documented flags"
 [ "$("${WORK}/custom bin")" = ok ] || fail "-o in a package"
 "${IRON}" build --target native >/dev/null 2>&1 || fail "--target with a separate value"
+"${IRON}" build --target-cpu native --simd off >/dev/null 2>&1 || fail "separate package vector flags"
+[ "$("${IRON}" run --target-cpu=native --simd=baseline -- program-argument.iron 2>/dev/null | tail -n 1)" = ok ] || fail "joined package vector flags"
+expect_fail 'invalid SIMD mode' "${IRON}" build --simd bad-mode
+expect_fail 'target CPU' "${IRON}" run --target-cpu bad-cpu
+expect_fail 'requires a value' "${IRON}" build --simd
 out="$("${IRON}" build --report-bounds-checks 2>&1)" || { echo "${out}"; fail "build --report-bounds-checks"; }
 grep -q "bounds check" <<< "${out}" || { echo "${out}"; fail "build did not forward --report-bounds-checks"; }
 out="$("${IRON}" run --report-bounds-checks 2>&1)" || { echo "${out}"; fail "run --report-bounds-checks"; }

@@ -486,6 +486,17 @@ static const char *render_decl_type(Iron_Node *type_ann,
                                        struct Iron_Type *declared_type,
                                        const Iron_Symbol *sym,
                                        Iron_Arena *arena) {
+    const Iron_Type *vector = declared_type ? declared_type : sym ? sym->type : NULL;
+    if (vector && vector->kind == IRON_TYPE_SIMD) {
+        const char *lane = iron_type_to_string(vector->simd.elem, arena);
+        bool mask = vector->simd.mask;
+        if (!mask || !strncmp(lane, "UInt", 4)) {
+            char full[160];
+            snprintf(full, sizeof(full), "%c%ux%u = %s", mask ? 'M' : lane[0] == 'U' ? 'U' : lane[0] == 'F' ? 'F' : 'I',
+                     iron_simd_lane_bits(vector->simd.elem->kind), vector->simd.lanes, iron_type_to_string(vector, arena));
+            return iron_arena_strdup(arena, full, strlen(full));
+        }
+    }
     if (declared_type) return iron_type_to_string(declared_type, arena);
     if (sym && sym->type) return iron_type_to_string(sym->type, arena);
     if (type_ann) return render_type_ann(type_ann, arena);

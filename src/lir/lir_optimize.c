@@ -559,6 +559,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     /* A stack array has no cleanup, so elements that must
                      * be released or dropped stay in a List. */
                     if (!is_split && !is_bvec && !instr->array_lit.elems_need_cleanup &&
+                        !(instr->type && instr->type->kind == IRON_TYPE_ARRAY && instr->type->array.storage_align) &&
                         instr->array_lit.element_count > 0 &&
                         instr->array_lit.element_count <= 256) {
                         instr->array_lit.use_stack_repr = true;
@@ -3029,6 +3030,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             /* PARALLEL_FOR range_val and captures: emit_instr uses emit_val */
             if (in->kind == IRON_LIR_PARALLEL_FOR) {
+                if (in->parallel_for.pool_val != IRON_LIR_VALUE_INVALID)
+                    hmput(excluded, in->parallel_for.pool_val, true);
                 if (in->parallel_for.range_val != IRON_LIR_VALUE_INVALID)
                     hmput(excluded, in->parallel_for.range_val, true);
                 for (int ci = 0; ci < in->parallel_for.capture_count; ci++) {
@@ -6886,6 +6889,7 @@ static void run_function_inlining(IronLIR_Module *module,
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
         /* `//iron:noinline` / `//iron:cold`: keep the call. */
+        if (fn->target_features || fn->multiversion) continue;
         if (fn->hints & (IRON_HINT_NOINLINE | IRON_HINT_COLD)) continue;
         /* Skip lifted functions — their void *_env calling convention
          * is incompatible with the inliner's parameter remapping. */

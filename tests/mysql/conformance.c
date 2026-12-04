@@ -713,17 +713,26 @@ static void test_caching_sha2_full_path_with_public_key(void) {
     cfg.allow_public_key_retrieval = true;
     Iron_MysqlTestBytes written;
     Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, 17, cfg, &written);
-    TEST_ASSERT_EQUAL_INT64(0, e.code);
+    TEST_ASSERT_TRUE(written.len >= 4);
     size_t off = ((size_t)written.data[0] | ((size_t)written.data[1] << 8) |
                   ((size_t)written.data[2] << 16)) + 4;
+    TEST_ASSERT_TRUE(off + 5 <= written.len);
     TEST_ASSERT_EQUAL_UINT8(1, written.data[off]);
     TEST_ASSERT_EQUAL_UINT8(3, written.data[off + 3]);
     TEST_ASSERT_EQUAL_UINT8(2, written.data[off + 4]);
     off += 5;
+#ifdef IRON_HAVE_OPENSSL
+    TEST_ASSERT_EQUAL_INT64(0, e.code);
+    TEST_ASSERT_EQUAL_size_t(off + 4 + 256, written.len);
     size_t encrypted = (size_t)written.data[off] | ((size_t)written.data[off + 1] << 8) |
                        ((size_t)written.data[off + 2] << 16);
     TEST_ASSERT_EQUAL_size_t(256, encrypted);
     TEST_ASSERT_EQUAL_UINT8(5, written.data[off + 3]);
+#else
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_AUTH, e.code);
+    /* Without RSA support the client must stop after requesting the key. */
+    TEST_ASSERT_EQUAL_size_t(off, written.len);
+#endif
     err_free(&e); iron_mysql_test_bytes_free(&written); config_free(&cfg);
     free(base.p); free(wire.p); free(p.p);
 }
@@ -774,7 +783,7 @@ static void test_prepared_parameter_encoding_all_variants(void) {
     v[9].data.DateTime._0 = (Iron_MysqlDateTime){ 2024, 2, 29, 1, 2, 3, 456789 };
     v[10].tag = Iron_MysqlValue_TAG_Time;
     v[10].data.Time._0 = (Iron_MysqlTime){ true, 123, 4, 5, 678901 };
-    Iron_MysqlValueList list = { v, 11, 11 };
+    Iron_MysqlValueList list = { .items = v, .count = 11, .capacity = 11 };
     Iron_MysqlTestBytes encoded;
     Iron_MysqlError e = iron_mysql_test_encode_params(&list, &encoded);
     TEST_ASSERT_EQUAL_INT64(0, e.code); err_free(&e);
@@ -815,7 +824,7 @@ static void test_prepared_statement_prepare_execute_close_exchange(void) {
     ok_packet(&wire, 1);
     Iron_MysqlValue param; memset(&param, 0, sizeof(param));
     param.tag = Iron_MysqlValue_TAG_Int; param.data.Int._0 = 41;
-    Iron_MysqlValueList params = { &param, 1, 1 };
+    Iron_MysqlValueList params = { .items = &param, .count = 1, .capacity = 1 };
     Iron_MysqlTestBytes written;
     const char sql[] = "SELECT ? + 1";
     int64_t r = iron_mysql_test_statement_exchange(
@@ -887,7 +896,7 @@ static void test_prepare_ok_rejects_trailing_bytes(void) {
     Buf wire = { 0 }, p = { 0 };
     u8(&p, 0); u32(&p, 1); u16(&p, 0); u16(&p, 0); u8(&p, 0); u16(&p, 0); u8(&p, 0xaa);
     packet(&wire, 1, p.p, p.n);
-    Iron_MysqlValueList params = { NULL, 0, 0 };
+    Iron_MysqlValueList params = { .items = NULL, .count = 0, .capacity = 0 };
     Iron_MysqlTestBytes written;
     int64_t r = iron_mysql_test_statement_exchange(
         wire.p, wire.n, 1, "SELECT 1", 8, &params, &written);

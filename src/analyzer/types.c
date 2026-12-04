@@ -154,6 +154,52 @@ Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_var, bo
     return t;
 }
 
+unsigned iron_simd_lane_bits(Iron_TypeKind kind) {
+    switch ((int)kind) {
+        case IRON_TYPE_INT8: case IRON_TYPE_UINT8: return 8;
+        case IRON_TYPE_INT16: case IRON_TYPE_UINT16: return 16;
+        case IRON_TYPE_INT32: case IRON_TYPE_UINT32: case IRON_TYPE_FLOAT32: return 32;
+        case IRON_TYPE_INT64: case IRON_TYPE_UINT64: case IRON_TYPE_FLOAT64: return 64;
+        default: return 0;
+    }
+}
+
+Iron_Type *iron_type_make_simd(Iron_Arena *a, Iron_Type *elem, unsigned lanes, bool mask) {
+    unsigned bits = elem ? iron_simd_lane_bits(elem->kind) : 0;
+    if (!bits || !lanes || lanes > 128 || (lanes & (lanes - 1))) return NULL;
+    unsigned bytes = lanes * bits / 8;
+    if (bytes < 8 || (bytes > 64 && !(bits == 8 && bytes == 128))) return NULL;
+    Iron_Type *t = iron_arena_alloc(a, sizeof(*t), _Alignof(Iron_Type));
+    if (!t) return NULL;
+    t->kind = IRON_TYPE_SIMD;
+    t->simd.elem = elem;
+    t->simd.lanes = lanes;
+    t->simd.mask = mask;
+    return t;
+}
+
+Iron_Type *iron_type_simd_alias(Iron_Arena *a, const char *name) {
+    static const struct { const char *prefix; Iron_TypeKind kind; } forms[] = {
+        { "U8x", IRON_TYPE_UINT8 }, { "I8x", IRON_TYPE_INT8 }, { "M8x", IRON_TYPE_UINT8 },
+        { "U16x", IRON_TYPE_UINT16 }, { "I16x", IRON_TYPE_INT16 }, { "M16x", IRON_TYPE_UINT16 },
+        { "U32x", IRON_TYPE_UINT32 }, { "I32x", IRON_TYPE_INT32 }, { "M32x", IRON_TYPE_UINT32 },
+        { "U64x", IRON_TYPE_UINT64 }, { "I64x", IRON_TYPE_INT64 }, { "M64x", IRON_TYPE_UINT64 },
+        { "F32x", IRON_TYPE_FLOAT32 }, { "F64x", IRON_TYPE_FLOAT64 }
+    };
+    if (!name || !strchr("UIMF", *name)) return NULL;
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        size_t n = strlen(forms[i].prefix);
+        if (strncmp(name, forms[i].prefix, n) != 0) continue;
+        const char *s = name + n;
+        if (*s < '1' || *s > '9') return NULL;
+        unsigned lanes = 0;
+        while (*s >= '0' && *s <= '9' && lanes <= 128) lanes = lanes * 10 + (unsigned)(*s++ - '0');
+        if (*s) return NULL;
+        return iron_type_make_simd(a, iron_type_make_primitive(forms[i].kind), lanes, *name == 'M');
+    }
+    return NULL;
+}
+
 Iron_Type *iron_type_make_view(Iron_Arena *a, Iron_Type *elem, bool is_mut) {
     Iron_Type *t = ARENA_ALLOC(a, Iron_Type);
     if (!t) return NULL;
@@ -389,6 +435,9 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
                    a->ptr.is_unchecked == b->ptr.is_unchecked &&
                    iron_type_equals(a->ptr.pointee, b->ptr.pointee);
 
+        case IRON_TYPE_SIMD:
+            return a->simd.lanes == b->simd.lanes && a->simd.mask == b->simd.mask &&
+                   iron_type_equals(a->simd.elem, b->simd.elem);
         case IRON_TYPE_VIEW:
             return a->view.is_mut == b->view.is_mut &&
                    iron_type_equals(a->view.elem, b->view.elem);
@@ -396,6 +445,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
         case IRON_TYPE_ARRAY:
             /* Phase 23 VEC: [T; <=N] and [T; N] are DISJOINT types — is_bounded must match. */
             return a->array.size == b->array.size &&
+                   a->array.storage_align == b->array.storage_align &&
                    a->array.is_bounded == b->array.is_bounded &&
                    iron_type_equals(a->array.elem, b->array.elem);
 
@@ -541,6 +591,12 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             return buf;
         }
 
+        case IRON_TYPE_SIMD: {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%s[%s, %u]", t->simd.mask ? "Mask" : "Simd",
+                     iron_type_to_string(t->simd.elem, a), t->simd.lanes);
+            return iron_arena_strdup(a, buf, strlen(buf));
+        }
         case IRON_TYPE_VIEW: {
             if (iron_type_is_bytes(t)) return "Bytes";
             const char *elem = iron_type_to_string(t->view.elem, a);
@@ -559,7 +615,11 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             char *buf = (char *)iron_arena_alloc(a, buf_size, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string ARRAY). */
             if (!buf) return "<oom array>";
-            if (t->array.size < 0) {
+            if (t->array.storage_align == IRON_ALIGN_CACHELINE) {
+                snprintf(buf, buf_size, "[%s, align: cacheline]", elem);
+            } else if (t->array.storage_align) {
+                snprintf(buf, buf_size, "[%s, align: %u]", elem, (unsigned)t->array.storage_align);
+            } else if (t->array.size < 0) {
                 snprintf(buf, buf_size, "[%s]", elem);
             } else if (t->array.is_bounded) {
                 /* Phase 23 VEC: emit `[T; <=N]` form for bounded vector (Pitfall 6). */
@@ -604,6 +664,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
                  * how a user wrote them ("expected 'Channel', got 'Channel'"
                  * named neither). */
                 const char *on = t->object.decl->name;
+                if (strcmp(on, "IronTaskHandle") == 0) on = "Task";
                 if (t->object.elem) {
                     const char *k = iron_type_to_string(t->object.elem, a);
                     const char *v = t->object.elem2 ? iron_type_to_string(t->object.elem2, a) : NULL;

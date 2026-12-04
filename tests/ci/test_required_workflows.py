@@ -8,10 +8,13 @@ Uses BaseLoader so GitHub's `on` key stays a string (not YAML 1.1 True).
 This checks workflow contracts, not a reimplementation of Actions scheduling.
 """
 
-import fnmatch
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 import tomllib
 import unittest
 
@@ -19,6 +22,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import ci_scope
 
 
 def read_workflow(name):
@@ -64,67 +69,174 @@ class RequiredWorkflowTests(unittest.TestCase):
                 if "branches" in trigger:
                     self.assertIn("main", trigger["branches"])
 
-    def test_required_ci_jobs_keep_their_names_and_run_for_docs(self):
-        jobs = read_workflow("ci.yml")["jobs"]
-        self.assertEqual(
-            {"ubuntu-latest", "macos-latest"},
-            set(jobs["build-and-test"]["strategy"]["matrix"]["os"]),
+    def test_selected_suites_match_owners_and_union_mixed_changes(self):
+        cases = (
+            (["editors/vscode/package-lock.json"], {"vscode"}),
+            (["editors/vscode/package.json", "editors/vscode/package-lock.json"], {"vscode"}),
+            (["editors/zed/Cargo.lock"], {"zed"}),
+            (["scripts/rt/build_windows_bundle.sh"], {"bundle_windows"}),
+            (["scripts/rt/build_linux_bundle.sh", "scripts/rt/macos_stubs.py"],
+             {"bundle_linux", "bundle_macos"}),
+            (["tests/windows/run_v4.ps1"], {"windows"}),
+            (["editors/vscode/src/extension.ts"], {"vscode", "vscode_macos"}),
+            (["docs/simd.md", "CONTRIBUTING.md", "bench/json/README.md"], set()),
+            (["tests/grammars/textmate/package.json"], {"textmate"}),
+            (["editors/neovim/ftplugin/iron.lua", "docs/dev/ci-gates.md"], {"neovim"}),
+            (["editors/vscode/package-lock.json", "editors/zed/Cargo.lock"], {"vscode", "zed"}),
+            (["grammars/tree-sitter/iron/grammar.js"], {"grammar", "neovim", "zed", "zed_e2e"}),
+            (["editors/vscode/package-lock.json", "src/runtime/iron_string.c"],
+             {"vscode", "release"} | ci_scope.NATIVE),
+            (["editors/vscode/package-lock.json", ".github/workflows/ci.yml"], ci_scope.ALL),
+            (["new-component/package-lock.json"], ci_scope.ALL),
+            ([], ci_scope.ALL),
         )
-        for name in ("changes", "build-and-test", "build-and-test-release"):
-            with self.subTest(job=name):
-                self.assertNotIn("if", jobs[name])
-                self.assertNotIn("name", jobs[name])
-                self.assertNotIn("continue-on-error", jobs[name])
-        for name in ("build-and-test", "build-and-test-release"):
-            job = jobs[name]
-            self.assertEqual("changes", job["needs"])
-            skip_steps = []
-            for step in job["steps"]:
-                with self.subTest(job=name, step=step.get("name", step.get("uses"))):
-                    self.assertNotIn("continue-on-error", step)
-                    if step.get("name") == "Skip for docs-only changes":
-                        self.assertEqual("needs.changes.outputs.ci != 'true'", step["if"])
-                        skip_steps.append(step)
-                    else:
-                        # Includes dependency installs, checkout, builds and tests.
-                        self.assertTrue(step.get("if", "").startswith(
-                            "needs.changes.outputs.ci == 'true'"))
-            self.assertEqual(1, len(skip_steps))
+        for paths, expected in cases:
+            with self.subTest(paths=paths):
+                self.assertEqual(expected, ci_scope.classify(paths))
 
-    def test_path_classification_preserves_docs_and_code_behavior(self):
-        steps = read_workflow("ci.yml")["jobs"]["changes"]["steps"]
-        filters = next(step["with"]["filters"] for step in steps
-                       if step.get("id") == "filter")
-        patterns = yaml.load(filters, Loader=yaml.BaseLoader)["ci"]
-        # Representative paths use the existing simple globs, not a general
-        # picomatch implementation. Changes to those globs need explicit review.
-        for path in ("CONTRIBUTING.md", "README.md", "docs/site/index.html"):
-            with self.subTest(docs=path):
-                self.assertFalse(any(fnmatch.fnmatchcase(path, p) for p in patterns))
-        for path in ("src/lir/emit_c.c", "tests/lsp/unit/test_lsp_cancel_request_e2e.c",
-                     "tests/ci/test_required_workflows.py", "examples/hello.iron",
-                     "CMakeLists.txt", ".github/workflows/ci.yml"):
-            with self.subTest(code=path):
-                self.assertTrue(any(fnmatch.fnmatchcase(path, p) for p in patterns))
+    def test_real_git_diff_includes_renames_and_all_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
 
-    def test_release_and_build_time_required_matrix_names(self):
-        release = read_workflow("release.yml")["jobs"]["build"]
-        self.assertNotIn("name", release)
-        self.assertNotIn("if", release)
-        rows = release["strategy"]["matrix"]["include"]
-        self.assertEqual({("ubuntu-24.04", "linux-x86_64"),
-                          ("macos-26", "macos-arm64"),
-                          ("macos-26-intel", "macos-x86_64")},
-                         {(row["os"], row["target"]) for row in rows})
-        build_time = read_workflow("build-time.yml")["jobs"]["build-time"]
-        self.assertNotIn("name", build_time)
-        self.assertNotIn("if", build_time)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], text=True).strip()
+
+            def write(path):
+                destination = root / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text("fixture")
+
+            def run_scope(event, sha, before=""):
+                output = root / ".git" / "scope-output"
+                output.write_text("")
+                subprocess.run([sys.executable, ci_scope.__file__], cwd=root, check=True,
+                               stdout=subprocess.PIPE,
+                               env=dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_SHA=sha,
+                                        GITHUB_OUTPUT=str(output), PUSH_BEFORE=before))
+                return set(json.loads(output.read_text().removeprefix("suites=")))
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "CI test")
+            git("config", "user.email", "ci@example.invalid")
+            write("editors/neovim/old.lua")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("checkout", "-qb", "topic")
+            (root / "editors/vscode").mkdir()
+            git("mv", "editors/neovim/old.lua", "editors/vscode/package-lock.json")
+            git("commit", "-qm", "move between owners")
+            write("docs/file with a\nnewline.md")
+            git("add", "docs")
+            git("commit", "-qm", "docs")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            git("merge", "--no-ff", "-qm", "test merge", "topic")
+            merge = git("rev-parse", "HEAD")
+            expected = {"neovim", "vscode"}
+            self.assertEqual(expected, run_scope("pull_request", merge))
+            self.assertEqual(expected, run_scope("push", head, base))
+            for event in ("release", "workflow_dispatch"):
+                self.assertEqual(ci_scope.ALL, run_scope(event, head))
+            self.assertEqual(ci_scope.ALL, run_scope("push", head, "0" * 40))
+
+    def test_platform_required_checks_report_selected_work_and_scope_errors(self):
+        for workflow, reporter, workload, suite in (
+            ("release.yml", "build", "package", "release"),
+            ("build-time.yml", "build-time", "measure", "build_time"),
+        ):
+            jobs = read_workflow(workflow)["jobs"]
+            report = jobs[reporter]
+            with self.subTest(workflow=workflow):
+                self.assertNotIn("name", report)
+                self.assertIn("!cancelled()", report["if"])
+                self.assertEqual("ubuntu-latest", report["runs-on"])
+                dependencies = {"scope", workload}
+                if workflow == "release.yml":
+                    dependencies.update({"build-windows", "runtime-bundles"})
+                self.assertEqual(dependencies, set(report["needs"]))
+                self.assertEqual(jobs[workload]["strategy"]["matrix"], report["strategy"]["matrix"])
+                if workflow == "release.yml":
+                    rows = report["strategy"]["matrix"]["include"]
+                    self.assertEqual({("ubuntu-24.04", "linux-x86_64"),
+                                      ("macos-26", "macos-arm64"),
+                                      ("macos-26-intel", "macos-x86_64")},
+                                     {(row["os"], row["target"]) for row in rows})
+                else:
+                    self.assertEqual({"ubuntu-latest", "macos-latest"},
+                                     set(report["strategy"]["matrix"]["os"]))
+                command = report["steps"][0]["run"]
+                for suites, plan, work, success in (
+                    (json.dumps([suite]), "success", "success", True),
+                    ('["vscode"]', "success", "skipped", True),
+                    ("[]", "failure", "skipped", False),
+                    (json.dumps([suite]), "success", "skipped", False),
+                    (json.dumps([suite]), "success", "failure", False),
+                    ("{}", "success", "skipped", False),
+                ):
+                    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
+                                            env=dict(os.environ, SUITES=suites, SCOPE_RESULT=plan,
+                                                     WORK_RESULT=work, PACKAGE_RESULT=work,
+                                                     WINDOWS_RESULT=work, UNIX_BUNDLE_RESULT=work),
+                                            capture_output=True)
+                    self.assertEqual(success, result.returncode == 0, (suites, plan, work))
+
+    def test_single_bundle_requires_its_own_platform(self):
+        jobs = read_workflow("release.yml")["jobs"]
+        self.assertIn("github.event_name != 'pull_request'", jobs["test"]["if"])
+        command = jobs["build"]["steps"][0]["run"]
+        for suites, windows, unix, success in (
+            (["bundle_linux"], "skipped", "success", True),
+            (["bundle_macos"], "skipped", "skipped", False),
+            (["bundle_windows"], "success", "skipped", True),
+            (["bundle_windows"], "failure", "skipped", False),
+            (["bundle_windows", "bundle_linux"], "success", "success", True),
+        ):
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
+                                    env=dict(os.environ, SUITES=json.dumps(suites),
+                                             SCOPE_RESULT="success", PACKAGE_RESULT="skipped",
+                                             WINDOWS_RESULT=windows, UNIX_BUNDLE_RESULT=unix),
+                                    capture_output=True)
+            self.assertEqual(success, result.returncode == 0, (suites, windows, unix))
+
+    def test_scoped_workflows_share_the_same_planner(self):
+        for workflow in ("ci", "release", "build-time", "benchmark", "parity",
+                         "v4-acceptance", "coverage"):
+            with self.subTest(workflow=workflow):
+                scope = read_workflow(workflow + ".yml")["jobs"]["scope"]
+                self.assertEqual("./.github/workflows/ci-scope.yml", scope["uses"])
+        jobs = read_workflow("ci.yml")["jobs"]
         self.assertEqual({"ubuntu-latest", "macos-latest"},
-                         set(build_time["strategy"]["matrix"]["os"]))
+                         set(jobs["build-and-test"]["strategy"]["matrix"]["os"]))
+        self.assertIn("|| 'ubuntu-latest'", jobs["build-and-test"]["runs-on"])
+        cases = {"tree-sitter-wasm": "grammar", "textmate": "textmate",
+                 "vscode-package-dryrun": "vscode", "vscode-e2e": "vscode",
+                 "neovim-e2e": "neovim", "zed-package-validate": "zed", "zed-e2e": "zed_e2e"}
+        for job, suite in cases.items():
+            self.assertIn("'" + suite + "'", jobs[job]["if"])
+        self.assertIn("vscode_macos", jobs["vscode-e2e"]["strategy"]["matrix"]["os"])
+
+    def test_required_gate_blocks_the_change_when_its_owner_fails(self):
+        gate = read_workflow("ci.yml")["jobs"]["build-and-test-release"]
+        command = gate["steps"][0]["run"]
+        jobs = {name: {"result": "skipped"} for name in gate["needs"]}
+        jobs["scope"] = {"result": "success", "outputs": {"suites": '["vscode"]'}}
+        jobs["changes"]["result"] = "success"
+        jobs["vscode-package-dryrun"]["result"] = "success"
+        for result in ("success", "failure", "skipped", "cancelled"):
+            jobs["vscode-e2e"]["result"] = result
+            run = subprocess.run([sys.executable, "-c", command], capture_output=True,
+                                 env=dict(os.environ, JOBS=json.dumps(jobs)))
+            self.assertEqual(result == "success", run.returncode == 0, result)
+        jobs["vscode-e2e"]["result"] = "success"
+        jobs["scope"]["result"] = "failure"
+        run = subprocess.run([sys.executable, "-c", command], capture_output=True,
+                             env=dict(os.environ, JOBS=json.dumps(jobs)))
+        self.assertNotEqual(0, run.returncode)
 
     def test_coverage_has_manual_dependencies_and_runtime_budget(self):
         coverage = read_workflow("coverage.yml")["jobs"]["coverage"]
-        self.assertGreaterEqual(int(coverage["timeout-minutes"]), 120)
+        self.assertGreaterEqual(int(coverage["timeout-minutes"]), 210)
         install = next(step["run"] for step in coverage["steps"]
                        if step.get("name") == "Install dependencies")
         for package in ("libgl1-mesa-dev", "libx11-dev", "libxrandr-dev",
@@ -133,13 +245,21 @@ class RequiredWorkflowTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, install)
 
-    def test_contract_tests_run_before_path_filtering(self):
-        steps = read_workflow("ci.yml")["jobs"]["changes"]["steps"]
-        index = next(i for i, step in enumerate(steps)
-                     if "python tests/ci/test_required_workflows.py" in step.get("run", ""))
-        self.assertNotIn("if", steps[index])
-        self.assertLess(index, next(i for i, step in enumerate(steps)
-                                   if step.get("id") == "filter"))
+    def test_superseded_pr_commits_share_a_cancellable_group(self):
+        for name in ("parity", "v4-acceptance", "build-time", "slos", "soak", "tsan"):
+            with self.subTest(workflow=name):
+                concurrency = read_workflow(name + ".yml")["concurrency"]
+                self.assertIn("github.ref", concurrency["group"])
+                self.assertIn("github.event_name == 'pull_request'", concurrency["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push' && 'main'",
+                      read_workflow("build-time.yml")["concurrency"]["group"])
+
+    def test_contract_tests_run_on_every_ci_event(self):
+        job = read_workflow("ci.yml")["jobs"]["changes"]
+        self.assertIn("!cancelled()", job["if"])
+        test = next(step for step in job["steps"]
+                    if "python tests/ci/test_required_workflows.py" in step.get("run", ""))
+        self.assertNotIn("if", test)
 
 
 if __name__ == "__main__":

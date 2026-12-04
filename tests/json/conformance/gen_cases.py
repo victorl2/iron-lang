@@ -507,6 +507,24 @@ def gen_string_offsets():
                     m.add("accept", jstr(body), "%s at offset %d of %d" % (desc, k, n))
         # The document ends right after the string body: unterminated.
         m.add("reject:4000", b'"' + b"x" * n, "unterminated string of %d bytes" % n)
+    # Exercise quote and escape carry between 64-byte SIMD blocks. For
+    # odd runs the following quote is data, for even runs it ends the string.
+    for boundary in (64, 128, 192):
+        for start in range(boundary - 3, boundary + 2):
+            for count in (1, 2, 3, 4, 63, 64, 65, 128):
+                prefix = b'["' + b"x" * (start - 2)
+                quote = b'"x"' if count % 2 else b'"'
+                m.add("accept", prefix + bytes([92]) * count + quote + b",0]",
+                      f"{count} backslashes at offset {start}")
+    # A closing quote several blocks after a special byte must still trigger
+    # validation and decoding. Adjacent ASCII strings must reset the carry.
+    for offset in (62, 63, 64, 65):
+        prefix = b'["' + b"a" * (offset - 2)
+        suffix = b'b' * 129 + b'","ascii",""]'
+        for sp, expectation in [(b"\\t", "accept"), (b"\xc3\xa9", "accept"),
+                                (b"\x01", "reject:4004"), (b"\x80", "reject:4003")]:
+            m.add(expectation, prefix + sp + suffix,
+                  f"special byte {sp.hex()} at {offset}, closing quote two blocks later")
     return m
 
 # ── structure ──────────────────────────────────────────────────────────────

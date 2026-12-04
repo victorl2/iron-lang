@@ -32,6 +32,7 @@
 #include "util/strbuf.h"
 #include "analyzer/typo_candidate.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/view_check.h"
 #include "comptime/comptime.h"
 #include "vendor/stb_ds.h"
 
@@ -88,11 +89,6 @@ typedef struct {
     char        *key;   /* stb_ds strdup key */
     Iron_Type   *value;
 } NarrowEntry;
-
-typedef struct {
-    char        *key;   /* stb_ds strdup key -- handle name */
-    Iron_Type   *value; /* spawn body return type */
-} SpawnResultEntry;
 
 typedef struct {
     char        *key;   /* stb_ds strdup key -- mangled name */
@@ -188,7 +184,7 @@ typedef struct {
      * start: `if c { x = null }` leaves x un-narrowed after the if. */
     const char       **narrow_kills;
     Iron_Program      *program;              /* for method return type lookup */
-    SpawnResultEntry  *spawn_result_types;   /* stb_ds map: handle_name -> body return type */
+    unsigned           target_features;
     int                spawn_body_depth;     /* value returns infer a task result only here */
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
@@ -1614,6 +1610,14 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
         iron_type_equals(decl_t->array.elem, init_t->array.elem)) {
         return false;
     }
+    /* A plain list accepts any storage alignment. Its descriptor retains
+     * the actual alignment when borrowed by a mutable parameter. */
+    if (decl_t->kind == IRON_TYPE_ARRAY && init_t->kind == IRON_TYPE_ARRAY &&
+        decl_t->array.size < 0 && init_t->array.size < 0 &&
+        (decl_t->array.storage_align || init_t->array.storage_align))
+        return (!decl_t->array.storage_align ||
+                 decl_t->array.storage_align == init_t->array.storage_align) &&
+               iron_type_equals(decl_t->array.elem, init_t->array.elem);
     if (iron_type_equals(decl_t, init_t)) return true;
     /* No implicit numeric conversion, Int32 -> Int included (manual 2):
      * `a *= b` with a: Int and b: Int32 built while `b *= a` did not. */
@@ -2463,6 +2467,51 @@ static int array_size_value(TypeCtx *ctx, Iron_Node *n) {
     return -1;
 }
 
+static void set_list_attributes(TypeCtx *ctx, Iron_Type *type, const Iron_TypeAnnotation *ann) {
+    type->array.layout_hint = ann->layout_hint;
+    type->array.is_unordered = ann->is_unordered;
+    type->array.storage_align = ann->storage_align;
+    if (ann->storage_align && ann->storage_align != IRON_ALIGN_CACHELINE &&
+        ann->storage_align < iron_natural_alignment(type->array.elem))
+        emit_error(ctx, IRON_ERR_ALIGN_VALUE, ann->span,
+                   "list storage alignment is below its element's natural alignment", NULL);
+}
+
+static bool task_representation_name(const char *name) {
+    return name && (strcmp(name, "IronTaskHandle") == 0 ||
+                    strcmp(name, "IronTaskTicket") == 0);
+}
+
+static bool reject_task_representation(TypeCtx *ctx, const char *name, Iron_Span span) {
+    if (!task_representation_name(name) || iron_stdlib_origin_is_stub_file(span.filename))
+        return false;
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span,
+               "task handles can only be created by spawn",
+               "use Task[T] in declarations and move a handle with take()");
+    return true;
+}
+
+static bool is_task_handle(const Iron_Type *type) {
+    return type && type->kind == IRON_TYPE_OBJECT && type->object.decl &&
+           strcmp(type->object.decl->name, "IronTaskHandle") == 0;
+}
+
+static Iron_Type *task_type(TypeCtx *ctx, Iron_Type *result) {
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, "IronTaskHandle");
+    /* Analyzer-only callers can omit the standard library. */
+    Iron_ObjectDecl *decl = sym && sym->type && sym->type->kind == IRON_TYPE_OBJECT
+                                ? sym->type->object.decl : NULL;
+    if (!decl) {
+        static Iron_ObjectDecl bare_task = { .kind = IRON_NODE_OBJECT_DECL,
+                                             .name = "IronTaskHandle", .is_nocopy = true };
+        decl = &bare_task;
+    }
+    Iron_Type *type = iron_type_make_object(ctx->arena, decl);
+    if (!type) return iron_type_make_primitive(IRON_TYPE_ERROR);
+    type->object.elem = result ? result : iron_type_make_primitive(IRON_TYPE_INT);
+    return type;
+}
+
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     if (!ann_node) return iron_type_make_primitive(IRON_TYPE_VOID);
     /* HARD-05: cancel poll at type-annotation walker entry. */
@@ -2507,8 +2556,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, elem, size, ann->bounded);
         if (!arr) return iron_type_make_primitive(IRON_TYPE_ERROR);
-        arr->array.layout_hint  = ann->layout_hint;
-        arr->array.is_unordered = ann->is_unordered;
+        set_list_attributes(ctx, arr, ann);
         arr->array.is_bounded   = ann->bounded;
         if (ann->is_nullable) {
             Iron_Type *nb = iron_type_make_nullable(ctx->arena, arr);
@@ -2597,6 +2645,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     }
 
     const char *name = ann->name;
+    if (reject_task_representation(ctx, name, ann->span))
+        return iron_type_make_primitive(IRON_TYPE_ERROR);
     Iron_Type *base = NULL;
 
     /* Phase 87-02 SELF-01/02: resolve `Self` to the enclosing ObjectDecl type.
@@ -2682,8 +2732,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             /* Phase 48: propagate layout annotations; only safe if the wrapped
              * type is IRON_TYPE_ARRAY (not the IRON_TYPE_ERROR fallback). */
             if (base && base->kind == IRON_TYPE_ARRAY) {
-                base->array.layout_hint  = ann->layout_hint;
-                base->array.is_unordered = ann->is_unordered;
+                set_list_attributes(ctx, base, ann);
                 /* Phase 23 VEC-01: propagate bounded flag from annotation to type */
                 base->array.is_bounded   = ann->bounded;
             }
@@ -2697,6 +2746,14 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
 
         return base;
     }
+
+    /* A value or enum variant can have the same spelling as a built-in
+     * alias (MysqlValue.Bytes and Bytes). Only a type declaration shadows
+     * the alias when resolving a type annotation. */
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
+        sym->sym_kind != IRON_SYM_INTERFACE)
+        sym = NULL;
 
     /* Check primitives by name */
     if      (strcmp(name, "Int")     == 0) base = iron_type_make_primitive(IRON_TYPE_INT);
@@ -2717,14 +2774,39 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     /* A user type named `void` (legal: only C reserves the word) wins over
      * the lowercase spelling of Void. */
     else if (strcmp(name, "void")    == 0 &&
-             !iron_scope_lookup(ctx->global_scope, name))
+             !sym)
         base = iron_type_make_primitive(IRON_TYPE_VOID);
     else if (strcmp(name, "Void")    == 0) base = iron_type_make_primitive(IRON_TYPE_VOID);
+    else if (!sym &&
+             (!strcmp(name, "Simd") || !strcmp(name, "Mask"))) {
+        if (ann->generic_arg_count == 2) {
+            Iron_Type *elem = resolve_type_annotation(ctx, ann->generic_args[0]);
+            const char *width = ((Iron_TypeAnnotation *)ann->generic_args[1])->name;
+            char *end = NULL;
+            long lanes = width ? strtol(width, &end, 10) : 0;
+            if (width && end && !*end && lanes > 0 && lanes <= 128)
+                base = iron_type_make_simd(ctx->arena, elem, (unsigned)lanes, !strcmp(name, "Mask"));
+        }
+        if (!base) {
+            emit_error(ctx, IRON_ERR_SIMD_SHAPE, ann_node->span,
+                       "invalid SIMD lane type or count", "use a fixed-width numeric lane and a supported power-of-two count");
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+    }
+    else if (strcmp(name, "Task") == 0 &&
+             (ann->generic_arg_count > 0 || !sym)) {
+        if (ann->generic_arg_count != 1) {
+            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span,
+                       "Task requires one result type", "write Task[T]");
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+        base = task_type(ctx, resolve_type_annotation(ctx, ann->generic_args[0]));
+    }
     /* Views (manual 2.15): `Bytes` is View[UInt8]. A user type of the same
      * name wins. */
     else if ((strcmp(name, "View") == 0 || strcmp(name, "ViewMut") == 0 ||
               strcmp(name, "Bytes") == 0) &&
-             !iron_scope_lookup(ctx->global_scope, name)) {
+             !sym) {
         bool is_bytes = strcmp(name, "Bytes") == 0;
         int want = is_bytes ? 0 : 1;
         if (ann->generic_arg_count != want) {
@@ -2757,10 +2839,11 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
     }
     else {
-        /* User-defined type: look up in global scope */
-        Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+        /* User-defined type in the global scope. */
         if (sym) {
             base = sym->type;
+            if (base && base->kind == IRON_TYPE_SIMD && ann->generic_arg_count)
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span, "SIMD alias takes no type arguments", NULL);
             report_private_interface(ctx, sym, ann->span);
             /* Phase 33 OQ-01 (Plan 33-02): enforce generic-object constraints
              * at the TYPE-ANNOTATION site. `Map[K: Hashable, V]` /
@@ -3009,6 +3092,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     }
 
     if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
+    bool was_simd = base->kind == IRON_TYPE_SIMD;
 
     /* Wrap in nullable if needed (on a list annotation, `[Int]?`, the `?`
      * is the list's: the parser routes `[Int?]` through array_elem_ann) */
@@ -3029,8 +3113,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         /* Phase 48: propagate layout annotations; only safe if the wrapped
          * type is IRON_TYPE_ARRAY (not the IRON_TYPE_ERROR fallback). */
         if (base && base->kind == IRON_TYPE_ARRAY) {
-            base->array.layout_hint  = ann->layout_hint;
-            base->array.is_unordered = ann->is_unordered;
+            set_list_attributes(ctx, base, ann);
             /* Phase 23 VEC-01: propagate bounded flag from annotation to type */
             base->array.is_bounded   = ann->bounded;
         }
@@ -3040,6 +3123,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         }
     }
 
+    ann->simd_type = was_simd ? base : NULL;
     return base;
 }
 
@@ -4079,6 +4163,14 @@ static const char *params_signature(TypeCtx *ctx, const char *name, Iron_Node **
  * (E0267), which the call mutates. */
 static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
     if (!pp || pp->kind != IRON_NODE_PARAM || !pp->is_var || !arg) return;
+    if (arg->kind == IRON_NODE_INDEX) {
+        Iron_Type *indexed = check_expr(ctx, ((Iron_IndexExpr *)arg)->object);
+        if (indexed && indexed->kind == IRON_TYPE_SIMD) {
+            emit_error(ctx, IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT, arg->span,
+                       "a SIMD lane has no separate storage", "replace the lane with with(i, x)");
+            return;
+        }
+    }
     mark_requires_mutable(ctx, arg);
     if (arg_source_is_mutable(ctx, arg)) return;
     char msg[256];
@@ -4606,11 +4698,48 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     /* A binding of that name shadows the type. */
     Iron_Symbol *local = tc_lookup(ctx, type_name);
     if (local && local->sym_kind != IRON_SYM_TYPE) return NULL;
+    Iron_Type *vector = local && local->type && local->type->kind == IRON_TYPE_SIMD ? local->type : NULL;
+    if (vector) {
+        const Iron_IntrinsicInfo *op = iron_intrinsic_find(mc->method,
+            vector->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR, true);
+        if (!op) {
+            emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, "unknown SIMD constructor", NULL);
+            return intr_error(mc);
+        }
+        if (op->id == IRON_INTR_SIMD_FROM_ARRAY || op->id == IRON_INTR_SIMD_FROM_BITS || op->id == IRON_INTR_SIMD_FROM_LANES) {
+            Iron_Type *u64 = iron_type_make_primitive(IRON_TYPE_UINT64);
+            int argc = op->id == IRON_INTR_SIMD_FROM_LANES ? (int)vector->simd.lanes : 1;
+            if (op->id == IRON_INTR_SIMD_FROM_LANES && argc != mc->arg_count) {
+                emit_error(ctx, IRON_ERR_SIMD_LANE_COUNT, mc->span, "lane literal count must match the vector width", NULL);
+                return intr_error(mc);
+            }
+            if (!intr_argc(ctx, mc, argc, op)) return intr_error(mc);
+            Iron_Type *arg = op->id == IRON_INTR_SIMD_FROM_ARRAY
+                ? iron_type_make_array(ctx->arena, vector->simd.elem, vector->simd.lanes, false)
+                : op->id == IRON_INTR_SIMD_FROM_BITS
+                ? (vector->simd.lanes == 128 ? intr_tuple2(ctx, u64, u64) : u64)
+                : vector->simd.elem;
+            for (int i = 0; i < argc; i++) intr_arg(ctx, mc, i, arg);
+            return intr_finish(mc, op->id, vector);
+        }
+        int argc = op->id == IRON_INTR_SIMD_LOAD_OR ? 3 : op->id == IRON_INTR_SIMD_LOAD ? 2 :
+                   op->id == IRON_INTR_SIMD_SPLAT ? 1 : 0;
+        if (!intr_argc(ctx, mc, argc, op)) return intr_error(mc);
+        if (argc == 1) intr_arg(ctx, mc, 0, vector->simd.elem);
+        if (argc >= 2) {
+            intr_arg(ctx, mc, 0, iron_type_make_view(ctx->arena, vector->simd.elem, false));
+            intr_arg(ctx, mc, 1, iron_type_make_primitive(IRON_TYPE_INT));
+            if (argc == 3) intr_arg(ctx, mc, 2, vector->simd.elem);
+        }
+        return intr_finish(mc, op->id, vector);
+    }
     Iron_Type *prim = intr_primitive_named(type_name);
     unsigned recv = 0;
     if (prim && iron_type_is_float(prim)) recv = IRON_INTR_RECV_FLOAT;
     else if (prim && intr_is_signed(prim)) recv = IRON_INTR_RECV_SIGNED | IRON_INTR_RECV_INT;
     else if (prim) recv = IRON_INTR_RECV_INT;
+    else if (!strcmp(type_name, "Simd")) recv = IRON_INTR_RECV_SIMD_NS;
+    else if (!strcmp(type_name, "Target")) recv = IRON_INTR_RECV_TARGET;
     else if (strcmp(type_name, "Hint") == 0) recv = IRON_INTR_RECV_HINT;
     else if (strcmp(type_name, "String") == 0) recv = IRON_INTR_RECV_STRING;
     else if (strcmp(type_name, "StringBuilder") == 0) recv = IRON_INTR_RECV_SB;
@@ -4624,6 +4753,59 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, intr_unsigned_of(prim));
             return intr_finish(mc, info->id, prim);
+        case IRON_INTR_HINT_PREFETCH: {
+            if (!intr_argc(ctx, mc, 2, info)) return intr_error(mc);
+            Iron_Type *view = check_expr(ctx, mc->args[0]);
+            if (!view || view->kind != IRON_TYPE_VIEW)
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span,
+                           "prefetch expects a view", "use bytes(), view() or view_mut()");
+            intr_arg(ctx, mc, 1, int_t);
+            return intr_finish(mc, info->id, iron_type_make_primitive(IRON_TYPE_VOID));
+        }
+        case IRON_INTR_SIMD_CLMUL: {
+            if (!intr_argc(ctx, mc, 2, info)) return intr_error(mc);
+            Iron_Type *u64 = iron_type_make_primitive(IRON_TYPE_UINT64);
+            intr_arg(ctx, mc, 0, u64); intr_arg(ctx, mc, 1, u64);
+            return intr_finish(mc, info->id, intr_tuple2(ctx, u64, u64));
+        }
+        case IRON_INTR_SIMD_SHUFFLE: case IRON_INTR_SIMD_CONCAT: {
+            bool shuffle = info->id == IRON_INTR_SIMD_SHUFFLE;
+            if (!intr_argc(ctx, mc, shuffle ? 3 : 2, info)) return intr_error(mc);
+            Iron_Type *v = check_expr(ctx, mc->args[0]);
+            if (!v || v->kind != IRON_TYPE_SIMD || v->simd.mask) {
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span, "operation requires two vectors of the same type", NULL);
+                return intr_error(mc);
+            }
+            intr_arg(ctx, mc, 1, v);
+            int n = 2 * (int)v->simd.lanes;
+            if (shuffle) {
+                Iron_ArrayLit *indices = mc->args[2]->kind == IRON_NODE_ARRAY_LIT ? (Iron_ArrayLit *)mc->args[2] : NULL;
+                if (!indices) {
+                    emit_error(ctx, IRON_ERR_SIMD_SHUFFLE, mc->span, "shuffle requires a literal list of constant indices", NULL);
+                    return intr_error(mc);
+                }
+                for (int i = 0; i < indices->element_count; i++) {
+                    long long index;
+                    if (!size_constant(ctx, indices->elements[i], &index) || index < 0 || index >= n) {
+                        emit_error(ctx, IRON_ERR_SIMD_SHUFFLE, indices->elements[i]->span,
+                                   "shuffle index must be a constant inside the concatenated inputs", NULL);
+                        return intr_error(mc);
+                    }
+                }
+                n = indices->element_count;
+                intr_arg(ctx, mc, 2, iron_type_make_array(ctx->arena, int_t, n, false));
+            }
+            Iron_Type *result = iron_type_make_simd(ctx->arena, v->simd.elem, n, false);
+            if (!result) {
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "result has an unsupported vector width", NULL);
+                return intr_error(mc);
+            }
+            return intr_finish(mc, info->id, result);
+        }
+        case IRON_INTR_TARGET_HAS:
+            if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
+            intr_arg(ctx, mc, 0, int_t);
+            return intr_finish(mc, info->id, bool_t);
         case IRON_INTR_HINT_LIKELY:
         case IRON_INTR_HINT_UNLIKELY:
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
@@ -4659,6 +4841,124 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                          Iron_Type *recv_t) {
     if (!recv_t || !mc->method) return NULL;
     unsigned recv = 0;
+    if (recv_t->kind == IRON_TYPE_SIMD) {
+        const Iron_IntrinsicInfo *op = iron_intrinsic_find(mc->method,
+            recv_t->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR, false);
+        if (!op) {
+            emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, "unknown SIMD method", NULL);
+            return intr_error(mc);
+        }
+        Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
+        Iron_Type *result = recv_t;
+        int argc = op->id == IRON_INTR_SIMD_WITH || op->id == IRON_INTR_SIMD_STORE ||
+                   op->id == IRON_INTR_SIMD_SELECT ? 2 :
+                   op->id == IRON_INTR_SIMD_LOOKUP || op->id == IRON_INTR_SIMD_ADD_SAT ||
+                   op->id == IRON_INTR_SIMD_SUB_SAT ? 1 : 0;
+        if (op->id == IRON_INTR_SIMD_MIN || op->id == IRON_INTR_SIMD_MAX) argc = 1;
+        if (op->id == IRON_INTR_SIMD_BLEND || op->id == IRON_INTR_SIMD_PREV) argc = 2;
+        bool conversion = op->id == IRON_INTR_SIMD_CONVERT || op->id == IRON_INTR_SIMD_BITCAST || op->id == IRON_INTR_SIMD_NARROW_SAT;
+        if (mc->generic_arg_count != (int)conversion) {
+            emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, "wrong number of vector type arguments", NULL);
+            return intr_error(mc);
+        }
+        if (!intr_argc(ctx, mc, argc, op)) return intr_error(mc);
+        switch ((int)op->id) {
+            case IRON_INTR_SIMD_BITS:
+                result = iron_type_make_primitive(IRON_TYPE_UINT64);
+                if (recv_t->simd.lanes == 128) result = intr_tuple2(ctx, result, result);
+                break;
+            case IRON_INTR_SIMD_MIN: case IRON_INTR_SIMD_MAX:
+                intr_arg(ctx, mc, 0, recv_t); break;
+            case IRON_INTR_SIMD_BLEND:
+                intr_arg(ctx, mc, 0, recv_t);
+                intr_arg(ctx, mc, 1, iron_type_make_simd(ctx->arena, recv_t->simd.elem, recv_t->simd.lanes, true));
+                break;
+            case IRON_INTR_SIMD_TO_ARRAY:
+                result = iron_type_make_array(ctx->arena, recv_t->simd.elem, recv_t->simd.lanes, false);
+                break;
+            case IRON_INTR_SIMD_PREV: {
+                long long count;
+                intr_arg(ctx, mc, 0, int_t); intr_arg(ctx, mc, 1, recv_t);
+                if (!size_constant(ctx, mc->args[0], &count) || count < 0 || count > recv_t->simd.lanes) {
+                    emit_error(ctx, IRON_ERR_INDEX_OUT_OF_BOUNDS, mc->span, "prev needs a constant from zero through the lane count", NULL);
+                    return intr_error(mc);
+                }
+                break;
+            }
+            case IRON_INTR_SIMD_LOW: case IRON_INTR_SIMD_HIGH:
+                result = iron_type_make_simd(ctx->arena, recv_t->simd.elem, recv_t->simd.lanes / 2, false);
+                if (!result) {
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "half of this vector is smaller than a supported vector", NULL);
+                    return intr_error(mc);
+                }
+                break;
+            case IRON_INTR_SIMD_REDUCE_AND: case IRON_INTR_SIMD_REDUCE_OR: case IRON_INTR_SIMD_REDUCE_XOR:
+                if (!iron_type_is_integer(recv_t->simd.elem)) {
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "bitwise reductions require integer lanes", NULL);
+                    return intr_error(mc);
+                }
+                /* fall through */
+            case IRON_INTR_SIMD_REDUCE_ADD: case IRON_INTR_SIMD_REDUCE_MIN: case IRON_INTR_SIMD_REDUCE_MAX:
+                result = recv_t->simd.elem; break;
+            case IRON_INTR_SIMD_CONVERT: case IRON_INTR_SIMD_BITCAST: case IRON_INTR_SIMD_NARROW_SAT: {
+                result = resolve_type_annotation(ctx, mc->generic_args[0]);
+                bool ok = result && result->kind == IRON_TYPE_SIMD && !result->simd.mask;
+                if (ok) {
+                    unsigned src = iron_simd_lane_bits(recv_t->simd.elem->kind), dst = iron_simd_lane_bits(result->simd.elem->kind);
+                    ok = op->id == IRON_INTR_SIMD_BITCAST ? src * recv_t->simd.lanes == dst * result->simd.lanes :
+                        recv_t->simd.lanes == result->simd.lanes;
+                    if (op->id == IRON_INTR_SIMD_NARROW_SAT)
+                        ok = ok && iron_type_is_integer(recv_t->simd.elem) && iron_type_is_integer(result->simd.elem) && dst <= src;
+                }
+                if (!ok) {
+                    emit_error(ctx, IRON_ERR_SIMD_CONVERT, mc->span, "incompatible SIMD conversion shape or lane type", NULL);
+                    return intr_error(mc);
+                }
+                break;
+            }
+            case IRON_INTR_SIMD_COUNT: result = int_t; break;
+            case IRON_INTR_SIMD_ANY: case IRON_INTR_SIMD_ALL: case IRON_INTR_SIMD_NONE:
+                result = iron_type_make_primitive(IRON_TYPE_BOOL); break;
+            case IRON_INTR_SIMD_WITH:
+                intr_arg(ctx, mc, 0, int_t); intr_arg(ctx, mc, 1, recv_t->simd.elem); break;
+            case IRON_INTR_SIMD_STORE:
+                intr_arg(ctx, mc, 0, iron_type_make_view(ctx->arena, recv_t->simd.elem, true));
+                intr_arg(ctx, mc, 1, int_t);
+                result = iron_type_make_primitive(IRON_TYPE_VOID); break;
+            case IRON_INTR_SIMD_LOOKUP:
+                result = check_expr(ctx, mc->args[0]);
+                if (recv_t->simd.elem->kind != IRON_TYPE_UINT8 || recv_t->simd.lanes != 16 ||
+                    !result || result->kind != IRON_TYPE_SIMD || result->simd.mask ||
+                    result->simd.elem->kind != IRON_TYPE_UINT8) {
+                    emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
+                               "lookup requires a U8x16 table and unsigned byte vector indices", NULL);
+                    return intr_error(mc);
+                }
+                /* x86 baseline lacks SSSE3. A multiversion entry point also
+                 * has native clones, so diagnose only unspecialized bodies. */
+                if (ctx->program && (ctx->program->simd_off ||
+                    (!ctx->target_features && ctx->program->target_arch &&
+                     !strcmp(ctx->program->target_arch, "x86_64") &&
+                     ((ctx->program->target_cpu && !strcmp(ctx->program->target_cpu, "x86-64")) ||
+                      (!ctx->program->target_cpu && ctx->program->target_os &&
+                       strcmp(ctx->program->target_os, "macos")))))) {
+                    emit_warning(ctx, IRON_WARN_SIMD_EMULATED, mc->span,
+                                 "byte table lookup uses scalar emulation for this target",
+                                 ctx->program->simd_off ? "use --simd=dispatch for hardware lookup" :
+                                 "add //iron:multiversion=x86-64-v2 above the kernel");
+                }
+                break;
+            case IRON_INTR_SIMD_SELECT:
+                result = iron_type_make_simd(ctx->arena, recv_t->simd.elem, recv_t->simd.lanes, false);
+                intr_arg(ctx, mc, 0, result); intr_arg(ctx, mc, 1, result); break;
+            case IRON_INTR_SIMD_ADD_SAT: case IRON_INTR_SIMD_SUB_SAT:
+                intr_arg(ctx, mc, 0, recv_t);
+                if (!iron_type_is_integer(recv_t->simd.elem))
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "saturation requires integer lanes", NULL);
+                break;
+        }
+        return intr_finish(mc, op->id, result);
+    }
     if (is_integer_kind(recv_t))
         recv = IRON_INTR_RECV_INT | (intr_is_signed(recv_t) ? IRON_INTR_RECV_SIGNED : 0);
     else if (iron_type_is_float(recv_t)) recv = IRON_INTR_RECV_FLOAT;
@@ -4696,6 +4996,25 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     Iron_Type *elem = recv_t->kind == IRON_TYPE_ARRAY ? recv_t->array.elem
                     : recv_t->kind == IRON_TYPE_VIEW ? recv_t->view.elem : NULL;
     switch ((int)info->id) {
+        case IRON_INTR_VIEW_BLOCKS: {
+            if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
+            if (ctx->for_iterable != (Iron_Node *)mc) {
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span,
+                           "blocks is only available as the iterable of a for loop", NULL);
+                return intr_error(mc);
+            }
+            Iron_Type *v = mc->generic_arg_count == 1
+                ? resolve_type_annotation(ctx, mc->generic_args[0]) : NULL;
+            if (!v || v->kind != IRON_TYPE_SIMD || v->simd.mask ||
+                !iron_type_equals(v->simd.elem, elem)) {
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
+                           "blocks requires a vector type with the same element type as its view",
+                           "for example, for block in bytes.blocks[U8x64](0)");
+                return intr_error(mc);
+            }
+            intr_arg(ctx, mc, 0, elem);
+            return intr_finish(mc, info->id, v);
+        }
         /* ── integers ── */
         case IRON_INTR_LEADING_ZEROS:
         case IRON_INTR_TRAILING_ZEROS:
@@ -4932,6 +5251,11 @@ static void bind_from_expected_instance(Iron_Node *tmpl, Iron_Type *expd,
 /* `Channel[Int](4)`: build the `Channel.new(4)` call the pipeline knows,
  * type-check it, and apply the explicit type argument to the result. The
  * synthesized call is returned through *desugared for the lowering. */
+static bool simd_ctor(TypeCtx *ctx, const char *name) {
+    Iron_Symbol *sym = name ? tc_lookup(ctx, name) : NULL;
+    return sym && sym->sym_kind == IRON_SYM_TYPE && sym->type && sym->type->kind == IRON_TYPE_SIMD && !sym->type->simd.mask;
+}
+
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
                                             Iron_Node **generic_args, int generic_arg_count,
                                             Iron_Node **args, int arg_count,
@@ -4956,6 +5280,10 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     mc->arg_count = arg_count;
     mc->is_ctor_desugar = true;
     *desugared = (Iron_Node *)mc;
+    if (simd_ctor(ctx, type_name)) {
+        mc->method = "from_lanes";
+        return check_intrinsic_static(ctx, mc, type_name);
+    }
 
     /* Channel[T](capacity), Mutex[T](value), RWLock[T](value): one
      * argument, and a channel's capacity is an integer. The C called the
@@ -5920,6 +6248,18 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            Iron_Symbol *target_sym = tc_lookup(ctx, id->name);
+            if (target_sym && target_sym->decl_node && target_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
+                unsigned required = ((Iron_FuncDecl *)target_sym->decl_node)->target_features;
+                bool compatible = ctx->target_features == required ||
+                    (required < IRON_CPU_ARM_AES && ctx->target_features < IRON_CPU_ARM_AES &&
+                     ctx->target_features >= required);
+                if (required && (node != ctx->call_callee || !compatible)) {
+                    emit_error(ctx, IRON_ERR_SIMD_TARGET, node->span,
+                               "target-specific function cannot be called or captured from this context",
+                               "use a multiversion entry point or an equally capable target on the caller");
+                }
+            }
             /* A built-in function (println, len, ...) has no function
              * value: the C emitter writes its calls inline. Naming one
              * anywhere but as a callee built a closure from nothing. */
@@ -6025,6 +6365,39 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                op == IRON_TOK_AMP  || op == IRON_TOK_PIPE ||
                                op == IRON_TOK_CARET);
 
+            if (lt && rt && (lt->kind == IRON_TYPE_SIMD || rt->kind == IRON_TYPE_SIMD)) {
+                Iron_Type *v = lt->kind == IRON_TYPE_SIMD ? lt : rt;
+                Iron_Type *other = v == lt ? rt : lt;
+                Iron_Node *scalar = v == lt ? be->right : be->left;
+                bool bitop = op == IRON_TOK_AMP || op == IRON_TOK_PIPE || op == IRON_TOK_CARET;
+                bool arithmetic = op == IRON_TOK_PLUS || op == IRON_TOK_MINUS || op == IRON_TOK_STAR ||
+                                  (op == IRON_TOK_SLASH && iron_type_is_float(v->simd.elem));
+                bool allowed = bitop && (v->simd.mask || iron_type_is_integer(v->simd.elem));
+                allowed |= !v->simd.mask && (arithmetic || is_comparison);
+                bool shift = op == IRON_TOK_SHL || op == IRON_TOK_SHR;
+                if (shift) {
+                    allowed = lt == v && !v->simd.mask && iron_type_is_integer(v->simd.elem) &&
+                              (iron_type_is_integer(rt) || (rt->kind == IRON_TYPE_SIMD && !rt->simd.mask &&
+                               rt->simd.lanes == v->simd.lanes && iron_type_is_integer(rt->simd.elem)));
+                } else if (!iron_type_equals(v, other)) {
+                    if (!v->simd.mask && is_int_literal_narrowing(v->simd.elem, other, scalar))
+                        retype_int_constant(scalar, v->simd.elem, 0);
+                    else {
+                        allowed = false;
+                        literal_range_error(ctx, v->simd.elem, other, scalar);
+                    }
+                }
+                if (!allowed) {
+                    int code = op == IRON_TOK_SLASH && iron_type_is_integer(v->simd.elem)
+                        ? IRON_ERR_SIMD_DIVISION : IRON_ERR_TYPE_MISMATCH;
+                    emit_error(ctx, code, be->span, "invalid SIMD operands", "use vectors of the same type or splat a scalar");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                } else {
+                    result = is_comparison ? iron_type_make_simd(ctx->arena, v->simd.elem, v->simd.lanes, true) : v;
+                }
+                be->resolved_type = result;
+                break;
+            }
             if (lt && rt && lt->kind != IRON_TYPE_ERROR && rt->kind != IRON_TYPE_ERROR) {
                 /* Phase 20 PTR-11: pointer arithmetic in checked regime is
                  * forbidden. Fires for + - * / %% when EITHER operand is
@@ -6403,6 +6776,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         break;
                     }
                 }
+                if (ue->operand->kind == IRON_NODE_INDEX) {
+                    Iron_Type *vt = check_expr(ctx, ((Iron_IndexExpr *)ue->operand)->object);
+                    if (vt && vt->kind == IRON_TYPE_SIMD)
+                        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, ue->span, "a SIMD lane has no address", NULL);
+                }
                 bool is_var_src = arg_source_is_mutable(ctx, ue->operand);
                 mark_requires_mutable(ctx, ue->operand);
                 Iron_Type *ptr_t = iron_type_make_ptr(ctx->arena,
@@ -6415,7 +6793,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
             Iron_Type *ot = check_expr(ctx, ue->operand);
-            if (ue->op == IRON_TOK_NOT) {
+            if (ot && ot->kind == IRON_TYPE_SIMD &&
+                ((ue->op == IRON_TOK_MINUS && !ot->simd.mask) ||
+                 (ue->op == IRON_TOK_TILDE && (ot->simd.mask || iron_type_is_integer(ot->simd.elem))))) {
+                result = ot;
+            } else if (ue->op == IRON_TOK_NOT) {
                 if (ot && ot->kind != IRON_TYPE_BOOL && ot->kind != IRON_TYPE_ERROR) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ue->span,
                                "'not' operator requires Bool operand", NULL);
@@ -6450,6 +6832,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
+            if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+                reject_task_representation(ctx, ((Iron_Ident *)ce->callee)->name, ce->span)) {
+                ce->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* range(n) is what a for loop walks; it has no value of its own
              * yet (`val r = range(3)` was the Int 3), and keeping it to for
              * loops leaves room for it to become an iterator. A user
@@ -6498,7 +6885,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
                 if (cb && cb->kind == IRON_NODE_IDENT && ((Iron_Ident *)cb)->name &&
-                    ctor_desugar_method(((Iron_Ident *)cb)->name)) {
+                    (ctor_desugar_method(((Iron_Ident *)cb)->name) || simd_ctor(ctx, ((Iron_Ident *)cb)->name))) {
                     result = check_container_construct(ctx, ((Iron_Ident *)cb)->name,
                                                        cga, cgn, ce->args, ce->arg_count,
                                                        ce->span, &ce->desugared, expd);
@@ -7170,7 +7557,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
             /* Check arg count */
             int expected_count = callee_type->func.param_count;
-
             /* Phase 18 PARM-03: lookup callee FuncDecl once for per-param
              * is_var enforcement at the call site. Free-function path; the
              * IRON_NODE_METHOD_CALL handler below carries the method-call
@@ -7194,6 +7580,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     fd_for_parm = (Iron_FuncDecl *)fn_sym->decl_node;
                 }
             }
+            if (ctx->target_features != (fd_for_parm ? fd_for_parm->target_features : 0u)) {
+                for (int i = -1; i < expected_count; i++) {
+                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
+                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                        emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
+                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+                }
+            }
+
 
             /* Builtin assert takes an optional message: assert(cond). */
             bool assert_without_msg = false;
@@ -7438,23 +7833,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
-            /* A spawn handle has no methods: `handle.done()` / `.result()`
-             * type-checked as Void and emitted undeclared C calls. */
-            if (mc->object && mc->object->kind == IRON_NODE_IDENT &&
-                ((Iron_Ident *)mc->object)->name && ctx->spawn_result_types &&
-                shgeti(ctx->spawn_result_types, ((Iron_Ident *)mc->object)->name) >= 0) {
-                const char *hn = ((Iron_Ident *)mc->object)->name;
-                char msg[256];
-                snprintf(msg, sizeof(msg), "spawn handle '%s' has no method '%s'",
-                         hn, mc->method ? mc->method : "?");
-                char hint[256];
-                snprintf(hint, sizeof(hint),
-                         "use `await %s` to wait for the task and get its result", hn);
-                emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, hint);
-                for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                mc->resolved_type = result;
-                break;
+            if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
+                Iron_Type *recv_t = check_expr(ctx, mc->object);
+                if (is_task_handle(recv_t)) {
+                    mc->is_task_take = true;
+                    mc->resolved_type = result = recv_t;
+                    break;
+                }
             }
 
             /* push / insert / set: the element argument takes the list's
@@ -9278,6 +9663,36 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+            if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
+                const char *ns = ((Iron_Ident *)fa->object)->name;
+                if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
+                    if (!strcmp(ns, "Target") && ctx->program) {
+                        if (!strcmp(fa->field, "arch")) fa->target_text = ctx->program->target_arch;
+                        if (!strcmp(fa->field, "os")) fa->target_text = ctx->program->target_os;
+                        if (fa->target_text) {
+                            result = iron_type_make_primitive(IRON_TYPE_STRING);
+                            fa->resolved_type = result;
+                            break;
+                        }
+                    }
+                    if (!strcmp(ns, "Target") && !strcmp(fa->field, "simd_bytes"))
+                        fa->simd_query = IRON_INTR_TARGET_WIDTH;
+                    if (!strcmp(ns, "Target") && !strcmp(fa->field, "cacheline"))
+                        fa->simd_query = IRON_INTR_TARGET_CACHELINE;
+                    if (!strcmp(ns, "CpuFeature")) {
+                        static const char *const features[] = {
+                            "Sse2", "Ssse3", "Avx2", "Avx512bw", "Neon", "Pmull", "Simd128", "Pclmul"
+                        };
+                        for (unsigned i = 0; i < sizeof(features)/sizeof(features[0]); i++)
+                            if (!strcmp(features[i], fa->field)) fa->simd_query = -(int)(1u << i);
+                    }
+                    if (!fa->simd_query)
+                        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, fa->span, "unknown target property or CPU feature", NULL);
+                    result = iron_type_make_primitive(fa->simd_query ? IRON_TYPE_INT : IRON_TYPE_ERROR);
+                    fa->resolved_type = result;
+                    break;
+                }
+            }
             if (fa->reflected_field) {
                 emit_error(ctx, IRON_ERR_REFLECTION_CONTEXT, fa->span,
                            "reflected field access is only valid during compile-time field expansion",
@@ -9389,6 +9804,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * ... synthesized when the stdlib stub is absent, e.g. LSP buffer
              * mode); treat that as "no such field" instead of dereferencing. */
             Iron_ObjectDecl *od = obj_type->object.decl;
+            if (od && task_representation_name(od->name)) {
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fa->span, "task handles are opaque",
+                           "await the handle or move it with take()");
+                fa->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             Iron_Type *field_type = NULL;
             Iron_Field *matched_field = NULL;
             for (int i = 0; od && i < od->field_count; i++) {
@@ -9458,6 +9879,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_ConstructExpr *ce = (Iron_ConstructExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
+            if (reject_task_representation(ctx, ce->type_name, ce->span)) {
+                ce->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* Phase 85 INIT-14 E0251: inside an init body, constructing an
              * instance of the enclosing type is delegation and is rejected.
              * Fires before the sym lookup so even an anonymous init that
@@ -9478,7 +9903,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * method call that used to spell these (`Channel.new(4)`), so
              * the construct is type-checked as that call and lowered
              * through it; `desugared` carries the synthetic node. */
-            if (ce->type_name && ctor_desugar_method(ce->type_name)) {
+            if (ce->type_name && (ctor_desugar_method(ce->type_name) || simd_ctor(ctx, ce->type_name))) {
                 result = check_container_construct(ctx, ce->type_name,
                                                    ce->generic_args, ce->generic_arg_count,
                                                    ce->args, ce->arg_count, ce->span,
@@ -9734,6 +10159,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                    idx_e->index->span, msg, NULL);
                     }
                 }
+            } else if (obj_type && obj_type->kind == IRON_TYPE_SIMD) {
+                result = obj_type->simd.mask ? iron_type_make_primitive(IRON_TYPE_BOOL) : obj_type->simd.elem;
+                if (!idx_type || !iron_type_is_integer(idx_type))
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, idx_e->index->span, "lane index must be an integer", NULL);
+                long long i;
+                if (try_get_constant_int(idx_e->index, &i) && (i < 0 || i >= obj_type->simd.lanes))
+                    emit_error(ctx, IRON_ERR_INDEX_OUT_OF_BOUNDS, idx_e->index->span, "SIMD lane index outside vector", NULL);
             } else if (obj_type && obj_type->kind == IRON_TYPE_VIEW) {
                 /* v[i]: element i of the view, bounds checked. */
                 result = obj_type->view.elem;
@@ -10123,7 +10555,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 ctx->in_drop_method = false;
                 int saved_iter_lists = ctx->iter_list_count;
                 ctx->iter_list_count = 0;
+                unsigned saved_target = ctx->target_features;
+                ctx->target_features = 0;
                 if (le->body) check_stmt(ctx, le->body);
+                ctx->target_features = saved_target;
                 ctx->iter_list_count = saved_iter_lists;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
@@ -10141,38 +10576,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
             Iron_Type *ht = check_expr(ctx, ae->handle);
-            /* `await 1`: only a spawn handle can be awaited (the C called
-             * the runtime with an integer). A handle is an object-kinded
-             * value (spawn's result). */
-            if (ht && ht->kind != IRON_TYPE_OBJECT && ht->kind != IRON_TYPE_ERROR) {
+            if (!is_task_handle(ht) && ht && ht->kind != IRON_TYPE_ERROR) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "'await' takes a spawn handle, got '%s'",
                          iron_type_to_string(ht, ctx->arena));
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ae->span, msg,
-                           "await the value of a `val h = spawn(...) { ... }`");
+                           "await a Task[T] value");
             }
-
-            /* The spawn body's result type, from the binding the handle
-             * name resolves to: the latest spawn with that name is not the
-             * one a shadowed (or an outer) handle refers to. */
-            Iron_Type *await_type = iron_type_make_primitive(IRON_TYPE_INT);
-            if (ae->handle && ae->handle->kind == IRON_NODE_IDENT) {
-                Iron_Ident *ident = (Iron_Ident *)ae->handle;
-                Iron_Symbol *hs = tc_lookup(ctx, ident->name);
-                Iron_Node *hd = hs ? hs->decl_node : NULL;
-                Iron_Node *init = NULL;
-                if (hd && hd->kind == IRON_NODE_VAL_DECL) init = ((Iron_ValDecl *)hd)->init;
-                else if (hd && hd->kind == IRON_NODE_VAR_DECL) init = ((Iron_VarDecl *)hd)->init;
-                if (init && init->kind == IRON_NODE_SPAWN && ((Iron_SpawnStmt *)init)->result_type) {
-                    await_type = ((Iron_SpawnStmt *)init)->result_type;
-                } else {
-                    int idx = shgeti(ctx->spawn_result_types, ident->name);
-                    if (idx >= 0) {
-                        await_type = ctx->spawn_result_types[idx].value;
-                    }
-                }
-            }
-            result = await_type;
+            result = is_task_handle(ht) && ht->object.elem ? ht->object.elem
+                       : iron_type_make_primitive(IRON_TYPE_ERROR);
             ae->resolved_type = result;
             break;
         }
@@ -10908,16 +11320,24 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
     return false;
 }
 
-static bool is_spawn_handle_expr(TypeCtx *ctx, Iron_Node *node) {
-    if (!node || node->kind != IRON_NODE_IDENT) return false;
-    Iron_Symbol *sym = tc_lookup(ctx, ((Iron_Ident *)node)->name);
-    Iron_Node *decl = sym ? sym->decl_node : NULL;
-    Iron_Node *init = NULL;
-    if (decl && decl->kind == IRON_NODE_VAL_DECL)
-        init = ((Iron_ValDecl *)decl)->init;
-    else if (decl && decl->kind == IRON_NODE_VAR_DECL)
-        init = ((Iron_VarDecl *)decl)->init;
-    return init && init->kind == IRON_NODE_SPAWN;
+static void check_pool(TypeCtx *ctx, Iron_Node *expr) {
+    if (!expr) return;
+    Iron_Type *type = check_expr(ctx, expr);
+    if (!type || type->kind != IRON_TYPE_OBJECT || !type->object.decl ||
+        strcmp(type->object.decl->name, "Pool") != 0) {
+        emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, expr->span,
+                   "expected a Pool for the worker pool argument",
+                   "create a worker pool with Pool(name, workers)");
+    }
+}
+
+static void check_bool_condition(TypeCtx *ctx, Iron_Type *type, Iron_Span span, const char *message) {
+    if (!type || type->kind == IRON_TYPE_BOOL || type->kind == IRON_TYPE_ERROR) return;
+    if (type->kind == IRON_TYPE_SIMD && type->simd.mask) {
+        emit_error(ctx, IRON_ERR_SIMD_CONDITION, span, message, "use m.any(), m.all() or m.none()");
+    } else {
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, message, NULL);
+    }
 }
 
 static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
@@ -11007,8 +11427,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (vd->init->kind == IRON_NODE_SPAWN) {
                     /* val h = spawn(...) { body } -- spawn as handle init */
                     check_stmt(ctx, vd->init);  /* processes the spawn node (handle_name already set) */
-                    /* The declared type for h is OBJECT (an Iron_Handle pointer) */
-                    init_type = iron_type_make_primitive(IRON_TYPE_OBJECT);
+                    init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
                     /* Thread the annotation like VAR_DECL does, so
                      * `val xs: [T] = []` infers its element type instead of
@@ -11016,12 +11435,6 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                     reject_type_as_value(ctx, vd->init);
                     init_type = check_expr_with_expected(ctx, vd->init, decl_type);
                 }
-            }
-
-            if (is_spawn_handle_expr(ctx, vd->init)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->init->span,
-                           "cannot copy a spawn handle",
-                           "a spawn handle owns one join operation; await the original handle once");
             }
 
             if (!decl_type && init_type) {
@@ -11225,17 +11638,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (vd->init->kind == IRON_NODE_SPAWN) {
                     /* var h = spawn(...) { body } -- spawn as handle init */
                     check_stmt(ctx, vd->init);
-                    init_type = iron_type_make_primitive(IRON_TYPE_OBJECT);
+                    init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
                     reject_type_as_value(ctx, vd->init);
                     init_type = check_expr_with_expected(ctx, vd->init, decl_type);
                 }
-            }
-
-            if (is_spawn_handle_expr(ctx, vd->init)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->init->span,
-                           "cannot copy a spawn handle",
-                           "a spawn handle owns one join operation; await the original handle once");
             }
 
             if (!decl_type && init_type) {
@@ -11410,6 +11817,12 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             if (as->target && as->target->kind == IRON_NODE_INDEX) {
                 Iron_IndexExpr *ti = (Iron_IndexExpr *)as->target;
                 Iron_Type *tt = check_expr(ctx, ti->object);
+                if (tt && tt->kind == IRON_TYPE_SIMD) {
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, as->target->span,
+                               "cannot assign to a SIMD lane", "replace the vector with v.with(i, x)");
+                    if (as->value) check_expr(ctx, as->value);
+                    break;
+                }
                 if (tt && tt->kind == IRON_TYPE_STRING) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, as->target->span,
                                "strings are immutable; cannot assign to a character",
@@ -12236,13 +12649,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             int if_kill_mark = narrowing_mark(ctx);
             for (int i = 0; i < n_conds; i++) {
                 Iron_Type *cond_type = check_expr(ctx, conds[i]);
-                if (cond_type && cond_type->kind != IRON_TYPE_BOOL &&
-                    cond_type->kind != IRON_TYPE_ERROR) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, conds[i]->span,
-                               i == 0 ? "if condition must be Bool"
-                                      : "elif condition must be Bool",
-                               NULL);
-                }
+                check_bool_condition(ctx, cond_type, conds[i] ? conds[i]->span : is_s->span,
+                                     i == 0 ? "if condition must be Bool" : "elif condition must be Bool");
                 if (track_init) {
                     shfree(ctx->unassigned_fields);
                     init_unassigned_clone(&ctx->unassigned_fields, pre);
@@ -12310,11 +12718,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
             Iron_Type *cond_type = check_expr(ctx, ws->condition);
-            if (cond_type && cond_type->kind != IRON_TYPE_BOOL &&
-                cond_type->kind != IRON_TYPE_ERROR) {
-                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ws->span,
-                           "while condition must be Bool", NULL);
-            }
+            check_bool_condition(ctx, cond_type, ws->span, "while condition must be Bool");
             /* Phase 85 INIT-04/06: while bodies may execute zero times, so
              * writes inside the body do NOT remove fields from the outer
              * unassigned set. Snapshot the set, traverse the body (so E0246
@@ -12390,13 +12794,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             rc_list_unwrap_expr(ctx, &fs->iterable);
             ctx->for_iterable = fs->iterable;
             Iron_Type *iter_t = check_expr(ctx, fs->iterable);
-            if (fs->is_parallel && fs->pool_expr) {
-                /* The pool expression was never resolved or type-checked:
-                 * `parallel(totally_bogus + 3)` compiled. */
-                emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, fs->pool_expr->span,
-                           "thread pools are not supported for parallel for",
-                           "write `for i in range(n) parallel { ... }`");
-            }
+            if (fs->is_parallel) check_pool(ctx, fs->pool_expr);
             /* The chunked parallel loop runs over indices, so a list is
              * iterated as `for i in range(len(xs)) parallel { val x = xs[i]
              * ... }`; the list is then captured like any other binding the
@@ -12494,6 +12892,14 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                            "only a Map is iterated with two variables",
                            "write `for x in xs`");
             }
+            bool block_iter = fs->iterable && fs->iterable->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)fs->iterable)->intrinsic == IRON_INTR_VIEW_BLOCKS;
+            if (block_iter) {
+                loop_var_type = iter_t;
+                if (fs->is_parallel)
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
+                               "parallel for cannot iterate SIMD blocks", NULL);
+            }
             if (hk && fs->is_parallel) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
                            "parallel for cannot iterate a Map or Set",
@@ -12532,7 +12938,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
                            "a for loop does not iterate over an integer",
                            "count with range: `for i in range(n)` goes from 0 to n - 1");
-            } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk &&
+            } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk && !block_iter &&
                 iter_t->kind != IRON_TYPE_ARRAY && iter_t->kind != IRON_TYPE_STRING &&
                 iter_t->kind != IRON_TYPE_VIEW && !iron_type_is_integer(iter_t)) {
                 char msg[256];
@@ -12556,6 +12962,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             bool saved_par = ctx->loop_is_parallel;
             ctx->loop_depth++;
             ctx->loop_is_parallel = fs->is_parallel;
+            unsigned saved_target = ctx->target_features;
+            if (fs->is_parallel) ctx->target_features = 0;
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
             /* The growable list this loop reads in place (#734). */
@@ -12576,6 +12984,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             } else {
                 if (fs->body) check_stmt(ctx, fs->body);
             }
+            ctx->target_features = saved_target;
             if (iter_pushed) ctx->iter_list_count--;
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
@@ -13112,13 +13521,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
-            if (ss->pool_expr) {
-                check_expr(ctx, ss->pool_expr);
-                emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, ss->pool_expr->span,
-                           "thread pools are not supported; spawn runs the task "
-                           "on its own thread",
-                           "remove the pool argument: spawn(\"name\") { ... }");
-            }
+            check_pool(ctx, ss->pool_expr);
             {
                 /* A `return` in the body ends the task, not the enclosing
                  * function: it is not checked against that function's
@@ -13131,7 +13534,10 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 ctx->defer_depth = 0;
                 ctx->current_return_type = NULL;
                 ctx->spawn_body_depth++;
+                unsigned saved_target = ctx->target_features;
+                ctx->target_features = 0;
                 if (ss->body) check_stmt(ctx, ss->body);
+                ctx->target_features = saved_target;
                 ctx->spawn_body_depth--;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
@@ -13165,10 +13571,6 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 /* no `return value`: the task returns nothing (lowered as a
                  * void function); await still types it Int, as before */
                 ss->result_type = body_ret;
-                if (!body_ret) body_ret = iron_type_make_primitive(IRON_TYPE_INT);
-                /* Store the result type for the await lookup */
-                if (ss->handle_name)
-                    shput(ctx->spawn_result_types, ss->handle_name, body_ret);
             }
             break;
         }
@@ -13400,6 +13802,7 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
     }
 
     switch (t->kind) {
+        case IRON_TYPE_SIMD:
         /* ── Whitelisted primitives ─────────────────────────────────────── */
         case IRON_TYPE_INT:    case IRON_TYPE_INT8:   case IRON_TYPE_INT16:
         case IRON_TYPE_INT32:  case IRON_TYPE_INT64:
@@ -13639,6 +14042,16 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     ctx->global_scope = saved_global_scope;
 
     fd->resolved_param_types = param_types;
+    if (fd->target_features || fd->multiversion) {
+        if (fd->name && !strcmp(fd->name, "main"))
+            emit_error(ctx, IRON_ERR_SIMD_TARGET, fd->span, "main must use the program baseline", NULL);
+        for (int i = -1; fd->multiversion && i < fd->param_count; i++) {
+            Iron_Type *t = i < 0 ? ret_type : param_types[i];
+            if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                emit_error(ctx, IRON_ERR_SIMD_ABI, fd->span,
+                           "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+        }
+    }
 
     /* Build and assign function type to the global symbol */
     Iron_Symbol *func_sym = iron_scope_lookup(ctx->global_scope, fd->name);
@@ -13658,10 +14071,14 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                   p->is_var, param_types[i]);
     }
 
+    unsigned saved_target = ctx->target_features;
+    /* A dispatched body may call baseline helpers, but its clones use differing vector ABIs. */
+    ctx->target_features = fd->multiversion ? 16u : fd->target_features;
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
         check_block_stmts(ctx, body->stmts, body->stmt_count);
     }
+    ctx->target_features = saved_target;
 
     /* Phase 4 Plan 04-01 (EDIT-07): missing-return walker (code 236).
      * Runs AFTER body check so `current_return_type` narrowing and
@@ -14391,11 +14808,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     ctx.unassigned_fields   = NULL;
     ctx.narrowed            = NULL;
     ctx.program             = program;
-    ctx.spawn_result_types  = NULL;
     ctx.mono_registry       = NULL;
     ctx.cancel_flag         = cancel_flag;
     sh_new_strdup(ctx.narrowed);
-    sh_new_strdup(ctx.spawn_result_types);
     sh_new_strdup(ctx.mono_registry);
 
     /* 2026-07 remediation (module globals): the top-level val/var binding
@@ -14932,7 +15347,6 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
 
     shfree(ctx.narrowed);
     arrfree(ctx.narrow_kills);
-    shfree(ctx.spawn_result_types);
     /* FIX-03 / AUDIT-04 §2: explicit shfree of the mono_registry stb_ds
      * string-keyed hashmap. Pre-Phase-67 the registry was shput-filled in
      * resolve_type_annotation (lines ~737, ~2408) but never freed — every
@@ -14941,7 +15355,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
      * arena-allocated Iron_Type*, which the parser arena reclaims later,
      * but the stb_ds backing buffer and the strdup'd keys are heap, and
      * they outlived every consumer in the pre-67-07 codebase. This shfree
-     * closes that leak; paired with narrowed/spawn_result_types above it
+     * closes that leak; paired with narrowed above it
      * now runs immediately after every consumer of mono_registry has
      * completed (check_func_decl / check_method_decl / check_interface_
      * completeness are the only readers per grep at 715/2386). */

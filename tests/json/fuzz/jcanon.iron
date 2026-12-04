@@ -41,9 +41,11 @@ func canon(v: Json) -> String {
 }
 
 func main(args: [String]) {
-    val file = IO.read_bytes(args[0], 1073741824)
+    val vector = args.len() > 1 and args[0] == "--vector"
+    val path = args[args.len() - 1]
+    val file = IO.read_bytes(path, 1073741824)
     if file.error != 0 {
-        println("cannot read {args[0]}: {file.error_message}")
+        println("cannot read {path}: {file.error_message}")
         return
     }
     for line in file.data.split("\n") {
@@ -53,6 +55,15 @@ func main(args: [String]) {
         var doc = ""
         if line != "-" {
             doc = Hex.decode(line).data
+        }
+        if vector {
+            val tape = JsonDoc.vector(doc)
+            if tape.error() != 0 {
+                println("ERR {tape.error()}")
+            } else {
+                println("OK " + canon(tape.value()))
+            }
+            continue
         }
         val r = Json.parse(doc)
         if r.error != 0 {

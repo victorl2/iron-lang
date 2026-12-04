@@ -47,6 +47,14 @@ Only the Python standard library is used.
 """
 import json
 import math
+
+# Debugger script loaders do not consistently add the script directory to sys.path.
+import importlib.util as _importlib
+import os as _os
+_simd_spec = _importlib.spec_from_file_location("iron_simd_debug", _os.path.join(_os.path.dirname(__file__), "iron_simd_debug.py"))
+_simd = _importlib.module_from_spec(_simd_spec)
+_simd_spec.loader.exec_module(_simd)
+
 import os
 import queue
 import re
@@ -359,8 +367,8 @@ def windows_lldb_dap_usable(path, notes):
     return False
 
 
-# Windows: LLDB from LLVM's installer loads Python (python3.dll) when it
-# starts and stops at once without it; Python 3.9 and older do not work.
+# Minimum Python version supported by the Windows LLDB scripting bindings.
+# Some LLVM builds also import a specific minor-version DLL at load time.
 WINDOWS_LLDB_PYTHON = (3, 10)
 
 
@@ -370,6 +378,27 @@ def windows_python_dir():
     if os.path.isfile(os.path.join(base, "python3.dll")):
         return base
     return os.path.dirname(sys.executable)
+
+
+def debugger_env(kind):
+    if os.name != "nt" or kind != "lldb-dap":
+        return None
+    env = dict(os.environ)
+    # DIA can abort the backend when a formatter calls into the debuggee.
+    # The native reader handles Clang/CodeView records and function calls.
+    env.setdefault("LLDB_USE_NATIVE_PDB_READER", "1")
+    env["PATH"] = windows_python_dir() + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def debugger_exit_message(name, code):
+    if code is None:
+        return "%s closed its DAP output" % name
+    if os.name == "nt" and (code & 0xffffffff) == 0xc0000135:
+        return ("%s exited with 0xC0000135 (a required DLL was not found). "
+                "Install the Python runtime matching this LLVM build and add its "
+                "directory to PATH. LLVM 20.1.8 for Windows imports python310.dll." % name)
+    return "%s exited with code %d" % (name, code)
 
 
 def find_adapter(requested=None, notes=None):
@@ -449,8 +478,8 @@ def install_hint(requested=None):
                 "or Homebrew's LLVM: brew install llvm"]
     if os.name == "nt":
         return ["LLVM for Windows includes lldb-dap.exe: winget install LLVM.LLVM",
-                "(its LLDB needs Python 3.10 or later: winget install Python.Python.3.12;",
-                "without them VS Code's Iron extension uses the C/C++ extension's debugger)"]
+                "install the Python runtime matching LLVM and add its directory to PATH",
+                "(LLVM 20.1.8 requires python310.dll: winget install Python.Python.3.10)"]
     return ["install LLDB (it includes lldb-dap) or gdb 14 or later:",
             "    sudo apt install lldb      (Debian, Ubuntu; or: sudo apt install gdb)",
             "    sudo dnf install lldb      (Fedora, RHEL, Rocky; or gdb)",
@@ -482,6 +511,17 @@ def check(requested=None):
     if err:
         print("  --   %s (%s): %s" % (kind, argv[0], err))
         return 1
+    if os.name == "nt" and kind == "lldb-dap":
+        try:
+            probe = subprocess.run([argv[0], "--help"], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=debugger_env(kind), timeout=10)
+            if probe.returncode:
+                print("  --   " + debugger_exit_message(argv[0], probe.returncode))
+                return 1
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print("  --   cannot start %s: %s" % (argv[0], e))
+            return 1
     print("  ok   %s (%s)" % (kind, argv[0]))
     return 0
 
@@ -707,6 +747,18 @@ def clean_value(text, type_name=None):
     Python), a float is written as Iron prints it and Int8 / UInt8 as a
     number rather than a character."""
     t = str(text if text is not None else "")
+    shape = _simd.simd_type(type_name)
+    if shape and isinstance(text, str):
+        # Some adapters only provide a native vector's integer/float list.
+        raw = re.fullmatch(r"\s*[({\[]([^(){}\[\]]*)[)}\]]\s*", text)
+        if raw:
+            try:
+                lanes = [(float(part) if shape[0] == "F" else int(part, 0))
+                         for part in raw.group(1).split(",")]
+                if len(lanes) == shape[2]:
+                    return _simd.simd_summary(shape, lanes)
+            except ValueError:
+                pass
     ty = c_type_of(type_name)
     m = RAW_THEN_SUMMARY.match(t)
     if m and ((ty.endswith("*") and not ty.startswith(("char", "const char", "unsigned char",
@@ -993,11 +1045,58 @@ class IronEval:
         self.proxy = proxy
         self.frame_id = frame_id
 
+        self.bindings = None
+        self.global_scopes = []
+
+    def windows_binding(self, name):
+        """Read CodeView bindings through DAP variables. Asking LLDB's C++
+        parser to compile speculative names can terminate the Windows backend."""
+        if self.bindings is None:
+            self.bindings = {}
+            scopes = self.proxy.request("scopes", {"frameId": self.frame_id})
+            for scope in (scopes.get("body") or {}).get("scopes", []):
+                kind = scope.get("name", "").lower()
+                if kind in ("globals", "statics"):
+                    self.global_scopes.append(scope["variablesReference"])
+                if kind not in ("locals", "arguments"):
+                    continue
+                reply = self.proxy.request("variables", {"variablesReference": scope["variablesReference"]})
+                for var in (reply.get("body") or {}).get("variables", []):
+                    self.bindings.setdefault(var.get("name"), var)
+        item = self.bindings.get(name) or self.bindings.get("Iron_g_" + name)
+        if item is None:
+            cell = self.bindings.get("_ref_" + name)
+            if cell and cell.get("variablesReference"):
+                reply = self.proxy.request("variables", {"variablesReference": cell["variablesReference"]})
+                children = (reply.get("body") or {}).get("variables", [])
+                if len(children) == 1:
+                    item = children[0]
+        if item is None:
+            symbol = "Iron_g_" + name
+            for ref in self.global_scopes:
+                reply = self.proxy.request("variables", {"variablesReference": ref})
+                for var in (reply.get("body") or {}).get("variables", []):
+                    if var.get("name", "").rsplit("`", 1)[-1] == symbol:
+                        item = var
+                        break
+                if item is not None:
+                    break
+            if item is None:
+                # File-static symbols may have no DAP global scope entry.
+                reply = self.ask(symbol)
+                if reply.get("success"):
+                    b = reply.get("body") or {}
+                    return self.value(name, b.get("result", ""), b.get("variablesReference", 0), b.get("type"))
+                raise IronEvalError("no variable `%s` here" % name)
+        return self.value(name, item.get("value", ""), item.get("variablesReference", 0), item.get("type"))
+
     def ask(self, path):
         return self.proxy.request("evaluate", {"expression": path, "frameId": self.frame_id,
                                                "context": "watch"})
 
     def fetch(self, path):
+        if os.name == "nt" and getattr(self.proxy, "kind", None) == "lldb-dap" and re.fullmatch(r"[A-Za-z_]\w*", path):
+            return self.windows_binding(path)
         r = self.ask(path)
         if not r.get("success") and re.fullmatch(r"[A-Za-z_]\w*", path):
             # A var captured by a closure lives behind `_ref_<name>` (the
@@ -1390,6 +1489,7 @@ class Proxy:
         self.requested_adapter = adapter
         self.kind = None
         self.child = None
+        self.child_error = None   # the debugger closed its DAP stream
         self.out_lock = threading.Lock()
         self.child_lock = threading.Lock()
         self.pending = {}        # client requests by seq
@@ -1471,19 +1571,13 @@ class Proxy:
         err = windows_python_problem(self.kind)
         if err:
             return "%s: %s.\n  `iron debug --check` shows what debugging needs here." % (argv[0], err)
-        env = None
-        if os.name == "nt" and self.kind == "lldb-dap":
-            # LLDB finds python3.dll on PATH: give it this Python's, which
-            # may only be reachable through the py launcher.
-            env = dict(os.environ)
-            env["PATH"] = windows_python_dir() + os.pathsep + env.get("PATH", "")
         if self.kind == "gdb":
             fmt = os.path.join(HERE, "iron_gdb.py")
             if os.path.exists(fmt):
                 argv = argv + ["-iex", "source %s" % fmt]
         try:
             self.child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, env=env)
+                                          stderr=subprocess.PIPE, env=debugger_env(self.kind))
         except OSError as e:
             return "cannot start %s: %s\n  `iron debug --check` shows what debugging needs here." % (argv[0], e)
         threading.Thread(target=self.child_reader, daemon=True).start()
@@ -1504,7 +1598,33 @@ class Proxy:
             except Exception as e:  # never drop the session over a rewrite
                 sys.stderr.write("iron dap: %r\n" % e)
                 self.send(msg)
+        try:
+            code = self.child.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            code = None
+        self.child_error = debugger_exit_message(self.adapter_path, code)
+        for seq in list(self.pending):
+            self.fail_pending(seq, self.child_error)
         self.send({"seq": 0, "type": "event", "event": "terminated", "body": {}})
+
+    def fail_pending(self, seq, detail):
+        req = self.pending.pop(seq, None)
+        self.pending_since.pop(seq, None)
+        if req is not None:
+            self.respond_error(req, "%s: %s" % (req["command"], detail))
+
+    def forward_request(self, msg):
+        seq = msg["seq"]
+        self.pending[seq] = msg
+        self.pending_since[seq] = time.monotonic()
+        if self.child_error:
+            self.fail_pending(seq, self.child_error)
+            return
+        try:
+            self.to_child(msg)
+        except OSError as e:
+            code = self.child.poll()
+            self.fail_pending(seq, debugger_exit_message(self.adapter_path, code) if code is not None else str(e))
 
     # Client -> debugger.
     def from_client(self, msg):
@@ -1609,10 +1729,8 @@ class Proxy:
                     continue
                 limit = 900 if req.get("command") in ("launch", "attach") else 120
                 if now - t > limit:
-                    self.pending.pop(seq, None)
-                    self.pending_since.pop(seq, None)
-                    self.respond_error(req, "%s: %s did not answer within %ds"
-                                       % (req.get("command"), self.kind or "the debugger", limit))
+                    self.fail_pending(seq, "%s did not answer within %ds" %
+                                      (self.kind or "the debugger", limit))
 
     def guarded(self, fn, msg, *args):
         """Run a request's handler on its own thread: a failure is an
@@ -1678,16 +1796,12 @@ class Proxy:
                 return
         if cmd in ("launch", "attach"):
             self.launched = True
-        self.pending[msg["seq"]] = msg
-        self.pending_since[msg["seq"]] = time.monotonic()
-        self.to_child(msg)
+        self.forward_request(msg)
         if cmd == "configurationDone":
             self.configured = True
             if self.held_launch is not None:
                 held, self.held_launch = self.held_launch, None
-                self.pending[held["seq"]] = held
-                self.pending_since[held["seq"]] = time.monotonic()
-                self.to_child(held)
+                self.forward_request(held)
 
     def rewrite_launch(self, req):
         a = dict(req.get("arguments") or {})
@@ -2055,7 +2169,8 @@ class Proxy:
                 tree = Parser(text).parse()
             except (IronEvalError, RecursionError):
                 tree = None
-        if tree is not None and not is_field_path(tree):
+        if tree is not None and (not is_field_path(tree) or
+                                 (os.name == "nt" and self.kind == "lldb-dap")):
             self.evaluate_iron(req, tree, frame_id)
             return
         if a.get("context") == "hover":
@@ -2357,8 +2472,10 @@ class Proxy:
             return v
         n = int(lengths[0])
         text, child_ref, count = self.array_view("(%s).ptr" % name, n, frame_id)
-        return dict(v, value="View[size=%d] %s" % (n, text),
-                    variablesReference=child_ref, indexedVariables=count)
+        value = str(v.get("value", ""))
+        if not value.startswith("Bytes(len "):
+            value = "View[size=%d] %s" % (n, text)
+        return dict(v, value=value, variablesReference=child_ref, indexedVariables=count)
 
     def array_view(self, name, n, frame_id):
         """(text, variablesReference, children) of the C array `name` of n

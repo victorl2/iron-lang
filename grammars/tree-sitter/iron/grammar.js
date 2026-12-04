@@ -833,11 +833,10 @@ module.exports = grammar({
 
     nullable_type: $ => prec(1, seq(choice($.type_identifier, $.generic_type), '?')),
 
-    generic_type: $ => prec(2, seq(
-      $.type_identifier,
-      '[',
-      seq($._type, repeat(seq(',', $._type))),
-      ']',
+    generic_type: $ => prec(2, choice(
+      seq($.type_identifier, '[', commaSep1($._type), ']'),
+      seq(alias(choice('Simd', 'Mask'), $.type_identifier),
+        '[', $._type, ',', $.integer_literal, ']'),
     )),
 
     // [T], [T]? or [T; Size] (the parser permits the nullable suffix on
@@ -848,6 +847,7 @@ module.exports = grammar({
       // Phase 48 layout hints: , layout: soa / , unordered — tolerated.
       repeat(seq(',', choice(
         seq('layout', ':', choice('soa', 'aos')),
+        seq('align', ':', choice($.integer_literal, 'cacheline')),
         'unordered',
       ))),
       optional(seq(';', $._expression)),
@@ -863,6 +863,7 @@ module.exports = grammar({
       '[', $._type,
       repeat(seq(',', choice(
         seq('layout', ':', choice('soa', 'aos')),
+        seq('align', ':', choice($.integer_literal, 'cacheline')),
         'unordered',
       ))),
       ';', '<=', $._expression, ']',
@@ -950,14 +951,12 @@ module.exports = grammar({
     // not encoded in the grammar (tree-sitter does not support optional-
     // marker choice rules without conflicts) but downstream queries can
     // match `(string_literal (interpolation))` for the interpolated shape.
-    string_literal: $ => seq(
-      '"',
-      repeat(choice(
-        $._string_body,
-        $.escape_sequence,
-        $.interpolation,
-      )),
-      '"',
+    string_literal: $ => choice(
+      seq('"', repeat(choice($._string_body, $.escape_sequence, $.interpolation)), '"'),
+      seq('"""', repeat(choice(
+        $._string_body, $.escape_sequence, $.interpolation,
+        token.immediate('"'), token.immediate('""'),
+      )), '"""'),
     ),
 
     // A `}` inside a string is text (`"}"` in an interpolation, #382).

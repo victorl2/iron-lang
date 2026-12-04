@@ -216,6 +216,13 @@ enum {
     IRON_HINT_NOINLINE = 1u << 1,
     IRON_HINT_COLD     = 1u << 2,
 };
+
+enum {
+    IRON_CPU_X86_V2 = 1,
+    IRON_CPU_X86_V3 = 2,
+    IRON_CPU_X86_V4 = 4,
+    IRON_CPU_ARM_AES = 8,
+};
 #define IRON_ALIGN_CACHELINE 0xFFFFu
 
 /* ── Top-level declarations ──────────────────────────────────────────────── */
@@ -237,6 +244,9 @@ typedef struct {
      * carve-out is active (single-file user code with no prepended
      * stdlib). */
     int           user_source_start_line;
+    bool          simd_off;
+    const char   *target_cpu; /* optional program-wide backend tuning */
+    const char   *target_arch, *target_os; /* selected code generation platform */
     /* LSP mode with a stdlib prelude (iron_analyze_buffer): decls[0 ..
      * decl_count) are the analyzed buffer's own declarations, and the
      * prelude's follow at decls[decl_count .. decl_count +
@@ -408,6 +418,8 @@ typedef struct {
      * (`ironc build --test`); other builds drop it after checking. */
     bool               is_test;
     const char        *test_name;
+    uint8_t            target_features;
+    uint8_t            multiversion;
     uint8_t            hints;     /* IRON_HINT_* from `//iron:` directives */
     /* `static func` in an interface body: a function of the implementing
      * type, called as `T.f(args)` (no receiver). */
@@ -601,6 +613,7 @@ typedef struct {
     int           func_param_count;
     Iron_Node    *func_return;      /* return type annotation, NULL means void */
     /* Phase 48: layout annotations for array types [T, layout: soa/aos] [T, unordered] */
+    uint16_t      storage_align;    /* requested alignment for list elements */
     int           layout_hint;      /* 0 = none, 1 = soa, 2 = aos */
     bool          is_unordered;     /* true if [T, unordered] */
     /* Phase 23 VEC-01: true when source is `[T; <=N]` bounded-vector form.
@@ -645,6 +658,7 @@ typedef struct {
     Iron_Node    *array_elem_ann;
     /* `f.type` in a type position inside a reflected-field loop. */
     const char   *reflected_field;
+    struct Iron_Type *simd_type;  /* resolved vector shape for HIR lowering */
 } Iron_TypeAnnotation;
 
 #define IRON_LAYOUT_HINT_NONE 0
@@ -1003,7 +1017,8 @@ typedef struct {
     bool               is_generated;
     /* Set by typecheck.c on a generated `T.__fields(v1, ..., vn)`: built
      * from its field values in declaration order, without any init. */
-    bool               is_memberwise;
+    bool               is_memberwise : 1;
+    bool               is_task_take : 1;  /* consumes a Task[T] ticket */
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */
@@ -1043,6 +1058,8 @@ typedef struct {
     /* The parser cannot distinguish `Enum.lowercase_variant` from a static
      * member access. The resolver uses this bit to reinterpret the node once
      * it knows that the receiver names an enum. */
+    const char        *target_text; /* constant platform name when reading Target.arch or Target.os */
+    int                simd_query; /* Positive = target query, negative = CPU feature bit. */
     bool               is_enum_candidate;
 } Iron_FieldAccess;
 

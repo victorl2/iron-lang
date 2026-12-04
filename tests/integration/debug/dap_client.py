@@ -35,7 +35,8 @@ class StepTimeout(queue.Empty):
 # Starting a fresh debugger can be delayed by compiler and debugger teardown
 # from the preceding smoke case. Keep initialization above the ordinary
 # request deadline; the shell-level session watchdog remains the hard cap.
-INITIALIZE_TIMEOUT = 120
+STEP_TIMEOUT = int(os.environ.get("IRON_DAP_STEP_TIMEOUT", "60"))
+INITIALIZE_TIMEOUT = max(120, STEP_TIMEOUT)
 
 
 def frame(msg):
@@ -91,7 +92,7 @@ class Client:
         self.p.stdin.flush()
         return self.seq
 
-    def wait(self, pred, timeout=60, what=None):
+    def wait(self, pred, timeout=STEP_TIMEOUT, what=None):
         # Messages seen earlier while waiting for something else.
         for m in self.seen:
             if pred(m):
@@ -121,17 +122,17 @@ class Client:
                 return m
             self.seen.append(m)
 
-    def response(self, seq, command, timeout=60):
+    def response(self, seq, command, timeout=STEP_TIMEOUT):
         return self.wait(lambda m: m.get("type") == "response" and m.get("request_seq") == seq,
                          timeout, "response to %s" % command)
 
-    def call(self, command, args=None, timeout=60):
+    def call(self, command, args=None, timeout=STEP_TIMEOUT):
         r = self.response(self.send(command, args), command, timeout)
         if not r.get("success"):
             raise RuntimeError("%s failed: %s" % (command, r.get("message")))
         return r.get("body") or {}
 
-    def event(self, name, timeout=60):
+    def event(self, name, timeout=STEP_TIMEOUT):
         return self.wait(lambda m: m.get("type") == "event" and m.get("event") == name,
                          timeout, "%s event" % name)
 
@@ -265,7 +266,7 @@ def main():
     launch(c, src, breakpoints=[] if panic else [{"line": 3}, {"line": 12}])
     try:
         stop = c.wait(lambda m: m.get("type") == "event" and
-                      m.get("event") in ("stopped", "exited", "terminated"), 90,
+                      m.get("event") in ("stopped", "exited", "terminated"), max(90, STEP_TIMEOUT),
                       "first stop")
     except queue.Empty:
         # No event at all: the debugger cannot run a program on this host
@@ -309,7 +310,7 @@ def main():
     # Run on to line 12 in main: the list formatter is loaded.
     for _ in range(4):
         c.call("continue", {"threadId": tid})
-        stop = c.event("stopped", timeout=60)
+        stop = c.event("stopped", timeout=STEP_TIMEOUT)
         frames = c.call("stackTrace", {"threadId": stop["body"].get("threadId")})["stackFrames"]
         if frames[0]["name"].startswith("main"):
             break

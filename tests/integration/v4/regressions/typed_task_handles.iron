@@ -1,0 +1,26 @@
+object Pending {
+    val handle: Task[String]
+}
+
+func start(i: Int) -> Task[String] {
+    var h = spawn("job") { return "long task result number {i}" }
+    return h.take()
+}
+
+func finish[T](h: Task[T]) -> T {
+    return await h
+}
+
+func main() {
+    var jobs: [Task[String]] = []
+    for i in range(3) {
+        jobs.push(start(i))
+    }
+    while jobs.len() > 1 {
+        println("{finish[String](jobs.pop())}")
+    }
+    val last = Pending(jobs.pop())
+    println("{await last.handle}")
+    val more = [start(3), start(4)]
+    for current in more { println("{await current}") }
+}

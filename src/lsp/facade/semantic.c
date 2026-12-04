@@ -86,10 +86,12 @@ static bool is_ident_byte(char c) {
     return isalnum((unsigned char)c) || c == '_';
 }
 
-/* True when `name` is spelled at `off` as a whole word. */
+/* A numeric SIMD width also occupies a type-annotation node. Only names
+ * that start like an Iron identifier get a semantic name token. */
 static bool word_at(const IronLsp_Document *doc, size_t off, const char *name) {
+    if (!isalpha((unsigned char)name[0]) && name[0] != '_') return false;
     size_t n = strlen(name);
-    if (n == 0 || off == SIZE_MAX || off + n > doc->text_len) return false;
+    if (off == SIZE_MAX || off + n > doc->text_len) return false;
     if (memcmp(doc->text + off, name, n) != 0) return false;
     if (off > 0 && is_ident_byte(doc->text[off - 1])) return false;
     if (off + n < doc->text_len && is_ident_byte(doc->text[off + n])) return false;

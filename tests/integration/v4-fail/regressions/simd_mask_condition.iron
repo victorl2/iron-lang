@@ -1,0 +1,6 @@
+import simd
+
+func main() {
+    val m = U8x16.zero() == 1
+    if m { println("matched") }
+}

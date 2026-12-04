@@ -268,11 +268,14 @@ static int ascii_ieq_n(const char *a, size_t an, const char *b, size_t bn) {
     return 1;
 }
 
+static bool Iron_http_kernel_tchar(uint8_t c);
+static int64_t Iron_http_kernel_version(Iron_View_uint8_t data, int64_t at);
+static int64_t Iron_http_kernel_request_line(Iron_View_uint8_t line, int64_t *method_end,
+                                             int64_t *target_end);
+static int64_t Iron_http_kernel_status_line(Iron_View_uint8_t line, int64_t *status);
+
 static int http_is_tchar(unsigned char c) {
-    return isalnum(c) || c == '!' || c == '#' || c == '$' || c == '%' ||
-           c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' ||
-           c == '.' || c == '^' || c == '_' || c == '`' || c == '|' ||
-           c == '~';
+    return Iron_http_kernel_tchar(c);
 }
 
 static int http_is_hex(unsigned char c) {
@@ -280,25 +283,23 @@ static int http_is_hex(unsigned char c) {
            (c >= 'A' && c <= 'F');
 }
 
+/* Implementations are compiled from kernels/http_head.iron below, in the
+ * same translation unit as the transport so the C optimizer can inline them. */
+static int64_t Iron_http_kernel_head_end(Iron_View_uint8_t data);
+static int64_t Iron_http_kernel_line_end(Iron_View_uint8_t data, int64_t start);
+
 static size_t find_header_end(const uint8_t *buf, size_t len) {
-    if (len < 4) return SIZE_MAX;
-    for (size_t i = 0; i + 3 < len; i++) {
-        if (buf[i] == '\r' && buf[i + 1] == '\n' &&
-            buf[i + 2] == '\r' && buf[i + 3] == '\n') return i;
-    }
-    return SIZE_MAX;
+    Iron_View_uint8_t data = {(uint8_t *)buf, (int64_t)len};
+    return (size_t)Iron_http_kernel_head_end(data);
 }
 
 static size_t find_crlf(const char *buf, size_t start, size_t len) {
-    for (size_t i = start; i + 1 < len; i++) {
-        if (buf[i] == '\r' && buf[i + 1] == '\n') return i;
-    }
-    return SIZE_MAX;
+    Iron_View_uint8_t data = {(uint8_t *)buf, (int64_t)len};
+    return (size_t)Iron_http_kernel_line_end(data, (int64_t)start);
 }
 
 static int header_value_span(const char *headers, size_t len, const char *name,
-                             const char **value_out, size_t *value_len_out) {
-    size_t name_len = strlen(name);
+                             size_t name_len, const char **value_out, size_t *value_len_out) {
     size_t pos = 0;
     while (pos < len) {
         size_t end = find_crlf(headers, pos, len);
@@ -401,38 +402,18 @@ static int parse_content_length(const char *headers, size_t len,
 static int headers_have_forbidden_framing(const char *headers, size_t len) {
     const char *unused = NULL;
     size_t unused_len = 0;
-    return header_value_span(headers, len, "Content-Length", &unused, &unused_len) ||
-           header_value_span(headers, len, "Transfer-Encoding", &unused, &unused_len) ||
-           header_value_span(headers, len, "Connection", &unused, &unused_len) ||
-           header_value_span(headers, len, "Host", &unused, &unused_len);
+    return header_value_span(headers, len, "Content-Length", sizeof("Content-Length") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Transfer-Encoding", sizeof("Transfer-Encoding") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Connection", sizeof("Connection") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Host", sizeof("Host") - 1, &unused, &unused_len);
 }
 
+static int64_t Iron_http_kernel_headers(Iron_View_uint8_t data, bool trailing_crlf, int64_t *host_len);
+
 static int raw_headers_valid(const char *headers, size_t len) {
-    if (len == 0) return 1;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)headers[i];
-        if (c == 0 || c == 127 ||
-            (c < 32 && c != '\r' && c != '\n' && c != '\t')) return 0;
-        if (i + 3 < len && headers[i] == '\r' && headers[i + 1] == '\n' &&
-            headers[i + 2] == '\r' && headers[i + 3] == '\n') return 0;
-        if (c == '\n' && (i == 0 || headers[i - 1] != '\r')) return 0;
-        if (c == '\r' && (i + 1 >= len || headers[i + 1] != '\n')) return 0;
-    }
-    size_t pos = 0;
-    while (pos < len) {
-        size_t end = find_crlf(headers, pos, len);
-        if (end == SIZE_MAX) end = len;
-        if (end == pos || headers[pos] == ' ' || headers[pos] == '\t') return 0;
-        size_t colon = pos;
-        while (colon < end && headers[colon] != ':') colon++;
-        if (colon == pos || colon == end) return 0;
-        for (size_t i = pos; i < colon; i++) {
-            unsigned char c = (unsigned char)headers[i];
-            if (!http_is_tchar(c)) return 0;
-        }
-        pos = end == len ? len : end + 2;
-    }
-    return 1;
+    Iron_View_uint8_t data = {(uint8_t *)headers, (int64_t)len};
+    int64_t host_len = 0;
+    return Iron_http_kernel_headers(data, true, &host_len) >= 0;
 }
 
 static int header_count(const char *headers, size_t len, const char *name) {
@@ -448,62 +429,6 @@ static int header_count(const char *headers, size_t len, const char *name) {
         pos = end == len ? len : end + 2;
     }
     return count;
-}
-
-/* Validate a request header block and find Host in one pass. Framing fields
- * are scanned separately because RFC 9110 permits repeated, comma-combined
- * Content-Length and Connection fields. */
-typedef struct HttpHeaderScan {
-    int valid;
-    int host_count;
-    const char *host;
-    size_t host_len;
-} HttpHeaderScan;
-
-static unsigned char ascii_fold(unsigned char c) {
-    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32) : c;
-}
-
-static int name_is(const char *name, size_t n, const char *lower, size_t ln) {
-    if (n != ln) return 0;
-    for (size_t i = 0; i < n; i++)
-        if (ascii_fold((unsigned char)name[i]) != (unsigned char)lower[i]) return 0;
-    return 1;
-}
-
-static void http_scan_headers(const char *h, size_t len, HttpHeaderScan *sc) {
-    memset(sc, 0, sizeof(*sc));
-    size_t pos = 0;
-    while (pos < len) {
-        /* One line: name ":" value, ended by CRLF or the end of the block. */
-        if (h[pos] == ' ' || h[pos] == '\t' || h[pos] == '\r' || h[pos] == '\n') return;
-        size_t colon = pos;
-        while (colon < len && http_is_tchar((unsigned char)h[colon])) colon++;
-        if (colon == pos || colon >= len || h[colon] != ':') return;
-        size_t end = colon + 1;
-        while (end < len) {
-            unsigned char c = (unsigned char)h[end];
-            if (c == '\r') break;
-            if (c == 0 || c == 127 || c == '\n' || (c < 32 && c != '\t')) return;
-            end++;
-        }
-        size_t next = len;
-        if (end < len) {
-            if (end + 1 >= len || h[end + 1] != '\n') return;
-            next = end + 2;
-            if (next == len) return;               /* a trailing CRLF: empty last line */
-        }
-        size_t vstart = colon + 1, vend = end;
-        while (vstart < vend && (h[vstart] == ' ' || h[vstart] == '\t')) vstart++;
-        while (vend > vstart && (h[vend - 1] == ' ' || h[vend - 1] == '\t')) vend--;
-        size_t nl = colon - pos;
-        const char *name = h + pos;
-        if (nl == 4 && name_is(name, nl, "host", 4)) {
-            if (sc->host_count++ == 0) { sc->host = h + vstart; sc->host_len = vend - vstart; }
-        }
-        pos = next;
-    }
-    sc->valid = 1;
 }
 
 /* The implementation decodes chunked transfer coding only. Accept it when it
@@ -1512,7 +1437,8 @@ Iron_String Iron_http_header(Iron_String headers, Iron_String name) {
     const char *value = NULL;
     size_t value_len = 0;
     if (!header_value_span(iron_string_cstr(&headers), iron_string_byte_len(&headers),
-                           iron_string_cstr(&name), &value, &value_len)) return http_str("");
+                           iron_string_cstr(&name), iron_string_byte_len(&name),
+                           &value, &value_len)) return http_str("");
     return http_slice(value, value_len);
 }
 
@@ -1543,16 +1469,11 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
         free(h.data);
         return out;
     }
-    size_t sp1 = 0;
-    while (sp1 < line_end && data[sp1] != ' ') sp1++;
-    size_t sp2 = sp1 + 1;
-    while (sp2 < line_end && data[sp2] != ' ') sp2++;
-    int version_11 = sp2 < line_end && line_end - sp2 - 1 == 8 &&
-        memcmp(data + sp2 + 1, "HTTP/1.1", 8) == 0;
-    int version_10 = sp2 < line_end && line_end - sp2 - 1 == 8 &&
-        memcmp(data + sp2 + 1, "HTTP/1.0", 8) == 0;
-    if (sp1 == 0 || sp1 >= line_end || sp2 <= sp1 + 1 || sp2 >= line_end ||
-        !valid_method(data, sp1) || (!version_11 && !version_10)) {
+    Iron_View_uint8_t line = {h.data, (int64_t)line_end};
+    int64_t sp1 = 0, sp2 = 0;
+    int64_t version = Iron_http_kernel_request_line(line, &sp1, &sp2);
+    int version_11 = version == 11;
+    if (!version) {
         http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
@@ -1575,11 +1496,10 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
 
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
-    HttpHeaderScan sc;
-    http_scan_headers(data + headers_start, headers_len, &sc);
-    if (!sc.valid ||
-        (version_11 ? sc.host_count != 1 : sc.host_count > 1) ||
-        (sc.host_count > 0 && sc.host_len == 0)) {
+    Iron_View_uint8_t fields = {h.data + headers_start, (int64_t)headers_len};
+    int64_t host_len = 0;
+    int64_t hosts = Iron_http_kernel_headers(fields, false, &host_len);
+    if (hosts < 0 || hosts > 1 || (version_11 && hosts != 1) || (hosts && host_len == 0)) {
         http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
@@ -1626,7 +1546,7 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
     size_t expect_len = 0;
     int expect_count = header_count(data + headers_start, headers_len, "Expect");
     int expect_continue = expect_count == 1 &&
-        header_value_span(data + headers_start, headers_len, "Expect",
+        header_value_span(data + headers_start, headers_len, "Expect", sizeof("Expect") - 1,
                           &expect_value, &expect_len) &&
         ascii_ieq_n(expect_value, expect_len,
                     "100-continue", strlen("100-continue"));
@@ -1965,42 +1885,15 @@ static Iron_HttpResponse read_one_client_response(HttpTransport transport,
     /* The start line ends at the first CRLF, which is the one at the
      * marker itself when the message has no header lines. */
     size_t line_end = find_crlf(data, 0, h.marker + 2);
-    int response_version_11 = line_end != SIZE_MAX && line_end >= 8 &&
-        memcmp(data, "HTTP/1.1", 8) == 0;
-    int response_version_10 = line_end != SIZE_MAX && line_end >= 8 &&
-        memcmp(data, "HTTP/1.0", 8) == 0;
-    int supported_version = response_version_11 || response_version_10;
-    if (line_end == SIZE_MAX || line_end < 13 || !supported_version ||
-        data[8] != ' ' || data[12] != ' ') {
+    Iron_View_uint8_t line = {h.data, line_end == SIZE_MAX ? 0 : (int64_t)line_end};
+    int64_t version = Iron_http_kernel_status_line(line, &out.status);
+    if (!version) {
         http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
     }
-    size_t status_end = 9;
-    while (status_end < line_end && data[status_end] != ' ') status_end++;
-    if (status_end != 12 || !isdigit((unsigned char)data[9]) ||
-        !isdigit((unsigned char)data[10]) || !isdigit((unsigned char)data[11])) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.status = (data[9] - '0') * 100 + (data[10] - '0') * 10 + (data[11] - '0');
-    if (out.status < 100 || out.status > 599) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.reason = status_end < line_end
-        ? http_slice(data + status_end + 1, line_end - status_end - 1)
-        : http_str("");
-    for (size_t i = status_end + 1; i < line_end; i++) {
-        unsigned char c = (unsigned char)data[i];
-        if ((c < 32 && c != '\t') || c == 127) {
-            http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-            free(h.data);
-            return out;
-        }
-    }
+    int response_version_11 = version == 11;
+    out.reason = http_slice(data + 13, line_end - 13);
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
     if (!raw_headers_valid(data + headers_start, headers_len)) {
@@ -2760,6 +2653,10 @@ typedef struct HttpPollerState {
     int wake_fd;
 #elif defined(HTTP_POLLER_KQUEUE)
     int kq;
+#else
+    int64_t wake_read, wake_write;
+    unsigned poll_waiters;
+    int wake_pending;
 #endif
 #ifdef _WIN32
     CRITICAL_SECTION lock;
@@ -2881,6 +2778,49 @@ static int http_poller_push_ready(HttpPollerState *st, int64_t fd) {
     return 1;
 }
 
+#ifdef HTTP_POLLER_POLL
+/* WSAPoll accepts only sockets. A connected loopback datagram pair also
+ * works on POSIX poll, including when no client sockets are ready. */
+static int http_poller_wake_socket(int64_t *fd) {
+    *fd = (int64_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (*fd < 0) return 0;
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    return ioctlsocket((SOCKET)*fd, FIONBIO, &nonblocking) == 0 &&
+           SetHandleInformation((HANDLE)(uintptr_t)*fd, HANDLE_FLAG_INHERIT, 0);
+#else
+    int flags = fcntl((int)*fd, F_GETFL, 0);
+    return flags >= 0 && fcntl((int)*fd, F_SETFL, flags | O_NONBLOCK) == 0 &&
+           fcntl((int)*fd, F_SETFD, FD_CLOEXEC) == 0;
+#endif
+}
+
+static int http_poller_open_wake(HttpPollerState *st) {
+    st->wake_read = st->wake_write = -1;
+    if (!http_poller_wake_socket(&st->wake_read) || !http_poller_wake_socket(&st->wake_write))
+        return 0;
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+#ifdef _WIN32
+    int len = sizeof(addr);
+#else
+    socklen_t len = sizeof(addr);
+#endif
+    return bind(st->wake_read, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+           getsockname(st->wake_read, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(st->wake_write, (struct sockaddr *)&addr, len) == 0 &&
+           getsockname(st->wake_write, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(st->wake_read, (struct sockaddr *)&addr, len) == 0;
+}
+
+static void http_poller_signal_snapshot(HttpPollerState *st) {
+    /* Coalesce parks made while one or more threads wait on an older set. */
+    if (st->poll_waiters && !st->wake_pending && send(st->wake_write, "w", 1, 0) == 1)
+        st->wake_pending = 1;
+}
+#endif
+
 /* Watch the slot's fd for one readable event. 0 on failure. */
 static int http_poller_arm(HttpPollerState *st, HttpPollSlot *slot) {
 #if defined(HTTP_POLLER_EPOLL)
@@ -2906,8 +2846,8 @@ static int http_poller_arm(HttpPollerState *st, HttpPollSlot *slot) {
     slot->registered = 1;
     return 1;
 #else
-    (void)st;
     slot->registered = 1;   /* the poll set is rebuilt from the slots */
+    http_poller_signal_snapshot(st);
     return 1;
 #endif
 }
@@ -2931,7 +2871,7 @@ static void http_poller_wake(HttpPollerState *st) {
     EV_SET(&ev, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
     kevent(st->kq, &ev, 1, NULL, 0, NULL);
 #else
-    (void)st;   /* poll waits in short slices and sees `closed` */
+    http_poller_signal_snapshot(st);
 #endif
 }
 
@@ -3049,6 +2989,8 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
     EV_SET(&evs[0], (uintptr_t)listen_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
     EV_SET(&evs[1], 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
     if (kevent(st->kq, evs, 2, NULL, 0, NULL) != 0) goto fail;
+#else
+    if (!http_poller_open_wake(st)) goto fail;
 #endif
 #ifdef _WIN32
     InitializeCriticalSection(&st->lock);
@@ -3056,17 +2998,18 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
     if (pthread_mutex_init(&st->lock, NULL) != 0) goto fail;
 #endif
     return (int64_t)(intptr_t)st;
-#if !defined(HTTP_POLLER_POLL) || !defined(_WIN32)
 fail:
 #if defined(HTTP_POLLER_EPOLL)
     if (st->ep >= 0) close(st->ep);
     if (st->wake_fd >= 0) close(st->wake_fd);
 #elif defined(HTTP_POLLER_KQUEUE)
     if (st->kq >= 0) close(st->kq);
+#else
+    http_poller_close_fd(st->wake_read);
+    http_poller_close_fd(st->wake_write);
 #endif
     free(st);
     return -IRON_ERR_NET_UNKNOWN;
-#endif
 }
 
 /* Wait for readiness for at most `wait_ms` with the lock released, then
@@ -3119,19 +3062,23 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
         }
     }
 #else
-    /* poll(): the set is rebuilt from the watched slots each round and the
-     * wait is sliced so close() is noticed without a wake-up primitive. */
+    /* poll() snapshots the watched slots. Include the wake socket so a
+     * worker parking a just-served connection immediately rebuilds the set. */
     size_t watched = 0;
     for (size_t i = 0; i < st->count; i++)
         if (st->slots[i].state == HTTP_POLL_WAITING || st->slots[i].state == HTTP_POLL_PARKED)
             watched++;
 #ifdef _WIN32
-    WSAPOLLFD *pfds = (WSAPOLLFD *)malloc((watched + 1) * sizeof(*pfds));
+    WSAPOLLFD *pfds = (WSAPOLLFD *)malloc((watched + 2) * sizeof(*pfds));
 #else
-    struct pollfd *pfds = (struct pollfd *)malloc((watched + 1) * sizeof(*pfds));
+    struct pollfd *pfds = (struct pollfd *)malloc((watched + 2) * sizeof(*pfds));
 #endif
     if (!pfds) return;
     size_t np = 0;
+    pfds[np].fd = st->wake_read;
+    pfds[np].events = POLLIN;
+    pfds[np].revents = 0;
+    np++;
     pfds[np].fd = st->listen_fd;
     pfds[np].events = POLLIN;
     pfds[np].revents = 0;
@@ -3144,6 +3091,7 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
         np++;
     }
     int slice = wait_ms < 0 || wait_ms > 50 ? 50 : wait_ms;
+    st->poll_waiters++;
     http_poller_unlock(st);
 #ifdef _WIN32
     int n = WSAPoll(pfds, (ULONG)np, slice);
@@ -3151,14 +3099,21 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     int n = poll(pfds, (nfds_t)np, slice);
 #endif
     http_poller_lock(st);
+    st->poll_waiters--;
+    /* Retry a notification if a local datagram was dropped under load. */
+    if (n == 0) st->wake_pending = 0;
     if (n > 0 && !st->closed) {
+        if (pfds[0].revents & POLLIN) {
+            char byte;
+            if (recv(st->wake_read, &byte, 1, 0) == 1) st->wake_pending = 0;
+        }
         now = Iron_monotonic_now_ms();
-        for (size_t i = 1; i < np; i++) {
+        for (size_t i = 2; i < np; i++) {
             if (!pfds[i].revents) continue;
             int hangup = (pfds[i].revents & (POLLHUP | POLLERR)) != 0;
             http_poller_on_ready(st, (int64_t)pfds[i].fd, hangup);
         }
-        if (pfds[0].revents) http_poller_accept_burst(st, now);
+        if (pfds[1].revents) http_poller_accept_burst(st, now);
     }
     free(pfds);
 #endif
@@ -3317,6 +3272,9 @@ void Iron_httppollernative_free(int64_t h) {
     close(st->wake_fd);
 #elif defined(HTTP_POLLER_KQUEUE)
     close(st->kq);
+#else
+    http_poller_close_fd(st->wake_read);
+    http_poller_close_fd(st->wake_write);
 #endif
 #ifdef _WIN32
     DeleteCriticalSection(&st->lock);
@@ -3358,3 +3316,5 @@ bool Iron_httppollernative_closed(int64_t h) {
 Iron_String Iron_httppollernative_error_message(int64_t code) {
     return http_str(http_error_message(code));
 }
+
+#include "kernels/http_head.generated.h"

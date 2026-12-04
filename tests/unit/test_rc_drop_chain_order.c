@@ -140,7 +140,7 @@ void test_rc_drop_chain_order_with_user_drop(void) {
 
     /* (e) iron_rc_alloc emission passes the trampoline pointer (NOT NULL) */
     TEST_ASSERT_NOT_NULL_MESSAGE(
-        strstr(c_src, "iron_rc_alloc(sizeof(Iron_Point), Iron_Point_rc_drop)"),
+        strstr(c_src, "iron_rc_alloc_aligned(sizeof(Iron_Point), _Alignof(Iron_Point), Iron_Point_rc_drop)"),
         "IRON_LIR_RC_ALLOC must pass <TypeName>_rc_drop as drop_fn");
 
     /* (f) Plan 26-03 banner present in trampoline comment */
@@ -164,7 +164,7 @@ void test_rc_drop_chain_no_drop_optimization(void) {
 
     /* (a) iron_rc_alloc emission passes NULL (no destructor needed) */
     TEST_ASSERT_NOT_NULL_MESSAGE(
-        strstr(c_src, "iron_rc_alloc(sizeof(Iron_Plain), NULL)"),
+        strstr(c_src, "iron_rc_alloc_aligned(sizeof(Iron_Plain), _Alignof(Iron_Plain), NULL)"),
         "Type without drop need must pass NULL drop_fn to iron_rc_alloc");
 
     /* (b) NO trampoline emitted in lifted_funcs (Anti-Pattern 4 lock) */

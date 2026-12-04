@@ -20,6 +20,14 @@ compiler's temporaries (see iron_variables).
 import lldb
 import re
 
+# Debugger script loaders do not consistently add the script directory to sys.path.
+import importlib.util as _importlib
+import os as _os
+_simd_spec = _importlib.spec_from_file_location("iron_simd_debug", _os.path.join(_os.path.dirname(__file__), "iron_simd_debug.py"))
+_simd = _importlib.module_from_spec(_simd_spec)
+_simd_spec.loader.exec_module(_simd)
+
+
 
 _ENCODED_IRON_NAME = re.compile(r"Iron__id_([0-9a-f]+)")
 
@@ -503,9 +511,23 @@ def is_rc_pointer(sbtype, _dict):
             not name.startswith(("Iron_List_", "Iron_Map_", "Iron_Set_", "Iron_Optional_")))
 
 
+def _windows_binding_type(value):
+    """Recover a source binding's payload when CodeView erased its typedef."""
+    frame = value.GetFrame()
+    name = frame.GetFunctionName() or ""
+    record = value.GetTarget().FindFirstType("iron_dbg_bindings_" + name)
+    for index in range(record.GetNumberOfFields()):
+        field = record.GetFieldAtIndex(index)
+        if field.GetName() == value.GetName():
+            return field.GetType().GetPointeeType()
+    return lldb.SBType()
+
+
 def is_mutex_pointer(sbtype, _dict):
-    return sbtype.IsPointerType() and \
-        (sbtype.GetPointeeType().GetName() or "").startswith("Iron_Mutex__")
+    if not sbtype.IsPointerType():
+        return False
+    pointee = sbtype.GetPointeeType().GetName() or ""
+    return pointee.startswith("Iron_Mutex__") or (_os.name == "nt" and pointee == "Iron_Mutex")
 
 
 def _mutex_value(valobj):
@@ -516,7 +538,9 @@ def _mutex_value(valobj):
     if not addr:
         return None, 0
     m = v.Dereference()
-    t = v.GetTarget().FindFirstType((v.GetType().GetPointeeType().GetName() or "")[len("Iron_Mutex__"):])
+    name = v.GetType().GetPointeeType().GetName() or ""
+    t = (v.GetTarget().FindFirstType(name[len("Iron_Mutex__"):])
+         if name.startswith("Iron_Mutex__") else _windows_binding_type(v))
     holder = m.GetChildMemberWithName("holder").GetValueAsUnsigned(0)
     p = m.GetChildMemberWithName("value").GetValueAsUnsigned(0)
     if not t.IsValid() or not p:
@@ -642,7 +666,9 @@ class ClosureProvider:
         t = c.GetType()
         # A captured var: a pointer to its cell (<env>_cell_<name>), shown
         # as the value it holds.
-        if t.IsPointerType() and "_cell_" in (t.GetPointeeType().GetName() or ""):
+        if t.IsPointerType() and ("_cell_" in (t.GetPointeeType().GetName() or "") or
+                (_os.name == "nt" and self.env.GetTarget().FindFirstType(
+                    "iron_dbg_cell_%s_%s" % (self.env.GetTypeName(), c.GetName())).IsValid())):
             addr = c.GetValueAsUnsigned(0)
             if addr:
                 return self.valobj.CreateValueFromAddress(_iron_name(c.GetName()), addr,
@@ -657,7 +683,8 @@ class ClosureProvider:
 
 
 def is_fatptr(sbtype, _dict):
-    return (sbtype.GetName() or "").startswith("Iron_FatPtr__")
+    name = sbtype.GetName() or ""
+    return name.startswith("Iron_FatPtr__") or (_os.name == "nt" and name == "Iron_FatPtr")
 
 
 def _fatptr_target(valobj):
@@ -668,7 +695,8 @@ def _fatptr_target(valobj):
     gen = v.GetChildMemberWithName("gen").GetValueAsUnsigned(0)
     if not addr:
         return None, "null"
-    t = v.GetTarget().FindFirstType(name[len("Iron_FatPtr__"):])
+    t = (v.GetTarget().FindFirstType(name[len("Iron_FatPtr__"):])
+         if name.startswith("Iron_FatPtr__") else _windows_binding_type(v))
     if not t.IsValid():
         return None, ""
     hdr = v.GetTarget().FindFirstType("IronAllocHdr")
@@ -825,9 +853,18 @@ def _json_buffer_text(v):
     if not handle or not t.IsValid():
         return None
     w = v.CreateValueFromAddress("w", handle, t)
-    data = w.GetChildMemberWithName("d").GetValueAsUnsigned(0)
-    n = w.GetChildMemberWithName("n").GetValueAsUnsigned(0)
-    if n > (1 << 30):
+    output = w.GetChildMemberWithName("output")
+    if output.IsValid():
+        data_field = output.GetChildMemberWithName("data")
+        size_field = output.GetChildMemberWithName("length")
+    else:
+        data_field = w.GetChildMemberWithName("d")
+        size_field = w.GetChildMemberWithName("n")
+    if not data_field.IsValid() or not size_field.IsValid():
+        return None
+    data = data_field.GetValueAsUnsigned(0)
+    n = size_field.GetValueAsUnsigned(0)
+    if (n and not data) or n > (1 << 30):
         return None
     err = lldb.SBError()
     raw = v.GetProcess().ReadMemory(data, min(n, 300), err) if data and n else b""
@@ -955,6 +992,37 @@ def _command(debugger, cmd):
     return res.Succeeded()
 
 
+def view_summary(valobj, _dict):
+    value = valobj.GetNonSyntheticValue()
+    length = value.GetChildMemberWithName("len").GetValueAsSigned(-1)
+    if length < 0:
+        return None
+    if value.GetTypeName() != "Iron_View_uint8_t":
+        return "View(len %d)" % length
+    ptr = value.GetChildMemberWithName("ptr").GetValueAsUnsigned()
+    err = lldb.SBError()
+    prefix = value.GetProcess().ReadMemory(ptr, min(length, 32), err) if length else b""
+    return None if err.Fail() else _simd.bytes_summary(length, prefix)
+
+
+def simd_summary(valobj, _dict):
+    import struct
+    value = valobj.GetNonSyntheticValue()
+    shape = _simd.simd_type(value.GetTypeName())
+    if not shape:
+        return None
+    prefix, bits, count = shape
+    formats = {"U": "BHIQ", "I": "bhiq", "M": "bhiq"}
+    fmt = ("f" if bits == 32 else "d") if prefix == "F" else formats[prefix][(8, 16, 32, 64).index(bits)]
+    data = value.GetData()
+    err = lldb.SBError()
+    raw = data.ReadRawData(err, 0, count * bits // 8)
+    if err.Fail():
+        return None
+    endian = ">" if data.GetByteOrder() == lldb.eByteOrderBig else "<"
+    return _simd.simd_summary(shape, struct.unpack(endian + str(count) + fmt, raw))
+
+
 def __lldb_init_module(debugger, _dict):
     _command(debugger, "command script add -o -f %s.panic_stop_command iron-panic-stop"
              % __name__)
@@ -965,6 +1033,8 @@ def __lldb_init_module(debugger, _dict):
 
     run('command script add -o -f %s.locals_command locals' % m)
     run('type summary add -F %s.string_summary "Iron_String"' % m)
+    run('type summary add -e -x "^Iron_View_" -F %s.view_summary' % m)
+    run('type summary add -x "^Iron_(Simd|Mask)_" -F %s.simd_summary' % m)
     run('type synthetic add -x "^Iron_List_" -l %s.ListProvider' % m)
     run('type summary add -e -x "^Iron_List_" -F %s.list_summary' % m)
     run('type synthetic add -x "^Iron_(Map|Set)_" -l %s.SlotProvider' % m)
@@ -972,7 +1042,8 @@ def __lldb_init_module(debugger, _dict):
     run('type summary add -x "^Iron_Optional_" -F %s.optional_summary' % m)
     # Int8 and UInt8 are numbers, not characters; floats print as Iron's
     # text (0.1, not 0.10000000000000001).
-    run('type format add -p -r -f decimal int8_t')
-    run('type format add -p -r -f unsigned uint8_t')
+    # CodeView can preserve only the canonical C type of an element.
+    run('type format add -p -r -f decimal int8_t "signed char"')
+    run('type format add -p -r -f unsigned uint8_t "unsigned char"')
     run('type summary add -p -r -v -F %s.float_summary double float' % m)
     _register_values(debugger)

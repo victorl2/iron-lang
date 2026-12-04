@@ -874,6 +874,20 @@ static void aw_join(AwaitState *dst, const AwaitState *src) {
 static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     AwaitReported **reported);
 
+static void aw_consume(ConcurrencyCtx *ctx, Iron_Node *handle, Iron_Node *n,
+                       AwaitState *s, AwaitReported **reported) {
+    const char *h = expr_ident_name(handle);
+    if (!h) return;
+    if (aw_has(s, h) && hmgeti(*reported, n) < 0) {
+        hmput(*reported, n, true);
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "handle '%s' may already have been awaited or moved", h);
+        emit_err(ctx, IRON_ERR_AWAIT_TWICE, n->span, msg);
+    }
+    aw_add(s, h);
+}
+
 static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     AwaitReported **reported) {
     if (!n || s->dead) return;
@@ -881,16 +895,7 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)n;
             aw_expr(ctx, ae->handle, s, reported);
-            const char *h = expr_ident_name(ae->handle);
-            if (!h) break;
-            if (aw_has(s, h) && hmgeti(*reported, n) < 0) {
-                hmput(*reported, n, true);
-                char msg[256];
-                snprintf(msg, sizeof(msg),
-                         "handle '%s' may already have been awaited", h);
-                emit_err(ctx, IRON_ERR_AWAIT_TWICE, n->span, msg);
-            }
-            aw_add(s, h);
+            aw_consume(ctx, ae->handle, n, s, reported);
             break;
         }
         case IRON_NODE_BINARY:
@@ -906,6 +911,7 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             aw_expr(ctx, mc->object, s, reported);
+            if (mc->is_task_take) aw_consume(ctx, mc->object, n, s, reported);
             for (int i = 0; i < mc->arg_count; i++) aw_expr(ctx, mc->args[i], s, reported);
             break;
         }
@@ -939,6 +945,26 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
 static void aw_block(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                      AwaitReported **reported) {
     aw_stmt(ctx, n, s, reported);
+}
+
+/* Each iteration binds new values, even when a loop variable shadows an
+ * already consumed handle. Its state never escapes into the enclosing block. */
+static void aw_loop_body(ConcurrencyCtx *ctx, Iron_Node *loop, Iron_Node *body,
+                         AwaitState *s, AwaitReported **reported) {
+    Iron_ForStmt *fs = loop->kind == IRON_NODE_FOR ? (Iron_ForStmt *)loop : NULL;
+    const char *names[] = {fs ? fs->var_name : NULL, fs ? fs->var_name2 : NULL};
+    bool outer[2] = { false, false };
+    for (int i = 0; i < 2; i++) {
+        if (!names[i]) continue;
+        outer[i] = aw_has(s, names[i]);
+        aw_remove(s, names[i]);
+    }
+    aw_block(ctx, body, s, reported);
+    for (int i = 0; i < 2; i++) {
+        if (!names[i]) continue;
+        if (outer[i]) aw_add(s, names[i]);
+        else aw_remove(s, names[i]);
+    }
 }
 
 static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
@@ -1068,11 +1094,11 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
              * awaited. The loop may also run zero times. */
             AwaitState it = aw_copy(s);
             it.dead = false;
-            aw_block(ctx, body, &it, reported);
+            aw_loop_body(ctx, n, body, &it, reported);
             AwaitState it2 = aw_copy(&it);
             it2.dead = false;
             aw_join(&it2, s);
-            aw_block(ctx, body, &it2, reported);
+            aw_loop_body(ctx, n, body, &it2, reported);
             aw_join(s, &it);
             aw_join(s, &it2);
             arrfree(it.names);

@@ -175,6 +175,7 @@ if(IRON_BUILD_GRAMMARS AND IRON_NPM_EXECUTABLE AND IRON_NODE_EXECUTABLE AND BASH
                     "${CMAKE_SOURCE_DIR}/tests/grammars/tree_sitter/ts_differential.sh"
                     ${Python3_EXECUTABLE} $<TARGET_FILE:ironc>)
         set_tests_properties(test_tree_sitter_differential PROPERTIES
+            PROCESSORS 4
             LABELS "phase-m5-invariant;fuzz"
             FIXTURES_REQUIRED tree_sitter_deps
             SKIP_RETURN_CODE 77

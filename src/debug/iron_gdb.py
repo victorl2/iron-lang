@@ -19,6 +19,14 @@ compiler's temporaries (see iron_variables).
 """
 import re
 
+# Debugger script loaders do not consistently add the script directory to sys.path.
+import importlib.util as _importlib
+import os as _os
+_simd_spec = _importlib.spec_from_file_location("iron_simd_debug", _os.path.join(_os.path.dirname(__file__), "iron_simd_debug.py"))
+_simd = _importlib.module_from_spec(_simd_spec)
+_simd_spec.loader.exec_module(_simd)
+
+
 import gdb
 import gdb.printing
 
@@ -537,9 +545,12 @@ class ObjectPrinter:
                 buf = self.val if self.name == "JsonBuffer" else self.val["buf"].dereference()
                 w = gdb.Value(int(buf["handle"])).cast(
                     gdb.lookup_type("JsonWriter").pointer()).dereference()
-                n = int(w["n"])
-                if 0 <= n < (1 << 30):
-                    raw = bytes(gdb.selected_inferior().read_memory(int(w["d"]), min(n, 300))) \
+                if any(f.name == "output" for f in w.type.strip_typedefs().fields()):
+                    data, n = int(w["output"]["data"]), int(w["output"]["length"])
+                else:
+                    data, n = int(w["d"]), int(w["n"])
+                if 0 <= n < (1 << 30) and (data or n == 0):
+                    raw = bytes(gdb.selected_inferior().read_memory(data, min(n, 300))) \
                         if n else b""
                     return "%s %s%s" % (self.name, iron_quote(raw.decode("utf-8", "replace")),
                                                 " ..." if n > 300 else "")
@@ -892,11 +903,43 @@ def _lookup(val):
     return SafePrinter(p) if p is not None else None
 
 
+class ViewPrinter:
+    def __init__(self, value, name):
+        self.value = value
+        self.byte_view = name == "Iron_View_uint8_t"
+
+    def to_string(self):
+        length = int(self.value["len"])
+        if length < 0 or not self.byte_view:
+            return "View(len %d)" % length
+        prefix = gdb.selected_inferior().read_memory(self.value["ptr"], min(length, 32)) if length else b""
+        return _simd.bytes_summary(length, prefix)
+
+
+class SimdPrinter:
+    def __init__(self, value, shape):
+        self.shape = shape
+        self.lanes = value["data"] if value.type.strip_typedefs().code == gdb.TYPE_CODE_STRUCT else value
+
+    def to_string(self):
+        convert = float if self.shape[0] == "F" else int
+        return _simd.simd_summary(self.shape, [convert(self.lanes[i]) for i in range(self.shape[2])])
+
+    def children(self):
+        for i in range(self.shape[2]):
+            yield "[%d]" % i, self.lanes[i]
+
+
 def _lookup_printer(val):
     # Anonymous structs (`typedef struct { ... } Iron_Optional_Int64;`)
     # carry their name on the typedef, not on the stripped type.
     t = val.type.strip_typedefs()
     name = t.tag or t.name or val.type.name or str(val.type)
+    if name.startswith("Iron_View_"):
+        return ViewPrinter(val, name)
+    shape = _simd.simd_type(val.type.name or name)
+    if shape:
+        return SimdPrinter(val, shape)
     if t.code == gdb.TYPE_CODE_FLT:
         return FloatPrinter(val)
     if t.code == gdb.TYPE_CODE_PTR and (val.type.strip_typedefs().target().name or

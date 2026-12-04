@@ -29,9 +29,11 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "support/posix_test.h"
+#include "util/pthread_compat.h"
 #include <stdatomic.h>
+#ifndef _WIN32
 #include <sched.h>
+#endif
 
 void setUp(void)    {}
 void tearDown(void) {}
@@ -140,24 +142,27 @@ typedef struct {
     _Atomic int b_result_kind; /* 0 → not observed; 1 → NULL; 2 → success */
 } race_ctx_t;
 
+/* Yield so both workers give the thread that sets the signal time to run. */
+static void wait_for_start(const race_ctx_t *ctx) {
+    while (atomic_load_explicit(&ctx->signal, memory_order_acquire) == 0) {
+#ifdef _WIN32
+        Sleep(0);
+#else
+        sched_yield();
+#endif
+    }
+}
+
 static void *race_thread_drop_strong(void *arg) {
     race_ctx_t *ctx = (race_ctx_t *)arg;
-    while (atomic_load_explicit(&ctx->signal, memory_order_acquire) == 0) {
-        /* Yield while waiting: two pure spinners per round could starve the
-         * thread that sets the signal on a loaded machine. */
-        sched_yield();
-    }
+    wait_for_start(ctx);
     iron_rc_release(ctx->strong);
     return NULL;
 }
 
 static void *race_thread_attempt_upgrade(void *arg) {
     race_ctx_t *ctx = (race_ctx_t *)arg;
-    while (atomic_load_explicit(&ctx->signal, memory_order_acquire) == 0) {
-        /* Yield while waiting: two pure spinners per round could starve the
-         * thread that sets the signal on a loaded machine. */
-        sched_yield();
-    }
+    wait_for_start(ctx);
     void *up = iron_rc_upgrade(ctx->weak);
     if (up == NULL) {
         atomic_store_explicit(&ctx->b_result_kind, 1, memory_order_release);

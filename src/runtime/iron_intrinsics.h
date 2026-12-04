@@ -270,33 +270,67 @@ IRON_INTR_FN int64_t  iron_i64_from_bits(uint64_t u) { return (int64_t)u; }
 
 /* ── Branch hints ────────────────────────────────────────────────────────────
  * Macros, so __builtin_expect sees the condition the branch tests. */
+/* Only form an element pointer for a valid offset. A lookahead can cross the
+ * end of a view on any iteration, including when the view is empty. */
+#define iron_hint_prefetch(view, offset) do {                                   \
+    __auto_type _view = (view);                                                 \
+    int64_t _offset = (offset);                                                 \
+    if ((uint64_t)_offset < (uint64_t)_view.len)                                \
+        __builtin_prefetch(_view.ptr + _offset, 0, 3);                          \
+} while (0)
+#define iron_target_cacheline() ((int64_t)IRON_CACHELINE)
 #define iron_hint_likely(c)   __builtin_expect(!!(c), 1)
 #define iron_hint_unlikely(c) __builtin_expect(!!(c), 0)
-
-/* ── Alignment ───────────────────────────────────────────────────────────────
- * `//iron:align=cacheline`: 128 on Apple arm64 (its cores prefetch 128-byte
- * line pairs), 64 everywhere else. */
-#if defined(__APPLE__) && defined(__aarch64__)
-#define IRON_CACHELINE 128
-#else
-#define IRON_CACHELINE 64
-#endif
 
 /* Over-aligned storage: list buffers of an element type aligned above 16
  * bytes (an `//iron:align=N` object) come from these (iron_os.c:
  * posix_memalign, or _aligned_malloc on the Windows UCRT) and go back
  * through iron_mem_free_aligned. The IRON_LIST_* macros pick the plain or
- * aligned allocator from _Alignof(T) at compile time. */
+ * aligned allocator from _Alignof(T) and the requested alignment. */
 void *iron_mem_alloc_aligned(size_t size, size_t align);
 void  iron_mem_free_aligned(void *p);
 void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t align);
-#define IRON_LIST_ALLOC(T, bytes) \
-    (_Alignof(T) > 16 ? iron_mem_alloc_aligned((bytes), _Alignof(T)) : iron_mem_alloc(bytes))
-#define IRON_LIST_REALLOC(T, p, old_bytes, new_bytes) \
-    (_Alignof(T) > 16 ? iron_mem_realloc_aligned((p), (old_bytes), (new_bytes), _Alignof(T)) \
-                      : iron_mem_realloc((p), (new_bytes)))
-#define IRON_LIST_FREE(T, p) \
-    do { if (_Alignof(T) > 16) iron_mem_free_aligned(p); else iron_mem_free(p); } while (0)
+/* The storage alignment travels with the list through non-specialized
+ * parameters. Zero in an ordinary list selects its element alignment. */
+static inline size_t iron_list_alignment(size_t natural, size_t requested) {
+    return natural > requested ? natural : requested;
+}
+static inline void *iron_list_alloc_bytes(size_t bytes, size_t align) {
+    return align > 16 ? iron_mem_alloc_aligned(bytes, align) : iron_mem_alloc(bytes);
+}
+static inline void *iron_list_grow_bytes(void *p, size_t old_bytes, size_t bytes, size_t align) {
+    return align > 16 ? iron_mem_realloc_aligned(p, old_bytes, bytes, align) : iron_mem_realloc(p, bytes);
+}
+static inline void iron_list_free_bytes(void *p, size_t align) {
+    if (align > 16) iron_mem_free_aligned(p);
+    else iron_mem_free(p);
+}
+#define IRON_LIST_ALLOC(T, align, bytes) \
+    iron_list_alloc_bytes((bytes), iron_list_alignment(_Alignof(T), (align)))
+#define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
+    iron_list_grow_bytes((p), (old_bytes), (new_bytes), iron_list_alignment(_Alignof(T), (align)))
+#define IRON_LIST_FREE(T, align, p) \
+    iron_list_free_bytes((p), iron_list_alignment(_Alignof(T), (align)))
+
+/* Replacing an unconstrained mutable parameter must keep the caller's
+ * storage guarantee. Transfer the element bytes without running copy/drop
+ * glue. Same-alignment operations and empty lists need no allocation. */
+#define iron_list_realign(lp, requested, stride) do {                             \
+    __typeof__(lp) _list = (lp);                                                 \
+    uint16_t _requested = (requested);                                           \
+    if (_requested && _list->storage_align != _requested) {                      \
+        if (_list->items) {                                                      \
+            size_t _slots = _list->capacity < 0 ? (size_t)(-(_list->capacity + 1)) : (size_t)_list->capacity; \
+            size_t _bytes = _slots * (stride);                                   \
+            void *_new = IRON_LIST_ALLOC(__typeof__(*_list->items), _requested, _bytes); \
+            if (!_new) iron_oom_abort("list alignment");                         \
+            iron_mem_copy(_new, _list->items, _bytes);                           \
+            IRON_LIST_FREE(__typeof__(*_list->items), _list->storage_align, _list->items); \
+            _list->items = (__typeof__(_list->items))_new;                       \
+        }                                                                        \
+        _list->storage_align = _requested;                                       \
+    }                                                                            \
+} while (0)
 
 /* ── Views ───────────────────────────────────────────────────────────────────
  * View[T] and ViewMut[T] are { T *ptr; int64_t len; } passed by value; the
@@ -487,7 +521,7 @@ void Iron_stringbuilder__release(int64_t data);
        if (_n > _l->capacity - _l->count) {                                     \
            int64_t _cap = _l->capacity ? _l->capacity * 2 : 8;                  \
            if (_cap < _l->count + _n) _cap = _l->count + _n;                    \
-           void *_ni = IRON_LIST_REALLOC(__typeof__(*_l->items), _l->items,     \
+           void *_ni = IRON_LIST_REALLOC(__typeof__(*_l->items), _l->storage_align, _l->items,     \
                (size_t)_l->capacity * sizeof(*_l->items), (size_t)_cap * sizeof(*_l->items)); \
            if (!_ni) iron_oom_abort("spare");                                   \
            _l->items = (__typeof__(_l->items))_ni; _l->capacity = _cap;         \
@@ -532,10 +566,10 @@ void Iron_stringbuilder__release(int64_t data);
          if (_s.len > 0) iron_mem_move(_v.ptr, _s.ptr, (size_t)_s.len * sizeof(*_v.ptr)); \
     } while (0)
 #define iron_t_view_to_list(LT, v)                                              \
-    ({ __typeof__(v) _v = (v); LT _l; _l.count = _v.len; _l.capacity = _v.len;  \
+    ({ __typeof__(v) _v = (v); LT _l = {0}; _l.count = _v.len; _l.capacity = _v.len;  \
        _l.items = NULL;                                                         \
        if (_v.len > 0) {                                                        \
-           _l.items = (__typeof__(_l.items))IRON_LIST_ALLOC(__typeof__(*_v.ptr), (size_t)_v.len * sizeof(*_v.ptr)); \
+           _l.items = (__typeof__(_l.items))IRON_LIST_ALLOC(__typeof__(*_v.ptr), 0, (size_t)_v.len * sizeof(*_v.ptr)); \
            if (!_l.items) iron_oom_abort("to_list");                            \
            iron_mem_copy(_l.items, _v.ptr, (size_t)_v.len * sizeof(*_v.ptr));   \
        }                                                                        \
@@ -549,5 +583,11 @@ void Iron_stringbuilder__release(int64_t data);
        iron_mem_set(&_r, 0, sizeof _r);                                         \
        if (iron_bytes_valid_utf8(_b)) { _r.value = iron_bytes_to_string_exact(_b); _r.has_value = true; } \
        _r; })
+
+
+IRON_INTR_FN int64_t iron_view_block_count(int64_t len, int64_t lanes) {
+    return len / lanes + (len % lanes != 0);
+}
+#include "runtime/iron_simd.h"
 
 #endif /* IRON_INTRINSICS_H */

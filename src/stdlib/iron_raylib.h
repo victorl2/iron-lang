@@ -612,6 +612,7 @@ typedef struct Iron_List_Iron_Vector2 {
     struct Iron_Vector2 *items;
     int64_t              count;
     int64_t              capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Vector2;
 #endif
 
@@ -995,6 +996,7 @@ typedef struct Iron_List_Iron_Color {
     struct Iron_Color *items;
     int64_t            count;
     int64_t            capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Color;
 #endif
 
@@ -1260,6 +1262,7 @@ typedef struct Iron_List_Iron_GlyphInfo {
     struct Iron_GlyphInfo *items;
     int64_t                count;
     int64_t                capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_GlyphInfo;
 #endif
 
@@ -1271,6 +1274,7 @@ typedef struct Iron_List_Iron_Rectangle {
     struct Iron_Rectangle *items;
     int64_t                count;
     int64_t                capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Rectangle;
 #endif
 
@@ -1748,6 +1752,7 @@ typedef struct Iron_List_Iron_Vector3 {
     struct Iron_Vector3 *items;
     int64_t              count;
     int64_t              capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Vector3;
 #endif
 
@@ -1836,6 +1841,7 @@ typedef struct Iron_List_Iron_Matrix {
     struct Iron_Matrix *items;
     int64_t             count;
     int64_t             capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Matrix;
 #endif
 
@@ -1885,6 +1891,7 @@ typedef struct Iron_List_Iron_Material {
     struct Iron_Material *items;
     int64_t               count;
     int64_t               capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_Material;
 #endif
 
@@ -1897,6 +1904,7 @@ typedef struct Iron_List_Iron_ModelAnimation {
     struct Iron_ModelAnimation *items;
     int64_t                     count;
     int64_t                     capacity;
+    uint16_t storage_align;
 } Iron_List_Iron_ModelAnimation;
 #endif
 

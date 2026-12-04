@@ -166,6 +166,14 @@ void ilsp_nav_package_occurrences(struct IronLsp_Server    *server,
     const char *doc_file = canonical_file(doc->uri, doc_buf, &scratch);
     if (!key_file || ilsp_nav_path_is_stdlib(key_file)) { iron_arena_free(&scratch); return; }
 
+    /* Only a package compile can introduce a declaration from another
+     * user file. A common field name in unrelated programs is cheap to
+     * match but expensive to analyze, especially with the full prelude. */
+    if (!strstr(key_file, "/src/") && !strstr(key_file, "/vendor/")) {
+        iron_arena_free(&scratch);
+        return;
+    }
+
     size_t path_n = 0;
     char **paths = ilsp_workspace_index_snapshot_paths(wi, &path_n);
     IronLsp_RefSite *sites = NULL;
@@ -179,6 +187,12 @@ void ilsp_nav_package_occurrences(struct IronLsp_Server    *server,
         if (doc_file && strcmp(path, doc_file) == 0) continue;
         IronLsp_IndexEntry *e = ilsp_workspace_index_lookup(wi, path);
         if (!e || !e->source_bytes || !has_word(e->source_bytes, e->source_len, key_name)) continue;
+        char root[PATH_MAX];
+        if (!ilsp_package_source_root(path, root, sizeof(root))) continue;
+        size_t prefix = strlen(root);
+        if (strncmp(key_file, root, prefix) != 0 ||
+            (strncmp(key_file + prefix, "/src/", 5) != 0 &&
+             strncmp(key_file + prefix, "/vendor/", 8) != 0)) continue;
         Iron_Program *prog = ilsp_workspace_index_analyze_lazy(wi, e, cancel);
         if (!prog) continue;
 

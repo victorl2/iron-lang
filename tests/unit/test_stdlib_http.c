@@ -149,6 +149,12 @@ void test_http_response_models_and_header_lookup(void) {
     assert_istr("{\"ok\":true}", response.body);
     Iron_String ct = Iron_http_header(response.headers, istr("content-type"));
     assert_istr("application/json; charset=utf-8", ct);
+    const char name_bytes[] = "Content-Type\0extra";
+    Iron_String name = iron_string_from_cstr(name_bytes, sizeof(name_bytes) - 1);
+    Iron_String missing = Iron_http_header(response.headers, name);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&missing));
+    iron_string_release(&missing);
+    iron_string_release(&name);
 
     Iron_HttpResponse invalid = Iron_http_response(99, istr(""), istr(""));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, invalid.error);

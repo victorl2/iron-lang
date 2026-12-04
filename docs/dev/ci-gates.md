@@ -18,42 +18,54 @@ Quoting CONTEXT §D-11 verbatim:
 > scenario where merging a divergent change is correct. If you think
 > there is, open an issue explaining why; don't bypass the gate.
 
-## Required status checks (paste these exact names into the GitHub UI)
+## Selecting checks for a change
 
-As of Phase 36 close the full required-status-check list is **9 checks**:
+CI compares a pull request’s tested merge tree with its base. A push to main
+compares the trees before and after the entire push. The changed components
+determine which jobs run, regardless of the author or number of changed lines.
+A rename includes both paths. Mixed changes run the union of their suites.
+Unknown paths, an unavailable diff, releases and manual dispatches select all
+suites in the workflows that were triggered. Pushing a new commit to an open
+PR cancels superseded runs. Main-branch build-time baseline writes stay serialized.
 
-| # | Check name                         | Phase | Workflow file                          | What it proves                                                                 |
-|---|------------------------------------|-------|----------------------------------------|--------------------------------------------------------------------------------|
-| 1 | `build-and-test (ubuntu-latest)`   | 2+    | `.github/workflows/ci.yml`             | Linux Debug+ASan build passes all unit + integration tests                     |
-| 2 | `build-and-test (macos-latest)`    | 2+    | `.github/workflows/ci.yml`             | macOS Debug+ASan build passes all unit + integration tests                     |
-| 3 | `vscode-e2e`                       | 6     | `.github/workflows/ci.yml`             | VSCode extension launches + attaches + receives diagnostics end-to-end         |
-| 4 | `neovim-e2e`                       | 6     | `.github/workflows/ci.yml`             | Neovim plenary.nvim harness attaches + receives diagnostics end-to-end         |
-| 5 | `zed-package-validate`             | 6     | `.github/workflows/ci.yml`             | Zed extension compiles to `wasm32-wasip2` + extension.toml validates           |
-| 6 | `parity`                           | 7     | `.github/workflows/parity.yml`         | **Core Value**: `ironc` output ≡ `ironls` facade output across every fixture   |
-| 7 | `tsan`                             | 7     | `.github/workflows/tsan.yml`           | ThreadSanitizer mini-soak reports zero data races                              |
-| 8 | `slos`                             | 7     | `.github/workflows/slos.yml`           | Per-request p50 SLOs enforced (hover < 20ms, completion < 100ms, diag < 500ms) |
-| 9 | `v4-acceptance`                    | 36    | `.github/workflows/v4-acceptance.yml`  | **Milestone v3.0 headline metric**: `v4-acceptance` ctest label pass-rate enforced on every PR |
+| Change | Work selected by the shared planner |
+|---|---|
+| VS Code dependency manifest or lockfile | Install dependencies, build and package the extension, and run its Ubuntu end-to-end test |
+| VS Code source or editor fixtures | Run the affected editor checks, including the macOS VS Code test |
+| Zed dependency manifest or lockfile | Build and validate the Zed extension |
+| Neovim plugin | Run the Neovim editor tests |
+| Tree-sitter grammar | Build and test the grammar and check its Neovim and Zed consumers |
+| TextMate grammar | Check for unsafe regexes, test grammar snapshots, and exercise the VS Code extension |
+| Documentation | Existing documentation, link, site and executable-example checks select their own inputs |
+| Compiler or runtime | Run native tests, CLI/LSP parity, acceptance, coverage and performance checks. Runtime and packaging inputs also exercise release bundles |
+| Windows test harness | Run the Windows CI suite |
+| OS-specific runtime bundle recipe | Build and smoke-test that platform’s bundle, including both cross-build directions for Linux |
+| Language server | Run native tests, parity, coverage, build-time and editor integration checks |
 
-The job/check name on the GitHub Status API side matches the `name:` field
-of the job in the workflow YAML. The `parity` check in particular is a
-**dedicated single-job workflow** (not a matrix job) precisely so the name
-is stable and wire-able into the required-checks list. See Research
-Dimension 9 — required-checks wiring.
+Release dry runs build and exercise the selected archives immediately. Published releases and manual release runs also execute the complete release preflight.
 
-### Not yet required (but CI-green)
+The complete path rules live in [ci_scope.py](../../scripts/ci/ci_scope.py).
+The `Select suites from the tested diff` step prints its decision in each
+participating workflow. Installation, web and documentation workflows also
+have their own path filters.
 
-| Check name                     | Why not required yet                                                     |
-|--------------------------------|--------------------------------------------------------------------------|
-| `soak-short`                   | 30-minute run; too long for PR gate. Runs nightly on `main` as monitor. |
-| `soak-nightly`                 | 8-hour run; informational. Regressions are investigated, not blocking.  |
-| `build-time`                   | 1.15× baseline fires an issue; not a merge block (tunable to block v1.x). |
-| `fuzz-*`                       | libFuzzer cron job; findings are triaged, not merge-blocking.            |
-| `coverage`                     | Non-regressing metric; tracked, not gated.                               |
-| `vscode-package-dryrun`        | Already covered transitively by `vscode-e2e`.                            |
-| `tree-sitter-wasm`             | Covered by `vscode-e2e` bundle which contains the wasm.                  |
+## Required status checks
 
-These can be promoted to required as signal matures post-v1 — document the
-decision in this file before editing the GitHub UI.
+The current `main` ruleset requires these eight names. They appear on every
+pull request. Jobs report an out-of-scope native build on a Linux runner.
+The release and build-time checks verify the result of their selected platform
+matrix. The native release check also verifies the selected editor and grammar
+checks. A classifier error or failed required workload blocks the merge.
+
+| Workflow | Required checks |
+|---|---|
+| CI | `build-and-test (ubuntu-latest)`, `build-and-test (macos-latest)`, `build-and-test-release` |
+| Release | `build (ubuntu-24.04, linux-x86_64)`, `build (macos-26, macos-arm64)`, `build (macos-26-intel, macos-x86_64)` |
+| Build time | `build-time (ubuntu-latest)`, `build-time (macos-latest)` |
+
+`parity` and `v4-acceptance` keep stable names and run when their components
+change. Review a failing applicable check before merging. The build-time
+regression threshold remains advisory within a required workflow.
 
 ## Configuration walkthrough (GitHub UI)
 
@@ -121,13 +133,6 @@ missing check, the audit's own gate blocks it.
 
 This ordering guarantees the UI state is always a subset of, or equal
 to, what this file documents.
-
-> 2026 — `v4-acceptance` promoted from informational to required at
-> milestone v3.0 close (Phase 36). Phase 35 stabilized the corpus at
-> 228/255 PASS on silvaserver; further regressions are merge-blocked.
-> The check name is exposed via a dedicated single-job workflow
-> (`.github/workflows/v4-acceptance.yml`), mirroring the `parity`
-> stable-name pattern.
 
 ## Removing a required check
 

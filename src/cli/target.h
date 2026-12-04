@@ -28,6 +28,8 @@ typedef struct IronCrossTarget {
 /* The table of cross targets; NULL for an unknown name. */
 const IronCrossTarget *iron_target_lookup(const char *name);
 
+const char *iron_target_cpu_flag(const IronCrossTarget *target, const char *cpu, bool cross);
+
 /* The comma-separated names, for help and error text. */
 const char *iron_target_names(void);
 

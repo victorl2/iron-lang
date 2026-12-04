@@ -174,6 +174,7 @@ static int ironc_main(int argc, char **argv) {
     bool strict_v3 = true;
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
+    const char *target_cpu = NULL, *simd_mode = NULL;
     bool release = false;
     bool emit_archive = false;
     const char *pkg_name_arg = NULL;
@@ -236,6 +237,18 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "%s: --output requires a path argument\n", IRON_BINARY_NAME);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--target-cpu") == 0 || strcmp(argv[i], "--simd") == 0) {
+            const char *option = argv[i];
+            if (i + 1 == argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "%s: %s requires a value\n", IRON_BINARY_NAME, option);
+                return 1;
+            }
+            if (strcmp(option, "--simd") == 0) simd_mode = argv[++i];
+            else target_cpu = argv[++i];
+        } else if (strncmp(argv[i], "--target-cpu=", 13) == 0) {
+            target_cpu = argv[i] + 13;
+        } else if (strncmp(argv[i], "--simd=", 7) == 0) {
+            simd_mode = argv[i] + 7;
         } else if (strncmp(argv[i], "--target=", 9) == 0 || strcmp(argv[i], "--target") == 0) {
             const char *val;
             if (argv[i][8] == '=') {
@@ -397,6 +410,8 @@ static int ironc_main(int argc, char **argv) {
             .report_bounds_checks = report_bounds_checks,
             .target         = target,
             .cross_target   = cross_target,
+            .target_cpu     = target_cpu,
+            .simd_mode      = simd_mode,
             .release        = release,
             .strict_v3      = strict_v3,
             .emit_archive   = emit_archive,
@@ -437,6 +452,8 @@ static int ironc_main(int argc, char **argv) {
             .report_bounds_checks = report_bounds_checks,
             .target         = target,
             .cross_target   = cross_target,
+            .target_cpu     = target_cpu,
+            .simd_mode      = simd_mode,
             .release        = release,
             .strict_v3      = strict_v3,
             .emit_archive   = false,

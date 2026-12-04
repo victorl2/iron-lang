@@ -145,6 +145,8 @@ static inline unsigned ilsp_intrinsic_receiver(const Iron_Type *t) {
     if (iron_type_is_float(t)) return IRON_INTR_RECV_FLOAT;
     if (t->kind == IRON_TYPE_STRING) return IRON_INTR_RECV_STRING;
     if (t->kind == IRON_TYPE_ARRAY) return IRON_INTR_RECV_LIST;
+    if (t->kind == IRON_TYPE_SIMD)
+        return t->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR;
     if (t->kind == IRON_TYPE_VIEW) {
         unsigned result = IRON_INTR_RECV_VIEW;
         if (t->view.is_mut) result |= IRON_INTR_RECV_VIEW_MUT;
@@ -160,6 +162,8 @@ static inline unsigned ilsp_intrinsic_receiver(const Iron_Type *t) {
 
 static inline unsigned ilsp_static_intrinsic_receiver(const char *name) {
     if (!name) return 0;
+    if (strcmp(name, "Target") == 0) return IRON_INTR_RECV_TARGET;
+    if (strcmp(name, "Simd") == 0) return IRON_INTR_RECV_SIMD_NS;
     if (strcmp(name, "Hint") == 0) return IRON_INTR_RECV_HINT;
     if (strcmp(name, "String") == 0) return IRON_INTR_RECV_STRING;
     if (strcmp(name, "StringBuilder") == 0) return IRON_INTR_RECV_SB;
@@ -207,9 +211,20 @@ static inline const char *ilsp_intrinsic_signature(const Iron_IntrinsicInfo *inf
     const Iron_Type *elem = NULL;
     if (recv && recv->kind == IRON_TYPE_ARRAY) elem = recv->array.elem;
     else if (recv && recv->kind == IRON_TYPE_VIEW) elem = recv->view.elem;
+    else if (recv && recv->kind == IRON_TYPE_SIMD) elem = recv->simd.elem;
     const char *self = recv ? iron_type_to_string(recv, arena) : NULL;
     const char *e = elem ? iron_type_to_string(elem, arena) : NULL;
     const char *u = ilsp_unsigned_type_name(recv);
+    const char *vector = NULL, *mask = NULL;
+    char count[16] = "";
+    if (recv && recv->kind == IRON_TYPE_SIMD) {
+        snprintf(count, sizeof(count), "%u", recv->simd.lanes);
+        Iron_Type shape = *recv;
+        shape.simd.mask = false;
+        vector = iron_type_to_string(&shape, arena);
+        shape.simd.mask = true;
+        mask = iron_type_to_string(&shape, arena);
+    }
     char buf[512];
     size_t n = 0;
     for (const char *p = info->signature; *p && n + 1 < sizeof(buf);) {
@@ -226,6 +241,9 @@ static inline const char *ilsp_intrinsic_signature(const Iron_IntrinsicInfo *inf
         if (len == 1 && start[0] == 'T') sub = self;
         else if (len == 1 && start[0] == 'U') sub = u;
         else if (len == 1 && start[0] == 'E') sub = e;
+        else if (len == 1 && start[0] == 'V') sub = vector;
+        else if (len == 1 && start[0] == 'M') sub = mask;
+        else if (len == 1 && start[0] == 'N' && *count) sub = count;
         else if (len == 4 && memcmp(start, "Self", 4) == 0) sub = self;
         if (sub) {
             len = strlen(sub);

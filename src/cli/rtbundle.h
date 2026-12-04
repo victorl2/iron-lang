@@ -6,7 +6,7 @@
  * (libiron_rt.a), the target's static libc with its start files and the
  * compiler builtins, and an rt.txt manifest:
  *
- *   iron-rt 1
+ *   iron-rt 2
  *   version <iron version>
  *   target <name>
  *   triple <clang triple>

@@ -1,0 +1,336 @@
+#ifndef IRON_SIMD_H
+#define IRON_SIMD_H
+
+#if defined(_WIN32) && defined(__x86_64__) && defined(__clang__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_VECTORCALL __attribute__((vectorcall))
+#else
+#define IRON_SIMD_VECTORCALL
+#endif
+
+#if defined(__SSE2__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_0 1u
+#else
+#define IRON_SIMD_HOST_0 0u
+#endif
+#if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_1 2u
+#else
+#define IRON_SIMD_HOST_1 0u
+#endif
+#if defined(__AVX2__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_2 4u
+#else
+#define IRON_SIMD_HOST_2 0u
+#endif
+#if defined(__AVX512BW__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_3 8u
+#else
+#define IRON_SIMD_HOST_3 0u
+#endif
+#if defined(__ARM_NEON) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_4 16u
+#else
+#define IRON_SIMD_HOST_4 0u
+#endif
+#if defined(__ARM_FEATURE_AES) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_5 32u
+#else
+#define IRON_SIMD_HOST_5 0u
+#endif
+#if defined(__wasm_simd128__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_6 64u
+#else
+#define IRON_SIMD_HOST_6 0u
+#endif
+#if defined(__PCLMUL__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_HOST_7 128u
+#else
+#define IRON_SIMD_HOST_7 0u
+#endif
+#define IRON_SIMD_HOST_FEATURES (IRON_SIMD_HOST_0 | IRON_SIMD_HOST_1 | IRON_SIMD_HOST_2 | IRON_SIMD_HOST_3 | IRON_SIMD_HOST_4 | IRON_SIMD_HOST_5 | IRON_SIMD_HOST_6 | IRON_SIMD_HOST_7)
+#define IRON_SIMD_LOCAL_FEATURES 0u
+#define iron_simd_target_has(bit) (((IRON_SIMD_HOST_FEATURES | IRON_SIMD_LOCAL_FEATURES) & (bit)) != 0)
+#define iron_simd_target_width() ((int64_t)(iron_simd_target_has(8) ? 64 : iron_simd_target_has(4) ? 32 : 16))
+
+
+// Vector builtins expand in generated code with the particular lane type and count.
+// Keep all pointer arithmetic after range validation, including for empty views.
+#ifdef IRON_SIMD_SCALAR
+#define IRON_SIMD_AT(v, i) ((v).data[i])
+#define iron_t_simd_splat(T, x) __extension__ ({ T _r; __auto_type _x = (x); \
+    for (int _k = 0; _k < IRON_SIMD_LANES(_r); _k++) { _r.data[_k] = _x; } \
+    _r; })
+#define iron_t_simd_zero(T) ((T){0})
+#else
+#define IRON_SIMD_AT(v, i) ((v)[i])
+#define iron_t_simd_splat(T, x) ((T)(x))
+#define iron_t_simd_zero(T) ((T)0)
+#endif
+#define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof(IRON_SIMD_AT(v, 0))))
+#define iron_t_simd_iota(T) __extension__ ({ T _v; for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { IRON_SIMD_AT(_v, _j) = _j; } \
+    _v; })
+#define iron_t_simd_load(T, view, index) __extension__ ({ \
+    __auto_type _b = (view); int64_t _i = (index); T _v; \
+    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); _v; })
+/* Fixed-size memcpy becomes an unaligned vector load on complete blocks.
+ * Only a partial block needs to materialize the fill and copy a runtime
+ * length. Keep the fill expression's evaluation independent of the path. */
+#define iron_t_simd_load_or(T, view, index, fill) __extension__ ({ \
+    __auto_type _b = (view); int64_t _i = (index); __auto_type _tail_fill = (fill); T _v; \
+    if ((uint64_t)_i >= (uint64_t)_b.len) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    int64_t _n = _b.len - _i; \
+    if (_n >= IRON_SIMD_LANES(_v)) { \
+        __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); \
+    } else { \
+        _v = iron_t_simd_splat(T, _tail_fill); \
+        __builtin_memcpy(&_v, _b.ptr + _i, (size_t)_n * sizeof(*_b.ptr)); \
+    } _v; })
+#define iron_simd_store(value, view, index) do { \
+    __auto_type _v = (value); __auto_type _b = (view); int64_t _i = (index); \
+    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    __builtin_memcpy(_b.ptr + _i, &_v, sizeof(_v)); } while (0)
+#define iron_simd_lane(value, index) __extension__ ({ \
+    __auto_type _v = (value); int64_t _i = (index); \
+    if ((uint64_t)_i >= (uint64_t)IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, IRON_SIMD_LANES(_v)); \
+    IRON_SIMD_AT(_v, _i); })
+#define iron_simd_with(value, index, x) __extension__ ({ \
+    __auto_type _v = (value); int64_t _i = (index); \
+    if ((uint64_t)_i >= (uint64_t)IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, IRON_SIMD_LANES(_v)); \
+    IRON_SIMD_AT(_v, _i) = (x); _v; })
+#define iron_t_simd_lookup_portable(T, table, indices) __extension__ ({ \
+    __auto_type _tbl = (table); T _idx = (indices), _out; \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_out); _j++) { IRON_SIMD_AT(_out, _j) = IRON_SIMD_AT(_tbl, IRON_SIMD_AT(_idx, _j) & 15); } \
+    _out; })
+#if !defined(IRON_SIMD_SCALAR) && defined(__clang__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define iron_simd_bits(value) __extension__ ({ \
+    __auto_type _v = (value); uint64_t _bits = 0; \
+    typedef _Bool _Packed __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
+    _Packed _packed = __builtin_convertvector(_v != 0, _Packed); \
+    __builtin_memcpy(&_bits, &_packed, sizeof(_packed)); \
+    _bits & (UINT64_MAX >> (64 - IRON_SIMD_LANES(_v))); })
+#else
+#define iron_simd_bits(value) __extension__ ({ \
+    __auto_type _v = (value); uint64_t _bits = 0; \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _bits |= (uint64_t)(IRON_SIMD_AT(_v, _j) != 0) << _j; } \
+    _bits; })
+#endif
+#define iron_simd_count(value) __extension__ ({ \
+    __auto_type _v = (value); int64_t _count = 0; \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _count += IRON_SIMD_AT(_v, _j) != 0; } \
+    _count; })
+#ifdef IRON_SIMD_SCALAR
+#define IRON_SIMD_BINARY(T, a, b, expr) __extension__ ({ \
+    __auto_type _a = (a); __auto_type _b = (b); T _r; \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_r); _j++) { \
+        __auto_type _x = _a.data[_j]; __auto_type _y = _b.data[_j]; _r.data[_j] = (expr); \
+    } _r; })
+#define iron_simd_any(v) (iron_simd_count(v) != 0)
+#define iron_simd_none(v) (!iron_simd_any(v))
+#define iron_simd_all(v) (iron_simd_count(v) == IRON_SIMD_LANES(v))
+#define iron_simd_neg(a) __extension__ ({ __auto_type _v = (a); \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _v.data[_j] = -_v.data[_j]; } \
+    _v; })
+#define iron_simd_not(a) __extension__ ({ __auto_type _v = (a); \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _v.data[_j] = ~_v.data[_j]; } \
+    _v; })
+#define iron_simd_select(m, a, b) __extension__ ({ __auto_type _m = (m); __auto_type _v = (a); __auto_type _w = (b); \
+    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { if (!_m.data[_j]) _v.data[_j] = _w.data[_j]; } \
+    _v; })
+#define iron_simd_add(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x + _y)
+#define iron_simd_sub(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x - _y)
+#define iron_simd_mul(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x * _y)
+#define iron_simd_div(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x / _y)
+#define iron_simd_band(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x & _y)
+#define iron_simd_bor(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x | _y)
+#define iron_simd_bxor(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x ^ _y)
+#define iron_simd_add_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, __builtin_elementwise_add_sat(_x, _y))
+#define iron_simd_sub_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, __builtin_elementwise_sub_sat(_x, _y))
+#define iron_t_simd_eq(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x == _y))
+#define iron_t_simd_neq(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x != _y))
+#define iron_t_simd_lt(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x < _y))
+#define iron_t_simd_lte(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x <= _y))
+#define iron_t_simd_gt(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x > _y))
+#define iron_t_simd_gte(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x >= _y))
+#else
+#define iron_simd_neg(a) (-(a))
+#define iron_simd_not(a) (~(a))
+#define iron_simd_any(v) (__builtin_reduce_or(v) != 0)
+#define iron_simd_all(v) (__builtin_reduce_and(v) != 0)
+#define iron_simd_none(v) (__builtin_reduce_or(v) == 0)
+#define iron_simd_add(a, b) ((a) + (b))
+#define iron_simd_sub(a, b) ((a) - (b))
+#define iron_simd_mul(a, b) ((a) * (b))
+#define iron_simd_div(a, b) ((a) / (b))
+#define iron_t_simd_eq(T, a, b) ((T)((a) == (b)))
+#define iron_t_simd_neq(T, a, b) ((T)((a) != (b)))
+#define iron_t_simd_lt(T, a, b) ((T)((a) < (b)))
+#define iron_t_simd_lte(T, a, b) ((T)((a) <= (b)))
+#define iron_t_simd_gt(T, a, b) ((T)((a) > (b)))
+#define iron_t_simd_gte(T, a, b) ((T)((a) >= (b)))
+#define iron_simd_band(a, b) ((a) & (b))
+#define iron_simd_bor(a, b) ((a) | (b))
+#define iron_simd_bxor(a, b) ((a) ^ (b))
+#define iron_simd_select(mask, a, b) ((mask) ? (a) : (b))
+#define iron_simd_add_sat(a, b) __builtin_elementwise_add_sat((a), (b))
+#define iron_simd_sub_sat(a, b) __builtin_elementwise_sub_sat((a), (b))
+
+#endif
+
+/* Operands reach these macros after SSA evaluation. Bind each input once so
+ * reductions, shuffles and filling loads keep source evaluation order. */
+#define IRON_SIMD_MAP(T, value, expr) __extension__ ({ __auto_type _in = (value); T _out; \
+    for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) { \
+        __auto_type _x = IRON_SIMD_AT(_in, _i); IRON_SIMD_AT(_out, _i) = (expr); \
+    } _out; })
+#define IRON_SIMD_ZIP(a, b, expr) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); __typeof__(_av) _out; \
+    for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) { \
+        __auto_type _x = IRON_SIMD_AT(_av, _i); __auto_type _y = IRON_SIMD_AT(_bv, _i); \
+        IRON_SIMD_AT(_out, _i) = (expr); \
+    } _out; })
+#ifdef IRON_SIMD_SCALAR
+#define iron_t_simd_from_lanes(T, ...) ((T){.data = {__VA_ARGS__}})
+#else
+#define iron_t_simd_from_lanes(T, ...) ((T){__VA_ARGS__})
+#endif
+#define iron_t_simd_from_array(T, ...) __extension__ ({ __auto_type _src = (__VA_ARGS__); T _out; __builtin_memcpy(&_out, _src.data, sizeof(_out)); _out; })
+#define iron_t_simd_to_array(T, a) __extension__ ({ __auto_type _src = (a); T _out = {.len = IRON_SIMD_LANES(_src)}; __builtin_memcpy(_out.data, &_src, sizeof(_src)); _out; })
+#define iron_t_simd_from_bits(T, b) __extension__ ({ uint64_t _bits = (b); T _out; \
+    for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) IRON_SIMD_AT(_out, _i) = -((_bits >> _i) & 1u); _out; })
+#define iron_t_simd_from_bits_pair(T, ...) __extension__ ({ __auto_type _p = (__VA_ARGS__); T _out; \
+    for (int _i = 0; _i < 128; _i++) IRON_SIMD_AT(_out, _i) = -(((_i < 64 ? _p.v0 : _p.v1) >> (_i & 63)) & 1u); _out; })
+#define iron_t_simd_bits_pair(T, a) __extension__ ({ __auto_type _src = (a); T _out = {0}; \
+    for (int _i = 0; _i < 64; _i++) { \
+        _out.v0 |= (uint64_t)(IRON_SIMD_AT(_src, _i) != 0) << _i; \
+        _out.v1 |= (uint64_t)(IRON_SIMD_AT(_src, _i + 64) != 0) << _i; \
+    } _out; })
+#define iron_simd_blend(a, b, m) iron_simd_select(m, a, b)
+#define iron_simd_min(a, b) IRON_SIMD_ZIP(a, b, __builtin_elementwise_min(_x, _y))
+#define iron_simd_max(a, b) IRON_SIMD_ZIP(a, b, __builtin_elementwise_max(_x, _y))
+#define iron_simd_abs(a) IRON_SIMD_MAP(__typeof__(a), a, _Generic((_x), float: __builtin_fabsf((float)_x), double: __builtin_fabs((double)_x), default: (_x < 0 ? -_x : _x)))
+#define iron_simd_reverse(a) IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_AT(_in, IRON_SIMD_LANES(_in) - 1 - _i))
+#define iron_t_simd_low(T, a) IRON_SIMD_MAP(T, a, _x)
+#define iron_t_simd_high(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_AT(_in, _i + IRON_SIMD_LANES(_out)))
+#define iron_simd_prev(a, k, before) __extension__ ({ __auto_type _before = (before); int _n = (k); \
+    IRON_SIMD_MAP(__typeof__(a), a, (_i < _n ? IRON_SIMD_AT(_before, IRON_SIMD_LANES(_before) - _n + _i) : IRON_SIMD_AT(_in, _i - _n))); })
+#define IRON_SIMD_REDUCE(a, expr) __extension__ ({ __auto_type _r = (a); \
+    for (int _width = 1; _width < IRON_SIMD_LANES(_r); _width *= 2) { \
+        for (int _i = 0; _i < IRON_SIMD_LANES(_r); _i += 2 * _width) { \
+            __auto_type _x = IRON_SIMD_AT(_r, _i); __auto_type _y = IRON_SIMD_AT(_r, _i + _width); IRON_SIMD_AT(_r, _i) = (expr); \
+        } \
+    } IRON_SIMD_AT(_r, 0); })
+#define iron_simd_reduce_add(a) IRON_SIMD_REDUCE(a, _x + _y)
+#define iron_simd_reduce_min(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_min(_x, _y))
+#define iron_simd_reduce_max(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_max(_x, _y))
+#define iron_simd_reduce_and(a) IRON_SIMD_REDUCE(a, _x & _y)
+#define iron_simd_reduce_or(a) IRON_SIMD_REDUCE(a, _x | _y)
+#define iron_simd_reduce_xor(a) IRON_SIMD_REDUCE(a, _x ^ _y)
+#define IRON_SIMD_SHL(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((uint64_t)(x) << (y)) : 0)
+#define IRON_SIMD_SHR(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((x) >> (y)) : ((x) < 0 ? -1 : 0))
+#define iron_simd_shl_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHL(_x, _k)); })
+#define iron_simd_shr_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHR(_x, _k)); })
+#define iron_simd_shl_vector(a, b) IRON_SIMD_ZIP(a, b, IRON_SIMD_SHL(_x, _y))
+#define iron_simd_shr_vector(a, b) IRON_SIMD_ZIP(a, b, IRON_SIMD_SHR(_x, _y))
+#define iron_t_simd_bitcast(T, a) __extension__ ({ __auto_type _src = (a); T _dst; __builtin_memcpy(&_dst, &_src, sizeof(_dst)); _dst; })
+#define IRON_SIMD_IS_FLOAT(x) _Generic((x), float: 1, double: 1, default: 0)
+#define IRON_SIMD_IS_SIGNED(x) (((__typeof__(x))(-1)) < (__typeof__(x))0)
+/* 128-bit bounds represent both UINT64_MAX and INT64_MIN exactly. Test
+ * floating inputs against the exclusive upper bound before their C cast. */
+#define IRON_SIMD_CAST(dst, x, saturate) __extension__ ({ \
+    __typeof__(dst) _converted; \
+    if (IRON_SIMD_IS_FLOAT(dst) || (!(saturate) && !IRON_SIMD_IS_FLOAT(x))) { _converted = (x); } \
+    else { \
+        __int128 _limit = (__int128)1 << (sizeof(dst) * 8 - (IRON_SIMD_IS_SIGNED(dst) ? 1 : 0)); \
+        __int128 _min = IRON_SIMD_IS_SIGNED(dst) ? -_limit : 0; \
+        if (IRON_SIMD_IS_FLOAT(x)) { \
+            double _f = (double)(x); \
+            _converted = _f != _f ? 0 : _f >= (double)_limit ? (__typeof__(dst))(_limit - 1) : \
+                         _f <= (double)_min ? (__typeof__(dst))_min : (__typeof__(dst))_f; \
+        } else { __int128 _v = (__int128)(x); _converted = _v >= _limit ? _limit - 1 : _v < _min ? _min : _v; } \
+    } _converted; })
+#define iron_t_simd_convert(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_CAST(IRON_SIMD_AT(_out, 0), _x, 0))
+#define iron_t_simd_narrow_sat(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_CAST(IRON_SIMD_AT(_out, 0), _x, 1))
+
+#define iron_t_simd_concat(T, a, b) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); T _out; \
+    __builtin_memcpy(&_out, &_av, sizeof(_av)); __builtin_memcpy((char *)&_out + sizeof(_av), &_bv, sizeof(_bv)); _out; })
+#define iron_t_simd_shuffle(T, a, b, ...) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); __auto_type _idx = (__VA_ARGS__); T _out; \
+    int _n = IRON_SIMD_LANES(_av); for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) { int _j = _idx.data[_i]; \
+        IRON_SIMD_AT(_out, _i) = _j < _n ? IRON_SIMD_AT(_av, _j) : IRON_SIMD_AT(_bv, _j - _n); } _out; })
+
+typedef struct { uint64_t high, low; } Iron_SimdProduct;
+static inline Iron_SimdProduct iron_simd_product_portable(uint64_t a, uint64_t b) {
+    Iron_SimdProduct product = {0, (b & 1u) ? a : 0};
+    for (unsigned bit = 1; bit < 64; bit++) {
+        if ((b >> bit) & 1u) {
+            product.low ^= a << bit;
+            product.high ^= a >> (64 - bit);
+        }
+    }
+    return product;
+}
+#if defined(__clang__) && defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+__attribute__((target("aes"), unused)) static inline Iron_SimdProduct iron_simd_product_native(uint64_t a, uint64_t b) {
+    unsigned __int128 bits = (unsigned __int128)__builtin_neon_vmull_p64(a, b);
+    return (Iron_SimdProduct){(uint64_t)(bits >> 64), (uint64_t)bits};
+}
+#define IRON_SIMD_PRODUCT(a, b) (iron_simd_target_has(32) ? iron_simd_product_native(a, b) : iron_simd_product_portable(a, b))
+#elif defined(__clang__) && defined(__x86_64__)
+__attribute__((target("pclmul"), unused)) static inline Iron_SimdProduct iron_simd_product_native(uint64_t a, uint64_t b) {
+    typedef long long Pair __attribute__((vector_size(16)));
+    Pair product = __builtin_ia32_pclmulqdq128(((Pair){(long long)a, 0}), ((Pair){(long long)b, 0}), 0);
+    return (Iron_SimdProduct){(uint64_t)product[1], (uint64_t)product[0]};
+}
+#define IRON_SIMD_PRODUCT(a, b) (iron_simd_target_has(128) ? iron_simd_product_native(a, b) : iron_simd_product_portable(a, b))
+#else
+#define IRON_SIMD_PRODUCT(a, b) iron_simd_product_portable(a, b)
+#endif
+#define iron_t_simd_carryless_mul(T, a, b) __extension__ ({ Iron_SimdProduct _p = IRON_SIMD_PRODUCT(a, b); (T){_p.high, _p.low}; })
+
+/* Use one 16-byte lookup per group. Partial groups use local zero-padded
+ * storage so their source and result stay inside the logical vector. */
+#if defined(__clang__) && !defined(IRON_SIMD_SCALAR) && defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+typedef signed char Iron_SimdTable __attribute__((vector_size(16)));
+static inline Iron_SimdTable iron_simd_table_native(Iron_SimdTable table, Iron_SimdTable indices) {
+    return __builtin_neon_vqtbl1q_v(table, indices & 15, 48);
+}
+#define IRON_SIMD_FAST_TABLE 1
+#elif defined(__clang__) && !defined(IRON_SIMD_SCALAR) && defined(__x86_64__)
+typedef char Iron_SimdTable __attribute__((vector_size(16)));
+__attribute__((target("ssse3"), unused)) static inline Iron_SimdTable iron_simd_table_native(Iron_SimdTable table, Iron_SimdTable indices) {
+    return __builtin_ia32_pshufb128(table, indices & 15);
+}
+#define IRON_SIMD_FAST_TABLE iron_simd_target_has(2)
+#elif defined(__clang__) && !defined(IRON_SIMD_SCALAR) && defined(__wasm_simd128__)
+typedef signed char Iron_SimdTable __attribute__((vector_size(16)));
+static inline Iron_SimdTable iron_simd_table_native(Iron_SimdTable table, Iron_SimdTable indices) {
+    return __builtin_wasm_swizzle_i8x16(table, indices & 15);
+}
+#define IRON_SIMD_FAST_TABLE 1
+#endif
+#ifdef IRON_SIMD_FAST_TABLE
+#define iron_t_simd_lookup(T, table, indices) __extension__ ({ \
+    __auto_type _table = (table); T _indices = (indices), _result; \
+    if (IRON_SIMD_FAST_TABLE) { \
+        Iron_SimdTable _tab; __builtin_memcpy(&_tab, &_table, 16); \
+        for (size_t _pos = 0; _pos < sizeof(T); _pos += 16) { \
+            size_t _n = sizeof(T) < 16 ? sizeof(T) : 16; Iron_SimdTable _chunk = {0}; \
+            __builtin_memcpy(&_chunk, (const char *)&_indices + _pos, _n); \
+            _chunk = iron_simd_table_native(_tab, _chunk); \
+            __builtin_memcpy((char *)&_result + _pos, &_chunk, _n); \
+        } \
+    } else { _result = iron_t_simd_lookup_portable(T, _table, _indices); } _result; })
+#else
+#define iron_t_simd_lookup(T, table, indices) iron_t_simd_lookup_portable(T, table, indices)
+#endif
+#define IRON_SIMD_PREFIX_XOR(x, fallback) ((iron_simd_target_has(32) || iron_simd_target_has(128)) ? \
+    (__typeof__(x))IRON_SIMD_PRODUCT((uint64_t)(x), UINT64_MAX).low : fallback(x))
+#define iron_simd_prefix_xor_u8(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_u8)
+#define iron_simd_prefix_xor_u16(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_u16)
+#define iron_simd_prefix_xor_u32(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_u32)
+#define iron_simd_prefix_xor_u64(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_u64)
+#define iron_simd_prefix_xor_i8(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_i8)
+#define iron_simd_prefix_xor_i16(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_i16)
+#define iron_simd_prefix_xor_i32(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_i32)
+#define iron_simd_prefix_xor_i64(x) IRON_SIMD_PREFIX_XOR(x, iron_prefix_xor_i64)
+
+#endif

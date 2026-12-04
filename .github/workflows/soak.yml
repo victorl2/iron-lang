@@ -23,6 +23,10 @@ on:
       - '.github/workflows/soak.yml'
   workflow_dispatch: {}     # allow manual trigger from UI
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   soak-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

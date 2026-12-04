@@ -1,0 +1,5 @@
+-- @expected-error: E0202
+func main() {
+    val h = spawn("a") { return 1 }
+    val n: Int = h
+}

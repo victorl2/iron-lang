@@ -884,6 +884,7 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
     int n = 0;
 
     argv[n++] = emcc_path;
+    if (!opts.simd_mode || strcmp(opts.simd_mode, "off") != 0) argv[n++] = "-msimd128";
 
     /* Canonical flag set (WEB-BUILD-03) */
     for (size_t i = 0; i < IRON_WEB_CANONICAL_FLAGS_COUNT; i++) {

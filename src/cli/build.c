@@ -194,9 +194,14 @@ static char *read_file(const char *path, long *out_size) {
  * depth: the run_after branch also unlinks the path immediately at each return
  * site so a long-running parent process does not accumulate stale tempfiles. */
 static char iron_run_tempfile_path[4096] = {0};
+static char iron_run_debug_object[4200] = {0};
 static bool iron_run_tempfile_atexit_registered = false;
 
 static void iron_run_tempfile_cleanup(void) {
+    if (iron_run_debug_object[0]) {
+        unlink(iron_run_debug_object);
+        iron_run_debug_object[0] = '\0';
+    }
     if (iron_run_tempfile_path[0] != '\0') {
         unlink(iron_run_tempfile_path);
         iron_run_tempfile_path[0] = '\0';
@@ -805,6 +810,7 @@ static int build_src_list(const char **argv_buf, int *ai_out,
     argv_buf[ai++] = "/O2";
     /* Int overflow wraps (section 10.6): the same -fwrapv the other hosts
      * pass. clang-cl already relaxes strict aliasing, as MSVC does. */
+    if (opts.clang_cl_cpu_flag) argv_buf[ai++] = opts.clang_cl_cpu_flag;
     argv_buf[ai++] = "/clang:-fwrapv";
     /* Float arithmetic is IEEE double, rounded after every operation:
      * no fused multiply-add (section 10.6). */
@@ -904,6 +910,7 @@ static int build_src_list(const char **argv_buf, int *ai_out,
      * aliasing are UB that -O2/-O3 will exploit (checks deleted, wrong code).
      * Iron semantics: Int overflow wraps; pointer-heavy runtime is exempt
      * from strict aliasing. */
+    if (opts.cpu_flag) argv_buf[ai++] = opts.cpu_flag;
     argv_buf[ai++] = "-fwrapv";
     /* Overflow wraps by definition: clang's warning on the C is noise. */
     argv_buf[ai++] = "-Wno-integer-overflow";
@@ -1214,6 +1221,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     argv_buf[ai++] = "-std=gnu17";
     /* Mirror invoke_clang: wrap-on-overflow + no strict aliasing for all
      * Iron-emitted C (see the main link path for rationale). */
+    if (opts.cpu_flag) argv_buf[ai++] = opts.cpu_flag;
     argv_buf[ai++] = "-fwrapv";
     /* Overflow wraps by definition: clang's warning on the C is noise. */
     argv_buf[ai++] = "-Wno-integer-overflow";
@@ -1249,6 +1257,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * default, but pinned here for clarity and to forestall future global flag
      * changes. */
     argv_buf[ai++] = "-fvisibility=default";
+    argv_buf[ai++] = "-DIRON_BUILDING_ARCHIVE";
     argv_buf[ai++] = c_file;
     argv_buf[ai++] = "-o";
     argv_buf[ai++] = obj_path;
@@ -1342,7 +1351,8 @@ static int link_windows(const IronToolchain *tc, const IronRtBundle *rt, const c
     ld[li++] = "-nodefaultlib";
     ld[li++] = "-subsystem:console";
     ld[li++] = "-entry:mainCRTStartup";
-    if (opts.debug_build) ld[li++] = "-debug";
+    if (opts.debug_build || (opts.debug_info && !opts.release)) ld[li++] = "-debug";
+    if (opts.debug_info && !opts.release) ld[li++] = "-incremental:no";
     ld[li++] = out_flag;
     ld[li++] = crt0;
     ld[li++] = (char *)obj;
@@ -1394,6 +1404,7 @@ static int link_macos(const IronToolchain *tc, const IronRtBundle *rt, const cha
     ld[li++] = "11.0";
     ld[li++] = "11.0";
     ld[li++] = "-dead_strip";
+    if (!opts.debug_info || opts.release) ld[li++] = "-S";
     ld[li++] = "-o";
     ld[li++] = (char *)output;
     ld[li++] = (char *)obj;
@@ -1431,6 +1442,28 @@ static int link_macos(const IronToolchain *tc, const IronRtBundle *rt, const cha
     if (rc != 0) {
         fprintf(stderr, "error: %s\n", rc < 0 ? "failed to start ld64.lld" : "ld64.lld failed to link the program");
         return 1;
+    }
+    if (opts.debug_info && !opts.release && output != iron_run_tempfile_path) {
+        /* The Mach-O debug map points into obj. Link its DWARF into the
+         * adjacent dSYM before invoke_cross removes the temporary object. */
+        char image[PATH_MAX];
+        if (!realpath(output, image)) {
+            fprintf(stderr, "error: cannot locate %s for dsymutil: %s\n", output, strerror(errno));
+            return 1;
+        }
+        char *dsym[] = { (char *)iron_toolchain_tool(tc, "dsymutil"), image, NULL };
+        if (access(dsym[0], F_OK) != 0) {
+            const char *host_tool = getenv("DSYMUTIL");
+            dsym[0] = (char *)(host_tool && *host_tool ? host_tool : "dsymutil");
+        }
+        rc = iron_toolchain_run(dsym);
+        if (rc != 0) {
+            if (rc < 0)
+                fprintf(stderr, "error: macOS --debug builds need dsymutil; add it to PATH or set DSYMUTIL to its executable\n");
+            else
+                fprintf(stderr, "error: dsymutil failed to create debug symbols for %s\n", output);
+            return 1;
+        }
     }
     return 0;
 }
@@ -1502,19 +1535,28 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     int ci = 0;
     cc[ci++] = (char *)clang_path;
     cc[ci++] = target_flag;
+    if (opts.cpu_flag) cc[ci++] = (char *)opts.cpu_flag;
     cc[ci++] = "-std=gnu17";
     cc[ci++] = "-fwrapv";
     cc[ci++] = "-Wno-integer-overflow";
     cc[ci++] = "-Wno-tautological-compare";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=off";
-    cc[ci++] = opts.release ? "-O2" : "-O3";
+    bool source_debug = opts.debug_info && !opts.release;
+    if (source_debug) {
+        cc[ci++] = "-O0";
+        cc[ci++] = "-g";
+        cc[ci++] = "-fno-eliminate-unused-debug-types";
+        cc[ci++] = "-fno-omit-frame-pointer";
+    } else {
+        cc[ci++] = opts.release ? "-O2" : "-O3";
+    }
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
     cc[ci++] = resource_inc;
     cc[ci++] = src_i;
     cc[ci++] = stdlib_i;
-    if (t->os == IRON_OS_WINDOWS && opts.debug_build) cc[ci++] = "-gcodeview";
+    if (t->os == IRON_OS_WINDOWS && (source_debug || opts.debug_build)) cc[ci++] = "-gcodeview";
     cc[ci++] = "-c";
     cc[ci++] = (char *)c_file;
     cc[ci++] = "-o";
@@ -1536,7 +1578,13 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     if (t->os == IRON_OS_WINDOWS || t->os == IRON_OS_MACOS) {
         rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, obj, output, opts)
                                       : link_macos(tc, rt, obj, output, opts);
-        if (!opts.debug_build) unlink(obj);
+        /* A temporary 'run --debug' executable only needs the debug map
+         * until it exits. Keep the object with it instead of leaving a dSYM. */
+        if (!rc && source_debug && t->os == IRON_OS_MACOS && output == iron_run_tempfile_path &&
+            !opts.debug_build)
+            snprintf(iron_run_debug_object, sizeof(iron_run_debug_object), "%s", obj);
+        else if (!opts.debug_build)
+            unlink(obj);
         free(base_dir);
         return rc;
     }
@@ -1556,6 +1604,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     ld[li++] = (char *)lld_path;
     ld[li++] = "-static";
     ld[li++] = "--gc-sections";
+    if (!source_debug) ld[li++] = "--strip-debug";
     ld[li++] = "-o";
     ld[li++] = (char *)output;
     ld[li++] = crt1;
@@ -1854,6 +1903,32 @@ static int invoke_clang(const char *c_file, const char *output,
 
 int iron_build(const char *source_path, const char *output_path,
                IronBuildOpts opts) {
+    if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
+        strcmp(opts.simd_mode, "off") && strcmp(opts.simd_mode, "baseline")) {
+        fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
+        return 1;
+    }
+#ifdef _WIN32
+    char clang_cl_cpu[64];
+#endif
+    if (opts.target_cpu) {
+        bool cross = opts.target == IRON_TARGET_CROSS;
+        const IronCrossTarget *t = cross ? opts.cross_target : iron_target_lookup(iron_toolchain_host());
+        opts.cpu_flag = opts.target == IRON_TARGET_WEB
+                      ? (!strcmp(opts.target_cpu, "simd128") ? "-msimd128" : NULL)
+                      : iron_target_cpu_flag(t, opts.target_cpu, cross);
+        if (!opts.cpu_flag) {
+            fprintf(stderr, "error: target CPU '%s' is unavailable for %s\n", opts.target_cpu,
+                    opts.target == IRON_TARGET_WEB ? "web" : t ? t->name : "this host");
+            return 1;
+        }
+#ifdef _WIN32
+        if (opts.target == IRON_TARGET_NATIVE) {
+            snprintf(clang_cl_cpu, sizeof(clang_cl_cpu), "/clang:%s", opts.cpu_flag);
+            opts.clang_cl_cpu_flag = clang_cl_cpu;
+        }
+#endif
+    }
     /* Phase 6: on --target=web run the Phase 2 preflight (find_emcc + banner +
      * config validation + drift warning) BEFORE the main pipeline. The preflight
      * was previously a full stub that returned 0 without compiling. Now it's a
@@ -2132,6 +2207,8 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/channel.iron", line_markers);
     stdlib_prepended_lines +=
+        prepend_marked_file(&source, base_dir, "stdlib/concurrency.iron", line_markers);
+    stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/filehandle.iron", line_markers);
 
     /* 1r. Phase 33 STDLIB-10 (Plan 33-06): always prepend rawptr.iron — RawPtr
@@ -2144,9 +2221,16 @@ int iron_build(const char *source_path, const char *output_path,
                             line_markers);
 
     } else {
-        /* Phase 94 LIB-03 polyfill-duplication fix: emit_archive mode skipped
-         * the stdlib auto-prepend region. Free the detect arena that the
-         * skipped region would otherwise have freed at line ~1191. */
+        /* Task[T] and Pool are compiler-recognized, but their owning value
+         * layouts live in the concurrency prelude. This conservative check
+         * also picks up uses inside interpolations and packed package sources. */
+        if (strstr(source, "spawn") || strstr(source, "Task") || strstr(source, "Pool")) {
+            bool line_markers = prepend_user_line_marker(
+                &source, source_path, iron_file_markers_packed_source()) == 1;
+            if (line_markers) stdlib_prepended_lines++;
+            stdlib_prepended_lines += prepend_marked_file(
+                &source, base_dir, "stdlib/concurrency.iron", line_markers);
+        }
         iron_arena_free(&detect_arena);
     }
 
@@ -2191,6 +2275,19 @@ int iron_build(const char *source_path, const char *output_path,
      * vector [T; <=N] (types.h); record the types the checker creates. */
     iron_type_track_fixed_arrays();
     Iron_Node *ast = iron_parse(&parser);
+    if (ast) {
+        Iron_Program *program = (Iron_Program *)ast;
+        program->simd_off = opts.simd_mode && !strcmp(opts.simd_mode, "off");
+        program->target_cpu = opts.target_cpu;
+        if (opts.target == IRON_TARGET_WEB) {
+            program->target_os = "web";
+            program->target_arch = "wasm32";
+        } else if (opts.cross_target) {
+            const IronCrossTarget *t = opts.cross_target;
+            program->target_arch = t->arch;
+            program->target_os = t->os == IRON_OS_MACOS ? "macos" : t->os == IRON_OS_WINDOWS ? "windows" : "linux";
+        }
+    }
     arrfree(tokens);
 
     /* HARD-03 WR-01: do NOT short-circuit on parse errors.
@@ -2422,6 +2519,18 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     iron_lir_optimize_info_free(&optimize_info);
+
+    if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") != 0) {
+        const char *prefix = !strcmp(opts.simd_mode, "off")
+            ? "#define IRON_SIMD_SCALAR 1\n#define IRON_SIMD_BASELINE 1\n"
+            : "#define IRON_SIMD_BASELINE 1\n";
+        size_t n = strlen(prefix), body = strlen(c_src);
+        char *configured = iron_arena_alloc(&arena, n + body + 1, 1);
+        if (!configured) iron_oom_abort("SIMD build options");
+        memcpy(configured, prefix, n);
+        memcpy(configured + n, c_src, body + 1);
+        c_src = configured;
+    }
 
     /* 9. Verbose: print generated C */
     if (opts.verbose) {
@@ -2768,10 +2877,7 @@ int iron_build(const char *source_path, const char *output_path,
         CloseHandle(run_pi.hProcess);
         CloseHandle(run_pi.hThread);
         /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-        if (iron_run_tempfile_path[0] != '\0') {
-            unlink(iron_run_tempfile_path);
-            iron_run_tempfile_path[0] = '\0';
-        }
+        iron_run_tempfile_cleanup();
         free(derived_output);
         return (int)run_exit;
 #else
@@ -2806,10 +2912,7 @@ int iron_build(const char *source_path, const char *output_path,
                 return 1;
             }
             /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-            if (iron_run_tempfile_path[0] != '\0') {
-                unlink(iron_run_tempfile_path);
-                iron_run_tempfile_path[0] = '\0';
-            }
+            iron_run_tempfile_cleanup();
             free(derived_output);
             return WIFEXITED(emrun_wstatus) ? WEXITSTATUS(emrun_wstatus) : 1;
         }
@@ -2868,10 +2971,7 @@ int iron_build(const char *source_path, const char *output_path,
             return 1;
         }
         /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-        if (iron_run_tempfile_path[0] != '\0') {
-            unlink(iron_run_tempfile_path);
-            iron_run_tempfile_path[0] = '\0';
-        }
+        iron_run_tempfile_cleanup();
         free(derived_output);
         if (WIFEXITED(wstatus)) return WEXITSTATUS(wstatus);
         if (WIFSIGNALED(wstatus)) {

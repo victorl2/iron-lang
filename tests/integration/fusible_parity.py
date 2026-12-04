@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
@@ -134,12 +135,12 @@ def build_and_run(ironc, workdir, name, text, build_args, rtlib, timeout=120):
     for line in r.stderr.splitlines():
         if line.startswith('iron:') or (line.startswith('  ') and not line.startswith('   ')
                                         and ':' in line):
-            keep.append(line.replace(workdir, '<dir>'))
-    res['panic'] = '\n'.join(keep)
+            keep.append(line)
+    res['panic'] = prog_fuzz.normalize_panic('\n'.join(keep), Path(workdir).absolute())
     return res
 
 
-W0618 = re.compile(r'warning\[W0618\]: (.*)\n\s*--> [^\n:]*:(\d+):')
+W0618 = re.compile(r'warning\[W0618\]: ([^\r\n]*)\r?\n[ \t]*--> [^\r\n]+:(\d+):\d+\r?$', re.M)
 
 
 def warnings_of(build_out):

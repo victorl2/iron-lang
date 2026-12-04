@@ -11,7 +11,8 @@ signal a safe program cannot raise. A failure is:
     hang       ironc still running after PF_MUTATE_TIMEOUT seconds (60)
     cc         the C compiler rejects or warns on the C ironc wrote
     nocode     ironc fails without reporting any error[Ennnn]
-    signal     the built program dies of SIGSEGV, SIGBUS, SIGILL or SIGFPE
+    signal     the built program dies of a memory, instruction or arithmetic fault
+               (a POSIX signal or a Windows structured exception)
 
 Mutations (one to three per mutant):
     token level   delete, duplicate or swap tokens; replace an identifier
@@ -33,6 +34,7 @@ import signal
 import subprocess
 
 import cg_fuzz
+from prog_fuzz import program_executable
 
 MUTANTS = 8
 
@@ -54,10 +56,39 @@ OPERATORS = ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '==', '!=', '<'
 MISPLACED = ['return', 'return 0', 'break', 'continue', 'defer println("d")', 'free x',
              'leak x', 'await 1', 'else {', '}', 'match 1 {', 'spawn("s") {', 'val', '} else {',
              'parallel', 'comptime 1', 'drop {', 'init() {', 'func f() {', 'object O {']
-SIGNALS = (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGFPE)
-# cg_reduce.py on a crash that aborts (a double free the allocator caught)
-if os.environ.get('CG_REDUCE_ABORT'):
-    SIGNALS += (signal.SIGABRT,)
+SIGNALS = {signal.SIGSEGV, signal.SIGILL, signal.SIGFPE}
+if hasattr(signal, 'SIGBUS'):
+    SIGNALS.add(signal.SIGBUS)
+# Windows subprocesses return the unhandled exception's 32-bit NTSTATUS.
+WINDOWS_FAULTS = {
+    0x80000002, 0x80000003,  # data misalignment or breakpoint
+    0xC0000005, 0xC0000006,  # access violation or in-page error
+    0xC000001D, 0xC0000096,  # illegal or privileged instruction
+    *range(0xC000008D, 0xC0000096),  # floating-point faults, integer divide or overflow
+    0xC00000FD, 0xC0000374,  # stack overflow or heap corruption
+    0xC0000409,  # stack buffer overrun / fast fail (also used by CRT abort)
+}
+
+
+def crash_reason(returncode, stderr, compiler=False):
+    """Describe a compiler crash or a fault the mutant runner should report."""
+    if os.name == 'nt':
+        status = returncode & 0xFFFFFFFF
+        if compiler:
+            # The compiler returns small exit codes for normal diagnostics.
+            if (status & 0xC0000000) == 0xC0000000 or status in WINDOWS_FAULTS:
+                return f'Windows exception 0x{status:08X}'
+        elif status in WINDOWS_FAULTS:
+            if status != 0xC0000409 or 'iron:' not in stderr:
+                return f'Windows exception 0x{status:08X}'
+        elif os.environ.get('CG_REDUCE_ABORT') and status == 0x40000015 and 'iron:' not in stderr:
+            return 'Windows fatal application exit (0x40000015)'
+    elif returncode < 0:
+        sig = -returncode
+        if (compiler or sig in SIGNALS or
+                (sig == signal.SIGABRT and os.environ.get('CG_REDUCE_ABORT') and 'iron:' not in stderr)):
+            return f'signal {sig}'
+    return None
 
 
 def timeout():
@@ -255,8 +286,9 @@ def classify(b, timed_out, log):
     """None when the ironc run is acceptable, else (kind, message)."""
     if timed_out:
         return 'hang', f'ironc did not finish in {timeout()} s'
-    if b.returncode < 0:
-        return 'crash', f'ironc killed by signal {-b.returncode}\n{log[-3000:]}'
+    crash = crash_reason(b.returncode, log, compiler=True)
+    if crash:
+        return 'crash', f'ironc killed by {crash}\n{log[-3000:]}'
     for pat in ('internal compiler error', 'internal error', 'Assertion', 'AddressSanitizer',
                 'LeakSanitizer', 'runtime error:', 'UndefinedBehaviorSanitizer', 'Segmentation',
                 'stack-overflow', 'iron_ice'):
@@ -295,18 +327,19 @@ def check_mutant(ironc, d, name, text):
     bad = classify(b, to, log)
     if bad or b.returncode != 0:
         return bad
-    exe = os.path.join(d, name + '.bin')
+    exe = program_executable(d, name)
     b, to, log = run_ironc(ironc, ['build', src, '-o', exe], d)
     bad = classify(b, to, log)
-    if bad or b.returncode != 0 or not os.path.exists(exe):
+    if bad or b.returncode != 0:
         return bad
+    if not os.path.isfile(exe):
+        return 'nocode', f'ironc reported success without producing {exe}'
     try:
         r = subprocess.run([exe], capture_output=True, timeout=10, cwd=d)
         err = r.stderr.decode('utf-8', 'replace')
-        # (an Iron panic aborts too: only a crash the allocator caught counts)
-        if -r.returncode in SIGNALS and not (r.returncode == -signal.SIGABRT and 'iron:' in err):
-            return 'signal', (f'the program died of signal {-r.returncode}\n'
-                              + r.stderr.decode('utf-8', 'replace')[-2000:])
+        crash = crash_reason(r.returncode, err)
+        if crash:
+            return 'signal', f'the program died of {crash}\n{err[-2000:]}'
     except subprocess.TimeoutExpired:
         pass
     finally:

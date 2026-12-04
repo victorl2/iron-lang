@@ -465,11 +465,15 @@ static bool borrow_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            if (is_view(expr_type(fs->iterable))) {
-                Root r = root_of_view(f, fs->iterable);
+            Iron_Node *source = fs->iterable;
+            if (source && source->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)source)->intrinsic == IRON_INTR_VIEW_BLOCKS)
+                source = ((Iron_MethodCallExpr *)source)->object;
+            if (is_view(expr_type(source))) {
+                Root r = root_of_view(f, source);
                 if (r.kind == ROOT_TEMP || r.kind == ROOT_HANDLE) { check_borrowable(f, fs->iterable, r); break; }
                 if (r.kind == ROOT_SYM)
-                    add_borrow(f, r.sym, end_of(fs->iterable->span), subtree_end(n),
+                    add_borrow(f, r.sym, end_of(source->span), subtree_end(n),
                                fs->iterable->span);
             }
             break;
@@ -705,10 +709,9 @@ void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
 /* ── //iron:align ──────────────────────────────────────────────────────────
  * E0368: an alignment below the natural one of what it applies to, or an
  * over-aligned (above 16 bytes) value in storage that cannot honor it yet.
- * The runtime's heap, rc and arena allocators, closure and spawn
+ * Closure and spawn
  * environments, interface payloads and Map / Set tables return 16-byte
- * aligned memory; their over-aligned variants come with the generation
- * table of the pointer safety work (#567). Stack values, fields, fixed
+ * aligned memory. Stack values, fields, fixed
  * arrays and list storage honor any alignment now. */
 
 static unsigned stated_align(uint16_t a) {
@@ -759,6 +762,12 @@ static unsigned type_align(const Iron_Type *t, int depth) {
     }
 }
 
+unsigned iron_natural_alignment(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_SIMD)
+        return t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) / 8;
+    return type_align(t, 0);
+}
+
 static bool over_aligned(const Iron_Type *t) { return type_align(t, 0) > 16; }
 
 /* Does a type hold an over-aligned value by value inside storage the
@@ -801,19 +810,6 @@ typedef struct { Iron_Arena *arena; Iron_DiagList *diags; } AlignCtx;
 static bool align_visit(Iron_Visitor *v, Iron_Node *n) {
     AlignCtx *ac = (AlignCtx *)v->ctx;
     switch ((int)n->kind) {
-        case IRON_NODE_HEAP: {
-            Iron_Type *t = ((Iron_HeapExpr *)n)->resolved_type;
-            Iron_Type *inner = ((Iron_HeapExpr *)n)->inner ? expr_type(((Iron_HeapExpr *)n)->inner) : NULL;
-            if (inner && over_aligned(inner)) align_unsupported(ac->arena, ac->diags, n->span, inner, "a heap or arena allocation");
-            else if (!inner && t && t->kind == IRON_TYPE_PTR && over_aligned(t->ptr.pointee))
-                align_unsupported(ac->arena, ac->diags, n->span, t->ptr.pointee, "a heap or arena allocation");
-            break;
-        }
-        case IRON_NODE_RC: {
-            Iron_Type *inner = ((Iron_RcExpr *)n)->inner ? expr_type(((Iron_RcExpr *)n)->inner) : NULL;
-            if (inner && over_aligned(inner)) align_unsupported(ac->arena, ac->diags, n->span, inner, "an rc allocation");
-            break;
-        }
         case IRON_NODE_LAMBDA: {
             Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
             for (int i = 0; i < le->capture_count; i++)

@@ -27,6 +27,7 @@ void emit_type_decls(EmitCtx *ctx);
  * are assumed to come from system headers (strlen, etc.). Called by both
  * the native (iron_lir_emit_c) and web (emit_web_module) emitters so the
  * generated C declares InitWindow, ClearBackground, and friends. */
+bool emit_extern_string_result(const Iron_Type *type);
 void emit_extern_prototypes(EmitCtx *ctx);
 
 /* Auto-generate prototypes for foreign-method stubs in stdlib .iron files

@@ -115,11 +115,13 @@ else
     echo "[2/5] --skip-build: skipping build"
 fi
 
-# 2) Run ctest with LLVM_PROFILE_FILE pointing to a per-test profraw template.
-#    %p = PID, %m = binary signature -- handles parallel + multi-binary collisions.
+# 2) Keep four LLVM-managed profile files per binary signature. The runtime
+#    locks and merges counters as concurrent compiler invocations exit.
 echo "[3/5] Running ctest -LE benchmark with LLVM_PROFILE_FILE ..."
-mkdir -p "$BUILD_DIR/profraw"
-export LLVM_PROFILE_FILE="$BUILD_DIR/profraw/%p-%m.profraw"
+# Reusing the binaries must not merge counters from a previous test run.
+PROFILE_DIR=$(mktemp -d "$BUILD_DIR/profraw.XXXXXX") || exit 1
+trap 'rm -rf -- "$PROFILE_DIR"' EXIT
+export LLVM_PROFILE_FILE="$PROFILE_DIR/%4m.profraw"
 # ASAN_OPTIONS only matters if a downstream wrapper accidentally re-enables
 # sanitizers — with IRON_ENABLE_COVERAGE=ON the mutex prevents ASAN anyway.
 ctest --test-dir "$BUILD_DIR" --output-on-failure -j4 -LE benchmark
@@ -132,13 +134,13 @@ fi
 echo "[4/5] Merging profraw files via llvm-profdata ..."
 mkdir -p "$OUTPUT_DIR"
 PROFDATA="$OUTPUT_DIR/merged.profdata"
-PROFRAW_COUNT=$(find "$BUILD_DIR/profraw" -name '*.profraw' 2>/dev/null | wc -l | tr -d ' ')
+PROFRAW_COUNT=$(find "$PROFILE_DIR" -name '*.profraw' 2>/dev/null | wc -l | tr -d ' ')
 if [ "$PROFRAW_COUNT" -eq 0 ]; then
     echo "ERROR: no .profraw files produced — tests did not run instrumented" >&2
     exit 1
 fi
 echo "  merging $PROFRAW_COUNT profraw files"
-llvm-profdata merge -sparse "$BUILD_DIR"/profraw/*.profraw -o "$PROFDATA" \
+llvm-profdata merge -sparse "$PROFILE_DIR" -o "$PROFDATA" \
     || { echo "ERROR: llvm-profdata merge failed" >&2; exit 1; }
 
 # 4) Emit HTML report via llvm-cov show. We target every built binary so
@@ -146,7 +148,7 @@ llvm-profdata merge -sparse "$BUILD_DIR"/profraw/*.profraw -o "$PROFDATA" \
 #    once per binary. Filter source to src/ only (exclude tests/, vendor).
 echo "[5/5] Rendering HTML + summary.json ..."
 BINARIES=()
-for bin in "$BUILD_DIR/ironc" "$BUILD_DIR/iron"; do
+for bin in "$BUILD_DIR/ironc" "$BUILD_DIR/iron" "$BUILD_DIR/ironls"; do
     [ -x "$bin" ] && BINARIES+=("-object" "$bin")
 done
 # Unit-test binaries under tests/unit/ also produce profraw — include a few

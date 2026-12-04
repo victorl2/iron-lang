@@ -3,6 +3,7 @@
  * through here. Mirrors src/cli/fmt.c:50-86 (lex+parse+refuse) but
  * caller-owns-arena per HARD-06. */
 
+#include "analyzer/types.h"
 #include "fmt/format.h"
 #include "fmt/options.h"
 #include "fmt/layout.h"
@@ -45,6 +46,62 @@ bool iron_fmt_same_tokens(const Iron_Token *tokens, int count, const char *text,
     arrfree(again);
     iron_diaglist_free(&d);
     return same;
+}
+
+/* Break only a single-line SIMD lane literal. Comments and expressions stay
+ * with the user's source. The normal layout pass computes indentation. */
+static const char *wrap_simd_literals(const char *source, Iron_Token *tokens, int count,
+                                      Iron_Arena *arena) {
+    bool imported = false;
+    for (int i = 0; i + 1 < count; i++)
+        if (tokens[i].kind == IRON_TOK_IMPORT && tokens[i + 1].value &&
+            !strcmp(tokens[i + 1].value, "simd")) imported = true;
+    if (!imported) return source;
+    iron_types_init(arena);
+
+    size_t *breaks = NULL;
+    for (int i = 0; i + 2 < count; i++) {
+        if (tokens[i].kind != IRON_TOK_IDENTIFIER || tokens[i + 1].kind != IRON_TOK_LPAREN)
+            continue;
+        const char *name = tokens[i].value;
+        if (!name || !strchr("UIF", *name) || !strchr(name, 'x')) continue;
+        Iron_Type *v = iron_type_simd_alias(arena, name);
+        if (!v || v->simd.lanes <= 16) continue;
+        int j = i + 2;
+        size_t start = arrlen(breaks);
+        unsigned lane = 0;
+        while (j < count && lane < v->simd.lanes) {
+            if (!(lane % 16)) arrput(breaks, tokens[j].offset);
+            if (tokens[j].kind == IRON_TOK_MINUS) j++;
+            if (j >= count || (tokens[j].kind != IRON_TOK_INTEGER && tokens[j].kind != IRON_TOK_FLOAT))
+                break;
+            lane++;
+            j++;
+            if (j >= count || tokens[j].kind != IRON_TOK_COMMA) break;
+            j++;
+        }
+        if (lane != v->simd.lanes || j >= count || tokens[j].kind != IRON_TOK_RPAREN) {
+            if (breaks) arrsetlen(breaks, start);
+            continue;
+        }
+        arrput(breaks, tokens[j].offset);
+        i = j;
+    }
+    if (!arrlen(breaks)) { arrfree(breaks); return source; }
+    size_t len = strlen(source), n = arrlen(breaks);
+    char *wrapped = iron_arena_alloc(arena, len + n + 1, 1);
+    if (!wrapped) { arrfree(breaks); return source; }
+    size_t prev = 0, written = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t part = breaks[i] - prev;
+        memcpy(wrapped + written, source + prev, part);
+        written += part;
+        wrapped[written++] = '\n';
+        prev = breaks[i];
+    }
+    memcpy(wrapped + written, source + prev, len - prev + 1);
+    arrfree(breaks);
+    return wrapped;
 }
 
 IronFmtResult iron_format_source(const char           *source,
@@ -90,7 +147,8 @@ IronFmtResult iron_format_source(const char           *source,
      * and runs of blank lines. Comments and tokens stay as written (the
      * old AST printer dropped comments and lost tuples, escapes, patch
      * members, `extern`, `nocopy` and more). */
-    char *formatted = iron_fmt_layout(source, &effective, arena, 0, 0);
+    const char *wrapped = wrap_simd_literals(source, tokens, token_count, arena);
+    char *formatted = iron_fmt_layout(wrapped, &effective, arena, 0, 0);
 
     /* 4. The formatted text must lex to the same tokens; anything else is
      * a formatter bug, and the source is left alone. */

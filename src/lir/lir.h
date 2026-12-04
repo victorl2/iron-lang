@@ -717,6 +717,9 @@ struct IronLIR_Func {
     bool               has_addr_of;
     /* IRON_HINT_* (parser/ast.h): `//iron:inline` emits always_inline,
      * `noinline` noinline (and keeps the LIR inliner away), `cold` cold. */
+    bool               public_api;
+    uint8_t            target_features;
+    uint8_t            multiversion;
     uint8_t            hints;
     /* From IronHIR_Func.is_user_func (#524). */
     bool               is_user_func;

@@ -138,6 +138,76 @@ char *find_ironc(void) {
 
 /* ── Subprocess invocation ──────────────────────────────────────────────── */
 
+#ifdef _WIN32
+/* A console child normally attaches to the parent's console. When an editor
+ * or a shell redirects a stream, explicitly pass that pipe or file to the
+ * child. Restrict inheritance to the three private copies. */
+static BOOL spawn_with_stdio(char *cmd, PROCESS_INFORMATION *pi) {
+    HANDLE streams[] = { GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE),
+                         GetStdHandle(STD_ERROR_HANDLE) };
+    STARTUPINFOEXA si = {0};
+    DWORD mode;
+    bool redirected = false;
+    for (int i = 0; i < 3; i++) {
+        if (streams[i] && streams[i] != INVALID_HANDLE_VALUE && !GetConsoleMode(streams[i], &mode))
+            redirected = true;
+    }
+    if (!redirected) {
+        si.StartupInfo.cb = sizeof(STARTUPINFOA);
+        return CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si.StartupInfo, pi);
+    }
+
+    HANDLE copies[3] = {0};
+    HANDLE process = GetCurrentProcess();
+    SECURITY_ATTRIBUTES inheritable = {sizeof(SECURITY_ATTRIBUTES), NULL, TRUE};
+    BOOL started = FALSE;
+    bool initialized = false;
+    SIZE_T bytes = 0;
+    DWORD error;
+    for (int i = 0; i < 3; i++) {
+        if (!streams[i] || streams[i] == INVALID_HANDLE_VALUE) {
+            /* STARTF_USESTDHANDLES requires a valid handle for every stream,
+             * including a stream a GUI parent did not supply. */
+            copies[i] = CreateFileA("NUL", i == 0 ? GENERIC_READ : GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (copies[i] == INVALID_HANDLE_VALUE) goto cleanup;
+        } else if (!DuplicateHandle(process, streams[i], process, &copies[i], 0, TRUE,
+                                    DUPLICATE_SAME_ACCESS)) {
+            goto cleanup;
+        }
+    }
+
+    InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+    if (!bytes) goto cleanup;
+    si.lpAttributeList = malloc(bytes);
+    if (!si.lpAttributeList) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        goto cleanup;
+    }
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes)) goto cleanup;
+    initialized = true;
+    if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   copies, sizeof(copies), NULL, NULL)) goto cleanup;
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = copies[0];
+    si.StartupInfo.hStdOutput = copies[1];
+    si.StartupInfo.hStdError = copies[2];
+    started = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+                             NULL, NULL, &si.StartupInfo, pi);
+
+cleanup:
+    error = GetLastError();
+    if (initialized) DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
+    for (int i = 0; i < 3; i++)
+        if (copies[i] && copies[i] != INVALID_HANDLE_VALUE) CloseHandle(copies[i]);
+    if (!started) SetLastError(error);
+    return started;
+}
+#endif
+
 /*
  * spawn_and_wait: spawn an arbitrary program with argv (NULL-terminated).
  * Returns the child exit code, or 1 on spawn failure.
@@ -151,13 +221,8 @@ int spawn_and_wait(const char *prog, char *const argv[]) {
         pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " \"%s\"", argv[i]);
     }
 
-    STARTUPINFOA si;
     PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    memset(&pi, 0, sizeof(pi));
-
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    if (!spawn_with_stdio(cmd, &pi)) {
         fprintf(stderr, "error: failed to spawn %s (error %lu)\n", prog, GetLastError());
         return 1;
     }
@@ -199,11 +264,19 @@ int spawn_and_wait(const char *prog, char *const argv[]) {
 
 /*
  * has_iron_file_arg: returns 1 if any argument (after the subcommand)
- * ends in ".iron". Flags (starting with '-') are skipped.
+ * ends in ".iron". Option values and the program's arguments after --
+ * do not select single-file mode.
  */
 static int has_iron_file_arg(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
-        if (argv[i][0] == '-') continue; /* skip flags */
+        if (strcmp(argv[i], "--") == 0) break;
+        if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
+            strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
+            strcmp(argv[i], "--simd") == 0) {
+            i++;
+            continue;
+        }
+        if (argv[i][0] == '-') continue;
         size_t len = strlen(argv[i]);
         if (len > 5 && strcmp(argv[i] + len - 5, ".iron") == 0) {
             return 1;

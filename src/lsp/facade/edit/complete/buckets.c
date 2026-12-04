@@ -637,7 +637,7 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
      * module stems from the stdlib surface files. Plan 04-03 may
      * introduce a true iteration API if the list grows. */
     static const char *const stdlib_modules[] = {
-        "math", "io", "time", "log", "hint", "os", "atomic", "net", "http",
+        "math", "io", "time", "log", "hint", "simd", "os", "atomic", "net", "http",
         "websocket", "url", "json", "crypto", "encoding", "mysql", "string", "list", "raylib",
     };
     size_t n = sizeof(stdlib_modules) / sizeof(stdlib_modules[0]);
@@ -1075,6 +1075,8 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
         Iron_Symbol *sym = id->resolved_sym;
         unsigned mask = (!sym || sym->sym_kind == IRON_SYM_TYPE)
                             ? ilsp_static_intrinsic_receiver(id->name) : 0;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->type && sym->type->kind == IRON_TYPE_SIMD)
+            mask = ilsp_intrinsic_receiver(sym->type);
         if (mask) {
             const Iron_Type *static_type = rt ? strip_handle(rt)
                                               : ilsp_primitive_type_named(id->name);

@@ -1,0 +1,32 @@
+// Build with ironc build --release, then pass a benchmark corpus path.
+// Each timed sample scans the entire document for 32 different bytes.
+// Print nanoseconds after five warmups, followed by a reproducible checksum.
+import simd
+import io
+import time
+
+//iron:noinline
+func count_matches(data: Bytes, needle: UInt8) -> Int {
+    var total = 0
+    var p = 0
+    while p < data.len() {
+        total += (U8x64.load_or(data, p, 255) == U8x64.splat(needle)).count()
+        p += 64
+    }
+    return total
+}
+
+func main(args: [String]) {
+    val input = IO.read_bytes(args[0], 40000000).data
+    val data = input.bytes()
+    var check = 0
+    for i in range(55) {
+        val start = Time.now_ns()
+        for j in range(32) {
+            check += count_matches(data, UInt8(i + j))
+        }
+        val ns = Time.now_ns() - start
+        if i >= 5 { println("{ns}") }
+    }
+    println("check {check}")
+}

@@ -1,0 +1,13 @@
+// Both nullable and non-null results copy the C library's borrowed bytes.
+extern func strchr(s: String, ch: Int32) -> String?
+extern func strrchr(s: String, ch: Int32) -> String
+
+func main() {
+    val find = strchr
+    val found = find("prefix:a string long enough for heap storage", 58)
+    println("{found}")
+    println("{strchr("abc", 122) == null}")
+    println("{strchr("abc", 0) == null}")
+    println("{strrchr("abc", 122).len()}")
+    println("{strrchr("abcabc", 98)}")
+}

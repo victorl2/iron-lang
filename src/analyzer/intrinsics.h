@@ -52,8 +52,12 @@ typedef enum {
     IRON_INTR_FROM_BITS,
 
     /* Hint.likely(c) / Hint.unlikely(c). */
+    IRON_INTR_HINT_PREFETCH,
     IRON_INTR_HINT_LIKELY,
     IRON_INTR_HINT_UNLIKELY,
+    IRON_INTR_TARGET_WIDTH,
+    IRON_INTR_TARGET_CACHELINE,
+    IRON_INTR_TARGET_HAS,
 
     /* Views (manual 2.15). */
     IRON_INTR_STRING_BYTES,      /* s.bytes() -> Bytes                     */
@@ -62,6 +66,7 @@ typedef enum {
     IRON_INTR_LIST_SPARE,        /* xs.spare(n) -> ViewMut[T]              */
     IRON_INTR_LIST_COMMIT,       /* xs.commit(n)                           */
     IRON_INTR_VIEW_LEN,          /* v.len() -> Int                         */
+    IRON_INTR_VIEW_BLOCKS,
     IRON_INTR_VIEW_SLICE,        /* v.slice(a, z) -> same view type        */
     IRON_INTR_VIEW_INDEX_OF,     /* v.index_of(x) -> Int                   */
     IRON_INTR_VIEW_STARTS_WITH,  /* v.starts_with(other) -> Bool           */
@@ -91,6 +96,47 @@ typedef enum {
     IRON_INTR_SB_CLEAR,          /* sb.clear()                             */
     IRON_INTR_SB_BYTES,          /* sb.bytes() -> Bytes                    */
 
+    IRON_INTR_SIMD_SPLAT,
+    IRON_INTR_SIMD_ZERO,
+    IRON_INTR_SIMD_IOTA,
+    IRON_INTR_SIMD_LOAD,
+    IRON_INTR_SIMD_LOAD_OR,
+    IRON_INTR_SIMD_BITS,
+    IRON_INTR_SIMD_ANY,
+    IRON_INTR_SIMD_ALL,
+    IRON_INTR_SIMD_NONE,
+    IRON_INTR_SIMD_COUNT,
+    IRON_INTR_SIMD_WITH,
+    IRON_INTR_SIMD_STORE,
+    IRON_INTR_SIMD_LOOKUP,
+    IRON_INTR_SIMD_SELECT,
+    IRON_INTR_SIMD_ADD_SAT,
+    IRON_INTR_SIMD_SUB_SAT,
+    IRON_INTR_SIMD_SHUFFLE,
+    IRON_INTR_SIMD_CONCAT,
+    IRON_INTR_SIMD_CLMUL,
+    IRON_INTR_SIMD_MIN,
+    IRON_INTR_SIMD_MAX,
+    IRON_INTR_SIMD_ABS,
+    IRON_INTR_SIMD_BLEND,
+    IRON_INTR_SIMD_REVERSE,
+    IRON_INTR_SIMD_PREV,
+    IRON_INTR_SIMD_LOW,
+    IRON_INTR_SIMD_HIGH,
+    IRON_INTR_SIMD_TO_ARRAY,
+    IRON_INTR_SIMD_FROM_ARRAY,
+    IRON_INTR_SIMD_FROM_BITS,
+    IRON_INTR_SIMD_FROM_LANES,
+    IRON_INTR_SIMD_REDUCE_ADD,
+    IRON_INTR_SIMD_REDUCE_MIN,
+    IRON_INTR_SIMD_REDUCE_MAX,
+    IRON_INTR_SIMD_REDUCE_AND,
+    IRON_INTR_SIMD_REDUCE_OR,
+    IRON_INTR_SIMD_REDUCE_XOR,
+    IRON_INTR_SIMD_CONVERT,
+    IRON_INTR_SIMD_BITCAST,
+    IRON_INTR_SIMD_NARROW_SAT,
+
     IRON_INTR__COUNT
 } Iron_Intrinsic;
 
@@ -99,6 +145,8 @@ enum {
     IRON_INTR_RECV_INT       = 1u << 0,  /* every integer type              */
     IRON_INTR_RECV_SIGNED    = 1u << 1,  /* signed integer types only       */
     IRON_INTR_RECV_FLOAT     = 1u << 2,  /* Float, Float32, Float64         */
+    IRON_INTR_RECV_SIMD_NS   = 1u << 21,
+    IRON_INTR_RECV_TARGET    = 1u << 20,
     IRON_INTR_RECV_HINT      = 1u << 3,  /* the Hint namespace              */
     IRON_INTR_RECV_STRING    = 1u << 4,  /* String values                   */
     IRON_INTR_RECV_LIST      = 1u << 5,  /* [T], [T; N], [T; <=N]           */
@@ -106,6 +154,8 @@ enum {
     IRON_INTR_RECV_VIEW_MUT  = 1u << 7,  /* ViewMut[T] only                 */
     IRON_INTR_RECV_BYTES     = 1u << 8,  /* Bytes (View[UInt8]) only        */
     IRON_INTR_RECV_STATIC    = 1u << 9,  /* called on the type: T.f(...)    */
+    IRON_INTR_RECV_VECTOR    = 1u << 11,
+    IRON_INTR_RECV_MASK      = 1u << 12,
     IRON_INTR_RECV_SB        = 1u << 10, /* StringBuilder                   */
 };
 
@@ -120,6 +170,86 @@ typedef struct {
 } Iron_IntrinsicInfo;
 
 static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
+    { "min", IRON_INTR_SIMD_MIN, IRON_INTR_RECV_VECTOR,
+      "func min(b: V) -> V", "Return the lesser value in each lane." },
+    { "max", IRON_INTR_SIMD_MAX, IRON_INTR_RECV_VECTOR,
+      "func max(b: V) -> V", "Return the greater value in each lane." },
+    { "abs", IRON_INTR_SIMD_ABS, IRON_INTR_RECV_VECTOR,
+      "func abs() -> V", "Take each lane’s absolute value." },
+    { "blend", IRON_INTR_SIMD_BLEND, IRON_INTR_RECV_VECTOR,
+      "func blend(b: V, mask: M) -> V", "Select this vector where the mask is set." },
+    { "reverse", IRON_INTR_SIMD_REVERSE, IRON_INTR_RECV_VECTOR,
+      "func reverse() -> V", "Reverse lane order." },
+    { "prev", IRON_INTR_SIMD_PREV, IRON_INTR_RECV_VECTOR,
+      "func prev(k: Int, before: V) -> V", "Shift lanes in from the preceding vector." },
+    { "low", IRON_INTR_SIMD_LOW, IRON_INTR_RECV_VECTOR,
+      "func low() -> Half", "Return the lower half." },
+    { "high", IRON_INTR_SIMD_HIGH, IRON_INTR_RECV_VECTOR,
+      "func high() -> Half", "Return the upper half." },
+    { "to_array", IRON_INTR_SIMD_TO_ARRAY, IRON_INTR_RECV_VECTOR,
+      "func to_array() -> [E; N]", "Copy all lanes into a fixed array." },
+    { "from_array", IRON_INTR_SIMD_FROM_ARRAY, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func from_array(a: [E; N]) -> V", "Load the lanes from a fixed array." },
+    { "from_bits", IRON_INTR_SIMD_FROM_BITS, IRON_INTR_RECV_MASK | IRON_INTR_RECV_STATIC,
+      "func from_bits(bits: UInt64) -> M", "Set mask lanes from packed bits." },
+    { "from_lanes", IRON_INTR_SIMD_FROM_LANES, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func from_lanes(lanes...) -> V", "Initialize every lane." },
+    { "reduce_add", IRON_INTR_SIMD_REDUCE_ADD, IRON_INTR_RECV_VECTOR,
+      "func reduce_add() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "reduce_min", IRON_INTR_SIMD_REDUCE_MIN, IRON_INTR_RECV_VECTOR,
+      "func reduce_min() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "reduce_max", IRON_INTR_SIMD_REDUCE_MAX, IRON_INTR_RECV_VECTOR,
+      "func reduce_max() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "reduce_and", IRON_INTR_SIMD_REDUCE_AND, IRON_INTR_RECV_VECTOR,
+      "func reduce_and() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "reduce_or", IRON_INTR_SIMD_REDUCE_OR, IRON_INTR_RECV_VECTOR,
+      "func reduce_or() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "reduce_xor", IRON_INTR_SIMD_REDUCE_XOR, IRON_INTR_RECV_VECTOR,
+      "func reduce_xor() -> E", "Reduce lanes in a fixed pairwise tree." },
+    { "convert", IRON_INTR_SIMD_CONVERT, IRON_INTR_RECV_VECTOR,
+      "func convert() -> D", "Convert to the specified destination vector." },
+    { "bitcast", IRON_INTR_SIMD_BITCAST, IRON_INTR_RECV_VECTOR,
+      "func bitcast() -> D", "Convert to the specified destination vector." },
+    { "narrow_sat", IRON_INTR_SIMD_NARROW_SAT, IRON_INTR_RECV_VECTOR,
+      "func narrow_sat() -> D", "Convert to the specified destination vector." },
+    { "shuffle", IRON_INTR_SIMD_SHUFFLE, IRON_INTR_RECV_SIMD_NS | IRON_INTR_RECV_STATIC,
+      "func shuffle(a: V, b: V, indices: [Int; N]) -> V", "Select constant lane indices from the concatenated inputs." },
+    { "concat", IRON_INTR_SIMD_CONCAT, IRON_INTR_RECV_SIMD_NS | IRON_INTR_RECV_STATIC,
+      "func concat(a: V, b: V) -> Double", "Join equal vectors in lane order." },
+    { "carryless_mul", IRON_INTR_SIMD_CLMUL, IRON_INTR_RECV_SIMD_NS | IRON_INTR_RECV_STATIC,
+      "func carryless_mul(a: UInt64, b: UInt64) -> (UInt64, UInt64)", "Return the high and low halves of the polynomial product." },
+    { "splat", IRON_INTR_SIMD_SPLAT, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func splat(x: E) -> V", "Broadcast a scalar to every lane." },
+    { "zero", IRON_INTR_SIMD_ZERO, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func zero() -> V", "Return all-zero lanes." },
+    { "iota", IRON_INTR_SIMD_IOTA, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func iota() -> V", "Number lanes starting at zero." },
+    { "load", IRON_INTR_SIMD_LOAD, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func load(src: View[E], i: Int) -> V", "Load one checked block." },
+    { "load_or", IRON_INTR_SIMD_LOAD_OR, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func load_or(src: View[E], i: Int, fill: E) -> V", "Load a block and fill missing tail lanes." },
+    { "bits", IRON_INTR_SIMD_BITS, IRON_INTR_RECV_MASK,
+      "func bits() -> UInt64", "Pack the first lane in bit zero." },
+    { "any", IRON_INTR_SIMD_ANY, IRON_INTR_RECV_MASK,
+      "func any() -> Bool", "Test whether any lane is set." },
+    { "all", IRON_INTR_SIMD_ALL, IRON_INTR_RECV_MASK,
+      "func all() -> Bool", "Test whether every lane is set." },
+    { "none", IRON_INTR_SIMD_NONE, IRON_INTR_RECV_MASK,
+      "func none() -> Bool", "Test whether every lane is clear." },
+    { "count", IRON_INTR_SIMD_COUNT, IRON_INTR_RECV_MASK,
+      "func count() -> Int", "Count set lanes." },
+    { "with", IRON_INTR_SIMD_WITH, IRON_INTR_RECV_VECTOR,
+      "func with(i: Int, value: E) -> V", "Replace a lane in a copy." },
+    { "store", IRON_INTR_SIMD_STORE, IRON_INTR_RECV_VECTOR,
+      "func store(dst: ViewMut[E], i: Int)", "Store one checked block." },
+    { "lookup", IRON_INTR_SIMD_LOOKUP, IRON_INTR_RECV_VECTOR,
+      "func lookup(indices: V) -> V", "Select using NEON tbl on arm64, SSSE3 pshufb on x86-64-v2 and higher, or a portable baseline lookup." },
+    { "select", IRON_INTR_SIMD_SELECT, IRON_INTR_RECV_MASK,
+      "func select(a: V, b: V) -> V", "Choose from a for set lanes and b for clear lanes." },
+    { "add_sat", IRON_INTR_SIMD_ADD_SAT, IRON_INTR_RECV_VECTOR,
+      "func add_sat(b: V) -> V", "Add integer lanes with saturation." },
+    { "sub_sat", IRON_INTR_SIMD_SUB_SAT, IRON_INTR_RECV_VECTOR,
+      "func sub_sat(b: V) -> V", "Subtract integer lanes with saturation." },
     { "leading_zeros", IRON_INTR_LEADING_ZEROS, IRON_INTR_RECV_INT,
       "func leading_zeros() -> Int",
       "Number of zero bits above the highest set bit; the bit width for 0." },
@@ -172,6 +302,10 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
       IRON_INTR_RECV_FLOAT | IRON_INTR_RECV_SIGNED | IRON_INTR_RECV_STATIC,
       "func from_bits(bits: U) -> T",
       "The value whose bit pattern is bits (T.from_bits(u))." },
+    { "prefetch", IRON_INTR_HINT_PREFETCH, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
+      "func prefetch(view: View[E], offset: Int)", "Hint that an element of a view will be read soon." },
+    { "has", IRON_INTR_TARGET_HAS, IRON_INTR_RECV_TARGET | IRON_INTR_RECV_STATIC,
+      "func has(feature: Int) -> Bool", "Test a feature of the current function target." },
     { "likely", IRON_INTR_HINT_LIKELY, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
       "func likely(c: Bool) -> Bool",
       "Returns c and tells the optimizer it is usually true." },
@@ -196,6 +330,8 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
     { "len", IRON_INTR_VIEW_LEN, IRON_INTR_RECV_VIEW,
       "func len() -> Int",
       "Number of elements in the view." },
+    { "blocks", IRON_INTR_VIEW_BLOCKS, IRON_INTR_RECV_VIEW,
+      "func blocks[V](fill: E)", "Iterate consecutive vectors, filling the final partial block." },
     { "slice", IRON_INTR_VIEW_SLICE, IRON_INTR_RECV_VIEW,
       "func slice(start: Int, end: Int) -> Self",
       "The elements [start, end) as a view of the same kind; checked once, no copy." },

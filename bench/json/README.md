@@ -35,11 +35,12 @@ generates small.ndjson deterministically.
 | Mode | Iron | simdjson DOM | simdjson On-Demand | yyjson | RapidJSON |
 |---|---|---|---|---|---|
 | parse | `Json.parse` (tree) | `dom::parser::parse` | - (lazy: see traverse) | `yyjson_read` | `Document::Parse` |
-| validate | `JsonReader` (scan to a tape, no tree) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
+| tape / tape_vector | parse directly to `JsonDoc` with the native scanner or the Iron SIMD scanner | - | - | - | - |
+| validate | `Json.validate_with` (checks structure, text and numeric range) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
 | serialize | `to_string()` of the parsed tree | `minify` of the parsed DOM | - | `yyjson_write` | `Writer` over the parsed `Document` |
 | traverse | parse, then visit every value | parse, visit | iterate, visit (materializing every scalar) | read, visit | parse, visit |
 | small_parse / small_validate | the same per document | same, parser reused | - | same | same |
-| small_select | parse, read `id`, `email`, `active` | same | iterate, find the three fields | `yyjson_obj_get` | `operator[]` |
+| small_select | parse to a `JsonDoc`, read `id`, `email`, `active` | same | iterate, find the three fields | `yyjson_obj_get` | `operator[]` |
 | small_serialize | serialize each parsed document | - (one DOM per parser) | - | same | same |
 
 Every timed iteration includes freeing what it built (an Iron tree is
@@ -84,3 +85,9 @@ means a new allocator each time, as a handler that does not pool them would.
 | gen_small.py | small.ndjson |
 | bench_iron.iron | the Iron side |
 | bench_ref.cpp | simdjson, yyjson and RapidJSON |
+
+To isolate filling loads from JSON tape building, compile
+`bench/json/load_or.iron` with `ironc build --release` and pass a corpus
+path to the resulting binary. Each of 50 samples times 32 complete scans,
+after five warmups. Divide 32 times the input length by the median
+nanoseconds to get GB/s. The final checksum must match between builds.

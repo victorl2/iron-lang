@@ -522,7 +522,8 @@ endif()
 # 2026-07 remediation: bumped 15 → 37. Everything shipped through phase 37 now
 # genuinely passes; fixtures resting on missing surfaces carry phase-38 markers
 # naming the gap (see docs/dev/REMEDIATION-PLAN-2026-07.md).
-set(IRON_CURRENT_PHASE "37" CACHE STRING "Phase baseline for @expected-pass-after XFAIL gating")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/current_phase.txt" _default_test_phase LIMIT_COUNT 1)
+set(IRON_CURRENT_PHASE "${_default_test_phase}" CACHE STRING "Phase baseline for @expected-pass-after XFAIL gating")
 function(iron_fixture_xfail out_var fixture_path)
     set(${out_var} NO PARENT_SCOPE)
     if(NOT EXISTS "${fixture_path}")
@@ -1920,7 +1921,7 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_edges_mem ctedge dropord)
     set_tests_properties(prog_fuzz_edges_mem PROPERTIES
-        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800 ENVIRONMENT "PF_TIMEOUT=300")
     # Pointer lifetimes (pf_ptrlife): the model decides which dereference
     # panics; the --opts run builds each program with the default pipeline,
     # --no-optimize and --debug and requires the same outcome from all.
@@ -1977,12 +1978,12 @@ if(Python3_EXECUTABLE)
             add_test(NAME stdlib_fuzz_${_sf_group}
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stdlib_fuzz_suite.py
                     $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stdlib_fuzz_${_sf_group} ${_sf_group})
-            set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" TIMEOUT 900)
+            set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
         endforeach()
         add_test(NAME log_fuzz
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/log_fuzz.py
                 --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/log_fuzz)
-        set_tests_properties(log_fuzz PROPERTIES LABELS "stdlib" TIMEOUT 900)
+        set_tests_properties(log_fuzz PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
 
     # Packages, the module system and the iron project tool
     # (tests/fuzz/mod_fuzz.py), and the iron / ironc command lines
@@ -2006,7 +2007,7 @@ if(Python3_EXECUTABLE)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/cli_fuzz.py
                 --suite $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/cli_fuzz)
         set_tests_properties(cli_fuzz PROPERTIES
-            LABELS "tooling" PROCESSORS 4 TIMEOUT 900)
+            LABELS "tooling" PROCESSORS 4 TIMEOUT 1800 ENVIRONMENT "CF_TIMEOUT=300")
     endif()
 endif()
 # `ironc fmt --migrate-comments` golden files: rewrite, idempotence, same
@@ -3521,6 +3522,17 @@ if(Python3_Interpreter_FOUND)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_utf8.py
                    $<TARGET_FILE:ironc>
                    ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/long_utf8_line.iron W0601)
+  if(WIN32)
+    add_test(NAME windows_debug_bundle
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/windows_bundle.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(windows_debug_bundle PROPERTIES SKIP_RETURN_CODE 77)
+  elseif(UNIX)
+    add_test(NAME unix_debug_bundle
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/unix_bundle.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(unix_debug_bundle PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   add_test(NAME debug_dap_smoke
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/dap_client.py
                    ${CMAKE_SOURCE_DIR}/tests/integration/debug/stepping.iron
@@ -3576,10 +3588,13 @@ if(Python3_EXECUTABLE)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/test_iron_eval.py
                    ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py)
   set_tests_properties(debug_iron_eval PROPERTIES TIMEOUT 180)
+  add_test(NAME panic_json_path
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/panic_json_path.py
+                   $<TARGET_FILE:ironc>)
   # What the adapter says about its debugger: missing, misnamed, no Python.
   add_test(NAME debug_dap_setup
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/test_dap_setup.py
-                   ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py)
+                   ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py $<TARGET_FILE:iron>)
   set_tests_properties(debug_dap_setup PROPERTIES TIMEOUT 180)
 endif()
 # A --debug build names C variables from HIR names; a tuple temporary's
@@ -3605,6 +3620,10 @@ if(NOT WIN32)
            COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/debug/debug_panic_smoke.sh
                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
   set_tests_properties(debug_panic_smoke PROPERTIES PROCESSORS 2 TIMEOUT 600)
+  if(IRON_ENABLE_SANITIZERS)
+    set_tests_properties(debug_panic_smoke PROPERTIES TIMEOUT 1200
+        ENVIRONMENT "IRON_DAP_STEP_TIMEOUT=180;IRON_DEBUG_SESSION_LIMIT=180")
+  endif()
   if(Python3_Interpreter_FOUND)
     add_test(NAME test_debug_panic_smoke_timeout
              COMMAND ${Python3_EXECUTABLE}
@@ -3617,7 +3636,7 @@ if(NOT WIN32)
 endif()
 # #312: gdb, LLDB and Visual Studio (natvis) views of Iron values in
 # `--debug` programs.
-install(FILES src/debug/iron_gdb.py src/debug/iron_lldb.py src/debug/iron_dap.py src/debug/iron.natvis
+install(FILES src/debug/iron_simd_debug.py src/debug/iron_gdb.py src/debug/iron_lldb.py src/debug/iron_dap.py src/debug/iron.natvis
         DESTINATION lib/debug COMPONENT iron)
 # Install diagnostics module: header is referenced by lib/runtime/iron_runtime.h
 # at user-build time, so it must be present in the install prefix. Without

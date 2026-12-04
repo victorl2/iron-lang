@@ -43,15 +43,22 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  # Serialise push-to-main baseline writes; PRs run concurrently.
-  group: build-time-baseline-${{ github.event_name == 'push' && 'main' || github.run_id }}
-  cancel-in-progress: false
+  # Serialize baseline writes. Superseded commits of the same PR can stop.
+  group: build-time-baseline-${{ github.event_name == 'push' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-time:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+    permissions:
+      contents: read
+
+  measure:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'build_time')
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &build-time-platforms
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -117,3 +124,27 @@ jobs:
               --mode check \
               --os ${{ matrix.os }} \
               --sha ${{ github.sha }}
+
+  # Branch protection requires these platform names on every pull request.
+  # Validate both the plan and the native workload before reporting success.
+  build-time:
+    needs: [scope, measure]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: *build-time-platforms
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify build time result
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SUITES: ${{ needs.scope.outputs.suites }}
+          WORK_RESULT: ${{ needs.measure.result }}
+        run: |
+          test "$SCOPE_RESULT" = success
+          expected=$(jq -ner --argjson suites "$SUITES" '
+            $suites | if type == "array" and all(.[]; type == "string") then
+              if index("build_time") != null then "success" else "skipped" end
+            else error("invalid CI suite list") end')
+          echo "build_time: expected $expected, got $WORK_RESULT"
+          test "$WORK_RESULT" = "$expected"

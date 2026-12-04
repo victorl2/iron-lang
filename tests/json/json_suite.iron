@@ -17,6 +17,16 @@ func main(args: [String]) {
             continue
         }
         val res = Json.parse(file.data)
+        val doc = JsonDoc.vector(file.data)
+        if doc.error() != res.error or doc.offset() != res.offset or
+           (res.error == 0 and doc.value().to_string() != res.value.to_string()) {
+            println("{name} roundtrip-fail tape differs from tree parser")
+            continue
+        }
+        if Json.validate(file.data) != (res.error == 0) {
+            println("{name} roundtrip-fail validator disagrees with parser")
+            continue
+        }
         if res.error != 0 {
             println("{name} reject {res.error} {res.error_message}")
             continue
