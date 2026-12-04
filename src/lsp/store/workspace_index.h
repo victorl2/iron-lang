@@ -164,13 +164,14 @@ Iron_Program           *ilsp_workspace_index_parse_buffer(
                             Iron_DiagList        *diags,
                             const _Atomic bool   *cancel);
 
-/* Per-path lookup. Returns pointer into the entries map (lifetime tied
+/* Lookup by canonical filesystem path or document file URI.
+ * Returns pointer into the entries map (lifetime tied
  * to the index); caller MUST NOT free. Bumps last_used_tick. NULL on miss.
  * The mutex is held only for the shget + tick bump; subsequent reads of
  * the returned pointer are unlocked (entry itself is never mutated after
  * warm-seed except via invalidate). */
 IronLsp_IndexEntry     *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
-                                                     const char *canonical_path);
+                                                     const char *path_or_uri);
 
 /* Invalidate a single path: frees arena, drops the map slot. No-op on
  * missing. Safe from the dispatcher thread. */

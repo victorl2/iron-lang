@@ -14,33 +14,33 @@ import pytest
 from lsprotocol import types
 
 
-@pytest.mark.asyncio
-async def test_resolve_fills_documentation(client, tmp_path):
-    """Request completion, pick the first returned item, resolve it. The
-    resolved item should have documentation populated OR the same shape
-    as the initial item (for purely textual keywords)."""
-    src = "func greet(name: String) {}\nfunc main() {\n    gre\n}\n"
-    fp: pathlib.Path = tmp_path / "resolve_basic.iron"
-    fp.write_text(src, encoding="utf-8")
-    uri = fp.as_uri()
+async def initialize_workspace(client, init_params_factory, root):
+    params = init_params_factory()
+    params.root_uri = root.as_uri()
+    params.capabilities.text_document.completion = types.CompletionClientCapabilities(
+        completion_item=types.ClientCompletionItemOptions(
+            documentation_format=[types.MarkupKind.Markdown],
+        ),
+    )
+    await client.initialize_session(params)
 
-    client.text_document_did_open(
+
+@pytest.mark.asyncio
+async def test_resolve_fills_documentation(raw_client, init_params_factory, tmp_path):
+    src = "func greet(name: String) {}\nfunc main() {\n    gre\n}\n"
+    fp = tmp_path / "resolve #1.iron"
+    fp.write_text(src, encoding="utf-8")
+    await initialize_workspace(raw_client, init_params_factory, tmp_path)
+    uri = fp.as_uri()
+    raw_client.text_document_did_open(
         types.DidOpenTextDocumentParams(
             text_document=types.TextDocumentItem(
                 uri=uri, language_id="iron", version=1, text=src,
             ),
         ),
     )
-    try:
-        await asyncio.wait_for(
-            client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
-        )
-    except asyncio.TimeoutError:
-        pass
-
     completion = await asyncio.wait_for(
-        client.text_document_completion_async(
+        raw_client.text_document_completion_async(
             types.CompletionParams(
                 text_document=types.TextDocumentIdentifier(uri=uri),
                 position=types.Position(line=2, character=7),
@@ -49,29 +49,11 @@ async def test_resolve_fills_documentation(client, tmp_path):
         timeout=5.0,
     )
     items = completion.items if hasattr(completion, "items") else (completion or [])
-    if not items:
-        pytest.skip("no completion items to resolve in this environment")
-
-    first = items[0]
-    # Send completionItem/resolve. pytest-lsp's convenience wrapper is
-    # `completion_item_resolve_async`; fall back to send_request if the
-    # installed version exposes a different name.
-    send_resolve = getattr(client, "completion_item_resolve_async", None)
-    if send_resolve is None:
-        pytest.skip("pytest-lsp client missing completion_item_resolve_async")
-    try:
-        resolved = await asyncio.wait_for(send_resolve(first), timeout=5.0)
-    except asyncio.TimeoutError:
-        pytest.fail("completionItem/resolve did not respond within 5s")
-
-    assert resolved is not None, "resolve returned None"
-    # The server must not error — either documentation is filled or the
-    # item comes back unchanged (acceptable for keyword items or stale
-    # data handles per D-04).
-    # At minimum the label must survive the round-trip.
-    assert resolved.label == first.label, (
-        f"label drift across resolve: sent {first.label!r} got {resolved.label!r}"
-    )
+    greet = next((item for item in items if item.label == "greet"), None)
+    assert greet is not None
+    resolved = await asyncio.wait_for(raw_client.completion_item_resolve_async(greet), timeout=5.0)
+    assert resolved.documentation is not None
+    assert "func greet(name: String)" in resolved.documentation.value
 
 
 @pytest.mark.asyncio
@@ -82,14 +64,7 @@ async def test_resolve_tolerates_stale_data(raw_client, init_params_factory, tmp
     src = "func main() {}\n"
     fp: pathlib.Path = tmp_path / "resolve_stale.iron"
     fp.write_text(src, encoding="utf-8")
-    params = init_params_factory()
-    params.root_uri = tmp_path.as_uri()
-    params.capabilities.text_document.completion = types.CompletionClientCapabilities(
-        completion_item=types.ClientCompletionItemOptions(
-            documentation_format=[types.MarkupKind.Markdown],
-        ),
-    )
-    await raw_client.initialize_session(params)
+    await initialize_workspace(raw_client, init_params_factory, tmp_path)
 
     item = types.CompletionItem(
         label="main",

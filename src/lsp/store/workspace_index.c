@@ -27,6 +27,7 @@
 #include "lsp/store/document.h"
 #include "lsp/store/line_index.h"
 #include "lsp/store/sha256.h"
+#include "lsp/store/workspace.h"
 #include "parser/ast.h"
 #include "parser/parser.h"
 #include "runtime/iron_runtime.h"
@@ -394,15 +395,24 @@ void ilsp_workspace_index_warm_seed(IronLsp_WorkspaceIndex *wi,
 }
 
 IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
-                                                 const char *canonical_path) {
-    if (!wi || !canonical_path || !wi->entries) return NULL;
+                                                 const char *path_or_uri) {
+    if (!wi || !path_or_uri || !wi->entries) return NULL;
+    char *canonical = NULL;
+    if (strncmp(path_or_uri, "file://", 7) == 0) {
+        char *path = ilsp_workspace_path_from_uri(path_or_uri);
+        canonical = canonicalize(path);
+        free(path);
+        if (!canonical) return NULL;
+        path_or_uri = canonical;
+    }
     IRON_MUTEX_LOCK(wi->lock);
-    ptrdiff_t idx = shgeti(wi->entries, canonical_path);
+    ptrdiff_t idx = shgeti(wi->entries, path_or_uri);
     IronLsp_IndexEntry *e = (idx >= 0) ? wi->entries[idx].value : NULL;
     if (e) {
         e->last_used_tick = atomic_fetch_add(&wi->tick, 1);
     }
     IRON_MUTEX_UNLOCK(wi->lock);
+    free(canonical);
     return e;
 }
 
