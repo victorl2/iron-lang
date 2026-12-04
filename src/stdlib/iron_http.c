@@ -2653,6 +2653,10 @@ typedef struct HttpPollerState {
     int wake_fd;
 #elif defined(HTTP_POLLER_KQUEUE)
     int kq;
+#else
+    int64_t wake_read, wake_write;
+    unsigned poll_waiters;
+    int wake_pending;
 #endif
 #ifdef _WIN32
     CRITICAL_SECTION lock;
@@ -2774,6 +2778,49 @@ static int http_poller_push_ready(HttpPollerState *st, int64_t fd) {
     return 1;
 }
 
+#ifdef HTTP_POLLER_POLL
+/* WSAPoll accepts only sockets. A connected loopback datagram pair also
+ * works on POSIX poll, including when no client sockets are ready. */
+static int http_poller_wake_socket(int64_t *fd) {
+    *fd = (int64_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (*fd < 0) return 0;
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    return ioctlsocket((SOCKET)*fd, FIONBIO, &nonblocking) == 0 &&
+           SetHandleInformation((HANDLE)(uintptr_t)*fd, HANDLE_FLAG_INHERIT, 0);
+#else
+    int flags = fcntl((int)*fd, F_GETFL, 0);
+    return flags >= 0 && fcntl((int)*fd, F_SETFL, flags | O_NONBLOCK) == 0 &&
+           fcntl((int)*fd, F_SETFD, FD_CLOEXEC) == 0;
+#endif
+}
+
+static int http_poller_open_wake(HttpPollerState *st) {
+    st->wake_read = st->wake_write = -1;
+    if (!http_poller_wake_socket(&st->wake_read) || !http_poller_wake_socket(&st->wake_write))
+        return 0;
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+#ifdef _WIN32
+    int len = sizeof(addr);
+#else
+    socklen_t len = sizeof(addr);
+#endif
+    return bind(st->wake_read, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+           getsockname(st->wake_read, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(st->wake_write, (struct sockaddr *)&addr, len) == 0 &&
+           getsockname(st->wake_write, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(st->wake_read, (struct sockaddr *)&addr, len) == 0;
+}
+
+static void http_poller_signal_snapshot(HttpPollerState *st) {
+    /* Coalesce parks made while one or more threads wait on an older set. */
+    if (st->poll_waiters && !st->wake_pending && send(st->wake_write, "w", 1, 0) == 1)
+        st->wake_pending = 1;
+}
+#endif
+
 /* Watch the slot's fd for one readable event. 0 on failure. */
 static int http_poller_arm(HttpPollerState *st, HttpPollSlot *slot) {
 #if defined(HTTP_POLLER_EPOLL)
@@ -2799,8 +2846,8 @@ static int http_poller_arm(HttpPollerState *st, HttpPollSlot *slot) {
     slot->registered = 1;
     return 1;
 #else
-    (void)st;
     slot->registered = 1;   /* the poll set is rebuilt from the slots */
+    http_poller_signal_snapshot(st);
     return 1;
 #endif
 }
@@ -2824,7 +2871,7 @@ static void http_poller_wake(HttpPollerState *st) {
     EV_SET(&ev, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
     kevent(st->kq, &ev, 1, NULL, 0, NULL);
 #else
-    (void)st;   /* poll waits in short slices and sees `closed` */
+    http_poller_signal_snapshot(st);
 #endif
 }
 
@@ -2942,6 +2989,8 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
     EV_SET(&evs[0], (uintptr_t)listen_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
     EV_SET(&evs[1], 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
     if (kevent(st->kq, evs, 2, NULL, 0, NULL) != 0) goto fail;
+#else
+    if (!http_poller_open_wake(st)) goto fail;
 #endif
 #ifdef _WIN32
     InitializeCriticalSection(&st->lock);
@@ -2949,17 +2998,18 @@ int64_t Iron_httppollernative_open(int64_t listen_fd, int64_t idle_timeout) {
     if (pthread_mutex_init(&st->lock, NULL) != 0) goto fail;
 #endif
     return (int64_t)(intptr_t)st;
-#if !defined(HTTP_POLLER_POLL) || !defined(_WIN32)
 fail:
 #if defined(HTTP_POLLER_EPOLL)
     if (st->ep >= 0) close(st->ep);
     if (st->wake_fd >= 0) close(st->wake_fd);
 #elif defined(HTTP_POLLER_KQUEUE)
     if (st->kq >= 0) close(st->kq);
+#else
+    http_poller_close_fd(st->wake_read);
+    http_poller_close_fd(st->wake_write);
 #endif
     free(st);
     return -IRON_ERR_NET_UNKNOWN;
-#endif
 }
 
 /* Wait for readiness for at most `wait_ms` with the lock released, then
@@ -3012,19 +3062,23 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
         }
     }
 #else
-    /* poll(): the set is rebuilt from the watched slots each round and the
-     * wait is sliced so close() is noticed without a wake-up primitive. */
+    /* poll() snapshots the watched slots. Include the wake socket so a
+     * worker parking a just-served connection immediately rebuilds the set. */
     size_t watched = 0;
     for (size_t i = 0; i < st->count; i++)
         if (st->slots[i].state == HTTP_POLL_WAITING || st->slots[i].state == HTTP_POLL_PARKED)
             watched++;
 #ifdef _WIN32
-    WSAPOLLFD *pfds = (WSAPOLLFD *)malloc((watched + 1) * sizeof(*pfds));
+    WSAPOLLFD *pfds = (WSAPOLLFD *)malloc((watched + 2) * sizeof(*pfds));
 #else
-    struct pollfd *pfds = (struct pollfd *)malloc((watched + 1) * sizeof(*pfds));
+    struct pollfd *pfds = (struct pollfd *)malloc((watched + 2) * sizeof(*pfds));
 #endif
     if (!pfds) return;
     size_t np = 0;
+    pfds[np].fd = st->wake_read;
+    pfds[np].events = POLLIN;
+    pfds[np].revents = 0;
+    np++;
     pfds[np].fd = st->listen_fd;
     pfds[np].events = POLLIN;
     pfds[np].revents = 0;
@@ -3037,6 +3091,7 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
         np++;
     }
     int slice = wait_ms < 0 || wait_ms > 50 ? 50 : wait_ms;
+    st->poll_waiters++;
     http_poller_unlock(st);
 #ifdef _WIN32
     int n = WSAPoll(pfds, (ULONG)np, slice);
@@ -3044,14 +3099,21 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     int n = poll(pfds, (nfds_t)np, slice);
 #endif
     http_poller_lock(st);
+    st->poll_waiters--;
+    /* Retry a notification if a local datagram was dropped under load. */
+    if (n == 0) st->wake_pending = 0;
     if (n > 0 && !st->closed) {
+        if (pfds[0].revents & POLLIN) {
+            char byte;
+            if (recv(st->wake_read, &byte, 1, 0) == 1) st->wake_pending = 0;
+        }
         now = Iron_monotonic_now_ms();
-        for (size_t i = 1; i < np; i++) {
+        for (size_t i = 2; i < np; i++) {
             if (!pfds[i].revents) continue;
             int hangup = (pfds[i].revents & (POLLHUP | POLLERR)) != 0;
             http_poller_on_ready(st, (int64_t)pfds[i].fd, hangup);
         }
-        if (pfds[0].revents) http_poller_accept_burst(st, now);
+        if (pfds[1].revents) http_poller_accept_burst(st, now);
     }
     free(pfds);
 #endif
@@ -3210,6 +3272,9 @@ void Iron_httppollernative_free(int64_t h) {
     close(st->wake_fd);
 #elif defined(HTTP_POLLER_KQUEUE)
     close(st->kq);
+#else
+    http_poller_close_fd(st->wake_read);
+    http_poller_close_fd(st->wake_write);
 #endif
 #ifdef _WIN32
     DeleteCriticalSection(&st->lock);
