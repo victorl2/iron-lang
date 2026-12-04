@@ -33,8 +33,8 @@ static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, vo
     (*tracked_arr)[(*count)++] = ptr;
     return ptr;
 }
-static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, void *old, size_t sz) {
-    void *p = iron_mem_realloc(old, sz);
+static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, size_t align, size_t old_bytes, void *old, size_t sz) {
+    void *p = iron_list_grow_bytes(old, old_bytes, sz, align);
     if (!p) return NULL;
     if (old) {
         for (int i = 0; i < *count; i++) {
@@ -43,8 +43,9 @@ static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, in
     }
     return _iron_sl_track(tracked_arr, count, cap, p);
 }
-static inline void _iron_sl_free_all(void **tracked, int count) {
-    for (int i = 0; i < count; i++) iron_mem_free(tracked[i]);
+#define _iron_sl_grow(sl, old_cap, p, bytes) _iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, (sl)->storage_align, (size_t)(old_cap) * sizeof(*(p)), (p), (bytes))
+static inline void _iron_sl_free_all(void **tracked, int count, size_t align) {
+    for (int i = 0; i < count; i++) iron_list_free_bytes(tracked[i], align);
     iron_mem_free(tracked);
 }
 

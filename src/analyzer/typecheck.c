@@ -4927,6 +4927,19 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                "lookup requires a U8x16 table and unsigned byte vector indices", NULL);
                     return intr_error(mc);
                 }
+                /* x86 baseline lacks SSSE3. A multiversion entry point also
+                 * has native clones, so diagnose only unspecialized bodies. */
+                if (ctx->program && (ctx->program->simd_off ||
+                    (!ctx->target_features && ctx->program->target_arch &&
+                     !strcmp(ctx->program->target_arch, "x86_64") &&
+                     ((ctx->program->target_cpu && !strcmp(ctx->program->target_cpu, "x86-64")) ||
+                      (!ctx->program->target_cpu && ctx->program->target_os &&
+                       strcmp(ctx->program->target_os, "macos")))))) {
+                    emit_warning(ctx, IRON_WARN_SIMD_EMULATED, mc->span,
+                                 "byte table lookup uses scalar emulation for this target",
+                                 ctx->program->simd_off ? "use --simd=dispatch for hardware lookup" :
+                                 "add //iron:multiversion=x86-64-v2 above the kernel");
+                }
                 break;
             case IRON_INTR_SIMD_SELECT:
                 result = iron_type_make_simd(ctx->arena, recv_t->simd.elem, recv_t->simd.lanes, false);

@@ -49,16 +49,42 @@
 #include <asm/hwcap.h>
 #endif
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <cpuid.h>
+
+/* Cross bundles link without a compiler runtime initializer. Probe the
+ * x86-64 psABI levels directly, including the OS vector register state. */
+__attribute__((target("xsave")))
+static unsigned long long iron_xcr0(void) {
+    return __builtin_ia32_xgetbv(0);
+}
+
+static unsigned iron_x86_levels(void) {
+    unsigned a, b, c, d, extended, leaf1;
+    const unsigned v2 = bit_CMPXCHG16B | bit_POPCNT | bit_SSE3 | bit_SSSE3 | bit_SSE4_1 | bit_SSE4_2;
+    const unsigned v3 = bit_AVX | bit_F16C | bit_FMA | bit_MOVBE | bit_OSXSAVE;
+    const unsigned v3_leaf7 = bit_AVX2 | bit_BMI | bit_BMI2;
+    const unsigned v4 = bit_AVX512F | bit_AVX512BW | bit_AVX512CD | bit_AVX512DQ | bit_AVX512VL;
+
+    if (!__get_cpuid(1, &a, &b, &leaf1, &d) || (leaf1 & v2) != v2 ||
+        !__get_cpuid(0x80000001u, &a, &b, &extended, &d) || !(extended & bit_LAHF_LM)) return 0;
+    if ((leaf1 & v3) != v3 || !(extended & bit_LZCNT) ||
+        !__get_cpuid_count(7, 0, &a, &b, &c, &d) || (b & v3_leaf7) != v3_leaf7) return 1u;
+    unsigned long long xcr0 = iron_xcr0();
+    if ((xcr0 & 0x6u) != 0x6u) return 1u; /* SSE and YMM state */
+    if ((b & v4) != v4 || (xcr0 & 0xe6u) != 0xe6u) return 3u; /* opmask and ZMM state */
+    return 7u;
+}
+#endif
+
 unsigned iron_simd_cpu_features(void) {
     const char *cap = getenv("IRON_CPU");
     unsigned features = 0;
 #if defined(__x86_64__) || defined(_M_X64)
-    if (cap && !strcmp(cap, "x86-64")) return 0;
-    if (__builtin_cpu_supports("x86-64-v2")) features |= 1u;
-    if (cap && !strcmp(cap, "x86-64-v2")) return features;
-    if (__builtin_cpu_supports("x86-64-v3")) features |= 2u;
-    if (cap && !strcmp(cap, "x86-64-v3")) return features;
-    if (__builtin_cpu_supports("x86-64-v4")) features |= 4u;
+    if (cap && (!strcmp(cap, "x86-64") || !strcmp(cap, "baseline"))) return 0;
+    features = iron_x86_levels();
+    if (cap && !strcmp(cap, "x86-64-v2")) return features & 1u;
+    if (cap && !strcmp(cap, "x86-64-v3")) return features & 3u;
 #elif defined(__aarch64__) || defined(_M_ARM64)
     if (cap && (!strcmp(cap, "armv8-a") || !strcmp(cap, "baseline"))) return 0;
 #if defined(__linux__)

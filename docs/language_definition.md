@@ -4379,8 +4379,10 @@ PDB. Each release publishes
 looks for the bundle at `$IRON_RT_DIR/<target>`, then in
 `<prefix>/lib/iron/rt/<target>`, then in `~/.iron/rt/<version>/<target>`,
 where it downloads and verifies it on first use. A bundle must come from
-the same compiler version and commit as `ironc`; `IRON_RT_DIR` is the
-developer override that only warns. In a package `iron build --target=`
+the same compiler version and commit as `ironc`. The `IRON_RT_DIR` developer
+override warns on a version or commit mismatch. Every bundle must match the
+runtime ABI. Rebuild older bundles and external Iron static libraries when
+upgrading to ABI 2, which adds aligned list storage. In a package `iron build --target=`
 writes the binary to `target/<target>/<name>`; `iron run` and `ironc run`
 refuse a cross target because the binary cannot execute on the host, and
 `--target` is not accepted for library packages or together with

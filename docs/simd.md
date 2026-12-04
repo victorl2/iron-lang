@@ -67,6 +67,12 @@ every lane must match.
 be read soon. An index outside the view has no effect, so a scanner can
 prefetch ahead on its final iteration.
 
+A list of vectors such as `[U8x64]` automatically aligns storage for its
+elements. For a byte buffer that also needs an aligned base address, declare
+`var bytes: [UInt8, align: 64] = []`. The allocation keeps that alignment
+when the list grows. Slicing at a byte offset can change the alignment of the
+view. Checked vector loads work with either alignment.
+
 ## Targets
 
 The compiler emits Clang extended vectors. The logical lane count stays the same

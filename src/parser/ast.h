@@ -244,6 +244,8 @@ typedef struct {
      * carve-out is active (single-file user code with no prepended
      * stdlib). */
     int           user_source_start_line;
+    bool          simd_off;
+    const char   *target_cpu; /* optional program-wide backend tuning */
     const char   *target_arch, *target_os; /* selected code generation platform */
     /* LSP mode with a stdlib prelude (iron_analyze_buffer): decls[0 ..
      * decl_count) are the analyzed buffer's own declarations, and the
