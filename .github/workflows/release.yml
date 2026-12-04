@@ -53,6 +53,14 @@ jobs:
           echo "IRON_RT_DIR=$(cygpath -w "$rt_root")" >> "$GITHUB_ENV"
       - name: Packaged runtime debug suites
         if: ${{ inputs.bundle }}
-        run: ctest --test-dir build -R '^(debug_dap_(smoke|eval_smoke|temporaries|regress|setup)|debug_windows_bundle)$' -j 4 --output-on-failure
+        run: ctest --test-dir build -R '^(debug_dap_(smoke|eval_smoke|temporaries|regress|setup)|windows_debug_bundle)$' -j 4 --output-on-failure
         env:
           DAP_TRACE: '1'
+
+      - name: Inspect the packaged debug records
+        if: ${{ always() && inputs.bundle && env.IRON_RT_DIR }}
+        shell: pwsh
+        run: |
+          ./build/ironc.exe build --debug tests/integration/debug/regress.iron -o "$env:RUNNER_TEMP/pdb-check.exe"
+          llvm-pdbutil dump --globals --publics --types "$env:RUNNER_TEMP/pdb-check.pdb" |
+            Select-String -Pattern '(`JsonWriter`|iron_http_debug_text|iron_mysql_debug_text)' | Select-Object -First 12
