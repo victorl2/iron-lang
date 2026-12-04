@@ -208,6 +208,10 @@ while read -r sym; do
     done
     [ -n "$found" ] || echo "$sym" >> "$work/unresolved.txt"
 done < "$work/needed.txt"
+# Programs can declare C functions that no runtime object calls. Ship the
+# named UCRT exports as import stubs; lld extracts only referenced members.
+grep -E '^[A-Za-z_][A-Za-z0-9_]*$' "$work/ucrtbase.exports" >> "$work/ucrtbase.syms"
+sort -u -o "$work/ucrtbase.syms" "$work/ucrtbase.syms"
 if [ -s "$work/unresolved.txt" ]; then
     echo "build_windows_bundle.sh: no system DLL exports these symbols:" >&2
     sed 's/^/  /' "$work/unresolved.txt" >&2
@@ -227,7 +231,10 @@ cp "$builtins_src" "$dest/lib/clang_rt.builtins.lib"
 echo "== smoke test"
 cat > "$work/smoke.c" <<'SMOKE'
 #include "runtime/iron_runtime.h"
+extern int toupper(int);
 int main(int argc, char **argv) {
+    int (*volatile upper)(int) = toupper;
+    if (upper('a') != 'A') return 4;
     /* A _Thread_local with an initializer: the TLS template from the entry
      * object's _tls_used must reach every thread. */
     if (iron_stack_gen != IRON_STACK_GEN_INIT) return 3;
