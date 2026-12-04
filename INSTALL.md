@@ -5,8 +5,9 @@ For pre-built binaries, use the [installation guide](https://ironlang.dev/instal
 **Tracks:** Iron v4.0.0-alpha and newer (main branch). Older v1.2.x source tarballs follow their own per-release INSTALL.md.
 
 Iron compiles to C and produces native binaries for tools, services, simulations,
-games, and other software. You need a C compiler and CMake to build the Iron
-compiler itself. The Iron runtime is linked into compiled programs; applications
+games, and other software. You need CMake to build the Iron compiler itself;
+the C compiler is the toolchain Iron pins, which the build instructions
+below download. The Iron runtime is linked into compiled programs; applications
 may still depend on system or external libraries they use.
 
 After a successful build, `./build/iron --version` and `./build/ironc --version` will both print `4.0.0-alpha (<git-sha>, <utc-date>)`. If the version line does not start with `4.0`, your checkout is out of date or on a stale branch — `git pull` and rebuild.
@@ -16,12 +17,16 @@ After a successful build, `./build/iron --version` and `./build/ironc --version`
 | Tool | Version | Notes |
 |------|---------|-------|
 | CMake | 3.25+ | Build system |
-| C compiler | C17 support | clang or gcc, to build the compiler itself |
+| Iron toolchain | pinned | `scripts/toolchain/install.sh` downloads it |
 | Ninja | any | Recommended (faster builds) |
 
-The compiler you build with is not the one Iron programs are compiled
-with: `ironc` uses its own pinned LLVM toolchain, downloaded on first use
-(see "How Iron Compilation Works" below).
+Iron is built with the compiler Iron programs are compiled with: the
+pinned LLVM toolchain (see "How Iron Compilation Works" below).
+`scripts/toolchain/install.sh` downloads it to `~/.iron/toolchain/` and
+checks its SHA-256; CMake then uses its clang and stops with a message if
+it is not there. The system still provides the C library: the Xcode
+command line tools on macOS, `gcc` and `libc6-dev` (or the equivalent) on
+Linux, the Visual Studio Build Tools on Windows.
 
 On Linux, building/running the raylib manual test suite additionally
 requires the X11/GL development headers:
@@ -42,6 +47,7 @@ brew install cmake ninja
 # Clone and build
 git clone https://github.com/victorl2/iron-lang.git
 cd iron-lang
+scripts/toolchain/install.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
 cmake --build build
 
@@ -53,11 +59,12 @@ cmake --build build
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y cmake ninja-build clang
+sudo apt-get install -y cmake ninja-build gcc libc6-dev curl
 
 git clone https://github.com/victorl2/iron-lang.git
 cd iron-lang
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+scripts/toolchain/install.sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
 cmake --build build
 
 ./build/iron --version
@@ -66,11 +73,12 @@ cmake --build build
 ### Linux (Fedora/RHEL)
 
 ```bash
-sudo dnf install cmake ninja-build clang
+sudo dnf install cmake ninja-build gcc glibc-devel curl
 
 git clone https://github.com/victorl2/iron-lang.git
 cd iron-lang
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+scripts/toolchain/install.sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
 cmake --build build
 
 ./build/iron --version
@@ -78,16 +86,22 @@ cmake --build build
 
 ### Windows
 
+Run these in a "Developer PowerShell for VS" window (it sets up the MSVC
+libraries the pinned clang links against). `bash` comes with Git for
+Windows.
+
 ```powershell
-# Install CMake (if not already present)
+# Install CMake and Ninja (if not already present)
 choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y
+choco install ninja -y
 
 git clone https://github.com/victorl2/iron-lang.git
 cd iron-lang
-cmake -B build -DCMAKE_BUILD_TYPE=Release -G "Visual Studio 17 2022"
-cmake --build build --config Release
+bash scripts/toolchain/install.sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
+cmake --build build
 
-.\build\Release\iron.exe --version
+.\build\iron.exe --version
 ```
 
 ## Add to PATH
@@ -105,7 +119,7 @@ export PATH="/path/to/iron-lang/build:$PATH"
 
 ```powershell
 # Add to user PATH (PowerShell)
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;C:\path\to\iron-lang\build\Release", "User")
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;C:\path\to\iron-lang\build", "User")
 ```
 
 ## Verify Installation
@@ -208,7 +222,7 @@ ctest --test-dir build --output-on-failure
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CMAKE_BUILD_TYPE` | Debug | `Debug` enables sanitizers, `Release` enables `-O3` |
-| `CMAKE_C_COMPILER` | system default | Set to `clang` for best results |
+| `IRON_SYSTEM_COMPILER` | OFF | `ON` builds with the system's C compiler instead of the pinned toolchain. Coverage and fuzzing builds need it (the bundle has no profile or libFuzzer runtime); such a build is not what releases and CI use |
 | `-G Ninja` | — | Use Ninja instead of Make (faster) |
 
 ## How Iron Compilation Works
@@ -252,7 +266,7 @@ manager, `winget install Microsoft.VisualStudio.2022.BuildTools`).
 
 **CMake version too old**: Install a newer version from https://cmake.org/download/ or via your package manager.
 
-**No C compiler found**: for building `ironc`, install clang (`brew install llvm` on macOS, `apt install clang` on Ubuntu) or gcc.
+**The pinned toolchain is not at ~/.iron/toolchain/...** (from CMake): run `scripts/toolchain/install.sh` and configure again. Iron is built with the toolchain it pins; `-DIRON_SYSTEM_COMPILER=ON` builds with the system's compiler instead.
 
 **The Iron toolchain is not installed**: run `iron toolchain install`, or
 unpack the bundle for your host from the `toolchain-*` release into

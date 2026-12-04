@@ -137,6 +137,8 @@ build_ironls() {
     generator="-G Ninja"
   fi
 
+  # Iron is built with its pinned toolchain; fetch it if it is not here yet.
+  scripts/toolchain/install.sh
   cmake -S . -B build ${generator} -DCMAKE_BUILD_TYPE=Release -DIRON_BUILD_LSP=ON
   local jobs
   if command -v nproc >/dev/null 2>&1; then

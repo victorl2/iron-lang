@@ -548,6 +548,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
 
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
@@ -660,6 +661,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
 
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'

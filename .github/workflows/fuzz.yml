@@ -126,10 +126,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build clang gdb
 
+      # The pinned toolchain has no libFuzzer runtime, so this build uses the
+      # runner's clang (IRON_SYSTEM_COMPILER).
       - name: Configure (fuzzing, Debug, clang)
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DIRON_SYSTEM_COMPILER=ON \
             -DCMAKE_C_COMPILER=clang \
             -DIRON_ENABLE_FUZZING=ON \
             -G Ninja

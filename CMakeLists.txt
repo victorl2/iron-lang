@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
+
+# Iron is built with the toolchain it pins; this picks the C compiler and
+# has to come before project().
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PinnedToolchain.cmake")
+
 project(iron VERSION 5.0.0 LANGUAGES C)
 
 # Full release version, including any pre-release suffix (e.g. "1.0.0-alpha").
