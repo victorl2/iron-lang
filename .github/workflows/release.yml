@@ -25,10 +25,17 @@ env:
   RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag || 'v0.0.0-dryrun' }}
 
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   test:
+    needs: scope
     # Toolchain bundle releases (toolchain.yml, tags toolchain-*) carry no
-    # compiler build; every job below depends on this one.
-    if: ${{ !startsWith(github.event.release.tag_name, 'toolchain-') }}
+    # compiler build. Release packaging depends on these tests.
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') && contains(fromJSON(needs.scope.outputs.suites), 'release') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,10 +72,10 @@ jobs:
           chmod +x tests/integration/run_integration.sh
           tests/integration/run_integration.sh build/ironc
 
-  build:
+  package:
     needs: test
     strategy:
-      matrix:
+      matrix: &release-platforms
         include:
           - os: ubuntu-24.04
             target: linux-x86_64
@@ -247,6 +254,30 @@ jobs:
             ${{ env.IRONLS_ARCHIVE }}
           if-no-files-found: error
           retention-days: 1
+
+  # Branch protection requires these platform names on every pull request.
+  # Validate both the plan and the native workload before reporting success.
+  build:
+    needs: [scope, package]
+    if: ${{ !cancelled() && !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') }}
+    strategy:
+      fail-fast: false
+      matrix: *release-platforms
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify release result
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SUITES: ${{ needs.scope.outputs.suites }}
+          WORK_RESULT: ${{ needs.package.result }}
+        run: |
+          test "$SCOPE_RESULT" = success
+          expected=$(jq -ner --argjson suites "$SUITES" '
+            $suites | if type == "array" and all(.[]; type == "string") then
+              if index("release") != null then "success" else "skipped" end
+            else error("invalid CI suite list") end')
+          echo "release: expected $expected, got $WORK_RESULT"
+          test "$WORK_RESULT" = "$expected"
 
   build-windows:
     needs: test
@@ -479,7 +510,7 @@ jobs:
   # never interpolated into `run:` scripts directly.
   sign-and-notarize-macos:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: package
     strategy:
       matrix:
         include:
