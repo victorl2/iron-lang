@@ -7500,8 +7500,37 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_container_gen(sb, fn, ctx, instr->call.args[0], 0);
             iron_strbuf_appendf(sb, ";\n");
         }
+        /* Determine if this is a true C extern call — only those need Iron_String
+         * arguments converted to const char* via iron_string_cstr().
+         * Stdlib stubs (extern but no extern_c_name) expect Iron_String directly. */
+        bool is_extern_call = false;
+        if (instr->call.func_decl && instr->call.func_decl->is_extern &&
+            instr->call.func_decl->extern_c_name) {
+            is_extern_call = true;
+        } else if (!instr->call.func_decl) {
+            /* Indirect call: check if the FUNC_REF target is extern */
+            IronLIR_ValueId fptr = instr->call.func_ptr;
+            if (fptr != IRON_LIR_VALUE_INVALID &&
+                fptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                fn->value_table[fptr] != NULL &&
+                fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF) {
+                const char *ref_name = fn->value_table[fptr]->func_ref.func_name;
+                for (int fi = 0; fi < ctx->module->func_count; fi++) {
+                    if (strcmp(ctx->module->funcs[fi]->name, ref_name) == 0 &&
+                        ctx->module->funcs[fi]->is_extern &&
+                        ctx->module->funcs[fi]->extern_c_name) {
+                        is_extern_call = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        bool c_string_result = is_extern_call && emit_extern_string_result(instr->type);
         emit_indent(sb, ind);
-        if (!is_void) {
+        if (c_string_result) {
+            iron_strbuf_appendf(sb, "const char *_cstr%u = ", (unsigned)instr->id);
+        } else if (!is_void) {
             if (!is_hoisted) {
                 iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
             }
@@ -7627,32 +7656,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "((void (*)(void))");
                     emit_val(sb, fptr);
                     iron_strbuf_appendf(sb, ")(");
-                }
-            }
-        }
-
-        /* Determine if this is a true C extern call — only those need Iron_String
-         * arguments converted to const char* via iron_string_cstr().
-         * Stdlib stubs (extern but no extern_c_name) expect Iron_String directly. */
-        bool is_extern_call = false;
-        if (instr->call.func_decl && instr->call.func_decl->is_extern &&
-            instr->call.func_decl->extern_c_name) {
-            is_extern_call = true;
-        } else if (!instr->call.func_decl) {
-            /* Indirect call: check if the FUNC_REF target is extern */
-            IronLIR_ValueId fptr = instr->call.func_ptr;
-            if (fptr != IRON_LIR_VALUE_INVALID &&
-                fptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                fn->value_table[fptr] != NULL &&
-                fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF) {
-                const char *ref_name = fn->value_table[fptr]->func_ref.func_name;
-                for (int fi = 0; fi < ctx->module->func_count; fi++) {
-                    if (strcmp(ctx->module->funcs[fi]->name, ref_name) == 0 &&
-                        ctx->module->funcs[fi]->is_extern &&
-                        ctx->module->funcs[fi]->extern_c_name) {
-                        is_extern_call = true;
-                        break;
-                    }
                 }
             }
         }
@@ -8106,6 +8109,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, ")");
         emit_debug_list_check(sb, &dbg_list, instr->call.arg_count);
         iron_strbuf_appendf(sb, ";\n");
+        if (c_string_result) {
+            unsigned id = (unsigned)instr->id;
+            bool optional = instr->type->kind == IRON_TYPE_NULLABLE;
+            const char *type = emit_type_to_c(instr->type, ctx);
+            emit_indent(sb, ind);
+            if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", type);
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, " = ");
+            if (optional)
+                iron_strbuf_appendf(sb, "(%s){ .has_value = _cstr%u != NULL, .value = ", type, id);
+            iron_strbuf_appendf(sb, "iron_string_from_cstr(_cstr%u ? _cstr%u : \"\", "
+                                "_cstr%u ? iron_cstr_len(_cstr%u) : 0)", id, id, id, id);
+            iron_strbuf_appendf(sb, optional ? " };\n" : ";\n");
+        }
         if (rc_pin) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_rc_release(_rcpin%u);\n", (unsigned)instr->id);

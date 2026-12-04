@@ -2164,7 +2164,7 @@ Each Iron type stands for one C type in the declaration:
 | `Float32` | `float` |
 | `Bool` | `bool` |
 | `*unchecked T` | a raw pointer |
-| `String` parameter | `const char *`, terminated by a zero byte |
+| `String` parameter or result, `String?` result | `const char *`, terminated by a zero byte |
 
 The declaration must use the type whose width the C function has: a C
 `int` parameter or result is `Int32`, `unsigned int` is `UInt32`, and
@@ -2173,9 +2173,9 @@ width. The compiler does not check the declaration against the C one, and
 a wrong width passes or reads the wrong number of bits: declaring
 `strcmp` with a result of `Int` reads a negative result as a large
 positive number. Arguments follow the usual rules for a parameter type, so
-an `Int` value is passed to an `Int32` parameter as `Int32(x)`. A `String`
-result is not converted from a C string
-([#879](https://github.com/victorl2/iron-lang/issues/879)).
+an `Int` value is passed to an `Int32` parameter as `Int32(x)`. On return, Iron copies the bytes before the first zero
+terminator into an owned string. The copy leaves ownership of the original buffer with its C owner. A null pointer yields an empty `String` or a null
+`String?`. Use a raw pointer result when the caller must free the C buffer.
 
 ```iron
 extern func llabs(x: Int) -> Int

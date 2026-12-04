@@ -2563,6 +2563,11 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
     shfree(emitted_fms);
 }
 
+bool emit_extern_string_result(const Iron_Type *type) {
+    if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
+    return type && type->kind == IRON_TYPE_STRING;
+}
+
 void emit_extern_prototypes(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
     if (module->extern_decl_count > 0) {
@@ -2593,7 +2598,8 @@ void emit_extern_prototypes(EmitCtx *ctx) {
          * that takes or returns `int` is declared with `Int32`. */
         const char *ret_c = "void";
         if (ed->return_type) {
-            if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
+            if (emit_extern_string_result(ed->return_type)) ret_c = "const char *";
+            else if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
             else if (ed->return_type->kind == IRON_TYPE_FLOAT32) ret_c = "float";
             else ret_c = emit_type_to_c(ed->return_type, ctx);
         }
