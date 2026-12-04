@@ -1,0 +1,5 @@
+-- @expected-error: E0202
+func main() {
+    var xs: [UInt8, align: 128] = []
+    val ys: [UInt8, align: 64] = xs.take()
+}

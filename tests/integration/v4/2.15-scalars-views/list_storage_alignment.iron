@@ -1,0 +1,29 @@
+import simd
+
+func grow(var xs: [UInt8]) {
+    for i in range(32) { xs.push(7) }
+}
+
+func replace(var xs: [UInt8]) { xs = [UInt8(42)] }
+
+func size(xs: [UInt8, align: 64]) -> Int { return xs.len() }
+
+func main() {
+    var xs: [UInt8, align: 64] = [1, 2]
+    grow(xs)
+    val dup = xs.copy()
+    val moved = xs.take()
+    xs.push(9)
+    println("{size(dup)} {size(moved)} {size(xs)}")
+    replace(xs)
+    println("{xs[0]} {size(xs)}")
+    var bytes: [UInt8, align: cacheline] = []
+    val spare = bytes.spare(4)
+    spare[0] = UInt8(57)
+    bytes.commit(1)
+    println("{bytes[0]}")
+    var vectors: [U8x64] = []
+    vectors.push(U8x64.splat(7))
+    val v = vectors.pop()
+    println("{v[0]}")
+}

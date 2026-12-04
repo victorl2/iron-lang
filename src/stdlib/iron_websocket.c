@@ -1259,7 +1259,7 @@ Iron_WebSocketResult Iron_websocket_connect(Iron_String url,
                                              Iron_String headers,
                                              int64_t max_message_bytes,
                                              int64_t timeout) {
-    Iron_List_Iron_String protocols = { NULL, 0, 0 };
+    Iron_List_Iron_String protocols = {0};
     return websocket_connect_options(url, headers, ws_cstr(""), 0, protocols,
                                      max_message_bytes, timeout);
 }
@@ -1269,7 +1269,7 @@ Iron_WebSocketResult Iron_websocket_connect_with_ca(Iron_String url,
                                                      Iron_String ca_file,
                                                      int64_t max_message_bytes,
                                                      int64_t timeout) {
-    Iron_List_Iron_String protocols = { NULL, 0, 0 };
+    Iron_List_Iron_String protocols = {0};
     return websocket_connect_options(url, headers, ca_file, 0, protocols,
                                      max_message_bytes, timeout);
 }
@@ -1278,7 +1278,7 @@ Iron_WebSocketResult Iron_websocket_connect_insecure(Iron_String url,
                                                       Iron_String headers,
                                                       int64_t max_message_bytes,
                                                       int64_t timeout) {
-    Iron_List_Iron_String protocols = { NULL, 0, 0 };
+    Iron_List_Iron_String protocols = {0};
     return websocket_connect_options(url, headers, ws_cstr(""), 1, protocols,
                                      max_message_bytes, timeout);
 }

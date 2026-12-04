@@ -1835,17 +1835,17 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
         return out; \
     } \
     Iron_List_##suffix Iron_List_##suffix##_create(void) { \
-        Iron_List_##suffix l; \
+        Iron_List_##suffix l = {0}; \
         l.items = NULL; l.count = 0; l.capacity = 0; \
         return l; \
     } \
     Iron_List_##suffix Iron_List_##suffix##_create_with_capacity(int64_t cap) { \
-        Iron_List_##suffix l; \
+        Iron_List_##suffix l = {0}; \
         l.count = 0; \
         l.capacity = cap; \
         l.items = NULL; \
         if (cap > 0) { \
-            l.items = (T *)IRON_LIST_ALLOC(T, (size_t)cap * sizeof(T)); \
+            l.items = (T *)IRON_LIST_ALLOC(T, l.storage_align, (size_t)cap * sizeof(T)); \
             if (!l.items) iron_oom_abort("Iron_List_" #suffix "_create_with_capacity"); \
         } \
         return l; \
@@ -1858,7 +1858,7 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
             if (new_cap < self->capacity) { \
                 iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
             } \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \
             self->capacity = new_cap; \
@@ -1924,10 +1924,10 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
 #define IRON_LIST_IMPL_TRIVIAL_LIFECYCLE(T, suffix) \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.count = src->count; \
+        dst.storage_align = src->storage_align; dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \
@@ -1941,7 +1941,7 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
         self->count = 0; \
     } \
     void Iron_List_##suffix##_free(Iron_List_##suffix *self) { \
-        IRON_LIST_FREE(T, self->items); \
+        IRON_LIST_FREE(T, self->storage_align, self->items); \
         self->items = NULL; self->count = 0; self->capacity = 0; \
     }
 
@@ -1958,27 +1958,27 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
         return out; \
     } \
     Iron_List_##suffix Iron_List_##suffix##_create(void) { \
-        Iron_List_##suffix l; \
+        Iron_List_##suffix l = {0}; \
         l.items = NULL; l.count = 0; l.capacity = 0; \
         return l; \
     } \
     Iron_List_##suffix Iron_List_##suffix##_create_with_capacity(int64_t cap) { \
-        Iron_List_##suffix l; \
+        Iron_List_##suffix l = {0}; \
         l.count = 0; \
         l.capacity = cap; \
         l.items = NULL; \
         if (cap > 0) { \
-            l.items = (T *)IRON_LIST_ALLOC(T, (size_t)cap * sizeof(T)); \
+            l.items = (T *)IRON_LIST_ALLOC(T, l.storage_align, (size_t)cap * sizeof(T)); \
             if (!l.items) iron_oom_abort("Iron_List_" #suffix "_create_with_capacity"); \
         } \
         return l; \
     } \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.count = src->count; \
+        dst.storage_align = src->storage_align; dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \
@@ -1993,7 +1993,7 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
             if (new_cap < self->capacity) { \
                 iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
             } \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \
             self->capacity = new_cap; \
@@ -2059,7 +2059,7 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
         self->count = 0; \
     } \
     void Iron_List_##suffix##_free(Iron_List_##suffix *self) { \
-        IRON_LIST_FREE(T, self->items); \
+        IRON_LIST_FREE(T, self->storage_align, self->items); \
         self->items = NULL; self->count = 0; self->capacity = 0; \
     }
 
@@ -2362,17 +2362,17 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
  */
 #ifndef IRON_CODEGEN_PROVIDES_STRUCTS
 
-typedef struct Iron_List_int64_t    { int64_t     *items; int64_t count; int64_t capacity; } Iron_List_int64_t;
-typedef struct Iron_List_int8_t     { int8_t      *items; int64_t count; int64_t capacity; } Iron_List_int8_t;
-typedef struct Iron_List_int16_t    { int16_t     *items; int64_t count; int64_t capacity; } Iron_List_int16_t;
-typedef struct Iron_List_int32_t    { int32_t     *items; int64_t count; int64_t capacity; } Iron_List_int32_t;
-typedef struct Iron_List_uint16_t   { uint16_t    *items; int64_t count; int64_t capacity; } Iron_List_uint16_t;
-typedef struct Iron_List_uint32_t   { uint32_t    *items; int64_t count; int64_t capacity; } Iron_List_uint32_t;
-typedef struct Iron_List_uint64_t   { uint64_t    *items; int64_t count; int64_t capacity; } Iron_List_uint64_t;
-typedef struct Iron_List_double     { double      *items; int64_t count; int64_t capacity; } Iron_List_double;
-typedef struct Iron_List_bool       { bool        *items; int64_t count; int64_t capacity; } Iron_List_bool;
-typedef struct Iron_List_Iron_String { Iron_String *items; int64_t count; int64_t capacity; } Iron_List_Iron_String;
-typedef struct Iron_List_Iron_Closure { Iron_Closure *items; int64_t count; int64_t capacity; } Iron_List_Iron_Closure;
+typedef struct Iron_List_int64_t    { int64_t     *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_int64_t;
+typedef struct Iron_List_int8_t     { int8_t      *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_int8_t;
+typedef struct Iron_List_int16_t    { int16_t     *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_int16_t;
+typedef struct Iron_List_int32_t    { int32_t     *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_int32_t;
+typedef struct Iron_List_uint16_t   { uint16_t    *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_uint16_t;
+typedef struct Iron_List_uint32_t   { uint32_t    *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_uint32_t;
+typedef struct Iron_List_uint64_t   { uint64_t    *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_uint64_t;
+typedef struct Iron_List_double     { double      *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_double;
+typedef struct Iron_List_bool       { bool        *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_bool;
+typedef struct Iron_List_Iron_String { Iron_String *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_Iron_String;
+typedef struct Iron_List_Iron_Closure { Iron_Closure *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_Iron_Closure;
 /* Phase 68 (Plan 68-01): ABI-FLOAT32 + ABI-UINT8 pre-instantiated struct
  * typedefs.
  *
@@ -2385,8 +2385,8 @@ typedef struct Iron_List_Iron_Closure { Iron_Closure *items; int64_t count; int6
  * confirmed the suffix is plain `float`.  These typedefs are visible to
  * iron_collections.c so that IRON_LIST_IMPL(float, float) and
  * IRON_LIST_IMPL(uint8_t, uint8_t) expand into well-formed bodies. */
-typedef struct Iron_List_float   { float   *items; int64_t count; int64_t capacity; } Iron_List_float;
-typedef struct Iron_List_uint8_t { uint8_t *items; int64_t count; int64_t capacity; } Iron_List_uint8_t;
+typedef struct Iron_List_float   { float   *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_float;
+typedef struct Iron_List_uint8_t { uint8_t *items; int64_t count; int64_t capacity; uint16_t storage_align; } Iron_List_uint8_t;
 
 
 #endif /* IRON_CODEGEN_PROVIDES_STRUCTS */

@@ -146,6 +146,7 @@ typedef struct Iron_Type {
         struct {
             struct Iron_Type          *elem;
             int                        size;  /* -1 = dynamic */
+            uint16_t                   storage_align; /* dynamic list storage alignment */
             int                        layout_hint;   /* Phase 48: 0=none, 1=soa, 2=aos */
             bool                       is_unordered;  /* Phase 48: [T, unordered] */
             /* Phase 23 VEC-01: distinguishes [T; <=N] (true) from [T; N] (false).

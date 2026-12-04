@@ -32,6 +32,25 @@ void test_list_create_empty(void) {
     Iron_List_int64_t_free(&list);
 }
 
+void test_list_alignment_through_growth_take_and_clone(void) {
+    Iron_List_uint8_t xs = Iron_List_uint8_t_create();
+    xs.storage_align = 4096;
+    for (int i = 0; i < 128; i++) {
+        Iron_List_uint8_t_push(&xs, (uint8_t)i);
+        TEST_ASSERT_TRUE(((uintptr_t)xs.items % 4096) == 0);
+    }
+    Iron_List_uint8_t moved = Iron_List_uint8_t_take(&xs);
+    Iron_List_uint8_t duplicate = Iron_List_uint8_t_clone(&moved);
+    Iron_List_uint8_t_push(&xs, 1);
+    TEST_ASSERT_TRUE(((uintptr_t)xs.items % 4096) == 0);
+    TEST_ASSERT_TRUE(((uintptr_t)moved.items % 4096) == 0);
+    TEST_ASSERT_TRUE(((uintptr_t)duplicate.items % 4096) == 0);
+    TEST_ASSERT_EQUAL_UINT8(127, duplicate.items[127]);
+    Iron_List_uint8_t_free(&xs);
+    Iron_List_uint8_t_free(&moved);
+    Iron_List_uint8_t_free(&duplicate);
+}
+
 void test_list_push_and_get(void) {
     Iron_List_int64_t list = Iron_List_int64_t_create();
     Iron_List_int64_t_push(&list, 1);
@@ -237,6 +256,7 @@ int main(void) {
 
     /* List tests */
     RUN_TEST(test_list_create_empty);
+    RUN_TEST(test_list_alignment_through_growth_take_and_clone);
     RUN_TEST(test_list_push_and_get);
     RUN_TEST(test_list_len);
     RUN_TEST(test_list_set);

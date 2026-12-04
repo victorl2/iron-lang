@@ -15,6 +15,8 @@
 void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
                      const _Atomic bool *cancel_flag);
 
+unsigned iron_natural_alignment(const struct Iron_Type *t);
+
 /* W0631: `//iron:inline` on a function that calls itself. */
 void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags);
 

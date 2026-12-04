@@ -762,6 +762,12 @@ static unsigned type_align(const Iron_Type *t, int depth) {
     }
 }
 
+unsigned iron_natural_alignment(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_SIMD)
+        return t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) / 8;
+    return type_align(t, 0);
+}
+
 static bool over_aligned(const Iron_Type *t) { return type_align(t, 0) > 16; }
 
 /* Does a type hold an over-aligned value by value inside storage the

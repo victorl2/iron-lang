@@ -366,6 +366,10 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
             }
             if (t->layout_hint == 1) iron_strbuf_appendf(ctx->sb, ", layout: soa");
             else if (t->layout_hint == 2) iron_strbuf_appendf(ctx->sb, ", layout: aos");
+            if (t->storage_align == IRON_ALIGN_CACHELINE)
+                iron_strbuf_appendf(ctx->sb, ", align: cacheline");
+            else if (t->storage_align)
+                iron_strbuf_appendf(ctx->sb, ", align: %u", (unsigned)t->storage_align);
             if (t->is_unordered) iron_strbuf_appendf(ctx->sb, ", unordered");
             iron_strbuf_appendf(ctx->sb, "]");
             if (t->is_nullable) iron_strbuf_appendf(ctx->sb, "?");

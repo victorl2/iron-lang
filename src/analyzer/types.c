@@ -445,6 +445,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
         case IRON_TYPE_ARRAY:
             /* Phase 23 VEC: [T; <=N] and [T; N] are DISJOINT types — is_bounded must match. */
             return a->array.size == b->array.size &&
+                   a->array.storage_align == b->array.storage_align &&
                    a->array.is_bounded == b->array.is_bounded &&
                    iron_type_equals(a->array.elem, b->array.elem);
 
@@ -614,7 +615,11 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             char *buf = (char *)iron_arena_alloc(a, buf_size, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string ARRAY). */
             if (!buf) return "<oom array>";
-            if (t->array.size < 0) {
+            if (t->array.storage_align == IRON_ALIGN_CACHELINE) {
+                snprintf(buf, buf_size, "[%s, align: cacheline]", elem);
+            } else if (t->array.storage_align) {
+                snprintf(buf, buf_size, "[%s, align: %u]", elem, (unsigned)t->array.storage_align);
+            } else if (t->array.size < 0) {
                 snprintf(buf, buf_size, "[%s]", elem);
             } else if (t->array.is_bounded) {
                 /* Phase 23 VEC: emit `[T; <=N]` form for bounded vector (Pitfall 6). */

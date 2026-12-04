@@ -110,6 +110,7 @@ typedef struct Iron_MysqlValueList {
     Iron_MysqlValue *items;
     int64_t count;
     int64_t capacity;
+    uint16_t storage_align;
 } Iron_MysqlValueList;
 
 typedef struct Iron_MysqlColumn {

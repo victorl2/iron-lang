@@ -703,7 +703,7 @@ static void test_fake_prepared_statement_binary_protocol(void) {
     memset(&param, 0, sizeof(param));
     param.tag = Iron_MysqlValue_TAG_Int;
     param.data.Int._0 = 41;
-    Iron_MysqlValueList params = { &param, 1, 1 };
+    Iron_MysqlValueList params = { .items = &param, .count = 1, .capacity = 1 };
     Iron_String sql = S("SELECT ? + 1");
     int64_t res = Iron_mysqlnative_exec(conn, sql, params);
     iron_string_release(&sql);

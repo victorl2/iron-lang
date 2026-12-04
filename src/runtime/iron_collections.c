@@ -39,11 +39,12 @@ IRON_LIST_IMPL(bool,        bool)
 IRON_LIST_IMPL_CORE(Iron_String, Iron_String)
 Iron_List_Iron_String Iron_List_Iron_String_clone(const Iron_List_Iron_String *src) {
     Iron_List_Iron_String dst;
+    dst.storage_align = src->storage_align;
     dst.count = src->count;
     dst.capacity = src->count;
     dst.items = NULL;
     if (src->count > 0) {
-        dst.items = (Iron_String *)malloc((size_t)src->count * sizeof(Iron_String));
+        dst.items = (Iron_String *)IRON_LIST_ALLOC(Iron_String, src->storage_align, (size_t)src->count * sizeof(Iron_String));
         if (!dst.items) iron_oom_abort("Iron_List_Iron_String_clone");
         memcpy(dst.items, src->items, (size_t)src->count * sizeof(Iron_String));
         for (int64_t i = 0; i < dst.count; i++) iron_string_retain(&dst.items[i]);
@@ -57,7 +58,7 @@ void Iron_List_Iron_String_clear(Iron_List_Iron_String *self) {
 }
 void Iron_List_Iron_String_free(Iron_List_Iron_String *self) {
     for (int64_t i = 0; i < self->count; i++) iron_string_release(&self->items[i]);
-    free(self->items);
+    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);
     self->items = NULL; self->count = 0; self->capacity = 0;
 }
 /* Closure envs are counted (#190). `holds` answers whether the env owns a
@@ -201,11 +202,12 @@ void iron_closure_release(Iron_Closure c) {
 IRON_LIST_IMPL_CORE(Iron_Closure, Iron_Closure)
 Iron_List_Iron_Closure Iron_List_Iron_Closure_clone(const Iron_List_Iron_Closure *src) {
     Iron_List_Iron_Closure dst;
+    dst.storage_align = src->storage_align;
     dst.count = src->count;
     dst.capacity = src->count;
     dst.items = NULL;
     if (src->count > 0) {
-        dst.items = (Iron_Closure *)malloc((size_t)src->count * sizeof(Iron_Closure));
+        dst.items = (Iron_Closure *)IRON_LIST_ALLOC(Iron_Closure, src->storage_align, (size_t)src->count * sizeof(Iron_Closure));
         if (!dst.items) iron_oom_abort("Iron_List_Iron_Closure_clone");
         memcpy(dst.items, src->items, (size_t)src->count * sizeof(Iron_Closure));
         for (int64_t i = 0; i < dst.count; i++) iron_closure_retain(dst.items[i]);
@@ -219,7 +221,7 @@ void Iron_List_Iron_Closure_clear(Iron_List_Iron_Closure *self) {
 }
 void Iron_List_Iron_Closure_free(Iron_List_Iron_Closure *self) {
     for (int64_t i = 0; i < self->count; i++) iron_closure_release(self->items[i]);
-    free(self->items);
+    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);
     self->items = NULL; self->count = 0; self->capacity = 0;
 }
 /* Phase 68 (Plan 68-01): ABI-FLOAT32 + ABI-UINT8 implementations.
