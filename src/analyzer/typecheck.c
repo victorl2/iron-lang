@@ -2747,6 +2747,14 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         return base;
     }
 
+    /* A value or enum variant can have the same spelling as a built-in
+     * alias (MysqlValue.Bytes and Bytes). Only a type declaration shadows
+     * the alias when resolving a type annotation. */
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
+        sym->sym_kind != IRON_SYM_INTERFACE)
+        sym = NULL;
+
     /* Check primitives by name */
     if      (strcmp(name, "Int")     == 0) base = iron_type_make_primitive(IRON_TYPE_INT);
     else if (strcmp(name, "Int8")    == 0) base = iron_type_make_primitive(IRON_TYPE_INT8);
@@ -2766,10 +2774,10 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     /* A user type named `void` (legal: only C reserves the word) wins over
      * the lowercase spelling of Void. */
     else if (strcmp(name, "void")    == 0 &&
-             !iron_scope_lookup(ctx->global_scope, name))
+             !sym)
         base = iron_type_make_primitive(IRON_TYPE_VOID);
     else if (strcmp(name, "Void")    == 0) base = iron_type_make_primitive(IRON_TYPE_VOID);
-    else if (!iron_scope_lookup(ctx->global_scope, name) &&
+    else if (!sym &&
              (!strcmp(name, "Simd") || !strcmp(name, "Mask"))) {
         if (ann->generic_arg_count == 2) {
             Iron_Type *elem = resolve_type_annotation(ctx, ann->generic_args[0]);
@@ -2786,7 +2794,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         }
     }
     else if (strcmp(name, "Task") == 0 &&
-             (ann->generic_arg_count > 0 || !iron_scope_lookup(ctx->global_scope, name))) {
+             (ann->generic_arg_count > 0 || !sym)) {
         if (ann->generic_arg_count != 1) {
             emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span,
                        "Task requires one result type", "write Task[T]");
@@ -2798,7 +2806,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
      * name wins. */
     else if ((strcmp(name, "View") == 0 || strcmp(name, "ViewMut") == 0 ||
               strcmp(name, "Bytes") == 0) &&
-             !iron_scope_lookup(ctx->global_scope, name)) {
+             !sym) {
         bool is_bytes = strcmp(name, "Bytes") == 0;
         int want = is_bytes ? 0 : 1;
         if (ann->generic_arg_count != want) {
@@ -2831,8 +2839,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
     }
     else {
-        /* User-defined type: look up in global scope */
-        Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+        /* User-defined type in the global scope. */
         if (sym) {
             base = sym->type;
             if (base && base->kind == IRON_TYPE_SIMD && ann->generic_arg_count)

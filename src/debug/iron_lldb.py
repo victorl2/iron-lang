@@ -833,9 +833,18 @@ def _json_buffer_text(v):
     if not handle or not t.IsValid():
         return None
     w = v.CreateValueFromAddress("w", handle, t)
-    data = w.GetChildMemberWithName("d").GetValueAsUnsigned(0)
-    n = w.GetChildMemberWithName("n").GetValueAsUnsigned(0)
-    if n > (1 << 30):
+    output = w.GetChildMemberWithName("output")
+    if output.IsValid():
+        data_field = output.GetChildMemberWithName("data")
+        size_field = output.GetChildMemberWithName("length")
+    else:
+        data_field = w.GetChildMemberWithName("d")
+        size_field = w.GetChildMemberWithName("n")
+    if not data_field.IsValid() or not size_field.IsValid():
+        return None
+    data = data_field.GetValueAsUnsigned(0)
+    n = size_field.GetValueAsUnsigned(0)
+    if (n and not data) or n > (1 << 30):
         return None
     err = lldb.SBError()
     raw = v.GetProcess().ReadMemory(data, min(n, 300), err) if data and n else b""

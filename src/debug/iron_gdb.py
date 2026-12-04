@@ -545,9 +545,12 @@ class ObjectPrinter:
                 buf = self.val if self.name == "JsonBuffer" else self.val["buf"].dereference()
                 w = gdb.Value(int(buf["handle"])).cast(
                     gdb.lookup_type("JsonWriter").pointer()).dereference()
-                n = int(w["n"])
-                if 0 <= n < (1 << 30):
-                    raw = bytes(gdb.selected_inferior().read_memory(int(w["d"]), min(n, 300))) \
+                if any(f.name == "output" for f in w.type.strip_typedefs().fields()):
+                    data, n = int(w["output"]["data"]), int(w["output"]["length"])
+                else:
+                    data, n = int(w["d"]), int(w["n"])
+                if 0 <= n < (1 << 30) and (data or n == 0):
+                    raw = bytes(gdb.selected_inferior().read_memory(data, min(n, 300))) \
                         if n else b""
                     return "%s %s%s" % (self.name, iron_quote(raw.decode("utf-8", "replace")),
                                                 " ..." if n > 300 else "")
