@@ -3,12 +3,13 @@
 the "no debugger found" message, an adapter named but missing, and the
 warning for an lldb-dap whose LLDB has no Python (#312).
 
-Usage: test_dap_setup.py <src/debug/iron_dap.py>
+Usage: test_dap_setup.py <src/debug/iron_dap.py> <iron executable>
 """
 import importlib.util
 import io
 import os
 import sys
+import subprocess
 import tempfile
 import threading
 import time
@@ -31,6 +32,20 @@ def expect(name, cond, detail=""):
 
 
 missing = os.path.join(tempfile.gettempdir(), "iron-no-such-lldb-dap")
+
+# Drive the installed-style launcher through OS pipes. Naming a missing
+# backend gives a deterministic initialize response without a debugger.
+with tempfile.TemporaryDirectory() as directory:
+    backend = os.path.join(directory, "missing-debugger")
+    proc = subprocess.run([sys.argv[2], "dap", "--adapter", backend],
+                          input=dap.frame({"seq": 17, "type": "request", "command": "initialize"}),
+                          capture_output=True, timeout=20)
+    response = dap.read_message(io.BytesIO(proc.stdout))
+    expect("iron dap forwards initialize across redirected standard streams",
+           proc.returncode == 0 and isinstance(response, dict) and
+           response.get("type") == "response" and response.get("command") == "initialize" and
+           response.get("request_seq") == 17 and response.get("success") is False and
+           backend in response.get("message", ""), (response, proc.stderr))
 
 # --adapter (or IRON_DAP_ADAPTER) naming nothing: no fallback, a note.
 notes = []

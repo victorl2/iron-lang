@@ -3580,7 +3580,7 @@ if(Python3_EXECUTABLE)
   # What the adapter says about its debugger: missing, misnamed, no Python.
   add_test(NAME debug_dap_setup
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/test_dap_setup.py
-                   ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py)
+                   ${CMAKE_SOURCE_DIR}/src/debug/iron_dap.py $<TARGET_FILE:iron>)
   set_tests_properties(debug_dap_setup PROPERTIES TIMEOUT 180)
 endif()
 # A --debug build names C variables from HIR names; a tuple temporary's
