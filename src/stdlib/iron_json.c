@@ -719,134 +719,14 @@ static inline uint64_t json_umul128(uint64_t a, uint64_t b, uint64_t *hi) {
 #endif
 }
 
-/* (m * mul) >> j for a 128-bit mul = {low, high} and 64 <= j < 128. */
-static inline uint64_t json_mul_shift64(uint64_t m, const uint64_t *mul, int32_t j) {
-    uint64_t high1;
-    uint64_t low1 = json_umul128(m, mul[1], &high1);
-    uint64_t high0;
-    (void)json_umul128(m, mul[0], &high0);
-    uint64_t sum = high0 + low1;
-    if (sum < high0) high1++;
-    int32_t dist = j - 64;
-    if (dist <= 0) return sum;
-    return (high1 << (64 - dist)) | (sum >> dist);
-}
-
-static inline uint32_t json_pow5bits(int32_t e) { return (uint32_t)(((e * 1217359) >> 19) + 1); }
-static inline uint32_t json_log10_pow2(int32_t e) { return (uint32_t)((e * 78913) >> 18); }
-static inline uint32_t json_log10_pow5(int32_t e) { return (uint32_t)((e * 732923) >> 20); }
-
-static inline uint32_t json_pow5_factor(uint64_t v) {
-    uint32_t count = 0;
-    while (v % 5 == 0) { v /= 5; count++; }
-    return count;
-}
-
-static int json_ryu(uint64_t ieee_mantissa, uint32_t ieee_exponent, uint64_t *out_digits, int32_t *out_exp) {
-    int32_t e2;
-    uint64_t m2;
-    if (ieee_exponent == 0) {
-        e2 = 1 - 1023 - 52 - 2;
-        m2 = ieee_mantissa;
-    } else {
-        e2 = (int32_t)ieee_exponent - 1023 - 52 - 2;
-        m2 = (1ULL << 52) | ieee_mantissa;
-    }
-    const int even = (m2 & 1) == 0;
-    const int accept_bounds = even;
-    const uint64_t mv = 4 * m2;
-    const uint32_t mm_shift = ieee_mantissa != 0 || ieee_exponent <= 1;
-
-    uint64_t vr, vp, vm;
-    int32_t e10;
-    int vm_trailing_zeros = 0, vr_trailing_zeros = 0;
-    if (e2 >= 0) {
-        const uint32_t q = json_log10_pow2(e2) - (e2 > 3);
-        e10 = (int32_t)q;
-        const int32_t k = 125 + (int32_t)json_pow5bits((int32_t)q) - 1;
-        const int32_t i = -e2 + (int32_t)q + k;
-        vr = json_mul_shift64(4 * m2, json_pow5_inv_split[q], i);
-        vp = json_mul_shift64(4 * m2 + 2, json_pow5_inv_split[q], i);
-        vm = json_mul_shift64(4 * m2 - 1 - mm_shift, json_pow5_inv_split[q], i);
-        if (q <= 21) {
-            if (mv % 5 == 0) vr_trailing_zeros = json_pow5_factor(mv) >= q;
-            else if (accept_bounds) vm_trailing_zeros = json_pow5_factor(mv - 1 - mm_shift) >= q;
-            else vp -= json_pow5_factor(mv + 2) >= q;
-        }
-    } else {
-        const uint32_t q = json_log10_pow5(-e2) - (-e2 > 1);
-        e10 = (int32_t)q + e2;
-        const int32_t i = -e2 - (int32_t)q;
-        const int32_t k = (int32_t)json_pow5bits(i) - 125;
-        const int32_t j = (int32_t)q - k;
-        vr = json_mul_shift64(4 * m2, json_pow5_split[i], j);
-        vp = json_mul_shift64(4 * m2 + 2, json_pow5_split[i], j);
-        vm = json_mul_shift64(4 * m2 - 1 - mm_shift, json_pow5_split[i], j);
-        if (q <= 1) {
-            vr_trailing_zeros = 1;
-            if (accept_bounds) vm_trailing_zeros = mm_shift == 1;
-            else vp--;
-        } else if (q < 63) {
-            vr_trailing_zeros = (mv & ((1ULL << q) - 1)) == 0;
-        }
-    }
-
-    int32_t removed = 0;
-    uint8_t last_removed = 0;
-    uint64_t output;
-    if (vm_trailing_zeros || vr_trailing_zeros) {
-        for (;;) {
-            const uint64_t vp10 = vp / 10, vm10 = vm / 10;
-            if (vp10 <= vm10) break;
-            const uint32_t vm_mod = (uint32_t)(vm - 10 * vm10);
-            const uint64_t vr10 = vr / 10;
-            const uint32_t vr_mod = (uint32_t)(vr - 10 * vr10);
-            vm_trailing_zeros &= vm_mod == 0;
-            vr_trailing_zeros &= last_removed == 0;
-            last_removed = (uint8_t)vr_mod;
-            vr = vr10; vp = vp10; vm = vm10;
-            removed++;
-        }
-        if (vm_trailing_zeros) {
-            for (;;) {
-                const uint64_t vm10 = vm / 10;
-                const uint32_t vm_mod = (uint32_t)(vm - 10 * vm10);
-                if (vm_mod != 0) break;
-                const uint64_t vp10 = vp / 10, vr10 = vr / 10;
-                const uint32_t vr_mod = (uint32_t)(vr - 10 * vr10);
-                vr_trailing_zeros &= last_removed == 0;
-                last_removed = (uint8_t)vr_mod;
-                vr = vr10; vp = vp10; vm = vm10;
-                removed++;
-            }
-        }
-        if (vr_trailing_zeros && last_removed == 5 && vr % 2 == 0) last_removed = 4;
-        output = vr + ((vr == vm && (!accept_bounds || !vm_trailing_zeros)) || last_removed >= 5);
-    } else {
-        int round_up = 0;
-        const uint64_t vp100 = vp / 100, vm100 = vm / 100;
-        if (vp100 > vm100) {
-            const uint64_t vr100 = vr / 100;
-            const uint32_t vr_mod = (uint32_t)(vr - 100 * vr100);
-            round_up = vr_mod >= 50;
-            vr = vr100; vp = vp100; vm = vm100;
-            removed += 2;
-        }
-        for (;;) {
-            const uint64_t vp10 = vp / 10, vm10 = vm / 10;
-            if (vp10 <= vm10) break;
-            const uint64_t vr10 = vr / 10;
-            const uint32_t vr_mod = (uint32_t)(vr - 10 * vr10);
-            round_up = vr_mod >= 5;
-            vr = vr10; vp = vp10; vm = vm10;
-            removed++;
-        }
-        output = vr + (vr == vm || round_up);
-    }
-    *out_digits = output;
-    *out_exp = e10 + removed;
-    return 1;
-}
+/* Implementations from kernels/json_ryu.iron, compiled into the same
+ * translation unit so the optimizer can inline the wide arithmetic. */
+static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
+static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
+static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
+static uint64_t Iron_json_kernel_ryu_digits(uint64_t mantissa, int64_t exponent,
+                                            uint64_t low, uint64_t high,
+                                            int64_t shift, int64_t *decimal);
 
 /* Shortest decimal digits of finite, nonzero v: fills digits (no dot, no
  * trailing zeros), returns the count, and sets *exp to the decimal exponent
@@ -855,9 +735,12 @@ static int json_shortest(double v, char *digits, int *exp, int *neg) {
     uint64_t bits;
     memcpy(&bits, &v, sizeof bits);
     *neg = (int)(bits >> 63);
-    uint64_t out;
-    int32_t e10;
-    json_ryu(bits & ((1ULL << 52) - 1), (uint32_t)((bits >> 52) & 0x7FF), &out, &e10);
+    int64_t e10 = 0, shift = 0;
+    int64_t exponent = (bits >> 52) & 0x7ff;
+    int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
+    const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
+    uint64_t out = Iron_json_kernel_ryu_digits(bits & ((1ULL << 52) - 1),
+                                               exponent, scale[0], scale[1], shift, &e10);
     char tmp[24];
     int n = 0;
     do { tmp[n++] = (char)('0' + out % 10); out /= 10; } while (out);
@@ -1197,3 +1080,5 @@ Iron_String Iron_jsonnative_quote(Iron_String s) {
     iron_mem_free(w.d);
     return out;
 }
+
+#include "kernels/json_ryu.generated.h"
