@@ -119,9 +119,11 @@ fi
 
 # 2. The Iron runtime and stdlib. The same list as the Linux bundle and as
 #    build.c compiles into a native program (raylib is built below). _DLL
-#    selects the UCRT DLL (ucrtbase) declarations.
+#    selects the UCRT DLL (ucrtbase) declarations. Keep CodeView records
+#    in the objects so a --debug link can put the runtime handle types and
+#    debugger helper signatures in the program's PDB.
 echo "== iron runtime for $triple"
-cflags=(--target="$triple" -std=gnu17 -fwrapv -fno-strict-aliasing -O2
+cflags=(--target="$triple" -std=gnu17 -fwrapv -fno-strict-aliasing -O2 -g -gcodeview
         -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE -D_DLL -D_MT
         -I "$here/src" -I "$here/src/stdlib" -I "$here/src/vendor")
 sources=$(cd "$here" && ls src/util/stb_ds_impl.c src/util/arena.c src/util/strbuf.c \
