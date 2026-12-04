@@ -259,7 +259,8 @@ jobs:
       - name: Build the test programs
         id: test_build
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
-        run: cmake --build build
+        # Report every independent compile or link error in this build.
+        run: cmake --build build -- -k 0
 
       - name: Run ctest
         if: ${{ !cancelled() && steps.test_build.outcome == 'success' }}
