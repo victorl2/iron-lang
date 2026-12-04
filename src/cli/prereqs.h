@@ -19,12 +19,14 @@
 
 #include <stdbool.h>
 
+#include "cli/toolchain.h"
+
 /* The C compiler's stderr goes to a temporary file so it can be read back
  * after the process ends. open() creates it; the spawn redirects fd 2 (or
  * the Windows standard error handle) into it; finish() replays it to our
  * stderr, and when the compiler failed, explains a missing prerequisite
- * if one is recognized. Returns true from finish() when it printed such
- * an explanation. */
+ * or a compiler the system cannot run (below) if one is recognized.
+ * Returns true from finish() when it printed such an explanation. */
 typedef struct {
     char path[4096];
     int  fd;           /* POSIX: an open descriptor for the spawn's fd 2 */
@@ -35,6 +37,17 @@ typedef struct {
 
 bool iron_cc_capture_open(IronCcCapture *c);
 bool iron_cc_capture_finish(IronCcCapture *c, bool cc_failed);
+
+/* Can this system run the bundle's compiler at all? A Linux bundle is
+ * linked against glibc and needs the version it was built with or a newer
+ * one; on an older system the dynamic loader refuses to start clang
+ * ("version `GLIBC_2.38' not found"), which says nothing about Iron. This
+ * runs `clang --version` once and, when it does not start, replays what
+ * it printed and names the cause: the glibc the bundle needs and the one
+ * the system has, or a missing shared library. Returns true when the
+ * compiler runs (always on Windows, where the bundle is static). Called
+ * after an install and when a compile that is not captured fails. */
+bool iron_prereqs_compiler_runs(const IronToolchain *tc);
 
 /* Compile and link a one-line program with the toolchain and report
  * whether the platform prerequisites are present. Offers the installer

@@ -9,6 +9,7 @@
 #include "util/os.h"
 
 #ifndef _WIN32
+  #include <fcntl.h>
   #include <spawn.h>
   #include <sys/wait.h>
   extern char **environ;
@@ -106,6 +107,116 @@ static bool looks_like_missing_platform(const char *out) {
     return false;
 }
 
+/* ── A compiler the system cannot run ──────────────────────────────────── */
+
+/* The newest glibc the dynamic loader reports as missing, from lines like
+ *   clang: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found (required by clang)
+ * Returns false when the output has no such line. */
+static bool missing_glibc(const char *out, int *major, int *minor) {
+    static const char mark[] = "version `GLIBC_";
+    bool found = false;
+    for (const char *p = strstr(out, mark); p; p = strstr(p + 1, mark)) {
+        int a = 0, b = 0;
+        if (sscanf(p + sizeof mark - 1, "%d.%d", &a, &b) != 2) continue;
+        if (!strstr(p, "not found")) continue;
+        if (!found || a > *major || (a == *major && b > *minor)) { *major = a; *minor = b; }
+        found = true;
+    }
+    return found;
+}
+
+/* The C library of this system as `getconf` names it ("glibc 2.36"), or
+ * an empty string. ironc does not ask its own C library: a statically
+ * linked ironc has none to ask. */
+static void host_libc(char *out, size_t cap) {
+    out[0] = '\0';
+#if !defined(_WIN32) && !defined(__APPLE__)
+    FILE *p = popen("getconf GNU_LIBC_VERSION 2>/dev/null", "r");
+    if (!p) return;
+    if (!fgets(out, (int)cap, p)) out[0] = '\0';
+    pclose(p);
+    out[strcspn(out, "\r\n")] = '\0';
+#else
+    (void)cap;
+#endif
+}
+
+/* Did the dynamic loader refuse to start the compiler? Names the cause
+ * and returns true when the output says so. */
+static bool explain_compiler_cannot_run(const char *out) {
+    int major = 0, minor = 0;
+    if (missing_glibc(out, &major, &minor)) {
+        char have[64];
+        host_libc(have, sizeof have);
+        fprintf(stderr,
+            "\niron: the Iron toolchain (llvm %s bundle %s) cannot run on this system.\n"
+            "      Its compiler needs glibc %d.%d or newer",
+            IRON_TOOLCHAIN_LLVM, IRON_TOOLCHAIN_BUNDLE, major, minor);
+        if (have[0]) fprintf(stderr, "; this system has %s", have);
+        fprintf(stderr,
+            ".\n"
+            "      Use a distribution with a newer C library (a container of one is\n"
+            "      enough), or build LLVM %s on this machine, pack it with\n"
+            "      scripts/toolchain/pack.sh and set IRON_TOOLCHAIN to the result\n"
+            "      (INSTALL.md).\n", IRON_TOOLCHAIN_LLVM);
+        return true;
+    }
+    static const char lib_mark[] = "error while loading shared libraries: ";
+    const char *lib = strstr(out, lib_mark);
+    if (lib) {
+        lib += sizeof lib_mark - 1;
+        int n = (int)strcspn(lib, ":\r\n");
+        fprintf(stderr,
+            "\niron: the Iron toolchain (llvm %s bundle %s) cannot run on this system:\n"
+            "      the shared library %.*s is missing. Install the package that\n"
+            "      provides it and run the build again.\n",
+            IRON_TOOLCHAIN_LLVM, IRON_TOOLCHAIN_BUNDLE, n, lib);
+        return true;
+    }
+    return false;
+}
+
+bool iron_prereqs_compiler_runs(const IronToolchain *tc) {
+#ifdef _WIN32
+    (void)tc;
+    return true;
+#else
+    char clang[4096];
+    snprintf(clang, sizeof clang, "%s", iron_toolchain_tool(tc, "clang"));
+    IronCcCapture cap;
+    if (!iron_cc_capture_open(&cap)) return true;   /* cannot tell: let the build speak */
+    char *argv[] = { clang, "--version", NULL };
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, cap.fd, STDERR_FILENO);
+    pid_t pid;
+    int err = posix_spawn(&pid, clang, &fa, NULL, argv, environ);
+    int rc = -1;
+    if (err == 0) {
+        int status = 0;
+        if (waitpid(pid, &status, 0) >= 0 && WIFEXITED(status)) rc = WEXITSTATUS(status);
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    bool ran = err == 0 && rc == 0;
+    bool explained = iron_cc_capture_finish(&cap, !ran);
+    if (ran) return true;
+    if (!explained) {
+        fprintf(stderr, "\niron: the Iron toolchain (llvm %s bundle %s) cannot run on this system:\n      %s ",
+                IRON_TOOLCHAIN_LLVM, IRON_TOOLCHAIN_BUNDLE, clang);
+        if (err != 0) fprintf(stderr, "could not be started (%s).\n", strerror(err));
+        else if (rc < 0) fprintf(stderr, "was stopped by a signal.\n");
+        else fprintf(stderr, "exited with status %d.\n", rc);
+        /* exec fails with ENOENT when the program's interpreter (the glibc
+         * loader) does not exist; a shell reports the same as status 127. */
+        if (err == ENOENT || rc == 127)
+            fprintf(stderr, "      The bundle is built for glibc; a system with another C library (musl,\n"
+                            "      as on Alpine) cannot run it.\n");
+    }
+    return false;
+#endif
+}
+
 static bool interactive(void) {
     const char *ni = getenv("IRON_NONINTERACTIVE");
     if (ni && *ni && strcmp(ni, "0") != 0) return false;
@@ -170,6 +281,8 @@ bool iron_cc_capture_finish(IronCcCapture *c, bool cc_failed) {
         fwrite(buf, 1, len, stderr);
         if (cc_failed && looks_like_missing_platform(buf)) {
             explain_missing_platform();
+            explained = true;
+        } else if (cc_failed && explain_compiler_cannot_run(buf)) {
             explained = true;
         }
     }
