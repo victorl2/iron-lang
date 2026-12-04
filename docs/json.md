@@ -112,8 +112,9 @@ compiled into the runtime bundle from `src/stdlib/kernels/json.iron` and
 dispatches to x86-64-v2, x86-64-v3 or arm64+aes when available. Stage
 two runs in `src/stdlib/json.iron`. Malformed documents use the native
 diagnostic path so offsets, messages and error precedence match the default.
-The tree and streaming writers share the bundled Iron Ryu conversion for
-shortest-roundtrip float digits.
+Both scanners use the bundled Iron Eisel-Lemire conversion for wider
+decimal significands. The tree and streaming writers share the bundled
+Iron Ryu conversion for shortest-roundtrip float digits.
 
 `JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
 before reading. On failure, `error_message()`, `line()`, `column()` and
