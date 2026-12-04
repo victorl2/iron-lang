@@ -297,8 +297,7 @@ static size_t find_crlf(const char *buf, size_t start, size_t len) {
 }
 
 static int header_value_span(const char *headers, size_t len, const char *name,
-                             const char **value_out, size_t *value_len_out) {
-    size_t name_len = strlen(name);
+                             size_t name_len, const char **value_out, size_t *value_len_out) {
     size_t pos = 0;
     while (pos < len) {
         size_t end = find_crlf(headers, pos, len);
@@ -401,10 +400,10 @@ static int parse_content_length(const char *headers, size_t len,
 static int headers_have_forbidden_framing(const char *headers, size_t len) {
     const char *unused = NULL;
     size_t unused_len = 0;
-    return header_value_span(headers, len, "Content-Length", &unused, &unused_len) ||
-           header_value_span(headers, len, "Transfer-Encoding", &unused, &unused_len) ||
-           header_value_span(headers, len, "Connection", &unused, &unused_len) ||
-           header_value_span(headers, len, "Host", &unused, &unused_len);
+    return header_value_span(headers, len, "Content-Length", sizeof("Content-Length") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Transfer-Encoding", sizeof("Transfer-Encoding") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Connection", sizeof("Connection") - 1, &unused, &unused_len) ||
+           header_value_span(headers, len, "Host", sizeof("Host") - 1, &unused, &unused_len);
 }
 
 static int raw_headers_valid(const char *headers, size_t len) {
@@ -1512,7 +1511,8 @@ Iron_String Iron_http_header(Iron_String headers, Iron_String name) {
     const char *value = NULL;
     size_t value_len = 0;
     if (!header_value_span(iron_string_cstr(&headers), iron_string_byte_len(&headers),
-                           iron_string_cstr(&name), &value, &value_len)) return http_str("");
+                           iron_string_cstr(&name), iron_string_byte_len(&name),
+                           &value, &value_len)) return http_str("");
     return http_slice(value, value_len);
 }
 
@@ -1626,7 +1626,7 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
     size_t expect_len = 0;
     int expect_count = header_count(data + headers_start, headers_len, "Expect");
     int expect_continue = expect_count == 1 &&
-        header_value_span(data + headers_start, headers_len, "Expect",
+        header_value_span(data + headers_start, headers_len, "Expect", sizeof("Expect") - 1,
                           &expect_value, &expect_len) &&
         ascii_ieq_n(expect_value, expect_len,
                     "100-continue", strlen("100-continue"));
