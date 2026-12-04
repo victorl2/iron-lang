@@ -4635,9 +4635,10 @@ ptr_type       ::= '*' [ 'var' ] [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'rc' type | 'weak' 'rc' type | list_type | ptr_type | tuple_type | named_type
-list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered'
+list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
-named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]
+named_type     ::= ( 'Simd' | 'Mask' ) '[' type ',' INT ']' [ '?' ]
+                 | IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]
 
 NAME           ::= IDENT | 'init' | 'copy' | 'drop' | 'null' | 'free'
 ```
