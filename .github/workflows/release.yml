@@ -358,18 +358,20 @@ jobs:
   # libSystem.tbd stub on macOS (the Windows bundle is built in
   # build-windows, which has the SDK); ironc downloads
   # iron-rt-<version>-<target>.tar.gz from the release of the same version
-  # (src/cli/rtbundle.c). The job runs on the target's own architecture so
-  # the cross-built smoke program is executed, not just linked. On pull
-  # requests it builds and smoke-tests without uploading.
+  # (src/cli/rtbundle.c). Linux uses the other architecture as the host:
+  # a matching target would select native glibc. QEMU runs the resulting
+  # static musl executable. macOS runs its bundled executable directly.
   runtime-bundles:
     needs: test
     strategy:
       matrix:
         include:
           - os: ubuntu-24.04
-            target: linux-x86_64
-          - os: ubuntu-24.04-arm
             target: linux-arm64
+            emulator: qemu-aarch64
+          - os: ubuntu-24.04-arm
+            target: linux-x86_64
+            emulator: qemu-x86_64
           - os: macos-26
             target: macos-arm64
           - os: macos-26-intel
@@ -385,7 +387,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang
+          sudo apt-get install -y cmake ninja-build clang llvm binutils file qemu-user
+          llvm-config --bindir >> "$GITHUB_PATH"
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
@@ -418,6 +421,8 @@ jobs:
           echo "RT_VERSION=${VERSION}" >> $GITHUB_ENV
 
       - name: Smoke-test a cross-built program against the bundle
+        env:
+          EMULATOR: ${{ matrix.emulator }}
         run: |
           set -euo pipefail
           # Unpack the archive exactly as ironc would and point it there.
@@ -426,10 +431,19 @@ jobs:
           printf 'func main() {\n    val xs = [1, 2, 3]\n    println("runtime bundle ok: " + xs.len().to_string())\n}\n' > hello.iron
           IRON_RT_DIR="$PWD/rtdir" ./build/ironc build --target=${{ matrix.target }} hello.iron -o hello
           file hello
-          ./hello | grep -q "runtime bundle ok: 3" || { echo "FAIL: the cross-built program did not run"; exit 1; }
+          runner=(./hello)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            headers=$(readelf --program-headers --wide hello)
+            if grep -qw INTERP <<< "$headers"; then
+              echo "FAIL: the bundle produced an ELF with a dynamic interpreter"
+              exit 1
+            fi
+            runner=("$EMULATOR" ./hello)
+          fi
+          output=$("${runner[@]}")
+          [[ "$output" == "runtime bundle ok: 3" ]] || { echo "Unexpected output: $output"; exit 1; }
 
-      - name: Check source-level debug information in the macOS bundle
-        if: runner.os == 'macOS'
+      - name: Check source-level debug information in the runtime bundle
         run: IRON_RT_DIR="$PWD/rtdir" python3 tests/integration/debug/unix_bundle.py ./build/ironc
 
       - name: Upload release asset (runtime bundle)
