@@ -141,7 +141,8 @@ pub func json_kernel_decimal_bits(w: UInt64, q: Int, negative: Bool,
 // next 64-byte block. Each target legalizes the same logical vector.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
-                           var prev_string: UInt64, var prev_atom: UInt64) -> UInt64 {
+                           var prev_string: UInt64, var prev_atom: UInt64,
+                           var prev_special: UInt64, var special_quotes: UInt64) -> UInt64 {
     val block = U8x64.load_or(data, base, UInt8(32))
     val bs = (block == 92).bits()
     var escaped = prev_escape
@@ -158,6 +159,15 @@ pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
         prev_escape = 0
     }
     val quotes = (block == 34).bits() & ~escaped
+    // A special byte generates a carry; ordinary bytes propagate it,
+    // and each unescaped quote clears it. Read the incoming carries at
+    // quote positions to identify strings requiring validation or decoding.
+    val special = bs | ((block < 32) | (block >= 128)).bits()
+    val propagate = ~quotes
+    val (sum, carry) = propagate.add_overflow(special)
+    val (total, carry_in) = sum.add_overflow(prev_special)
+    special_quotes = quotes & (total ^ propagate ^ special)
+    prev_special = UInt64(carry or carry_in)
     val inside = quotes.prefix_xor() ^ prev_string
     prev_string = UInt64(0) - (inside >> 63)
     val ws = ((block == 32) | (block == 9) | (block == 10) | (block == 13)).bits()
