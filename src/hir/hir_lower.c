@@ -344,6 +344,7 @@ static Iron_Type *resolve_type_ann(IronHIR_LowerCtx *ctx, Iron_Node *ann_node) {
     if (!ann_node) return iron_type_make_primitive(IRON_TYPE_VOID);
     if (ann_node->kind != IRON_NODE_TYPE_ANNOTATION) return NULL;
     Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann_node;
+    if (ta->simd_type) return ta->simd_type;
 
     Iron_Type *base = NULL;
 

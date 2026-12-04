@@ -91,6 +91,22 @@ typedef enum {
     IRON_INTR_SB_CLEAR,          /* sb.clear()                             */
     IRON_INTR_SB_BYTES,          /* sb.bytes() -> Bytes                    */
 
+    IRON_INTR_SIMD_SPLAT,
+    IRON_INTR_SIMD_ZERO,
+    IRON_INTR_SIMD_IOTA,
+    IRON_INTR_SIMD_LOAD,
+    IRON_INTR_SIMD_LOAD_OR,
+    IRON_INTR_SIMD_BITS,
+    IRON_INTR_SIMD_ANY,
+    IRON_INTR_SIMD_ALL,
+    IRON_INTR_SIMD_NONE,
+    IRON_INTR_SIMD_COUNT,
+    IRON_INTR_SIMD_WITH,
+    IRON_INTR_SIMD_STORE,
+    IRON_INTR_SIMD_LOOKUP,
+    IRON_INTR_SIMD_SELECT,
+    IRON_INTR_SIMD_ADD_SAT,
+    IRON_INTR_SIMD_SUB_SAT,
     IRON_INTR__COUNT
 } Iron_Intrinsic;
 
@@ -106,6 +122,8 @@ enum {
     IRON_INTR_RECV_VIEW_MUT  = 1u << 7,  /* ViewMut[T] only                 */
     IRON_INTR_RECV_BYTES     = 1u << 8,  /* Bytes (View[UInt8]) only        */
     IRON_INTR_RECV_STATIC    = 1u << 9,  /* called on the type: T.f(...)    */
+    IRON_INTR_RECV_VECTOR    = 1u << 11,
+    IRON_INTR_RECV_MASK      = 1u << 12,
     IRON_INTR_RECV_SB        = 1u << 10, /* StringBuilder                   */
 };
 
@@ -120,6 +138,38 @@ typedef struct {
 } Iron_IntrinsicInfo;
 
 static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
+    { "splat", IRON_INTR_SIMD_SPLAT, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func splat(x: E) -> V", "Broadcast a scalar to every lane." },
+    { "zero", IRON_INTR_SIMD_ZERO, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func zero() -> V", "Return all-zero lanes." },
+    { "iota", IRON_INTR_SIMD_IOTA, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func iota() -> V", "Number lanes starting at zero." },
+    { "load", IRON_INTR_SIMD_LOAD, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func load(src: View[E], i: Int) -> V", "Load one checked block." },
+    { "load_or", IRON_INTR_SIMD_LOAD_OR, IRON_INTR_RECV_VECTOR | IRON_INTR_RECV_STATIC,
+      "func load_or(src: View[E], i: Int, fill: E) -> V", "Load a block and fill missing tail lanes." },
+    { "bits", IRON_INTR_SIMD_BITS, IRON_INTR_RECV_MASK,
+      "func bits() -> UInt64", "Pack the first lane in bit zero." },
+    { "any", IRON_INTR_SIMD_ANY, IRON_INTR_RECV_MASK,
+      "func any() -> Bool", "Test whether any lane is set." },
+    { "all", IRON_INTR_SIMD_ALL, IRON_INTR_RECV_MASK,
+      "func all() -> Bool", "Test whether every lane is set." },
+    { "none", IRON_INTR_SIMD_NONE, IRON_INTR_RECV_MASK,
+      "func none() -> Bool", "Test whether every lane is clear." },
+    { "count", IRON_INTR_SIMD_COUNT, IRON_INTR_RECV_MASK,
+      "func count() -> Int", "Count set lanes." },
+    { "with", IRON_INTR_SIMD_WITH, IRON_INTR_RECV_VECTOR,
+      "func with(i: Int, value: E) -> V", "Replace a lane in a copy." },
+    { "store", IRON_INTR_SIMD_STORE, IRON_INTR_RECV_VECTOR,
+      "func store(dst: ViewMut[E], i: Int)", "Store one checked block." },
+    { "lookup", IRON_INTR_SIMD_LOOKUP, IRON_INTR_RECV_VECTOR,
+      "func lookup(indices: V) -> V", "Select a byte from a 16-byte table by low nibble." },
+    { "select", IRON_INTR_SIMD_SELECT, IRON_INTR_RECV_MASK,
+      "func select(a: V, b: V) -> V", "Choose from a for set lanes and b for clear lanes." },
+    { "add_sat", IRON_INTR_SIMD_ADD_SAT, IRON_INTR_RECV_VECTOR,
+      "func add_sat(b: V) -> V", "Add integer lanes with saturation." },
+    { "sub_sat", IRON_INTR_SIMD_SUB_SAT, IRON_INTR_RECV_VECTOR,
+      "func sub_sat(b: V) -> V", "Subtract integer lanes with saturation." },
     { "leading_zeros", IRON_INTR_LEADING_ZEROS, IRON_INTR_RECV_INT,
       "func leading_zeros() -> Int",
       "Number of zero bits above the highest set bit; the bit width for 0." },

@@ -932,6 +932,18 @@ func main() {
 
 ---
 
+### 2.10 SIMD vectors and masks
+
+`Simd[T, N]` and `Mask[T, N]` are copyable values with a fixed lane count.
+The lane type is a fixed-width integer, `Float32` or `Float64`. The lane
+count must be a power of two that yields a total of 8, 16, 32 or 64 bytes.
+For 8-bit lanes the total can also be 128 bytes. Comparisons operate on
+corresponding lanes and return a mask. `m.any()` and `m.all()` convert a
+mask to a Boolean condition. A loaded vector holds a copy of its lanes.
+
+The `simd` module supplies aliases such as `U8x64` for `Simd[UInt8, 64]`.
+For the operations and an executable scanner example, see the [SIMD guide](simd.md).
+
 ## 3. Expressions
 
 ### 3.1 Operators and precedence

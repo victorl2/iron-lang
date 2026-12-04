@@ -1,0 +1,32 @@
+import simd
+
+func count_commas(input: Bytes) -> Int {
+    var count = 0
+    var i = 0
+    while i < input.len() {
+        val block = U8x64.load_or(input, i, 0)
+        count += (block == 44).count()
+        i += 64
+    }
+    return count
+}
+
+func mask_positions(v: Simd[UInt8, 16]) -> UInt64 {
+    return ((v < 4) | (v == 15)).bits()
+}
+
+func main() {
+    println("{count_commas("")} {count_commas("red,green,blue")}")
+    val long = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,,,"
+    println("{count_commas(long)}")
+    val indices = U8x16.iota()
+    val mask: Mask[UInt8, 16] = indices >= 8
+    val chosen = mask.select(indices, U8x16.splat(99))
+    println("{mask_positions(indices)} {chosen[7]} {chosen[8]}")
+    val table = indices + 100
+    val lookup = table.lookup(indices + 16)
+    println("{lookup[5]} {U8x16.splat(252).add_sat(indices)[15]}")
+    var bytes: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    chosen.with(0, 42).store(bytes.view_mut(), 0)
+    println("{U8x16.load(bytes.view(), 0)[0]} {bytes[15]}")
+}

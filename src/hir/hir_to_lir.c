@@ -2682,7 +2682,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     int id = expr->method_call.intrinsic;
     IronHIR_Expr *obj = expr->method_call.object;
     Iron_Type *recv_t = obj ? obj->type : NULL;
-    bool is_static = id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_LIKELY ||
+    bool is_static = (id >= IRON_INTR_SIMD_SPLAT && id <= IRON_INTR_SIMD_LOAD_OR) ||
+                     id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_LIKELY ||
                      id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_STRING_FROM_UTF8 ||
                      id == IRON_INTR_SB_NEW || id == IRON_INTR_SB_WITH_CAPACITY;
     IronLIR_ValueId *args = NULL;
@@ -2701,6 +2702,22 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     Iron_Type *t1 = (type && type->kind == IRON_TYPE_TUPLE) ? type->tuple.elem_types[1] : NULL;
     bool bvec = recv_t && recv_t->kind == IRON_TYPE_ARRAY && recv_t->array.size >= 0;
     switch (id) {
+        case IRON_INTR_SIMD_SPLAT: r = intr_call(ctx, "iron_t_simd_splat", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_ZERO: r = intr_call(ctx, "iron_t_simd_zero", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_IOTA: r = intr_call(ctx, "iron_t_simd_iota", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_LOAD: r = intr_call(ctx, "iron_t_simd_load", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_LOAD_OR: r = intr_call(ctx, "iron_t_simd_load_or", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_BITS: r = intr_call(ctx, "iron_simd_bits", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_ANY: r = intr_call(ctx, "iron_simd_any", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_ALL: r = intr_call(ctx, "iron_simd_all", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_NONE: r = intr_call(ctx, "iron_simd_none", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_COUNT: r = intr_call(ctx, "iron_simd_count", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_WITH: r = intr_call(ctx, "iron_simd_with", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_STORE: r = intr_call(ctx, "iron_simd_store", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_LOOKUP: r = intr_call(ctx, "iron_t_simd_lookup", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_SELECT: r = intr_call(ctx, "iron_simd_select", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_ADD_SAT: r = intr_call(ctx, "iron_simd_add_sat", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_SUB_SAT: r = intr_call(ctx, "iron_simd_sub_sat", NULL, args, argc, type, false, span); break;
         case IRON_INTR_LEADING_ZEROS:  r = intr_call(ctx, "iron_clz", sfx, args, argc, type, false, span); break;
         case IRON_INTR_TRAILING_ZEROS: r = intr_call(ctx, "iron_ctz", sfx, args, argc, type, false, span); break;
         case IRON_INTR_COUNT_ONES:     r = intr_call(ctx, "iron_popcount", sfx, args, argc, type, false, span); break;
@@ -2916,6 +2933,27 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         IronLIR_ValueId left  = lower_expr(ctx, expr->binop.left);
         IronLIR_ValueId right = lower_expr(ctx, expr->binop.right);
         if (!ctx->current_block) return IRON_LIR_VALUE_INVALID;
+        if (type && type->kind == IRON_TYPE_SIMD) {
+            /* Vector comparisons produce masks. Scalar LIR comparisons
+             * always have a Bool result, including after folding. */
+            static const char *const helpers[] = {
+                [IRON_HIR_BINOP_ADD] = "iron_simd_add",
+                [IRON_HIR_BINOP_SUB] = "iron_simd_sub",
+                [IRON_HIR_BINOP_MUL] = "iron_simd_mul",
+                [IRON_HIR_BINOP_DIV] = "iron_simd_div",
+                [IRON_HIR_BINOP_EQ] = "iron_t_simd_eq",
+                [IRON_HIR_BINOP_NEQ] = "iron_t_simd_neq",
+                [IRON_HIR_BINOP_LT] = "iron_t_simd_lt",
+                [IRON_HIR_BINOP_LTE] = "iron_t_simd_lte",
+                [IRON_HIR_BINOP_GT] = "iron_t_simd_gt",
+                [IRON_HIR_BINOP_GTE] = "iron_t_simd_gte",
+                [IRON_HIR_BINOP_BAND] = "iron_simd_band",
+                [IRON_HIR_BINOP_BOR] = "iron_simd_bor",
+                [IRON_HIR_BINOP_BXOR] = "iron_simd_bxor",
+            };
+            IronLIR_ValueId args[] = {left, right};
+            return intr_call(ctx, helpers[op], NULL, args, 2, type, false, span);
+        }
         IronLIR_InstrKind kind = hir_binop_to_lir(op);
         IronLIR_ValueId res = iron_lir_binop(ctx->current_func, ctx->current_block,
                                              kind, left, right, type, span)->id;
@@ -4376,6 +4414,10 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         IronLIR_ValueId arr = lower_expr(ctx, expr->index.array);
         note_owned_temp(ctx, &temps, expr->index.array, arr, span);
         IronLIR_ValueId idx = lower_expr(ctx, expr->index.index);
+        if (expr->index.array->type && expr->index.array->type->kind == IRON_TYPE_SIMD) {
+            IronLIR_ValueId args[] = {arr, idx};
+            return intr_call(ctx, "iron_simd_lane", NULL, args, 2, type, false, span);
+        }
         IronLIR_ValueId ev = iron_lir_get_index(ctx->current_func, ctx->current_block,
                                                 arr, idx, type, span)->id;
         return take_from_owned_temp(ctx, &temps, ev, type, NULL, span);

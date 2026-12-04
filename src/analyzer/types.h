@@ -49,6 +49,8 @@ typedef enum {
     IRON_TYPE_PTR,           /* Phase 20 — *T or *var T (PTR-01) */
     IRON_TYPE_VIEW,          /* View[T], ViewMut[T], Bytes (= View[UInt8]): a borrowed window */
 
+    IRON_TYPE_SIMD,          /* Lane vector or comparison mask. */
+
     /* Meta types */
     IRON_TYPE_GENERIC_PARAM, /* generic type parameter */
     IRON_TYPE_VOID,
@@ -162,6 +164,12 @@ typedef struct Iron_Type {
             bool                       is_mut;   /* ViewMut[T] */
         } view;
 
+        struct {
+            struct Iron_Type *elem;
+            unsigned lanes;
+            bool mask;
+        } simd;
+
         /* IRON_TYPE_GENERIC_PARAM */
         struct {
             const char                *name;
@@ -221,6 +229,11 @@ Iron_Type *iron_type_make_weak_rc(Iron_Arena *a, Iron_Type *inner);
  * fresh Iron_Type. Returns NULL on OOM (caller propagates to
  * IRON_TYPE_ERROR poison per the established convention). */
 Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_var, bool is_unchecked);
+
+/* A fixed-width lane vector or its comparison mask. Invalid shapes return NULL. */
+Iron_Type *iron_type_make_simd(Iron_Arena *a, Iron_Type *elem, unsigned lanes, bool mask);
+Iron_Type *iron_type_simd_alias(Iron_Arena *a, const char *name);
+unsigned iron_simd_lane_bits(Iron_TypeKind kind);
 
 /* Construct a view type: View[elem] (is_mut false) or ViewMut[elem]. */
 Iron_Type *iron_type_make_view(Iron_Arena *a, Iron_Type *elem, bool is_mut);

@@ -2011,7 +2011,7 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "box", "channel", "crypto", "encoding", "filehandle", "float",
-    "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math",
+    "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math",
     "mutex", "mysql", "net", "os",
     "rawptr", "raylib", "rwlock", "set", "string", "time", "url",
     "websocket", NULL
@@ -2336,6 +2336,30 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
             sym->type = pt;
             iron_scope_define(ctx.global_scope, arena, sym);
         }
+    }
+
+    /* Register the optional short names in the same type namespace as Int. */
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL) continue;
+        const char *path = ((Iron_ImportDecl *)d)->path;
+        if (!path || strcmp(path, "simd") != 0) continue;
+        const char *prefixes[] = {"U8", "I8", "M8", "U16", "I16", "M16", "U32", "I32", "F32", "M32",
+                                  "U64", "I64", "F64", "M64"};
+        for (size_t k = 0; k < sizeof(prefixes) / sizeof(prefixes[0]); k++) {
+            for (unsigned n = 1; n <= 128; n *= 2) {
+                char alias[16];
+                snprintf(alias, sizeof(alias), "%sx%u", prefixes[k], n);
+                Iron_Type *t = iron_type_simd_alias(arena, alias);
+                if (!t) continue;
+                char *name = iron_arena_strdup(arena, alias, strlen(alias));
+                Iron_Symbol *sym = name ? iron_symbol_create(arena, name, IRON_SYM_TYPE, NULL, d->span) : NULL;
+                if (!sym) { ctx.in_error_recovery = true; continue; }
+                sym->type = t;
+                iron_scope_define(ctx.global_scope, arena, sym);
+            }
+        }
+        break;
     }
 
     /* Pass 1a: Collect all top-level declarations into global scope */
