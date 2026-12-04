@@ -69,9 +69,12 @@ func main() {
     w.field_value("tree", Json.parse("\{\"k\": [true]}").value)
     w.end_object()
     println("{w.len()} bytes")
-    println(w.finish())
+    val first = w.finish()
     w.int(5)
-    println(w.finish())
+    val second = w.finish()
+    // A finished string owns its output when the writer is reused.
+    println(first)
+    println(second)
 
     val p = JsonWriter.pretty(4)
     p.begin_array()
