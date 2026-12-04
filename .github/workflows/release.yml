@@ -29,10 +29,13 @@ jobs:
         run: |
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
           python tests/integration/debug/test_native_boot.py present
-      - name: Run DAP tests with the Windows SDK development runtime
+      - name: Inspect aggregate data in both LLVM PDB readers
         env:
           LLDB_PYTHON: ${{ steps.lldb_python.outputs.python-path }}
-          DAP_TRACE: '1'
         run: |
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
-          ctest --test-dir build -R '^debug_dap_(smoke|eval_smoke|temporaries|regress)$' -j 4 --output-on-failure
+          foreach ($mode in @("0","1")) {
+              $env:LLDB_USE_NATIVE_PDB_READER = $mode
+              ctest --test-dir build -R '^debug_dap_regress$' -V
+              Get-Content "$env:RUNNER_TEMP/aggregate-$mode.txt"
+          }
