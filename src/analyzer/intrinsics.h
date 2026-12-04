@@ -52,6 +52,7 @@ typedef enum {
     IRON_INTR_FROM_BITS,
 
     /* Hint.likely(c) / Hint.unlikely(c). */
+    IRON_INTR_HINT_PREFETCH,
     IRON_INTR_HINT_LIKELY,
     IRON_INTR_HINT_UNLIKELY,
 
@@ -223,6 +224,8 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
       IRON_INTR_RECV_FLOAT | IRON_INTR_RECV_SIGNED | IRON_INTR_RECV_STATIC,
       "func from_bits(bits: U) -> T",
       "The value whose bit pattern is bits (T.from_bits(u))." },
+    { "prefetch", IRON_INTR_HINT_PREFETCH, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
+      "func prefetch(view: View[E], offset: Int)", "Hint that an element of a view will be read soon." },
     { "likely", IRON_INTR_HINT_LIKELY, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
       "func likely(c: Bool) -> Bool",
       "Returns c and tells the optimizer it is usually true." },

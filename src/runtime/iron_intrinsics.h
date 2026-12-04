@@ -270,6 +270,14 @@ IRON_INTR_FN int64_t  iron_i64_from_bits(uint64_t u) { return (int64_t)u; }
 
 /* ── Branch hints ────────────────────────────────────────────────────────────
  * Macros, so __builtin_expect sees the condition the branch tests. */
+/* Only form an element pointer for a valid offset. A lookahead can cross the
+ * end of a view on any iteration, including when the view is empty. */
+#define iron_hint_prefetch(view, offset) do {                                   \
+    __auto_type _view = (view);                                                 \
+    int64_t _offset = (offset);                                                 \
+    if ((uint64_t)_offset < (uint64_t)_view.len)                                \
+        __builtin_prefetch(_view.ptr + _offset, 0, 3);                          \
+} while (0)
 #define iron_hint_likely(c)   __builtin_expect(!!(c), 1)
 #define iron_hint_unlikely(c) __builtin_expect(!!(c), 0)
 

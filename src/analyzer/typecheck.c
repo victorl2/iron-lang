@@ -4711,6 +4711,15 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, intr_unsigned_of(prim));
             return intr_finish(mc, info->id, prim);
+        case IRON_INTR_HINT_PREFETCH: {
+            if (!intr_argc(ctx, mc, 2, info)) return intr_error(mc);
+            Iron_Type *view = check_expr(ctx, mc->args[0]);
+            if (!view || view->kind != IRON_TYPE_VIEW)
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span,
+                           "prefetch expects a view", "use bytes(), view() or view_mut()");
+            intr_arg(ctx, mc, 1, int_t);
+            return intr_finish(mc, info->id, iron_type_make_primitive(IRON_TYPE_VOID));
+        }
         case IRON_INTR_HINT_LIKELY:
         case IRON_INTR_HINT_UNLIKELY:
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);

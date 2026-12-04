@@ -59,6 +59,10 @@ A fitting integer literal beside a vector broadcasts to every lane. For a variab
 use `U8x64.splat(x)`. A comparison yields a mask, so test `(a == b).all()` when
 every lane must match.
 
+`Hint.prefetch(input, i)` hints that the element at index `i` in a view will
+be read soon. An index outside the view has no effect, so a scanner can
+prefetch ahead on its final iteration.
+
 ## Targets
 
 The compiler emits Clang extended vectors. The logical lane count stays the same
