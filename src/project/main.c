@@ -199,11 +199,19 @@ int spawn_and_wait(const char *prog, char *const argv[]) {
 
 /*
  * has_iron_file_arg: returns 1 if any argument (after the subcommand)
- * ends in ".iron". Flags (starting with '-') are skipped.
+ * ends in ".iron". Option values and the program's arguments after --
+ * do not select single-file mode.
  */
 static int has_iron_file_arg(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
-        if (argv[i][0] == '-') continue; /* skip flags */
+        if (strcmp(argv[i], "--") == 0) break;
+        if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
+            strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
+            strcmp(argv[i], "--simd") == 0) {
+            i++;
+            continue;
+        }
+        if (argv[i][0] == '-') continue;
         size_t len = strlen(argv[i]);
         if (len > 5 && strcmp(argv[i] + len - 5, ".iron") == 0) {
             return 1;
