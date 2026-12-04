@@ -113,6 +113,23 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ninja -y --no-progress
 
+      # The runner's own clang-cl is older than its MSVC standard library
+      # accepts, so LLVM is built with the clang-cl of the bundle this
+      # checkout pins.
+      - name: Pinned toolchain as the host compiler (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/toolchain
+
+      - name: Use its clang-cl (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          llvm=$(sed -n 's/^#define IRON_TOOLCHAIN_LLVM *"\(.*\)".*/\1/p' src/cli/toolchain_pins.h)
+          bundle=$(sed -n 's/^#define IRON_TOOLCHAIN_BUNDLE *"\(.*\)".*/\1/p' src/cli/toolchain_pins.h)
+          cl="$HOME/.iron/toolchain/$llvm-$bundle/bin/clang-cl.exe"
+          "$cl" --version
+          echo "CLANG_CL=$(cygpath -m "$cl")" >> "$GITHUB_ENV"
+
       - name: Build LLVM ${{ github.event.inputs.llvm }}
         shell: bash
         env:

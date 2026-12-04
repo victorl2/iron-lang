@@ -111,7 +111,10 @@ case "$host" in
         ;;
     windows-*)
         # Built with clang-cl against the MSVC runtime, statically linked.
-        args+=(-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+        # CLANG_CL names the clang-cl to build with; the MSVC standard
+        # library refuses a clang-cl older than the one it was released
+        # with, so the one on PATH is not always new enough.
+        args+=(-DCMAKE_C_COMPILER="${CLANG_CL:-clang-cl}" -DCMAKE_CXX_COMPILER="${CLANG_CL:-clang-cl}"
                -DLLVM_USE_CRT_RELEASE=MT
                -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
                -DLLVM_HOST_TRIPLE=x86_64-pc-windows-msvc)
