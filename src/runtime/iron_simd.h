@@ -1,6 +1,12 @@
 #ifndef IRON_SIMD_H
 #define IRON_SIMD_H
 
+#if defined(_WIN32) && defined(__x86_64__) && defined(__clang__) && !defined(IRON_SIMD_SCALAR)
+#define IRON_SIMD_VECTORCALL __attribute__((vectorcall))
+#else
+#define IRON_SIMD_VECTORCALL
+#endif
+
 #if defined(__SSE2__) && !defined(IRON_SIMD_SCALAR)
 #define IRON_SIMD_HOST_0 1u
 #else
@@ -294,6 +300,12 @@ __attribute__((target("ssse3"), unused)) static inline Iron_SimdTable iron_simd_
     return __builtin_ia32_pshufb128(table, indices & 15);
 }
 #define IRON_SIMD_FAST_TABLE iron_simd_target_has(2)
+#elif defined(__clang__) && !defined(IRON_SIMD_SCALAR) && defined(__wasm_simd128__)
+typedef signed char Iron_SimdTable __attribute__((vector_size(16)));
+static inline Iron_SimdTable iron_simd_table_native(Iron_SimdTable table, Iron_SimdTable indices) {
+    return __builtin_wasm_swizzle_i8x16(table, indices & 15);
+}
+#define IRON_SIMD_FAST_TABLE 1
 #endif
 #ifdef IRON_SIMD_FAST_TABLE
 #define iron_t_simd_lookup(T, table, indices) __extension__ ({ \

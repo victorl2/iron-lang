@@ -243,7 +243,7 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
     { "store", IRON_INTR_SIMD_STORE, IRON_INTR_RECV_VECTOR,
       "func store(dst: ViewMut[E], i: Int)", "Store one checked block." },
     { "lookup", IRON_INTR_SIMD_LOOKUP, IRON_INTR_RECV_VECTOR,
-      "func lookup(indices: V) -> V", "Select a byte from a 16-byte table by low nibble." },
+      "func lookup(indices: V) -> V", "Select using NEON tbl on arm64, SSSE3 pshufb on x86-64-v2 and higher, or a portable baseline lookup." },
     { "select", IRON_INTR_SIMD_SELECT, IRON_INTR_RECV_MASK,
       "func select(a: V, b: V) -> V", "Choose from a for set lanes and b for clear lanes." },
     { "add_sat", IRON_INTR_SIMD_ADD_SAT, IRON_INTR_RECV_VECTOR,

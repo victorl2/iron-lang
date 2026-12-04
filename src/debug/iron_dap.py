@@ -47,6 +47,14 @@ Only the Python standard library is used.
 """
 import json
 import math
+
+# Debugger script loaders do not consistently add the script directory to sys.path.
+import importlib.util as _importlib
+import os as _os
+_simd_spec = _importlib.spec_from_file_location("iron_simd_debug", _os.path.join(_os.path.dirname(__file__), "iron_simd_debug.py"))
+_simd = _importlib.module_from_spec(_simd_spec)
+_simd_spec.loader.exec_module(_simd)
+
 import os
 import queue
 import re
@@ -707,6 +715,18 @@ def clean_value(text, type_name=None):
     Python), a float is written as Iron prints it and Int8 / UInt8 as a
     number rather than a character."""
     t = str(text if text is not None else "")
+    shape = _simd.simd_type(type_name)
+    if shape and isinstance(text, str):
+        # Some adapters only provide a native vector's integer/float list.
+        raw = re.fullmatch(r"\s*[({\[]([^(){}\[\]]*)[)}\]]\s*", text)
+        if raw:
+            try:
+                lanes = [(float(part) if shape[0] == "F" else int(part, 0))
+                         for part in raw.group(1).split(",")]
+                if len(lanes) == shape[2]:
+                    return _simd.simd_summary(shape, lanes)
+            except ValueError:
+                pass
     ty = c_type_of(type_name)
     m = RAW_THEN_SUMMARY.match(t)
     if m and ((ty.endswith("*") and not ty.startswith(("char", "const char", "unsigned char",

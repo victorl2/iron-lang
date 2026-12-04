@@ -3621,7 +3621,7 @@ if(NOT WIN32)
 endif()
 # #312: gdb, LLDB and Visual Studio (natvis) views of Iron values in
 # `--debug` programs.
-install(FILES src/debug/iron_gdb.py src/debug/iron_lldb.py src/debug/iron_dap.py src/debug/iron.natvis
+install(FILES src/debug/iron_simd_debug.py src/debug/iron_gdb.py src/debug/iron_lldb.py src/debug/iron_dap.py src/debug/iron.natvis
         DESTINATION lib/debug COMPONENT iron)
 # Install diagnostics module: header is referenced by lib/runtime/iron_runtime.h
 # at user-build time, so it must be present in the install prefix. Without

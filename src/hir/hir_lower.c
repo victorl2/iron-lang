@@ -2684,6 +2684,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Field access ────────────────────────────────────────────────────── */
     case IRON_NODE_FIELD_ACCESS: {
         Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+        if (fa->target_text)
+            return iron_hir_expr_string_lit(mod, fa->target_text, fa->resolved_type, span);
         if (fa->simd_query < 0)
             return iron_hir_expr_int_lit(mod, -fa->simd_query, fa->resolved_type, span);
         if (fa->simd_query > 0) {
@@ -3198,6 +3200,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
              * AST decl (set by Plan 20-02a's mark_takes_local_addr_pass). */
             f->takes_local_addr = fd->takes_local_addr;
             f->hints = fd->hints;
+            f->public_api = fd->is_pub;
             f->target_features = fd->target_features;
             f->multiversion = fd->multiversion;
             f->is_user_func = !fd->is_extern &&

@@ -2222,6 +2222,17 @@ int iron_build(const char *source_path, const char *output_path,
      * vector [T; <=N] (types.h); record the types the checker creates. */
     iron_type_track_fixed_arrays();
     Iron_Node *ast = iron_parse(&parser);
+    if (ast && (opts.target == IRON_TARGET_WEB || opts.cross_target)) {
+        Iron_Program *program = (Iron_Program *)ast;
+        if (opts.target == IRON_TARGET_WEB) {
+            program->target_os = "web";
+            program->target_arch = "wasm32";
+        } else {
+            const IronCrossTarget *t = opts.cross_target;
+            program->target_arch = t->arch;
+            program->target_os = t->os == IRON_OS_MACOS ? "macos" : t->os == IRON_OS_WINDOWS ? "windows" : "linux";
+        }
+    }
     arrfree(tokens);
 
     /* HARD-03 WR-01: do NOT short-circuit on parse errors.

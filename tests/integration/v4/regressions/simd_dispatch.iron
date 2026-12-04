@@ -2,6 +2,11 @@ import simd
 
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func scan(input: Bytes) -> Int {
+    val os = comptime Target.os
+    val arch = comptime Target.arch
+    if os != Target.os or arch != Target.arch {
+        return -1
+    }
     val width = Target.simd_bytes
     if width != 16 and width != 32 and width != 64 {
         return -1

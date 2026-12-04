@@ -4702,6 +4702,10 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         if (op->id == IRON_INTR_SIMD_FROM_ARRAY || op->id == IRON_INTR_SIMD_FROM_BITS || op->id == IRON_INTR_SIMD_FROM_LANES) {
             Iron_Type *u64 = iron_type_make_primitive(IRON_TYPE_UINT64);
             int argc = op->id == IRON_INTR_SIMD_FROM_LANES ? (int)vector->simd.lanes : 1;
+            if (op->id == IRON_INTR_SIMD_FROM_LANES && argc != mc->arg_count) {
+                emit_error(ctx, IRON_ERR_SIMD_LANE_COUNT, mc->span, "lane literal count must match the vector width", NULL);
+                return intr_error(mc);
+            }
             if (!intr_argc(ctx, mc, argc, op)) return intr_error(mc);
             Iron_Type *arg = op->id == IRON_INTR_SIMD_FROM_ARRAY
                 ? iron_type_make_array(ctx->arena, vector->simd.elem, vector->simd.lanes, false)
@@ -4770,13 +4774,13 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (shuffle) {
                 Iron_ArrayLit *indices = mc->args[2]->kind == IRON_NODE_ARRAY_LIT ? (Iron_ArrayLit *)mc->args[2] : NULL;
                 if (!indices) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "shuffle requires a literal list of constant indices", NULL);
+                    emit_error(ctx, IRON_ERR_SIMD_SHUFFLE, mc->span, "shuffle requires a literal list of constant indices", NULL);
                     return intr_error(mc);
                 }
                 for (int i = 0; i < indices->element_count; i++) {
                     long long index;
                     if (!size_constant(ctx, indices->elements[i], &index) || index < 0 || index >= n) {
-                        emit_error(ctx, IRON_ERR_INDEX_OUT_OF_BOUNDS, indices->elements[i]->span,
+                        emit_error(ctx, IRON_ERR_SIMD_SHUFFLE, indices->elements[i]->span,
                                    "shuffle index must be a constant inside the concatenated inputs", NULL);
                         return intr_error(mc);
                     }
@@ -4900,7 +4904,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                         ok = ok && iron_type_is_integer(recv_t->simd.elem) && iron_type_is_integer(result->simd.elem) && dst <= src;
                 }
                 if (!ok) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, "incompatible SIMD conversion shape or lane type", NULL);
+                    emit_error(ctx, IRON_ERR_SIMD_CONVERT, mc->span, "incompatible SIMD conversion shape or lane type", NULL);
                     return intr_error(mc);
                 }
                 break;
@@ -6364,8 +6368,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                 }
                 if (!allowed) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span,
-                               "invalid SIMD operands", "use vectors of the same type or splat a scalar");
+                    int code = op == IRON_TOK_SLASH && iron_type_is_integer(v->simd.elem)
+                        ? IRON_ERR_SIMD_DIVISION : IRON_ERR_TYPE_MISMATCH;
+                    emit_error(ctx, code, be->span, "invalid SIMD operands", "use vectors of the same type or splat a scalar");
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 } else {
                     result = is_comparison ? iron_type_make_simd(ctx->arena, v->simd.elem, v->simd.lanes, true) : v;
@@ -7532,16 +7537,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
             /* Check arg count */
             int expected_count = callee_type->func.param_count;
-            if (ctx->target_features) {
-                for (int i = -1; i < expected_count; i++) {
-                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
-                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
-                        emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
-                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
-                }
-            }
-
-
             /* Phase 18 PARM-03: lookup callee FuncDecl once for per-param
              * is_var enforcement at the call site. Free-function path; the
              * IRON_NODE_METHOD_CALL handler below carries the method-call
@@ -7565,6 +7560,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     fd_for_parm = (Iron_FuncDecl *)fn_sym->decl_node;
                 }
             }
+            if (ctx->target_features != (fd_for_parm ? fd_for_parm->target_features : 0u)) {
+                for (int i = -1; i < expected_count; i++) {
+                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
+                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                        emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
+                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+                }
+            }
+
 
             /* Builtin assert takes an optional message: assert(cond). */
             bool assert_without_msg = false;
@@ -9642,6 +9646,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
                 const char *ns = ((Iron_Ident *)fa->object)->name;
                 if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
+                    if (!strcmp(ns, "Target") && ctx->program) {
+                        if (!strcmp(fa->field, "arch")) fa->target_text = ctx->program->target_arch;
+                        if (!strcmp(fa->field, "os")) fa->target_text = ctx->program->target_os;
+                        if (fa->target_text) {
+                            result = iron_type_make_primitive(IRON_TYPE_STRING);
+                            fa->resolved_type = result;
+                            break;
+                        }
+                    }
                     if (!strcmp(ns, "Target") && !strcmp(fa->field, "simd_bytes"))
                         fa->simd_query = IRON_INTR_TARGET_WIDTH;
                     if (!strcmp(ns, "Target") && !strcmp(fa->field, "cacheline"))
@@ -14012,7 +14025,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     if (fd->target_features || fd->multiversion) {
         if (fd->name && !strcmp(fd->name, "main"))
             emit_error(ctx, IRON_ERR_SIMD_TARGET, fd->span, "main must use the program baseline", NULL);
-        for (int i = -1; i < fd->param_count; i++) {
+        for (int i = -1; fd->multiversion && i < fd->param_count; i++) {
             Iron_Type *t = i < 0 ? ret_type : param_types[i];
             if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
                 emit_error(ctx, IRON_ERR_SIMD_ABI, fd->span,
