@@ -75,54 +75,49 @@ async def test_resolve_fills_documentation(client, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_resolve_tolerates_stale_data(client, tmp_path):
+async def test_resolve_tolerates_stale_data(raw_client, init_params_factory, tmp_path):
     """Send completionItem/resolve with a tampered content_hash in the
     `data` handle. The server must return the item without JSON-RPC
     errors (D-04: never errors, returns NULL documentation on stale)."""
     src = "func main() {}\n"
     fp: pathlib.Path = tmp_path / "resolve_stale.iron"
     fp.write_text(src, encoding="utf-8")
-    uri = fp.as_uri()
-
-    client.text_document_did_open(
-        types.DidOpenTextDocumentParams(
-            text_document=types.TextDocumentItem(
-                uri=uri, language_id="iron", version=1, text=src,
-            ),
+    params = init_params_factory()
+    params.root_uri = tmp_path.as_uri()
+    params.capabilities.text_document.completion = types.CompletionClientCapabilities(
+        completion_item=types.ClientCompletionItemOptions(
+            documentation_format=[types.MarkupKind.Markdown],
         ),
     )
-    try:
-        await asyncio.wait_for(
-            client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
-        )
-    except asyncio.TimeoutError:
-        pass
+    await raw_client.initialize_session(params)
 
-    # Hand-craft a CompletionItem whose `data.content_hash` is tampered.
-    tampered = types.CompletionItem(
+    item = types.CompletionItem(
         label="main",
         kind=types.CompletionItemKind.Function,
         insert_text="main",
         sort_text="2-00-main",
         filter_text="main",
         data={
-            "canonical_path": uri.replace("file://", ""),
+            "canonical_path": str(fp.resolve()),
             "name_path": "main",
             "bucket": 2,
-            "content_hash": 0xDEADBEEFCAFEBABE,  # tampered
+            "content_hash": 0,
         },
     )
 
-    send_resolve = getattr(client, "completion_item_resolve_async", None)
+    send_resolve = getattr(raw_client, "completion_item_resolve_async", None)
     if send_resolve is None:
         pytest.skip("pytest-lsp client missing completion_item_resolve_async")
+    # First verify that the handle reaches the indexed declaration.
+    fresh = await asyncio.wait_for(send_resolve(item), timeout=5.0)
+    assert fresh.documentation is not None
+
+    item.data["content_hash"] = 0xDEADBEEFCAFEBABE
     try:
-        resolved = await asyncio.wait_for(send_resolve(tampered), timeout=5.0)
+        resolved = await asyncio.wait_for(send_resolve(item), timeout=5.0)
     except asyncio.TimeoutError:
         pytest.fail("completionItem/resolve did not respond to stale handle")
 
-    # Server must not have errored; it echoes the item back (possibly
-    # without documentation).
     assert resolved is not None, "resolve returned None on stale handle"
     assert resolved.label == "main", "label must survive stale-data resolve"
+    assert resolved.documentation is None

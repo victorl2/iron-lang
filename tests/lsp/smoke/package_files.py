@@ -25,6 +25,7 @@ a temporary directory:
 """
 import json
 import os
+from pathlib import Path
 import queue
 import subprocess
 import sys
@@ -183,7 +184,7 @@ class Client:
         return until()
 
     def uri(self, rel):
-        return "file://" + os.path.join(self.root, rel)
+        return (Path(self.root) / rel).as_uri()
 
     def open(self, rel):
         with open(os.path.join(self.root, rel)) as f:
@@ -232,9 +233,10 @@ def main():
 
         c = Client(ironls, root)
         try:
+            root_uri = Path(root).as_uri()
             c.request("initialize", {
-                "processId": os.getpid(), "rootUri": "file://" + root, "capabilities": {},
-                "workspaceFolders": [{"uri": "file://" + root, "name": "shop"}]})
+                "processId": os.getpid(), "rootUri": root_uri, "capabilities": {},
+                "workspaceFolders": [{"uri": root_uri, "name": "shop"}]})
             c.notify("initialized", {})
 
             # Names of the other files resolve.
