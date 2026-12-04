@@ -3522,6 +3522,12 @@ if(Python3_Interpreter_FOUND)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_utf8.py
                    $<TARGET_FILE:ironc>
                    ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/long_utf8_line.iron W0601)
+  if(WIN32)
+    add_test(NAME windows_debug_bundle
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/windows_bundle.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(windows_debug_bundle PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   add_test(NAME debug_dap_smoke
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/debug/dap_client.py
                    ${CMAKE_SOURCE_DIR}/tests/integration/debug/stepping.iron

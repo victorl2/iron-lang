@@ -1346,7 +1346,8 @@ static int link_windows(const IronToolchain *tc, const IronRtBundle *rt, const c
     ld[li++] = "-nodefaultlib";
     ld[li++] = "-subsystem:console";
     ld[li++] = "-entry:mainCRTStartup";
-    if (opts.debug_build) ld[li++] = "-debug";
+    if (opts.debug_build || (opts.debug_info && !opts.release)) ld[li++] = "-debug";
+    if (opts.debug_info && !opts.release) ld[li++] = "-incremental:no";
     ld[li++] = out_flag;
     ld[li++] = crt0;
     ld[li++] = (char *)obj;
@@ -1513,13 +1514,21 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-Wno-tautological-compare";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=off";
-    cc[ci++] = opts.release ? "-O2" : "-O3";
+    bool windows_debug = t->os == IRON_OS_WINDOWS && opts.debug_info && !opts.release;
+    if (windows_debug) {
+        cc[ci++] = "-O0";
+        cc[ci++] = "-g";
+        cc[ci++] = "-fno-eliminate-unused-debug-types";
+        cc[ci++] = "-fno-omit-frame-pointer";
+    } else {
+        cc[ci++] = opts.release ? "-O2" : "-O3";
+    }
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
     cc[ci++] = resource_inc;
     cc[ci++] = src_i;
     cc[ci++] = stdlib_i;
-    if (t->os == IRON_OS_WINDOWS && opts.debug_build) cc[ci++] = "-gcodeview";
+    if (windows_debug || (t->os == IRON_OS_WINDOWS && opts.debug_build)) cc[ci++] = "-gcodeview";
     cc[ci++] = "-c";
     cc[ci++] = (char *)c_file;
     cc[ci++] = "-o";
