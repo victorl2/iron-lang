@@ -74,6 +74,17 @@ done
 mkdir -p "$dest/lib/clang"
 cp -R "$resdir" "$dest/lib/clang/$(basename "$resdir")"
 
+# The runtimes a Linux bundle must have: compiler-rt's configuration skips
+# the sanitizers without failing when it cannot link a C++ program.
+case "$host" in linux-*)
+    for rt in builtins asan ubsan_standalone tsan; do
+        if ! ls "$dest"/lib/clang/*/lib/*/libclang_rt."$rt"*.a >/dev/null 2>&1; then
+            echo "pack.sh: the resource directory has no libclang_rt.$rt (compiler-rt built without it)" >&2
+            exit 1
+        fi
+    done;;
+esac
+
 # Shared LLVM libraries, when the install links its tools against them
 # (Homebrew does; our CI builds are static and have none).
 for lib in "$prefix"/lib/libLLVM*.dylib "$prefix"/lib/libLLVM*.so* "$prefix"/lib/libclang-cpp*.dylib "$prefix"/lib/libclang-cpp*.so*; do

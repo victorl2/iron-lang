@@ -4334,14 +4334,15 @@ The C compiler is a pinned toolchain, the same on every machine: clang,
 lld, `llvm-ar`, `llvm-dlltool` and compiler-rt from LLVM 23.1.2, built
 for the X86, AArch64 and WebAssembly targets and published per host
 (macOS arm64 and x86_64, Linux x86_64 and arm64, Windows x86_64) as the
-`toolchain-23.1.2-1` release. `ironc` looks for it at `$IRON_TOOLCHAIN`,
+`toolchain-23.1.2-2` release. `ironc` looks for it at `$IRON_TOOLCHAIN`,
 then next to itself in `<prefix>/lib/iron/toolchain/`, then in
-`~/.iron/toolchain/23.1.2-1/`, where it downloads it on first use and
+`~/.iron/toolchain/23.1.2-2/`, where it downloads it on first use and
 verifies its SHA-256. It never uses a compiler from `PATH`, refuses a
 bundle built from another LLVM release and reports the one it uses in
 `iron --version`; `iron toolchain info`, `iron toolchain path` and
 `iron toolchain install` expose the same lookup. `IRON_TOOLCHAIN` is a
-developer override: a mismatched version there only warns.
+developer override: a mismatched version there only warns. The Linux
+bundles run on glibc 2.28 or newer.
 
 A native build targets the host: `aarch64-apple-darwin` and
 `x86_64-apple-darwin` against libSystem, `x86_64-linux-gnu` and
