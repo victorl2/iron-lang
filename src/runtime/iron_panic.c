@@ -20,6 +20,7 @@
  */
 
 #include "runtime/iron_runtime.h"   /* IronAllocHdr full definition; needed for hdr->fields access */
+#include "runtime/iron_payload_alloc.h"
 #include "runtime/iron_arena_rt.h"  /* IronArenaAllocHdr full def — iron_panic_arena_stale reads hdr->size */
 #include "runtime/iron_panic.h"
 #include "diagnostics/diagnostics.h"
@@ -775,7 +776,7 @@ void iron_panic_stale_pointer(const char *deref_file,
                     af, (unsigned)hdr->alloc_site_line);
             fprintf(stderr, ",\"allocation\":{\"id\":%u,\"size\":%llu}",
                     (unsigned)hdr->alloc_id,
-                    (unsigned long long)hdr->size);
+                    (unsigned long long)(hdr->size & ~IRON_ALLOC_PADDED));
         } else {
             fputs(",\"alloc_site\":null,\"allocation\":null", stderr);
         }
@@ -797,7 +798,7 @@ void iron_panic_stale_pointer(const char *deref_file,
                     af, (unsigned)hdr->alloc_site_line);
             fprintf(stderr, "  allocation: id=%u size=%llu\n",
                     (unsigned)hdr->alloc_id,
-                    (unsigned long long)hdr->size);
+                    (unsigned long long)(hdr->size & ~IRON_ALLOC_PADDED));
         }
 #else
         (void)hdr;

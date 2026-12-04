@@ -8346,8 +8346,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_debug_fatptr(ctx, val_type));
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb,
-            " = iron_heap_alloc(IRON_SITE, sizeof(%s));\n",
-            val_type);
+            " = iron_heap_alloc_aligned(IRON_SITE, sizeof(%s), _Alignof(%s));\n",
+            val_type, val_type);
         /* OOM guard: iron_heap_alloc returns fp.addr=NULL on OOM */
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (!");
@@ -8431,8 +8431,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s *", val_type);
         emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, " = (%s *)iron_rc_alloc(sizeof(%s), %s);\n",
-                            val_type, val_type, drop_fn_arg);
+        iron_strbuf_appendf(sb, " = (%s *)iron_rc_alloc_aligned(sizeof(%s), _Alignof(%s), %s);\n",
+                            val_type, val_type, val_type, drop_fn_arg);
         /* FIX-01 rank 4: OOM guard before dereference */
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (!");
@@ -8462,7 +8462,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_debug_fatptr(ctx, val_type));
         emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, " = iron_arena_rt_alloc(");
+        iron_strbuf_appendf(sb, " = iron_arena_rt_alloc_aligned(");
         if (instr->arena_alloc.arena_val != IRON_LIR_VALUE_INVALID) {
             /* Handle expression: unwraps heap-bound (fat-ptr) arenas to the
              * Iron_Arena_RT * handle; stack-bound arenas pass through. */
@@ -8470,7 +8470,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         } else {
             iron_strbuf_appendf(sb, "iron_arena_rt_current()");
         }
-        iron_strbuf_appendf(sb, ", sizeof(%s));\n", val_type);
+        iron_strbuf_appendf(sb, ", sizeof(%s), _Alignof(%s));\n", val_type, val_type);
         /* OOM guard: iron_arena_rt_alloc panics on OOM (ARENA-10), but guard
          * the .addr anyway to mirror the heap arm's defensive shape. */
         emit_indent(sb, ind);

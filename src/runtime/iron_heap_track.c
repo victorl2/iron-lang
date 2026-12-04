@@ -20,6 +20,7 @@
 
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_heap_track.h"
+#include "runtime/iron_payload_alloc.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort */
 
 #include <stdint.h>
@@ -553,7 +554,7 @@ static void iron_debug_quarantine_push(IronAllocHdr *hdr) {
     s_quarantine[s_quar_next] = hdr;
     s_quar_next = (s_quar_next + 1) % IRON_DBG_QUARANTINE_MAX;
     IRON_MUTEX_UNLOCK(s_reg_lock);
-    free(evicted);  /* free(NULL) is a no-op */
+    if (evicted) iron_payload_free(evicted, evicted->size);
 }
 
 /* Whether hdr is still held by the quarantine (so its header is ours). */
@@ -573,7 +574,8 @@ void iron_debug_quarantine_drain(void) {
     if (!s_reg_inited) return;
     IRON_MUTEX_LOCK(s_reg_lock);
     for (int i = 0; i < IRON_DBG_QUARANTINE_MAX; i++) {
-        free(s_quarantine[i]);
+        IronAllocHdr *hdr = s_quarantine[i];
+        if (hdr) iron_payload_free(hdr, hdr->size);
         s_quarantine[i] = NULL;
     }
     s_quar_next = 0;
@@ -607,7 +609,7 @@ void iron_leak_dump(void) {
         fprintf(stderr, "  leaked: %s:%u  (id=%u size=%llu)\n",
                 af, (unsigned)h->alloc_site_line,
                 (unsigned)h->alloc_id,
-                (unsigned long long)h->size);
+                (unsigned long long)(h->size & ~IRON_ALLOC_PADDED));
     }
     IRON_MUTEX_UNLOCK(s_reg_lock);
     fflush(stderr);
@@ -620,15 +622,14 @@ void iron_leak_dump(void) {
  * generation that already ended. */
 
 Iron_FatPtr iron_heap_alloc(const char *site_file, int site_line, size_t size) {
-    /* Allocate header + payload contiguously. */
-    void *block = malloc(sizeof(IronAllocHdr) + size);
-    if (!block) {
-        iron_oom_abort("iron_heap_alloc");
-    }
-    IronAllocHdr *hdr = (IronAllocHdr *)block;
+    return iron_heap_alloc_aligned(site_file, site_line, size, 16);
+}
 
+Iron_FatPtr iron_heap_alloc_aligned(const char *site_file, int site_line, size_t size, size_t align) {
+    uint64_t encoded;
+    IronAllocHdr *hdr = iron_payload_block(sizeof(*hdr), size, align, &encoded);
     IRON_ATOMIC_U64_INIT(hdr->gen, iron_gen_new(false));
-    hdr->size = (uint64_t)size;
+    hdr->size = encoded;
 
 #ifdef IRON_DEBUG_ALLOCATOR
     hdr->alloc_site_file = site_file;  /* string-literal pointer; no strdup */
@@ -642,7 +643,7 @@ Iron_FatPtr iron_heap_alloc(const char *site_file, int site_line, size_t size) {
     iron_debug_registry_link(hdr);
 #endif
 
-    void *user = (void *)((uint8_t *)block + sizeof(IronAllocHdr));
+    void *user = hdr + 1;
 
 #ifndef IRON_DEBUG_ALLOCATOR
     /* Phase 31 DBG-07 (Plan 31-03): release-build opt-in leak check. The 16B
@@ -690,7 +691,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     iron_debug_registry_unlink(hdr);
 
     /* DBG-01: poison the user payload so any UAF read hits 0xDD garbage. */
-    memset(fp.addr, 0xDD, (size_t)hdr->size);
+    memset(fp.addr, 0xDD, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     IRON_ATOMIC_U64_STORE_RELEASE(hdr->gen, 0);
     /* Retain rather than free: the poison above and the free-site recorded in
      * the header are only readable while the block is still ours. */
@@ -721,7 +722,7 @@ void iron_heap_free(Iron_FatPtr fp) {
      * still valid until free(hdr) below). Early-returns at zero cost when
      * IRON_LEAK_CHECK is unset. No poison in release. */
     iron_leakcheck_unregister(fp.addr);
-    free(hdr);  /* free entire block (header + payload) */
+    iron_payload_free(hdr, hdr->size);
 }
 
 /* Release-build iron_heap_free_dbg: thin wrapper. Codegen always emits

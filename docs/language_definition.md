@@ -1705,10 +1705,10 @@ spelling of `Name(args)`.
 `var` raises its alignment to a power of two from 1 through 4096.
 `//iron:align=cacheline` means 64 bytes, or 128 on Apple arm64. An alignment
 below the natural alignment is `E0368`. Stack values, fields, fixed arrays
-and list element storage honor over-alignment. Over-aligned heap, rc, arena,
-interface, closure and spawned-task storage is not implemented yet and is
-also `E0368`; it is deferred until the generation-table allocator work is
-merged.
+and list elements honor over-alignment. Allocations with `heap`, `rc`,
+and `heap(in: arena)` preserve the alignment of the value. Arena capacity
+includes the padding needed to reach each aligned address. Interface, closure
+and spawned-task storage still diagnose unsupported alignments with `E0368`.
 
 **Methods** are declared inside the object body with `func`, take an
 implicit receiver `self` of the object type, and are called as
@@ -4454,7 +4454,7 @@ so that older material is not mistaken for the current language:
 - `String`, `Bool` and `Float` subjects in `match`.
 - raylib in Linux cross builds: it needs the system's OpenGL, which a
   static musl executable cannot load.
-- over-aligned heap, rc, arena, interface, closure and spawned-task storage;
+- over-aligned interface, closure and spawned-task storage;
   stack, field, fixed-array and list storage already honor `//iron:align`.
 
 ---

@@ -120,8 +120,8 @@ void test_heap_alloc_emits_fat_ptr_and_iron_heap_alloc(void) {
         "Expected Iron_FatPtr in emitted C (heap local type)");
 
     /* Post-migration: iron_heap_alloc must be called */
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "iron_heap_alloc(IRON_SITE, sizeof("),
-        "Expected iron_heap_alloc(IRON_SITE, sizeof( in emitted C");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "iron_heap_alloc_aligned(IRON_SITE, sizeof("),
+        "Expected iron_heap_alloc_aligned(IRON_SITE, sizeof( in emitted C");
 
     /* Post-migration: malloc must NOT appear for the heap alloc */
     /* NOTE: malloc may appear elsewhere in runtime headers; check the function body.
@@ -290,8 +290,8 @@ void test_defer_free_emits_iron_heap_free_in_epilogue(void) {
         "Expected iron_heap_free_dbg( in emitted C via defer-free epilogue (DEFER-02)");
 
     /* Post-migration: iron_heap_alloc must also be present (alloc side) */
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "iron_heap_alloc("),
-        "Expected iron_heap_alloc( in emitted C (alloc side of defer free)");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "iron_heap_alloc_aligned("),
+        "Expected iron_heap_alloc_aligned( in emitted C (alloc side of defer free)");
 
     iron_lir_optimize_info_free(&opt);
 }

@@ -46,6 +46,7 @@
  */
 
 #include "runtime/iron_runtime.h"
+#include "runtime/iron_payload_alloc.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort — runtime canonical abort.
                                        *
                                        * NB: iron_ice lives in iron_compiler
@@ -205,9 +206,12 @@ Iron_RcHeader *iron_rc_header_of(void *user_ptr) {
  * check unchanged (RC-LAYOUT.md §1 — Phase 19 ABI invariant preserved).
  */
 void *iron_rc_alloc(size_t size, void (*drop_fn)(void *)) {
-    void *block = malloc(IRON_RC_HEADER_TOTAL_SIZE + size);
-    if (!block) iron_oom_abort("iron_rc_alloc");
+    return iron_rc_alloc_aligned(size, _Alignof(void *), drop_fn);
+}
 
+void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) {
+    uint64_t encoded;
+    void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, size, align, &encoded);
     Iron_RcHeader *rch = (Iron_RcHeader *)block;
     IRON_ATOMIC_U64_INIT(rch->refcount, 1);
     rch->drop_fn = drop_fn;
@@ -228,7 +232,7 @@ void *iron_rc_alloc(size_t size, void (*drop_fn)(void *)) {
     /* No generation until a pointer into the object is taken
      * (iron_rc_ptr_gen): most rc objects never pay for a table slot. */
     IRON_ATOMIC_U64_INIT(ahd->gen, 0);
-    ahd->size = (uint64_t)size;
+    ahd->size = encoded;
 
     /* Phase 37 rc-balance: debug leak detector — count the live block. */
     iron_rc_leak_track_alloc();
@@ -428,7 +432,8 @@ void iron_weak_rc_release(void *user_ptr) {
          * strong is necessarily 0 and drop_fn has run. This thread frees. */
         IRON_ATOMIC_FENCE_ACQUIRE();
         IRON_HB_AFTER(&rch->weak_count);
-        free((char *)user_ptr - IRON_RC_HEADER_TOTAL_SIZE);
+        IronAllocHdr *hdr = (IronAllocHdr *)user_ptr - 1;
+        iron_payload_free(rch, hdr->size);
         /* Phase 37 rc-balance: debug leak detector — block fully released. */
         iron_rc_leak_track_free();
     }

@@ -253,7 +253,7 @@ static inline bool iron_fatptr_equal(Iron_FatPtr a, Iron_FatPtr b) {
  * requires the public ABI bump documented in POINTER-LAYOUT.md. */
 typedef struct IronAllocHdr {
     iron_atomic_u64 gen;        /* atomic generation counter (relaxed inc, acquire load) */
-    uint64_t        size;       /* user payload size in bytes (arena accounting + free validation) */
+    uint64_t        size;       /* payload bytes; high bit marks a padded heap or rc block */
 #ifdef IRON_DEBUG_ALLOCATOR
     const char     *alloc_site_file;  /* string-literal __FILE__ pointer; no strdup */
     uint32_t        alloc_site_line;  /* __LINE__ */
@@ -329,6 +329,7 @@ _Static_assert(offsetof(Iron_RcHeader, weak_count) == 16,
 
 /* Public API — definitions in src/runtime/iron_heap_track.c. */
 Iron_FatPtr iron_heap_alloc(const char *site_file, int site_line, size_t size);
+Iron_FatPtr iron_heap_alloc_aligned(const char *site_file, int site_line, size_t size, size_t align);
 void        iron_heap_free(Iron_FatPtr fp);
 
 /* ── Phase 31 GA1 (Plan 31-01) — debug-allocator surface ───────────────────
@@ -1280,6 +1281,7 @@ void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
  * Phase 27 will add weak rc + upgrade; Iron_RcHeader will grow a
  * weak_count field but the refcount@0 + drop_fn@8 layout is ABI-frozen. */
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
+void          *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *));
 void           iron_rc_retain(void *user_ptr);
 void           iron_rc_release(void *user_ptr);
 Iron_RcHeader *iron_rc_header_of(void *user_ptr);
