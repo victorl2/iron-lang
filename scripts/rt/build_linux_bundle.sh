@@ -163,7 +163,7 @@ cp "$builtins" "$dest/lib/libclang_rt.builtins.a"
 # from another commit (IRON_GIT_HASH, as CMakeLists.txt computes it).
 commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short HEAD 2>/dev/null || echo unknown)}
 cat > "$dest/rt.txt" <<MANIFEST
-iron-rt 1
+iron-rt 2
 version $version
 commit $commit
 target $target
