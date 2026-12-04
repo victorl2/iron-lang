@@ -262,9 +262,23 @@ jobs:
         # Report every independent compile or link error in this build.
         run: cmake --build build -- -k 0
 
-      - name: Run ctest
+      # LLVM 20.1.8 on windows-2025 imports python310.dll from liblldb.dll.
+      # Keep the runner's Python for pytest and add the debugger's DLL directory.
+      - name: Install the Python runtime used by Windows LLDB
         if: ${{ !cancelled() && steps.test_build.outcome == 'success' }}
-        run: ctest --test-dir build -j 4 --timeout 600 --output-on-failure
+        id: lldb_python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          update-environment: false
+
+      - name: Run ctest
+        if: ${{ !cancelled() && steps.test_build.outcome == 'success' && steps.lldb_python.outcome == 'success' }}
+        env:
+          LLDB_PYTHON: ${{ steps.lldb_python.outputs.python-path }}
+        run: |
+          $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
+          ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
   build-and-test-release:
     needs: changes

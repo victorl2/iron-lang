@@ -851,7 +851,7 @@ static void debug_install_hint_text(const char *tool, char *buf, size_t size) {
     } else if (strcmp(tool, "lldb") == 0) {
         snprintf(buf, size, "  LLVM for Windows includes lldb and lldb-dap; install it with:\n"
                             "    winget install LLVM.LLVM\n"
-                            "  (its LLDB also needs Python 3.10 or later: winget install Python.Python.3.12)\n");
+                            "  (add its matching Python runtime to PATH; LLVM 20.1.8 needs Python.Python.3.10)\n");
     } else {
         snprintf(buf, size, "  on Windows, use lldb instead: it comes with LLVM (winget install LLVM.LLVM)\n");
     }

@@ -367,8 +367,8 @@ def windows_lldb_dap_usable(path, notes):
     return False
 
 
-# Windows: LLDB from LLVM's installer loads Python (python3.dll) when it
-# starts and stops at once without it; Python 3.9 and older do not work.
+# Minimum Python version supported by the Windows LLDB scripting bindings.
+# Some LLVM builds also import a specific minor-version DLL at load time.
 WINDOWS_LLDB_PYTHON = (3, 10)
 
 
@@ -378,6 +378,24 @@ def windows_python_dir():
     if os.path.isfile(os.path.join(base, "python3.dll")):
         return base
     return os.path.dirname(sys.executable)
+
+
+def debugger_env(kind):
+    if os.name != "nt" or kind != "lldb-dap":
+        return None
+    env = dict(os.environ)
+    env["PATH"] = windows_python_dir() + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def debugger_exit_message(name, code):
+    if code is None:
+        return "%s closed its DAP output" % name
+    if os.name == "nt" and (code & 0xffffffff) == 0xc0000135:
+        return ("%s exited with 0xC0000135 (a required DLL was not found). "
+                "Install the Python runtime matching this LLVM build and add its "
+                "directory to PATH. LLVM 20.1.8 for Windows imports python310.dll." % name)
+    return "%s exited with code %d" % (name, code)
 
 
 def find_adapter(requested=None, notes=None):
@@ -457,8 +475,8 @@ def install_hint(requested=None):
                 "or Homebrew's LLVM: brew install llvm"]
     if os.name == "nt":
         return ["LLVM for Windows includes lldb-dap.exe: winget install LLVM.LLVM",
-                "(its LLDB needs Python 3.10 or later: winget install Python.Python.3.12;",
-                "without them VS Code's Iron extension uses the C/C++ extension's debugger)"]
+                "install the Python runtime matching LLVM and add its directory to PATH",
+                "(LLVM 20.1.8 requires python310.dll: winget install Python.Python.3.10)"]
     return ["install LLDB (it includes lldb-dap) or gdb 14 or later:",
             "    sudo apt install lldb      (Debian, Ubuntu; or: sudo apt install gdb)",
             "    sudo dnf install lldb      (Fedora, RHEL, Rocky; or gdb)",
@@ -490,6 +508,17 @@ def check(requested=None):
     if err:
         print("  --   %s (%s): %s" % (kind, argv[0], err))
         return 1
+    if os.name == "nt" and kind == "lldb-dap":
+        try:
+            probe = subprocess.run([argv[0], "--help"], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=debugger_env(kind), timeout=10)
+            if probe.returncode:
+                print("  --   " + debugger_exit_message(argv[0], probe.returncode))
+                return 1
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print("  --   cannot start %s: %s" % (argv[0], e))
+            return 1
     print("  ok   %s (%s)" % (kind, argv[0]))
     return 0
 
@@ -1410,6 +1439,7 @@ class Proxy:
         self.requested_adapter = adapter
         self.kind = None
         self.child = None
+        self.child_error = None   # the debugger closed its DAP stream
         self.out_lock = threading.Lock()
         self.child_lock = threading.Lock()
         self.pending = {}        # client requests by seq
@@ -1491,19 +1521,13 @@ class Proxy:
         err = windows_python_problem(self.kind)
         if err:
             return "%s: %s.\n  `iron debug --check` shows what debugging needs here." % (argv[0], err)
-        env = None
-        if os.name == "nt" and self.kind == "lldb-dap":
-            # LLDB finds python3.dll on PATH: give it this Python's, which
-            # may only be reachable through the py launcher.
-            env = dict(os.environ)
-            env["PATH"] = windows_python_dir() + os.pathsep + env.get("PATH", "")
         if self.kind == "gdb":
             fmt = os.path.join(HERE, "iron_gdb.py")
             if os.path.exists(fmt):
                 argv = argv + ["-iex", "source %s" % fmt]
         try:
             self.child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, env=env)
+                                          stderr=subprocess.PIPE, env=debugger_env(self.kind))
         except OSError as e:
             return "cannot start %s: %s\n  `iron debug --check` shows what debugging needs here." % (argv[0], e)
         threading.Thread(target=self.child_reader, daemon=True).start()
@@ -1524,7 +1548,33 @@ class Proxy:
             except Exception as e:  # never drop the session over a rewrite
                 sys.stderr.write("iron dap: %r\n" % e)
                 self.send(msg)
+        try:
+            code = self.child.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            code = None
+        self.child_error = debugger_exit_message(self.adapter_path, code)
+        for seq in list(self.pending):
+            self.fail_pending(seq, self.child_error)
         self.send({"seq": 0, "type": "event", "event": "terminated", "body": {}})
+
+    def fail_pending(self, seq, detail):
+        req = self.pending.pop(seq, None)
+        self.pending_since.pop(seq, None)
+        if req is not None:
+            self.respond_error(req, "%s: %s" % (req["command"], detail))
+
+    def forward_request(self, msg):
+        seq = msg["seq"]
+        self.pending[seq] = msg
+        self.pending_since[seq] = time.monotonic()
+        if self.child_error:
+            self.fail_pending(seq, self.child_error)
+            return
+        try:
+            self.to_child(msg)
+        except OSError as e:
+            code = self.child.poll()
+            self.fail_pending(seq, debugger_exit_message(self.adapter_path, code) if code is not None else str(e))
 
     # Client -> debugger.
     def from_client(self, msg):
@@ -1629,10 +1679,8 @@ class Proxy:
                     continue
                 limit = 900 if req.get("command") in ("launch", "attach") else 120
                 if now - t > limit:
-                    self.pending.pop(seq, None)
-                    self.pending_since.pop(seq, None)
-                    self.respond_error(req, "%s: %s did not answer within %ds"
-                                       % (req.get("command"), self.kind or "the debugger", limit))
+                    self.fail_pending(seq, "%s did not answer within %ds" %
+                                      (self.kind or "the debugger", limit))
 
     def guarded(self, fn, msg, *args):
         """Run a request's handler on its own thread: a failure is an
@@ -1698,16 +1746,12 @@ class Proxy:
                 return
         if cmd in ("launch", "attach"):
             self.launched = True
-        self.pending[msg["seq"]] = msg
-        self.pending_since[msg["seq"]] = time.monotonic()
-        self.to_child(msg)
+        self.forward_request(msg)
         if cmd == "configurationDone":
             self.configured = True
             if self.held_launch is not None:
                 held, self.held_launch = self.held_launch, None
-                self.pending[held["seq"]] = held
-                self.pending_since[held["seq"]] = time.monotonic()
-                self.to_child(held)
+                self.forward_request(held)
 
     def rewrite_launch(self, req):
         a = dict(req.get("arguments") or {})
@@ -2471,8 +2515,6 @@ def main(argv):
         else:
             sys.stderr.write("iron dap: unknown argument %s\n" % argv[i])
             return 2
-    import faulthandler
-    faulthandler.dump_traceback_later(6)
     Proxy(iron, adapter).run()
     return 0
 

@@ -194,12 +194,14 @@ Where the pieces come from:
 |---|---|---|
 | macOS | lldb, from the Xcode Command Line Tools (`xcode-select --install`), which building already needs | Python 3 and `lldb-dap`, both from the Command Line Tools |
 | Linux | gdb or lldb from the distribution (`sudo apt install gdb`, `sudo dnf install gdb`) | Python 3 (installed on most distributions) and `lldb-dap` (`sudo apt install lldb`) or gdb 14 or later |
-| Windows | lldb from LLVM's installer (`winget install LLVM.LLVM`) and Python 3.10 or later | Python 3.10 or later (`winget install Python.Python.3.12`) and `lldb-dap` from LLVM's installer (`winget install LLVM.LLVM`); the `lldb-dap.exe` in Visual Studio's LLVM cannot run (it has no `liblldb.dll`). Without them VS Code falls back to the C/C++ extension's debugger |
+| Windows | LLDB from LLVM's installer (`winget install LLVM.LLVM`) and its matching Python runtime | Python 3.10 or later and `lldb-dap.exe` from LLVM's installer |
 
-On Windows LLDB needs Python even to start (LLVM's build loads
-`python3.dll`, version 3.10 or later), so `iron dap` uses the same
-Python and hands its directory to `lldb-dap`; the value formatters then
-load as on the other systems.
+On Windows, add the directory containing LLDB's required Python DLL to
+`PATH`. For example, LLVM 20.1.8 imports `python310.dll` and requires
+the x64 Python 3.10 installation (`winget install Python.Python.3.10`).
+Other LLVM builds may use a different Python DLL. The Visual Studio LLVM
+installation can omit `liblldb.dll`. Use the standalone LLVM installer
+for the Iron adapter. VS Code can also use the C/C++ extension's debugger.
 
 Through `iron dap`, what you type while paused is Iron: hover, watch
 expressions and the debug console take `xs.len() > 2 and not done`,
