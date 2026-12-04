@@ -3,17 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    paths:
-      # Phase 2: src/lsp/** covered by src/** above; grep hook: src/lsp
-      - 'src/**'
-      - 'tests/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/**'
-      # Phase 6 Plan 06-02: grammars/** + editors/** changes must re-run CI.
-      # grammars/tree-sitter/** changes also trigger the tree-sitter-wasm
-      # job below.
-      - 'grammars/**'
-      - 'editors/**'
   # These build jobs are required checks. Always create their check contexts
   # for PRs; the changes job below decides whether build steps are needed.
   # Workflow-level path filters leave docs-only PRs waiting forever (#116).
@@ -29,14 +18,17 @@ permissions:
   pull-requests: read
 
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
   changes:
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
-      ci: ${{ steps.filter.outputs.ci }}
+      ci: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.suites), 'core') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -47,19 +39,17 @@ jobs:
           python -m pip install PyYAML==6.0.2
           python tests/ci/test_required_workflows.py
 
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            ci:
-              - 'src/**'
-              - 'tests/**'
-              - 'examples/**'
-              - 'CMakeLists.txt'
-              - '.github/workflows/**'
+      - name: Validate the CI routing decision
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SUITES: ${{ needs.scope.outputs.suites }}
+        run: |
+          test "$SCOPE_RESULT" = success
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$SUITES"
 
   build-and-test:
     needs: changes
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
         # Windows runs in build-and-test-windows below: a Release build of the
@@ -67,12 +57,22 @@ jobs:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
 
-    runs-on: ${{ matrix.os }}
+    # Keep both branch-protection context names without allocating a Mac
+    # for a result that only needs reporting.
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest' }}
 
     steps:
-      - name: Skip for docs-only changes
-        if: needs.changes.outputs.ci != 'true'
-        run: echo "No CI-relevant changes detected; skipping build and test steps."
+      - name: Report native CI scope
+        if: needs.changes.result != 'success' || needs.changes.outputs.ci != 'true'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CORE: ${{ needs.changes.outputs.ci }}
+        run: |
+          if [[ "$CHANGES_RESULT" != success || "$CORE" != false ]]; then
+            echo "::error::Native CI scope or its workflow contract check failed."
+            exit 1
+          fi
+          echo "Native builds are outside this change's scope."
 
       - uses: actions/checkout@v4
         if: needs.changes.outputs.ci == 'true'
@@ -187,51 +187,39 @@ jobs:
 
   build-and-test-windows:
     needs: changes
+    if: needs.changes.outputs.ci == 'true'
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
-      - name: Skip for docs-only changes
-        if: needs.changes.outputs.ci != 'true'
-        run: echo "No CI-relevant changes detected; skipping build and test steps."
-
       - uses: actions/checkout@v4
-        if: needs.changes.outputs.ci == 'true'
 
       - uses: ./.github/actions/toolchain
-        if: needs.changes.outputs.ci == 'true'
 
       # The compiler is built with the runner's clang; the MSVC environment
       # provides the C library the compiled Iron programs link against.
       - uses: ilammy/msvc-dev-cmd@v1
-        if: needs.changes.outputs.ci == 'true'
         with:
           arch: x64
 
       - name: Install build tools
-        if: needs.changes.outputs.ci == 'true'
         run: choco install ninja nasm -y --no-progress
 
       - name: Install pytest-lsp
-        if: needs.changes.outputs.ci == 'true'
         run: python -m pip install --pre "pytest-lsp>=1.0.0b1" "pytest>=7"
 
       - name: Configure (Release)
-        if: needs.changes.outputs.ci == 'true'
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
 
       - name: Build
-        if: needs.changes.outputs.ci == 'true'
         run: cmake --build build --target iron ironc ironls
 
       - name: Verify version output
-        if: needs.changes.outputs.ci == 'true'
         run: |
           .\build\ironc.exe --version
           .\build\iron.exe --version
 
       - name: Build the matching Windows runtime once for the test corpus
         id: runtime
-        if: needs.changes.outputs.ci == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -244,7 +232,6 @@ jobs:
           echo "IRON_RT_DIR=$(cygpath -w "$rt_root")" >> "$GITHUB_ENV"
 
       - name: Run the v4 corpus
-        if: needs.changes.outputs.ci == 'true'
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File tests\windows\run_v4.ps1 build\ironc.exe tests\integration\v4
 
@@ -282,6 +269,7 @@ jobs:
 
   build-and-test-release:
     needs: changes
+    if: ${{ !cancelled() }}
     # REG-01 (Phase 66): Linux Release CI job — the missing signal that would
     # have caught the Phase 65/66 motivating SIGSEGV months earlier. The
     # existing build-and-test job runs Debug with ASan/UBSan and catches
@@ -303,9 +291,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Skip for docs-only changes
-        if: needs.changes.outputs.ci != 'true'
-        run: echo "No CI-relevant changes detected; skipping release build steps."
+      - name: Report native CI scope
+        if: needs.changes.result != 'success' || needs.changes.outputs.ci != 'true'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CORE: ${{ needs.changes.outputs.ci }}
+        run: |
+          if [[ "$CHANGES_RESULT" != success || "$CORE" != false ]]; then
+            echo "::error::Native CI scope or its workflow contract check failed."
+            exit 1
+          fi
+          echo "Native builds are outside this change's scope."
 
       - uses: actions/checkout@v4
         if: needs.changes.outputs.ci == 'true'
@@ -356,6 +352,26 @@ jobs:
           chmod +x tests/integration/run_integration.sh
           tests/integration/run_integration.sh build/iron
 
+  textmate:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'textmate')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tests/grammars/textmate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install TextMate test dependencies
+        run: |
+          if [[ -f package-lock.json ]]; then npm ci; else npm install; fi
+      - name: Check grammar regular expressions
+        run: npm run lint:redos
+      - name: Test grammar snapshots
+        run: npm run test:snapshot
+
   # Phase 6 Plan 06-02 Task 3 (EXT-02, CONTEXT D-03 + D-07 + D-11).
   #
   # Generates + tests + WASM-builds the tree-sitter grammar. Produces
@@ -379,6 +395,8 @@ jobs:
   # gate. Pinned tree-sitter-cli version mitigates T-06-02-03 npm
   # supply-chain risk.
   tree-sitter-wasm:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'grammar')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -388,6 +406,12 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: grammars/tree-sitter/iron/package.json
+
+      - name: Test the grammar with its declared development dependency
+        working-directory: grammars/tree-sitter/iron
+        run: |
+          if [[ -f package-lock.json ]]; then npm ci; else npm install; fi
+          npm test
 
       - name: Install tree-sitter-cli
         # 0.26.8 fixes a regression in 0.26.3 where `tree-sitter build --wasm`
@@ -439,6 +463,8 @@ jobs:
   # free of unneeded runtime dependencies (we bundle via esbuild instead)
   # and ensures CI never requires secret credentials.
   vscode-package-dryrun:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'vscode')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -489,9 +515,11 @@ jobs:
   # under xvfb; macOS arm64 passes --disable-gpu-sandbox per RESEARCH
   # Pitfall 7 (handled in test/runTest.ts).
   vscode-e2e:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'vscode')
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(contains(fromJSON(needs.scope.outputs.suites), 'vscode_macos') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
       fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
@@ -599,6 +627,8 @@ jobs:
   # (accepted); pinning to a tag is a trivial v1.x follow-up if master
   # becomes volatile.
   neovim-e2e:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'neovim')
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -688,6 +718,8 @@ jobs:
   # Threat T-06-05-07 (devDep supply chain) — Cargo.lock is committed
   # in editors/zed/ so transitive pins are gated by code review.
   zed-package-validate:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'zed')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -777,6 +809,8 @@ jobs:
   # rate limit when zed::latest_github_release is exercised manually
   # during dev-extension loading (PITFALLS §8).
   zed-e2e:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'zed_e2e')
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
