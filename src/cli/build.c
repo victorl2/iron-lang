@@ -1528,6 +1528,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     int rc = iron_toolchain_run(cc);
     if (rc != 0) {
         fprintf(stderr, "error: %s\n", rc < 0 ? "failed to start clang" : "clang failed to compile the generated C");
+        iron_prereqs_compiler_runs(tc);   /* explains a compiler this system cannot run */
         free(base_dir);
         return 1;
     }

@@ -260,6 +260,15 @@ unpack the bundle for your host from the `toolchain-*` release into
 `scripts/toolchain/pack.sh` on it and point `IRON_TOOLCHAIN` at the result
 (a version mismatch warns instead of failing).
 
+**The Iron toolchain cannot run on this system**: a Linux bundle is linked
+against glibc and needs the version it was built with or a newer one; on an
+older distribution `ironc` names the glibc the bundle needs and the one the
+system has. Use a newer distribution (a container of one is enough), or
+build a bundle on the machine: `scripts/toolchain/linux_bundle.sh` builds
+one inside the image the release bundles are built in, and
+`scripts/toolchain/build_llvm.sh` with `pack.sh` builds one against the
+system's own C library. Point `IRON_TOOLCHAIN` at the result.
+
 **Tests fail with sanitizer errors**: This is expected in Debug mode on some platforms. Build with `-DCMAKE_BUILD_TYPE=Release` to disable sanitizers.
 
 **Windows**: the release archive is `iron-<version>-windows-x86_64.zip` (installed by `irm https://ironlang.dev/install.ps1 | iex`). To build from source, install the Visual Studio Build Tools with the "Desktop development with C++" workload plus clang, open a Developer PowerShell (or run `VsDevCmd.bat -arch=x64`) and configure with `cmake -B build -G Ninja -DCMAKE_C_COMPILER=clang`. The language server builds too (`ironls.exe`, released as `ironls-v<version>-windows-x86_64.zip`), including its `--supervised` restart mode.

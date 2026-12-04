@@ -10,7 +10,7 @@
 #define IRON_CLI_TOOLCHAIN_PINS_H
 
 #define IRON_TOOLCHAIN_LLVM   "23.1.2"
-#define IRON_TOOLCHAIN_BUNDLE "1"
+#define IRON_TOOLCHAIN_BUNDLE "2"
 
 /* Base URL of the release assets; the archive name is appended. */
 #define IRON_TOOLCHAIN_URL \
@@ -23,11 +23,11 @@ typedef struct {
 } IronToolchainPin;
 
 static const IronToolchainPin IRON_TOOLCHAIN_PINS[] = {
-    { "macos-arm64",    "3fafc1b354efe46e7b2d0186d0ae36d6050916f7ec813765dfd8785ce4aa9ed4" },
-    { "macos-x86_64",   "622a576e29e35ca8e5293d980ba7788247e92a6d690ba0af0dd9d4a6d862d1bc" },
-    { "linux-x86_64",   "c2d046a7d5ce6a1d57aa6b54bba355fc1f073c3bc22b0544bc312e3534832acd" },
-    { "linux-arm64",    "5243292407b6acd16ceac64aede8ae3f75a71950612a0e0933a78acef8fb32bc" },
-    { "windows-x86_64", "6e1e8a4466cd962437ebbe047433c6a52404f6a8d4ddd37da8c8d8f43d66acce" },
+    { "macos-arm64",    "03da6b2e57da5fe0a1bd9180990879e456a7a84ec24c4a5812c8b7fee9fa1df0" },
+    { "macos-x86_64",   "62877e6d77cfbe13ebe1b26ccc5bcf0deb13c773b9e6b6ab6a602f5e9ef269bc" },
+    { "linux-x86_64",   "4718d4c0a460f65414849cfb6d07beedb634b66fb74ccb4f16a3e3a1ac98b840" },
+    { "linux-arm64",    "023c0100f2c26d7f36d5b8ddbb3fc8fbf1c83a55812c950f1c62dc912b383ea8" },
+    { "windows-x86_64", "2d88521b2203133148a58fb0cb3b4aff3b762e61ba6b30fbc45432cb924a8265" },
 };
 
 #endif /* IRON_CLI_TOOLCHAIN_PINS_H */

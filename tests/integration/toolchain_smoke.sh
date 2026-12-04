@@ -73,4 +73,48 @@ out=$("${IRONC}" toolchain path 2>&1 || true)
 grep -q "is llvm 0.0.1 bundle .*; this compiler needs llvm ${llvm}" <<<"${out}" || fail "mismatched user bundle accepted: ${out}"
 "${IRONC}" --version | grep -q "(refused)" || fail "--version does not say refused"
 
+# 5. A bundle this system cannot run: the dynamic loader refuses to start
+#    clang on an older glibc. The build, `toolchain check` and `toolchain
+#    install` name the cause instead of leaving the loader's message alone.
+home_bundle="${HOME}/.iron/toolchain/${llvm}-${bundle}"
+rm -rf "${home_bundle}"
+make_unrunnable() {   # make_unrunnable <dir> <stderr text> <exit status>
+    mkdir -p "$1/bin"
+    rm -f "$1/bin/clang"
+    printf '%s\n' "$2" > "$1/bin/clang.msg"
+    printf '#!/bin/sh\ncat "$0.msg" >&2\nexit %s\n' "$3" > "$1/bin/clang"
+    chmod +x "$1/bin/clang"
+    printf 'iron-toolchain 1\nllvm %s\nbundle %s\nhost test\n' "${llvm}" "${bundle}" > "$1/toolchain.txt"
+}
+old_glibc="clang: /lib/x86_64-linux-gnu/libc.so.6: version \`GLIBC_2.36' not found (required by clang)
+clang: /lib/x86_64-linux-gnu/libc.so.6: version \`GLIBC_2.38' not found (required by clang)
+clang: /lib/x86_64-linux-gnu/libstdc++.so.6: version \`GLIBCXX_3.4.99' not found (required by clang)"
+make_unrunnable "${SANDBOX}/oldglibc" "${old_glibc}" 1
+out=$(IRON_TOOLCHAIN="${SANDBOX}/oldglibc" "${IRONC}" build hello.iron 2>&1) && fail "a build with an unrunnable compiler passed"
+grep -q "GLIBC_2.38' not found" <<<"${out}" || fail "the loader's message was dropped: ${out}"
+grep -q "cannot run on this system" <<<"${out}" || fail "an unrunnable compiler is not explained: ${out}"
+grep -q "needs glibc 2.38 or newer" <<<"${out}" || fail "the needed glibc is not the newest one named: ${out}"
+out=$(IRON_TOOLCHAIN="${SANDBOX}/oldglibc" "${IRONC}" toolchain check 2>&1) && fail "toolchain check passed with an unrunnable compiler"
+grep -q "needs glibc 2.38 or newer" <<<"${out}" || fail "toolchain check does not explain it: ${out}"
+grep -q "the probe program did not build" <<<"${out}" && fail "toolchain check blames the probe: ${out}"
+
+make_unrunnable "${SANDBOX}/nolib" "clang: error while loading shared libraries: libfoo.so.1: cannot open shared object file: No such file or directory" 127
+out=$(IRON_TOOLCHAIN="${SANDBOX}/nolib" "${IRONC}" build hello.iron 2>&1) && fail "a build with a compiler missing a library passed"
+grep -q "the shared library libfoo.so.1 is missing" <<<"${out}" || fail "a missing shared library is not named: ${out}"
+
+# `toolchain install` checks the bundle it finds or downloads.
+make_unrunnable "${home_bundle}" "${old_glibc}" 1
+out=$("${IRONC}" toolchain install 2>&1) && fail "toolchain install accepted a bundle that cannot run"
+grep -q "already installed" <<<"${out}" || fail "unexpected install output: ${out}"
+grep -q "needs glibc 2.38 or newer" <<<"${out}" || fail "toolchain install does not explain it: ${out}"
+make_unrunnable "${home_bundle}" "killed" 3
+out=$("${IRONC}" toolchain install 2>&1) && fail "toolchain install accepted a compiler that exits 3"
+grep -q "exited with status 3" <<<"${out}" || fail "an unexplained failure is not reported: ${out}"
+
+# An ordinary compile error is not mistaken for one.
+make_bundle "${SANDBOX}/fine" "${llvm}" "${bundle}"
+printf 'func main() {\n    println(nope)\n}\n' > bad.iron
+out=$(IRON_TOOLCHAIN="${SANDBOX}/fine" "${IRONC}" build bad.iron 2>&1) && fail "a program with an error built"
+grep -q "cannot run on this system" <<<"${out}" && fail "an Iron error is reported as a toolchain problem: ${out}"
+
 echo "toolchain_smoke OK"

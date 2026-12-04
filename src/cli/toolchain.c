@@ -469,6 +469,8 @@ static int resolve(bool download) {
         fprintf(stderr, "error: the downloaded toolchain at %s is not usable\n", dir);
         return -1;
     }
+    /* Say now, not at the first compile, that this system cannot run it. */
+    if (!iron_prereqs_compiler_runs(&s_tc)) return -1;
     return 1;
 }
 
@@ -526,9 +528,14 @@ int iron_toolchain_cmd(int argc, char **argv) {
         if (probe(&tc, dir, IRON_TOOLCHAIN_FROM_HOME) == 1) {
             fprintf(stderr, "iron: toolchain llvm %s bundle %s is already installed at %s\n",
                     tc.llvm, tc.bundle, tc.root);
-            return 0;
+            return iron_prereqs_compiler_runs(&tc) ? 0 : 1;
         }
-        return install(dir);
+        if (install(dir) != 0) return 1;
+        if (probe(&tc, dir, IRON_TOOLCHAIN_FROM_HOME) != 1) {
+            fprintf(stderr, "error: the downloaded toolchain at %s is not usable\n", dir);
+            return 1;
+        }
+        return iron_prereqs_compiler_runs(&tc) ? 0 : 1;
     }
     if (strcmp(sub, "path") == 0) {
         const IronToolchain *tc = iron_toolchain_get(false);
