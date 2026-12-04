@@ -15,6 +15,8 @@ import threading
 import time
 from contextlib import redirect_stdout
 
+from dap_client import Client
+
 spec = importlib.util.spec_from_file_location("iron_dap", sys.argv[1])
 dap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dap)
@@ -46,6 +48,18 @@ with tempfile.TemporaryDirectory() as directory:
            response.get("type") == "response" and response.get("command") == "initialize" and
            response.get("request_seq") == 17 and response.get("success") is False and
            backend in response.get("message", ""), (response, proc.stderr))
+
+# An executable which exits without speaking DAP must fail the live
+# initialize request. Running iron without arguments gives such a backend.
+client = Client([sys.argv[2], "dap", "--adapter", sys.argv[2]])
+try:
+    seq = client.send("initialize")
+    reply = client.response(seq, "initialize", timeout=10)
+    expect("reports a backend that exits before answering initialize",
+           reply.get("success") is False and "exited with code" in reply.get("message", ""), reply)
+finally:
+    client.p.stdin.close()
+    client.kill()
 
 # --adapter (or IRON_DAP_ADAPTER) naming nothing: no fallback, a note.
 notes = []
