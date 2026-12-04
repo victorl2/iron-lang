@@ -1057,6 +1057,77 @@ static void inject_pattern_let_stmts(IronHIR_LowerCtx *ctx,
 /* Lower a single statement node; emit it into ctx->current_block.
  * Returns a HIR stmt if the caller needs to add it to a block manually,
  * otherwise NULL (already appended). */
+static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
+                                const char *binding, Iron_Type *type, bool mutable,
+                                bool boxed, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    IronHIR_Block *blk = ctx->current_block;
+    Iron_Type *raw_type = iron_type_make_primitive(IRON_TYPE_NULL);
+    IronHIR_VarId raw_id = iron_hir_alloc_var(mod, "__spawn_result", raw_type, false);
+    const char     *hname = ss->handle_name ? ss->handle_name : binding;
+
+    char lifted_name[64];
+    snprintf(lifted_name, sizeof(lifted_name), "__spawn_%d",
+             ctx->lift_counter++);
+    char *name_copy = (char *)iron_arena_alloc(
+        ctx->module->arena,
+        strlen(lifted_name) + 1,
+        _Alignof(char));
+    if (!name_copy) iron_oom_abort("hir_lower.c:lower_stmt_hir val_decl spawn lifted_name");
+    memcpy(name_copy, lifted_name, strlen(lifted_name) + 1);
+
+    /* The body is lowered once, when the spawn is lifted
+     * (LIFT_SPAWN), as for lambdas: lowering it here as well lifted
+     * every spawn, parallel for and lambda nested in it twice, and
+     * the copy made here had no env type (C compile error). */
+    IronHIR_Block *spawn_body = iron_hir_block_create(mod);
+
+    IronHIR_Stmt *spawn_s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
+    if (ss->pool_expr) spawn_s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
+    spawn_s->spawn.handle_var = raw_id;
+
+    /* Module globals are NOT captures — the spawned body reads the
+     * file-scope static directly (compact the AST list in place). */
+    ss->capture_count = filter_global_captures(ctx, ss->captures,
+                                               ss->capture_count);
+
+    /* Resolve capture VarIds from current (outer) scope while it is live */
+    if (ss->capture_count > 0 && ss->captures) {
+        IronHIR_VarId *cap_var_ids = NULL;
+        for (int c = 0; c < ss->capture_count; c++) {
+            IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
+            arrput(cap_var_ids, vid);
+        }
+        spawn_s->spawn.capture_var_ids = cap_var_ids;
+        spawn_s->spawn.captures        = ss->captures;
+        spawn_s->spawn.capture_count   = ss->capture_count;
+    }
+
+    iron_hir_block_add_stmt(blk, spawn_s);
+
+    /* Queue for lifting — store capture info while outer scope is still live */
+    LiftPending lp;
+    memset(&lp, 0, sizeof(lp));
+    lp.kind             = LIFT_SPAWN;
+    lp.ast_node         = (Iron_Node *)ss;
+    lp.lifted_name      = name_copy;
+    lp.enclosing_func   = ctx->current_func_name;
+    lp.captures         = ss->captures;
+    lp.capture_count    = ss->capture_count;
+    lp.capture_var_ids  = spawn_s->spawn.capture_var_ids;
+    arrput(ctx->pending_lifts, lp);
+
+    iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, raw_id, raw_type, NULL, false, span));
+    IronHIR_Expr **args = NULL;
+    arrput(args, iron_hir_expr_ident(mod, raw_id, "__spawn_result", raw_type, span));
+    IronHIR_Expr *wrap = iron_hir_expr_func_ref(mod, "iron_task_wrap", NULL, span);
+    IronHIR_Expr *init = iron_hir_expr_call(mod, wrap, args, 1, type, span);
+    IronHIR_VarId id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding), type, mutable);
+    if (boxed) iron_hir_var_set_boxed(mod, id);
+    declare_var(ctx, binding, id);
+    iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, id, type, init, mutable, span));
+}
+
 static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     if (!node) return NULL;
     IronHIR_Module *mod  = ctx->module;
@@ -1163,72 +1234,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
 
         if (vd->init && vd->init->kind == IRON_NODE_SPAWN) {
-            /* val h = spawn("name") { body } -- spawn handle binding.
-             * Allocate the HIR var for h, then emit a spawn stmt that binds
-             * its result LIR value to this var (via handle_var). */
-            Iron_Type *obj_ty = iron_type_make_primitive(IRON_TYPE_OBJECT);
-            IronHIR_VarId id  = iron_hir_alloc_var(mod, vd->name, obj_ty, false);
-            declare_var(ctx, vd->name, id);
-
-            /* Lower the spawn as a statement (sets handle_name) */
-            Iron_SpawnStmt *ss = (Iron_SpawnStmt *)vd->init;
-            const char     *hname = ss->handle_name ? ss->handle_name : vd->name;
-
-            char lifted_name[64];
-            snprintf(lifted_name, sizeof(lifted_name), "__spawn_%d",
-                     ctx->lift_counter++);
-            char *name_copy = (char *)iron_arena_alloc(
-                ctx->module->arena,
-                strlen(lifted_name) + 1,
-                _Alignof(char));
-            if (!name_copy) iron_oom_abort("hir_lower.c:lower_stmt_hir val_decl spawn lifted_name");
-            memcpy(name_copy, lifted_name, strlen(lifted_name) + 1);
-
-            /* The body is lowered once, when the spawn is lifted
-             * (LIFT_SPAWN), as for lambdas: lowering it here as well lifted
-             * every spawn, parallel for and lambda nested in it twice, and
-             * the copy made here had no env type (C compile error). */
-            IronHIR_Block *spawn_body = iron_hir_block_create(mod);
-
-            IronHIR_Stmt *spawn_s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
-            if (ss->pool_expr) spawn_s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
-            spawn_s->spawn.handle_var = id;  /* bind spawn result to h */
-
-            /* Module globals are NOT captures — the spawned body reads the
-             * file-scope static directly (compact the AST list in place). */
-            ss->capture_count = filter_global_captures(ctx, ss->captures,
-                                                       ss->capture_count);
-
-            /* Resolve capture VarIds from current (outer) scope while it is live */
-            if (ss->capture_count > 0 && ss->captures) {
-                IronHIR_VarId *cap_var_ids = NULL;
-                for (int c = 0; c < ss->capture_count; c++) {
-                    IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-                    arrput(cap_var_ids, vid);
-                }
-                spawn_s->spawn.capture_var_ids = cap_var_ids;
-                spawn_s->spawn.captures        = ss->captures;
-                spawn_s->spawn.capture_count   = ss->capture_count;
-            }
-
-            iron_hir_block_add_stmt(blk, spawn_s);
-
-            /* Queue for lifting — store capture info while outer scope is still live */
-            LiftPending lp;
-            memset(&lp, 0, sizeof(lp));
-            lp.kind             = LIFT_SPAWN;
-            lp.ast_node         = vd->init;
-            lp.lifted_name      = name_copy;
-            lp.enclosing_func   = ctx->current_func_name;
-            lp.captures         = ss->captures;
-            lp.capture_count    = ss->capture_count;
-            lp.capture_var_ids  = spawn_s->spawn.capture_var_ids;
-            arrput(ctx->pending_lifts, lp);
-
-            /* Create HIR LET with null init -- the spawn result will be bound
-             * in hir_to_lir.c via spawn_s->spawn.handle_var */
-            IronHIR_Stmt *let_s = iron_hir_stmt_let(mod, id, obj_ty, NULL, false, span);
-            iron_hir_block_add_stmt(blk, let_s);
+            lower_spawn_binding(ctx, (Iron_SpawnStmt *)vd->init, vd->name, ty, false, false, span);
             return NULL;
         }
 
@@ -1246,6 +1252,10 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_VarDecl *vd = (Iron_VarDecl *)node;
         Iron_Type    *ty = vd->declared_type;
         if (!ty) ty = resolve_type_ann(ctx, vd->type_ann);
+        if (vd->init && vd->init->kind == IRON_NODE_SPAWN) {
+            lower_spawn_binding(ctx, (Iron_SpawnStmt *)vd->init, vd->name, ty, true, vd->is_boxed, span);
+            return NULL;
+        }
         IronHIR_Expr *init = vd->init ? lower_expr_hir(ctx, vd->init) : NULL;
         IronHIR_VarId id   = iron_hir_alloc_var(mod, hir_local_name(ctx, vd->name), ty, true);
         if (vd->is_boxed) iron_hir_var_set_boxed(mod, id);
@@ -2569,6 +2579,12 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Method call ─────────────────────────────────────────────────────── */
     case IRON_NODE_METHOD_CALL: {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+        if (mc->is_task_take) {
+            IronHIR_Expr **args = NULL;
+            arrput(args, lower_expr_hir(ctx, mc->object));
+            return iron_hir_expr_call(mod, iron_hir_expr_func_ref(mod, "iron_task_take", NULL, span),
+                                      args, 1, mc->resolved_type, span);
+        }
 
         if (mc->is_builtin_copy) {
             /* Explicit object duplicate: lowered by hir_to_lir as the

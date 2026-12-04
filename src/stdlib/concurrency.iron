@@ -13,3 +13,13 @@ nocopy object Pool {
 
 extern func iron_worker_pool_open(name: String, workers: Int) -> *unchecked UInt8
 extern func iron_worker_pool_close(handle: *unchecked UInt8)
+
+// The compiler supplies the result parameter for the public Task[T] type.
+// All result types share this reference-counted, single-use ticket.
+object IronTaskTicket {
+    val opaque: UInt
+}
+
+nocopy object IronTaskHandle {
+    val ticket: rc IronTaskTicket
+}

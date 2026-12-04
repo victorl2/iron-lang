@@ -90,11 +90,6 @@ typedef struct {
 } NarrowEntry;
 
 typedef struct {
-    char        *key;   /* stb_ds strdup key -- handle name */
-    Iron_Type   *value; /* spawn body return type */
-} SpawnResultEntry;
-
-typedef struct {
     char        *key;   /* stb_ds strdup key -- mangled name */
     Iron_Type   *value; /* the in-progress or completed mono type */
 } MonoRegistryEntry;
@@ -188,7 +183,6 @@ typedef struct {
      * start: `if c { x = null }` leaves x un-narrowed after the if. */
     const char       **narrow_kills;
     Iron_Program      *program;              /* for method return type lookup */
-    SpawnResultEntry  *spawn_result_types;   /* stb_ds map: handle_name -> body return type */
     int                spawn_body_depth;     /* value returns infer a task result only here */
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
@@ -2463,6 +2457,41 @@ static int array_size_value(TypeCtx *ctx, Iron_Node *n) {
     return -1;
 }
 
+static bool task_representation_name(const char *name) {
+    return name && (strcmp(name, "IronTaskHandle") == 0 ||
+                    strcmp(name, "IronTaskTicket") == 0);
+}
+
+static bool reject_task_representation(TypeCtx *ctx, const char *name, Iron_Span span) {
+    if (!task_representation_name(name) || iron_stdlib_origin_is_stub_file(span.filename))
+        return false;
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span,
+               "task handles can only be created by spawn",
+               "use Task[T] in declarations and move a handle with take()");
+    return true;
+}
+
+static bool is_task_handle(const Iron_Type *type) {
+    return type && type->kind == IRON_TYPE_OBJECT && type->object.decl &&
+           strcmp(type->object.decl->name, "IronTaskHandle") == 0;
+}
+
+static Iron_Type *task_type(TypeCtx *ctx, Iron_Type *result) {
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, "IronTaskHandle");
+    /* Analyzer-only callers can omit the standard library. */
+    Iron_ObjectDecl *decl = sym && sym->type && sym->type->kind == IRON_TYPE_OBJECT
+                                ? sym->type->object.decl : NULL;
+    if (!decl) {
+        static Iron_ObjectDecl bare_task = { .kind = IRON_NODE_OBJECT_DECL,
+                                             .name = "IronTaskHandle", .is_nocopy = true };
+        decl = &bare_task;
+    }
+    Iron_Type *type = iron_type_make_object(ctx->arena, decl);
+    if (!type) return iron_type_make_primitive(IRON_TYPE_ERROR);
+    type->object.elem = result ? result : iron_type_make_primitive(IRON_TYPE_INT);
+    return type;
+}
+
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     if (!ann_node) return iron_type_make_primitive(IRON_TYPE_VOID);
     /* HARD-05: cancel poll at type-annotation walker entry. */
@@ -2597,6 +2626,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     }
 
     const char *name = ann->name;
+    if (reject_task_representation(ctx, name, ann->span))
+        return iron_type_make_primitive(IRON_TYPE_ERROR);
     Iron_Type *base = NULL;
 
     /* Phase 87-02 SELF-01/02: resolve `Self` to the enclosing ObjectDecl type.
@@ -2720,6 +2751,15 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
              !iron_scope_lookup(ctx->global_scope, name))
         base = iron_type_make_primitive(IRON_TYPE_VOID);
     else if (strcmp(name, "Void")    == 0) base = iron_type_make_primitive(IRON_TYPE_VOID);
+    else if (strcmp(name, "Task") == 0 &&
+             (ann->generic_arg_count > 0 || !iron_scope_lookup(ctx->global_scope, name))) {
+        if (ann->generic_arg_count != 1) {
+            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span,
+                       "Task requires one result type", "write Task[T]");
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+        base = task_type(ctx, resolve_type_annotation(ctx, ann->generic_args[0]));
+    }
     /* Views (manual 2.15): `Bytes` is View[UInt8]. A user type of the same
      * name wins. */
     else if ((strcmp(name, "View") == 0 || strcmp(name, "ViewMut") == 0 ||
@@ -6450,6 +6490,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
+            if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
+                reject_task_representation(ctx, ((Iron_Ident *)ce->callee)->name, ce->span)) {
+                ce->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* range(n) is what a for loop walks; it has no value of its own
              * yet (`val r = range(3)` was the Int 3), and keeping it to for
              * loops leaves room for it to become an iterator. A user
@@ -7438,23 +7483,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
-            /* A spawn handle has no methods: `handle.done()` / `.result()`
-             * type-checked as Void and emitted undeclared C calls. */
-            if (mc->object && mc->object->kind == IRON_NODE_IDENT &&
-                ((Iron_Ident *)mc->object)->name && ctx->spawn_result_types &&
-                shgeti(ctx->spawn_result_types, ((Iron_Ident *)mc->object)->name) >= 0) {
-                const char *hn = ((Iron_Ident *)mc->object)->name;
-                char msg[256];
-                snprintf(msg, sizeof(msg), "spawn handle '%s' has no method '%s'",
-                         hn, mc->method ? mc->method : "?");
-                char hint[256];
-                snprintf(hint, sizeof(hint),
-                         "use `await %s` to wait for the task and get its result", hn);
-                emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, hint);
-                for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                mc->resolved_type = result;
-                break;
+            if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
+                Iron_Type *recv_t = check_expr(ctx, mc->object);
+                if (is_task_handle(recv_t)) {
+                    mc->is_task_take = true;
+                    mc->resolved_type = result = recv_t;
+                    break;
+                }
             }
 
             /* push / insert / set: the element argument takes the list's
@@ -9389,6 +9424,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * ... synthesized when the stdlib stub is absent, e.g. LSP buffer
              * mode); treat that as "no such field" instead of dereferencing. */
             Iron_ObjectDecl *od = obj_type->object.decl;
+            if (od && task_representation_name(od->name)) {
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fa->span, "task handles are opaque",
+                           "await the handle or move it with take()");
+                fa->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             Iron_Type *field_type = NULL;
             Iron_Field *matched_field = NULL;
             for (int i = 0; od && i < od->field_count; i++) {
@@ -9458,6 +9499,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_ConstructExpr *ce = (Iron_ConstructExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
+            if (reject_task_representation(ctx, ce->type_name, ce->span)) {
+                ce->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* Phase 85 INIT-14 E0251: inside an init body, constructing an
              * instance of the enclosing type is delegation and is rejected.
              * Fires before the sym lookup so even an anonymous init that
@@ -10141,38 +10186,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
             Iron_Type *ht = check_expr(ctx, ae->handle);
-            /* `await 1`: only a spawn handle can be awaited (the C called
-             * the runtime with an integer). A handle is an object-kinded
-             * value (spawn's result). */
-            if (ht && ht->kind != IRON_TYPE_OBJECT && ht->kind != IRON_TYPE_ERROR) {
+            if (!is_task_handle(ht) && ht && ht->kind != IRON_TYPE_ERROR) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "'await' takes a spawn handle, got '%s'",
                          iron_type_to_string(ht, ctx->arena));
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ae->span, msg,
-                           "await the value of a `val h = spawn(...) { ... }`");
+                           "await a Task[T] value");
             }
-
-            /* The spawn body's result type, from the binding the handle
-             * name resolves to: the latest spawn with that name is not the
-             * one a shadowed (or an outer) handle refers to. */
-            Iron_Type *await_type = iron_type_make_primitive(IRON_TYPE_INT);
-            if (ae->handle && ae->handle->kind == IRON_NODE_IDENT) {
-                Iron_Ident *ident = (Iron_Ident *)ae->handle;
-                Iron_Symbol *hs = tc_lookup(ctx, ident->name);
-                Iron_Node *hd = hs ? hs->decl_node : NULL;
-                Iron_Node *init = NULL;
-                if (hd && hd->kind == IRON_NODE_VAL_DECL) init = ((Iron_ValDecl *)hd)->init;
-                else if (hd && hd->kind == IRON_NODE_VAR_DECL) init = ((Iron_VarDecl *)hd)->init;
-                if (init && init->kind == IRON_NODE_SPAWN && ((Iron_SpawnStmt *)init)->result_type) {
-                    await_type = ((Iron_SpawnStmt *)init)->result_type;
-                } else {
-                    int idx = shgeti(ctx->spawn_result_types, ident->name);
-                    if (idx >= 0) {
-                        await_type = ctx->spawn_result_types[idx].value;
-                    }
-                }
-            }
-            result = await_type;
+            result = is_task_handle(ht) && ht->object.elem ? ht->object.elem
+                       : iron_type_make_primitive(IRON_TYPE_ERROR);
             ae->resolved_type = result;
             break;
         }
@@ -10908,18 +10930,6 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
     return false;
 }
 
-static bool is_spawn_handle_expr(TypeCtx *ctx, Iron_Node *node) {
-    if (!node || node->kind != IRON_NODE_IDENT) return false;
-    Iron_Symbol *sym = tc_lookup(ctx, ((Iron_Ident *)node)->name);
-    Iron_Node *decl = sym ? sym->decl_node : NULL;
-    Iron_Node *init = NULL;
-    if (decl && decl->kind == IRON_NODE_VAL_DECL)
-        init = ((Iron_ValDecl *)decl)->init;
-    else if (decl && decl->kind == IRON_NODE_VAR_DECL)
-        init = ((Iron_VarDecl *)decl)->init;
-    return init && init->kind == IRON_NODE_SPAWN;
-}
-
 static void check_pool(TypeCtx *ctx, Iron_Node *expr) {
     if (!expr) return;
     Iron_Type *type = check_expr(ctx, expr);
@@ -11018,8 +11028,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (vd->init->kind == IRON_NODE_SPAWN) {
                     /* val h = spawn(...) { body } -- spawn as handle init */
                     check_stmt(ctx, vd->init);  /* processes the spawn node (handle_name already set) */
-                    /* The declared type for h is OBJECT (an Iron_Handle pointer) */
-                    init_type = iron_type_make_primitive(IRON_TYPE_OBJECT);
+                    init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
                     /* Thread the annotation like VAR_DECL does, so
                      * `val xs: [T] = []` infers its element type instead of
@@ -11027,12 +11036,6 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                     reject_type_as_value(ctx, vd->init);
                     init_type = check_expr_with_expected(ctx, vd->init, decl_type);
                 }
-            }
-
-            if (is_spawn_handle_expr(ctx, vd->init)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->init->span,
-                           "cannot copy a spawn handle",
-                           "a spawn handle owns one join operation; await the original handle once");
             }
 
             if (!decl_type && init_type) {
@@ -11236,17 +11239,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (vd->init->kind == IRON_NODE_SPAWN) {
                     /* var h = spawn(...) { body } -- spawn as handle init */
                     check_stmt(ctx, vd->init);
-                    init_type = iron_type_make_primitive(IRON_TYPE_OBJECT);
+                    init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
                     reject_type_as_value(ctx, vd->init);
                     init_type = check_expr_with_expected(ctx, vd->init, decl_type);
                 }
-            }
-
-            if (is_spawn_handle_expr(ctx, vd->init)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->init->span,
-                           "cannot copy a spawn handle",
-                           "a spawn handle owns one join operation; await the original handle once");
             }
 
             if (!decl_type && init_type) {
@@ -13164,10 +13161,6 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 /* no `return value`: the task returns nothing (lowered as a
                  * void function); await still types it Int, as before */
                 ss->result_type = body_ret;
-                if (!body_ret) body_ret = iron_type_make_primitive(IRON_TYPE_INT);
-                /* Store the result type for the await lookup */
-                if (ss->handle_name)
-                    shput(ctx->spawn_result_types, ss->handle_name, body_ret);
             }
             break;
         }
@@ -14390,11 +14383,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     ctx.unassigned_fields   = NULL;
     ctx.narrowed            = NULL;
     ctx.program             = program;
-    ctx.spawn_result_types  = NULL;
     ctx.mono_registry       = NULL;
     ctx.cancel_flag         = cancel_flag;
     sh_new_strdup(ctx.narrowed);
-    sh_new_strdup(ctx.spawn_result_types);
     sh_new_strdup(ctx.mono_registry);
 
     /* 2026-07 remediation (module globals): the top-level val/var binding
@@ -14931,7 +14922,6 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
 
     shfree(ctx.narrowed);
     arrfree(ctx.narrow_kills);
-    shfree(ctx.spawn_result_types);
     /* FIX-03 / AUDIT-04 §2: explicit shfree of the mono_registry stb_ds
      * string-keyed hashmap. Pre-Phase-67 the registry was shput-filled in
      * resolve_type_annotation (lines ~737, ~2408) but never freed — every
@@ -14940,7 +14930,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
      * arena-allocated Iron_Type*, which the parser arena reclaims later,
      * but the stb_ds backing buffer and the strdup'd keys are heap, and
      * they outlived every consumer in the pre-67-07 codebase. This shfree
-     * closes that leak; paired with narrowed/spawn_result_types above it
+     * closes that leak; paired with narrowed above it
      * now runs immediately after every consumer of mono_registry has
      * completed (check_func_decl / check_method_decl / check_interface_
      * completeness are the only readers per grep at 715/2386). */

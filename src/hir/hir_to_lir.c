@@ -4579,11 +4579,14 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
 
         IronLIR_ValueId pool = expr->parallel_for.pool ? lower_expr(ctx, expr->parallel_for.pool)
                                                        : IRON_LIR_VALUE_INVALID;
+        TempOwned *pool_temp = NULL;
+        note_owned_temp(ctx, &pool_temp, expr->parallel_for.pool, pool, span);
         IronLIR_ValueId result = iron_lir_parallel_for(ctx->current_func, ctx->current_block,
                                       var_name ? var_name : "i",
                                       range_val, chunk_name, pool,
                                       pfor_cap_vals, pfor_cap_count, pfor_cap_meta,
                                       span)->id;
+        release_owned_temps(ctx, &pool_temp, span);
         if (pfor_cap_vals) arrfree(pfor_cap_vals);
         return result;
     }
@@ -4700,8 +4703,12 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
 
     case IRON_HIR_EXPR_AWAIT: {
         IronLIR_ValueId handle = lower_expr(ctx, expr->await_expr.handle);
-        return iron_lir_await(ctx->current_func, ctx->current_block,
-                               handle, type, span)->id;
+        TempOwned *temps = NULL;
+        note_owned_temp(ctx, &temps, expr->await_expr.handle, handle, span);
+        IronLIR_ValueId result = iron_lir_await(ctx->current_func, ctx->current_block,
+                                                handle, type, span)->id;
+        release_owned_temps(ctx, &temps, span);
+        return result;
     }
 
     case IRON_HIR_EXPR_CAST: {
@@ -6406,6 +6413,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
             IronLIR_ValueId pool = stmt->spawn.pool ? lower_expr(ctx, stmt->spawn.pool)
                                                     : IRON_LIR_VALUE_INVALID;
+            TempOwned *pool_temp = NULL;
+            note_owned_temp(ctx, &pool_temp, stmt->spawn.pool, pool, span);
             IronLIR_Instr *spawn_instr =
                 iron_lir_spawn(ctx->current_func, ctx->current_block,
                                lifted_name, pool,
@@ -6413,6 +6422,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                spawn_type, span,
                                cap_vals, cap_count, cap_meta);
 
+            release_owned_temps(ctx, &pool_temp, span);
             if (cap_vals) arrfree(cap_vals);
 
             /* If this spawn is bound to a handle variable, record the LIR

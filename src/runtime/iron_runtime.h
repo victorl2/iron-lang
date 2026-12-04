@@ -1567,6 +1567,9 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
 typedef struct Iron_Handle {
     iron_thread_t   thread;
     bool            pooled;
+    bool            abandoned;
+    bool            boxed_result;
+    void          (*drop_result)(void *slot);
     bool            done;
     void           *result;
     iron_mutex_t    lock;
@@ -1579,6 +1582,11 @@ void IronWorkerPoolClose(uint8_t *handle);
 Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
                                void (*result_fn)(void *, Iron_Handle *),
                                void *arg, bool pass_handle);
+
+typedef struct Iron_IronTaskTicket Iron_IronTaskTicket;
+Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle);
+Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket);
+void *iron_task_await(Iron_IronTaskTicket *ticket);
 
 /* Handle API */
 Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg);

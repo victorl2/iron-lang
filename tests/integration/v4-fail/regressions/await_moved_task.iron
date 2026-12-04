@@ -1,0 +1,6 @@
+-- @expected-error: E0325
+func main() {
+    val h = spawn("a") { return 1 }
+    val other = h.take()
+    println("{await h}")
+}

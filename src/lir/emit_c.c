@@ -64,20 +64,26 @@ static bool spawn_result_fits_pointer(Iron_Type *t) {
             }
         }
         return true;
+    case IRON_TYPE_PTR:
+        return t->ptr.is_unchecked;
     case IRON_TYPE_BOOL:
-    case IRON_TYPE_PTR: case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
+    case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
         return true;
     default:
         return iron_type_is_integer(t);
     }
 }
 
-static void emit_spawn_publish_result(Iron_StrBuf *out, Iron_Type *ret, const char *ret_c) {
+static void emit_spawn_publish_result(Iron_StrBuf *out, EmitCtx *ctx, Iron_Type *ret, const char *ret_c) {
+    const char *drop = emit_cell_drop_fn(ctx, ret);
+    if (drop && strcmp(drop, "NULL") != 0)
+        iron_strbuf_appendf(out, "    _h->drop_result = %s;\n", drop);
     if (spawn_result_fits_pointer(ret)) {
         iron_strbuf_appendf(out, "    _h->result = (void *)(intptr_t)_result;\n");
         return;
     }
     iron_strbuf_appendf(out,
+        "    _h->boxed_result = true;\n"
         "    %s *_box = (%s *)iron_mem_alloc(sizeof(%s));\n"
         "    if (!_box) iron_oom_abort(\"spawn result\");\n"
         "    *_box = _result;\n"
@@ -9889,7 +9895,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         "    %s *_e = (%s *)_arg;\n", env_type, env_type);
                     iron_strbuf_appendf(&spawn_wrap,
                         "    %s _result = %s(_e);\n", ret_c, c_func_name);
-                    emit_spawn_publish_result(&spawn_wrap, lifted_fn->return_type, ret_c);
+                    emit_spawn_publish_result(&spawn_wrap, ctx, lifted_fn->return_type, ret_c);
                     emit_spawn_env_string_releases(&spawn_wrap, ctx, cap_meta, cap_count);
                     iron_strbuf_appendf(&spawn_wrap, "%s", iron_strbuf_get(&spawn_obj_drops));
                     iron_strbuf_appendf(&spawn_wrap,
@@ -9910,7 +9916,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (has_return && ret_c) {
                     iron_strbuf_appendf(&spawn_wrap,
                         "    %s _result = %s();\n", ret_c, c_func_name);
-                    emit_spawn_publish_result(&spawn_wrap, lifted_fn->return_type, ret_c);
+                    emit_spawn_publish_result(&spawn_wrap, ctx, lifted_fn->return_type, ret_c);
                 } else {
                     iron_strbuf_appendf(&spawn_wrap,
                         "    %s();\n", c_func_name);
@@ -10356,9 +10362,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             !spawn_result_fits_pointer(instr->type)) {
             /* Boxed result: copy it out of the heap cell the wrapper filled. */
             const char *tc = emit_type_to_c(instr->type, ctx);
-            iron_strbuf_appendf(sb, "%s *_box_%u = (%s *)iron_future_await(", tc, instr->id, tc);
-            emit_val(sb, instr->await.handle);
-            iron_strbuf_appendf(sb, ");\n");
+            iron_strbuf_appendf(sb, "%s *_box_%u = (%s *)iron_task_await(", tc, instr->id, tc);
+            emit_expr_to_buf(sb, instr->await.handle, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ".ticket);\n");
             emit_indent(sb, ind);
             if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", tc);
             emit_val(sb, instr->id);
@@ -10374,13 +10380,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             /* back through intptr_t, as the wrapper published it: a direct
              * cast of void * to an enum or a narrow integer warned
              * (-Wvoid-pointer-to-enum-cast) */
-            iron_strbuf_appendf(sb, " = (%s)(intptr_t)iron_future_await(",
+            iron_strbuf_appendf(sb, " = (%s)(intptr_t)iron_task_await(",
                                 emit_type_to_c(instr->type, ctx));
         } else {
-            iron_strbuf_appendf(sb, "iron_future_await(");
+            iron_strbuf_appendf(sb, "iron_task_await(");
         }
-        emit_val(sb, instr->await.handle);
-        iron_strbuf_appendf(sb, ");\n");
+        emit_expr_to_buf(sb, instr->await.handle, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ".ticket);\n");
         break;
 
     /* ── SSA Phi (should be eliminated) ─────────────────────────────────── */
