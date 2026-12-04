@@ -78,13 +78,24 @@ supported level gets a separately compiled copy. The first call picks a copy
 for the running CPU and caches its address. Later calls reuse that choice.
 
 ```iron
+import simd
+
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func scan(input: Bytes) -> Int {
+    if input.len() == 0 { return 0 }
     return (U8x64.load_or(input, 0, 0) == 97).count()
 }
 ```
 
-This function counts ASCII `a` in the first 64 bytes. On a short view the
+Save the scanner in `scan.iron` with this entry point.
+
+```iron
+func main() {
+    println("{scan("banana")}")
+}
+```
+
+Running `iron run scan.iron` prints `3`. The function counts ASCII `a` in the first 64 bytes. On a short view the
 zero-filled lanes compare false. On x86-64 the dispatcher tries v3, then v2,
 then the program baseline. On arm64 the optional AES/PMULL copy requires OS
 support. Other architectures use the baseline. Add `x86-64-v4` to request
@@ -92,10 +103,10 @@ an AVX-512 copy. Use `IRON_CPU=baseline` when running a binary to test its
 baseline copy. The override can cap the detected CPU capabilities.
 
 ```sh
-iron build --simd=dispatch
-iron build --simd=baseline
-iron build --simd=off
-iron build --target-cpu=native
+iron build --simd=dispatch scan.iron
+iron build --simd=baseline scan.iron
+iron build --simd=off scan.iron
+iron build --target-cpu=native scan.iron
 ```
 
 Dispatch is the default. Baseline mode emits one version per kernel. Off mode

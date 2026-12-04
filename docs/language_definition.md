@@ -4502,8 +4502,9 @@ doc_run        ::= { own-line comment, one per line, no blank line between }
                     interface method on the next line)
 ```
 
-The `iron` directive values implemented here are `fusible`, `inline`,
-`noinline`, `cold`, and `align=N|cacheline`. Function directives attach to
+The `iron` directive values include `fusible`, `inline`, `noinline`, `cold`,
+`align=N|cacheline`, `target=CPU`, and `multiversion=CPU,...`. The
+[SIMD guide](simd.md) lists target names and dispatch options. Function directives attach to
 the following declaration. `align` may also precede an object, field or
 local binding. Directives are lexical comments, so they add no grammar
 production.
