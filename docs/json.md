@@ -107,7 +107,13 @@ A present JSON null has kind `JsonKind.Null`. An absent member returns null.
 `JsonDoc.vector(text)` and `JsonDoc.vector_with_limits(text, limits)` use
 the Iron SIMD structural scanner and tape builder. They expose the same
 navigation and diagnostics as `JsonDoc(text)`. Their relative speed varies
-with the document's mix of strings, numbers and punctuation.
+with the document's mix of strings, numbers and punctuation. Stage one is
+compiled into the runtime bundle from `src/stdlib/kernels/json.iron` and
+dispatches to x86-64-v2, x86-64-v3 or arm64+aes when available. Stage
+two runs in `src/stdlib/json.iron`. Malformed documents use the native
+diagnostic path so offsets, messages and error precedence match the default.
+The tree and streaming writers share the bundled Iron Ryu conversion for
+shortest-roundtrip float digits.
 
 `JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
 before reading. On failure, `error_message()`, `line()`, `column()` and

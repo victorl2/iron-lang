@@ -35,6 +35,7 @@ generates small.ndjson deterministically.
 | Mode | Iron | simdjson DOM | simdjson On-Demand | yyjson | RapidJSON |
 |---|---|---|---|---|---|
 | parse | `Json.parse` (tree) | `dom::parser::parse` | - (lazy: see traverse) | `yyjson_read` | `Document::Parse` |
+| tape / tape_vector | parse directly to `JsonDoc` with the native scanner or the Iron SIMD scanner | - | - | - | - |
 | validate | `Json.validate_with` (checks structure, text and numeric range) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
 | serialize | `to_string()` of the parsed tree | `minify` of the parsed DOM | - | `yyjson_write` | `Writer` over the parsed `Document` |
 | traverse | parse, then visit every value | parse, visit | iterate, visit (materializing every scalar) | read, visit | parse, visit |

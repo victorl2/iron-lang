@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower the native transport kernels to C using Iron's archive ABI."""
+"""Lower the standard library's bundled kernels to C using Iron's archive ABI."""
 
 import argparse
 from pathlib import Path
