@@ -207,18 +207,24 @@ def ssl_libs():
     return ['-lssl', '-lcrypto'] if ssl_flags() else []
 
 
+def program_executable(directory, stem):
+    return os.path.join(directory, stem + ('.exe' if os.name == 'nt' else '.bin'))
+
+
 def asan_build(ironc, src, workdir, exe, rtlib, flavor='asan', build_args=()):
-    b = subprocess.run([ironc, 'build'] + list(build_args) + ['--emit-c', os.path.abspath(src)], cwd=workdir,
-                       capture_output=True, text=True)
+    name = os.path.splitext(os.path.basename(src))[0]
+    # --emit-c uses the output basename; choose it explicitly on every host.
+    emit = [ironc, 'build', *build_args, '--emit-c', os.path.abspath(src), '-o', name]
+    b = subprocess.run(emit, cwd=workdir, capture_output=True, text=True)
     if b.returncode != 0:
         return b
-    name = os.path.splitext(os.path.basename(src))[0]
     c = os.path.join(workdir, '.iron-build', name + '.c')
     s = os.path.normpath(os.path.join(HERE, '..', '..', 'src'))
-    return subprocess.run(['clang'] + SAN_COMMON + SAN_FLAGS[flavor] +
-                          ssl_flags() + [f'-I{s}', f'-I{s}/vendor', f'-I{s}/stdlib', c, rtlib,
-                                         '-lm', '-lpthread'] + ssl_libs() + ['-o', exe],
-                          capture_output=True, text=True)
+    system_libs = ['-lws2_32', '-liphlpapi', '-lbcrypt'] if os.name == 'nt' else ['-lm', '-lpthread']
+    includes = [f'-I{s}', f'-I{s}/vendor', f'-I{s}/stdlib']
+    link = ['clang', *SAN_COMMON, *SAN_FLAGS[flavor], *ssl_flags(), *includes, c, rtlib,
+            *system_libs, *ssl_libs(), '-o', exe]
+    return subprocess.run(link, capture_output=True, text=True)
 
 
 # ----------------------------------------------------------------- running
@@ -282,7 +288,7 @@ def check_fusible(ironc, d, name, src_text, expected, mode, rtlib):
         csrc = os.path.join(cg, f'{name}.iron')
         with open(csrc, 'w', encoding='utf-8') as f:
             f.write(text)
-        b = subprocess.run([ironc, 'build'] + list(args) + ['--emit-c', csrc], cwd=cg,
+        b = subprocess.run([ironc, 'build'] + list(args) + ['--emit-c', csrc, '-o', name], cwd=cg,
                            capture_output=True, text=True, encoding='utf-8', errors='replace')
         cfile = os.path.join(cg, '.iron-build', f'{name}.c')
         if b.returncode != 0 or not os.path.exists(cfile):
@@ -307,7 +313,7 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
     """Returns (status, message, signature)."""
     os.makedirs(d, exist_ok=True)
     src = os.path.join(d, f'{name}.iron')
-    exe = os.path.join(d, f'{name}.bin')
+    exe = program_executable(d, name)
     with open(src, 'w', encoding='utf-8') as f:
         f.write(src_text)
     for fname, content in (getattr(expected, 'files', None) or {}).items():

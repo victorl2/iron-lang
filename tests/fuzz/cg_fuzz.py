@@ -259,7 +259,7 @@ def emit_c(ironc, src, d):
     if os.path.exists(c):
         os.remove(c)
     try:
-        subprocess.run([ironc, 'build', '--emit-c', src], cwd=d, capture_output=True,
+        subprocess.run([ironc, 'build', '--emit-c', src, '-o', name], cwd=d, capture_output=True,
                        timeout=timeout())
     except subprocess.TimeoutExpired:
         return None
@@ -294,7 +294,7 @@ def check_modes(ironc, outdir, area, seed, modes=DEFAULT_MODES):
         flags, cc, skip = MODES[m]
         if skip == 'random':
             skip = skip_set(seed)
-        exe = os.path.join(d, f'{name}.{m}.bin')
+        exe = prog_fuzz.program_executable(d, f'{name}.{m}')
         o = build(ironc, src, exe, flags, cc, skip, cwd=d)
         if o.built:
             run(o, exe, cwd=d, leaks_ok=getattr(expected, 'leaks_ok', False))
@@ -342,7 +342,7 @@ def record(ironc, outdir, area, seed):
     name = f'{area}_{seed}'
     d = os.path.join(outdir, name)
     src = write_case(d, name, src_text, expected)
-    exe = os.path.join(d, name + '.bin')
+    exe = prog_fuzz.program_executable(d, name)
     o = build(ironc, src, exe, cwd=d)
     if o.built:
         run(o, exe, cwd=d)
@@ -398,7 +398,7 @@ def run_all(kind, ironc, outdir, area, seeds, jobs=1, modes=DEFAULT_MODES, quiet
             dst = os.path.join(outdir, 'fail', k)
             if os.path.isdir(src):
                 shutil.rmtree(dst, ignore_errors=True)
-                shutil.copytree(src, dst, ignore=shutil.ignore_patterns('*.bin', '.iron-build'))
+                shutil.copytree(src, dst, ignore=shutil.ignore_patterns('*.bin', '*.exe', '.iron-build'))
                 shutil.rmtree(src, ignore_errors=True)
             print(f'{kind} {a} seed {seed}: FAIL {dst}\n' +
                   '\n'.join('    ' + l for l in msg.splitlines()[:40]), flush=True)

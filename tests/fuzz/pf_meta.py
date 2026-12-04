@@ -587,7 +587,7 @@ def check(ironc, outdir, area, seed):
     name = f'{area}_{seed}'
     d = os.path.join(outdir, name)
     src = cg_fuzz.write_case(d, name, src_text, expected)
-    exe = os.path.join(d, name + '.bin')
+    exe = prog_fuzz.program_executable(d, name)
     o = cg_fuzz.build(ironc, src, exe, cwd=d)
     if o.built:
         cg_fuzz.run(o, exe, cwd=d, leaks_ok=getattr(expected, 'leaks_ok', False))
@@ -610,7 +610,7 @@ def check(ironc, outdir, area, seed):
         flags, cc, skip = cg_fuzz.MODES[mode]
         if skip == 'random':
             skip = cg_fuzz.skip_set(seed * 7 + k)
-        vexe = os.path.join(d, vname + '.bin')
+        vexe = prog_fuzz.program_executable(d, vname)
         vo = cg_fuzz.build(ironc, vpath, vexe, flags, cc, skip, cwd=d)
         if vo.built:
             cg_fuzz.run(vo, vexe, cwd=d, leaks_ok=getattr(vexp, 'leaks_ok', False))
