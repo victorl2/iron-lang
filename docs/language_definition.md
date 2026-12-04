@@ -2917,9 +2917,13 @@ func main() {
 ### 7.1 `spawn` and `await`
 
 `spawn("name") { body }` runs the body concurrently and evaluates to a
-handle. The body is a block that must `return` a value, and
-`await handle` blocks until the thread finishes and yields that value. A
-handle can be awaited once (`E0325`). A spawn expression may only appear as
+handle of type `Task[T]`, where `T` is the type of the returned value.
+`await handle` blocks until the task finishes and yields that value.
+A handle can be awaited once (`E0325`). Its `take()` method transfers the
+right to await to a new handle. This lets a function return a handle or
+store it in a field or a list. For example, `jobs.push(h.take())` moves a
+handle into a `[Task[Int]]` list and `await jobs.pop()` collects its result.
+Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
 the initializer of a `val` or `var`, or as a statement (its result is then
 discarded and the task is never awaited). A bound spawn (`val h = spawn`)
 runs on a new operating system thread. A spawn statement is a task for the

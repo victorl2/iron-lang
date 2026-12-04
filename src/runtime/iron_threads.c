@@ -743,6 +743,12 @@ typedef struct {
     void *arg;
 } HandleWrapper;
 
+static void destroy_abandoned_task(Iron_Handle *h) {
+    if (h->drop_result) h->drop_result(h->boxed_result ? h->result : &h->result);
+    if (h->boxed_result) iron_mem_free(h->result);
+    Iron_handle_destroy(h);
+}
+
 static void *handle_thread_fn(void *arg) {
     HandleWrapper *w = (HandleWrapper *)arg;
     Iron_Handle *h   = w->handle;
@@ -756,8 +762,10 @@ static void *handle_thread_fn(void *arg) {
 
     IRON_MUTEX_LOCK(h->lock);
     h->done = true;
+    bool abandoned = h->abandoned;
     IRON_COND_SIGNAL(h->cond);
     IRON_MUTEX_UNLOCK(h->lock);
+    if (abandoned) destroy_abandoned_task(h);
     return NULL;
 }
 
@@ -845,6 +853,53 @@ void *iron_future_await(Iron_Handle *handle) {
     void *result = handle->result;  /* capture before destroy */
     Iron_handle_destroy(handle);    /* free mutex/cond/handle */
     return result;
+}
+
+/* Moving or awaiting a Task claims the handle exactly once. Copies of a
+ * containing object share the ticket's atomic claim via its rc field. */
+struct Iron_IronTaskTicket {
+    _Atomic(Iron_Handle *) handle;
+};
+
+static void drop_ticket(void *value) {
+    Iron_IronTaskTicket *ticket = value;
+    Iron_Handle *h = atomic_load(&ticket->handle);
+    if (!h) return;
+    IRON_MUTEX_LOCK(h->lock);
+    bool done = h->done;
+    if (!done) {
+        if (!h->pooled) iron_thread_detach(h->thread);
+        h->abandoned = true;
+    }
+    IRON_MUTEX_UNLOCK(h->lock);
+    if (done) {
+        if (!h->pooled) IRON_THREAD_JOIN(h->thread);
+        destroy_abandoned_task(h);
+    }
+}
+
+Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
+    Iron_IronTaskTicket *ticket = iron_rc_alloc(sizeof(*ticket), drop_ticket);
+    if (!ticket) iron_oom_abort("task ticket");
+    atomic_init(&ticket->handle, handle);
+    return ticket;
+}
+
+static Iron_Handle *claim_ticket(Iron_IronTaskTicket *ticket) {
+    Iron_Handle *h = ticket ? atomic_exchange(&ticket->handle, NULL) : NULL;
+    if (!h) {
+        fputs("panic: task has already been moved or awaited\n", stderr);
+        abort();
+    }
+    return h;
+}
+
+Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket) {
+    return iron_task_ticket_create(claim_ticket(ticket));
+}
+
+void *iron_task_await(Iron_IronTaskTicket *ticket) {
+    return iron_future_await(claim_ticket(ticket));
 }
 
 Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *)) {

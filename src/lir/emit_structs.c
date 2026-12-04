@@ -93,7 +93,8 @@ typedef struct {
  * Iron_Arena / Iron_ArenaSave / Iron_Box. */
 bool ir_is_runtime_provided_type(const char *name) {
     if (!name) return false;
-    return strcmp(name, "Arena")     == 0 ||
+    return strcmp(name, "IronTaskTicket") == 0 ||
+           strcmp(name, "Arena")     == 0 ||
            strcmp(name, "ArenaSave") == 0 ||
            strcmp(name, "Box")       == 0 ||
            /* Phase 33 STDLIB-07/08/09 (Plan 33-05): the nocopy resource-type
@@ -2570,6 +2571,18 @@ bool emit_extern_string_result(const Iron_Type *type) {
 
 void emit_extern_prototypes(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
+    for (int i = 0; i < module->type_decl_count; i++) {
+        if (strcmp(module->type_decls[i]->name, "IronTaskHandle") == 0) {
+            iron_strbuf_appendf(&ctx->prototypes,
+                "static inline Iron_IronTaskHandle iron_task_wrap(Iron_Handle *h) {\n"
+                "    return (Iron_IronTaskHandle){ .ticket = iron_task_ticket_create(h) };\n"
+                "}\n"
+                "static inline Iron_IronTaskHandle iron_task_take(Iron_IronTaskHandle h) {\n"
+                "    return (Iron_IronTaskHandle){ .ticket = iron_task_ticket_move(h.ticket) };\n"
+                "}\n");
+            break;
+        }
+    }
     if (module->extern_decl_count > 0) {
         /* An extern that names a libc function (`extern func strlen`) is
          * declared with its Iron signature, which clang compares with the

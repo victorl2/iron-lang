@@ -659,6 +659,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
                  * how a user wrote them ("expected 'Channel', got 'Channel'"
                  * named neither). */
                 const char *on = t->object.decl->name;
+                if (strcmp(on, "IronTaskHandle") == 0) on = "Task";
                 if (t->object.elem) {
                     const char *k = iron_type_to_string(t->object.elem, a);
                     const char *v = t->object.elem2 ? iron_type_to_string(t->object.elem2, a) : NULL;
