@@ -756,8 +756,7 @@ Iron_String Iron_jsonnative_format_float(double f) {
 enum { JW_OBJECT = 1, JW_HAS_ITEMS = 2, JW_WANT_VALUE = 4 };
 
 typedef struct {
-    char *d;
-    size_t n, cap;
+    Iron_SBRT output;
     unsigned char *st;
     size_t depth, capst;
     int indent;
@@ -772,34 +771,22 @@ static void jw_panic(const char *msg) {
     Iron_assert(false, json_cstr(msg));
 }
 
-static inline void jw_reserve(JsonWriter *w, size_t extra) {
-    if (w->n + extra > w->cap) {
-        size_t nc = w->cap ? w->cap : 256;
-        while (nc < w->n + extra) nc *= 2;
-        char *nd = (char *)iron_mem_realloc(w->d, nc);
-        if (!nd) iron_oom_abort("json writer");
-        w->d = nd;
-        w->cap = nc;
-    }
-}
-
 static inline void jw_put(JsonWriter *w, const char *s, size_t n) {
-    jw_reserve(w, n);
-    memcpy(w->d + w->n, s, n);
-    w->n += n;
+    Iron_View_uint8_t bytes = {(uint8_t *)s, (int64_t)n};
+    iron_sb_push_bytes(&w->output, bytes);
 }
 
 static inline void jw_ch(JsonWriter *w, char c) {
-    jw_reserve(w, 1);
-    w->d[w->n++] = c;
+    iron_sb_push_byte(&w->output, (uint8_t)c);
 }
 
 static void jw_newline(JsonWriter *w, size_t depth) {
     size_t k = (size_t)w->indent * depth;
-    jw_reserve(w, k + 1);
-    w->d[w->n++] = '\n';
-    memset(w->d + w->n, ' ', k);
-    w->n += k;
+    iron_sb_reserve(&w->output, (int64_t)k + 1);
+    char *dst = (char *)(uintptr_t)w->output.data + w->output.length;
+    *dst = '\n';
+    memset(dst + 1, ' ', k);
+    w->output.length += (int64_t)k + 1;
 }
 
 static const char json_hex[] = "0123456789abcdef";
@@ -807,8 +794,8 @@ static const char json_hex[] = "0123456789abcdef";
 /* Append s as a JSON string literal. Ill-formed UTF-8 (Iron strings are
  * byte strings) is replaced by U+FFFD so the output is always valid. */
 static void jw_quote(JsonWriter *w, const unsigned char *p, size_t len) {
-    jw_reserve(w, len + 2);
-    w->d[w->n++] = '"';
+    iron_sb_reserve(&w->output, (int64_t)len + 2);
+    jw_ch(w, '"');
     size_t i = 0;
     while (i < len) {
         size_t r = i;
@@ -884,7 +871,7 @@ int64_t Iron_jsonnative_w_new(int64_t indent) {
 void Iron_jsonnative_w_free(int64_t h) {
     JsonWriter *w = jw(h);
     if (!w) return;
-    iron_mem_free(w->d);
+    Iron_stringbuilder__release(w->output.data);
     iron_mem_free(w->st);
     free(w);
 }
@@ -1006,12 +993,12 @@ void Iron_jsonnative_w_field_null(int64_t h, Iron_String key) {
     Iron_jsonnative_w_null(h);
 }
 
-int64_t Iron_jsonnative_w_len(int64_t h) { return (int64_t)jw(h)->n; }
+int64_t Iron_jsonnative_w_len(int64_t h) { return jw(h)->output.length; }
 int64_t Iron_jsonnative_w_depth(int64_t h) { return (int64_t)jw(h)->depth; }
 
 void Iron_jsonnative_w_reset(int64_t h) {
     JsonWriter *w = jw(h);
-    w->n = 0;
+    w->output.length = 0;
     w->depth = 0;
     w->root_done = 0;
 }
@@ -1019,7 +1006,7 @@ void Iron_jsonnative_w_reset(int64_t h) {
 Iron_String Iron_jsonnative_w_finish(int64_t h) {
     JsonWriter *w = jw(h);
     if (w->depth != 0) jw_panic("JsonWriter: finish() with an unclosed object or array");
-    Iron_String s = iron_string_from_cstr(w->d ? w->d : "", w->n);
+    Iron_String s = iron_sb_finish(&w->output);
     Iron_jsonnative_w_reset(h);
     return s;
 }
@@ -1028,9 +1015,7 @@ Iron_String Iron_jsonnative_quote(Iron_String s) {
     JsonWriter w;
     memset(&w, 0, sizeof(w));
     jw_quote(&w, (const unsigned char *)iron_string_cstr(&s), iron_string_byte_len(&s));
-    Iron_String out = iron_string_from_cstr(w.d, w.n);
-    iron_mem_free(w.d);
-    return out;
+    return iron_sb_finish(&w.output);
 }
 
 static uint64_t Iron_json_kernel_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
