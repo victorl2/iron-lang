@@ -106,6 +106,14 @@ Iron_Error Iron_io_delete_file(Iron_String path) {
     char *p = io_path_cstr(path);
     if (!p) return iron_error_new(7, "could not delete file");
     int result = remove(p);
+#ifdef _WIN32
+    /* The CRT remove() only unlinks files. POSIX remove() also removes
+     * empty directories, which IO.delete_file has always supported. */
+    if (result != 0 && errno == EACCES) {
+        struct stat st;
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = rmdir(p);
+    }
+#endif
     free(p);
     if (result != 0) {
         return iron_error_new(7, "could not delete file");
@@ -466,6 +474,15 @@ static Iron_FileReadResult io_read_bounded(Iron_String path,
     FILE *file = fopen(path_text, "rb");
     if (!file) {
         int64_t code = io_error_from_errno(errno);
+#ifdef _WIN32
+        /* The Windows CRT rejects a directory at open time with EACCES,
+         * before the descriptor-based directory check below can run. */
+        if (code == IRON_ERR_IO_PERMISSION) {
+            struct stat st;
+            if (stat(path_text, &st) == 0 && S_ISDIR(st.st_mode))
+                code = IRON_ERR_IO_IS_DIRECTORY;
+        }
+#endif
         free(path_text);
         return io_read_error(code);
     }

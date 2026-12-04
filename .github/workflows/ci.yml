@@ -209,7 +209,7 @@ jobs:
 
       - name: Install build tools
         if: needs.changes.outputs.ci == 'true'
-        run: choco install ninja -y --no-progress
+        run: choco install ninja nasm -y --no-progress
 
       - name: Install pytest-lsp
         if: needs.changes.outputs.ci == 'true'
@@ -228,6 +228,18 @@ jobs:
         run: |
           .\build\ironc.exe --version
           .\build\iron.exe --version
+
+      - name: Build the matching Windows runtime once for the test corpus
+        if: needs.changes.outputs.ci == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(./build/ironc.exe --version | tr -d '\r' | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
+          export IRON_TOOLCHAIN="$(cygpath -u "$(./build/ironc.exe toolchain path | tr -d '\r')")"
+          rt_root="$(cygpath -u "$RUNNER_TEMP")/iron-ci-runtime"
+          scripts/rt/build_windows_bundle.sh windows-x86_64 "$version" "$rt_root"
+          mv "$rt_root/iron-rt-$version-windows-x86_64" "$rt_root/windows-x86_64"
+          echo "IRON_RT_DIR=$(cygpath -w "$rt_root")" >> "$GITHUB_ENV"
 
       - name: Run the v4 corpus
         if: needs.changes.outputs.ci == 'true'
