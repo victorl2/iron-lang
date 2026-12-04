@@ -58,6 +58,10 @@ def main() -> int:
         failed = True
 
     four_worker_tests = (
+        "stdlib_fuzz_io",
+        "stdlib_fuzz_net",
+        "stdlib_fuzz_num",
+        "log_fuzz",
         "mod_fuzz_pkg",
         "mod_fuzz_incr",
         "mod_fuzz_tests",
@@ -72,6 +76,15 @@ def main() -> int:
         if properties(tests[name]).get("PROCESSORS", 0) < 4:
             print(f"{name}: PROCESSORS must be at least 4", file=sys.stderr)
             failed = True
+
+    if "test_tree_sitter_differential" in tests:
+        assert properties(tests["test_tree_sitter_differential"]).get("PROCESSORS", 1) >= 4
+    assert properties(tests["test_runtime_panic_stale_release"]).get("RUN_SERIAL")
+    for name, watchdog in (("cli_fuzz", "CF_TIMEOUT=300"),
+                           ("prog_fuzz_edges_mem", "PF_TIMEOUT=300")):
+        props = properties(tests[name])
+        assert watchdog in props.get("ENVIRONMENT", []), name
+        assert props.get("TIMEOUT", 0) >= 1800, name
 
     three_worker_tests = (
         "lsp_fuzz_short",

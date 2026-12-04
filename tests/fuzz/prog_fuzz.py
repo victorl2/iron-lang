@@ -83,6 +83,7 @@ Exit status 1 when any program fails; failing programs are kept under
 OUTDIR/fail/.
 """
 import glob
+import hashlib
 import json
 import os
 import random
@@ -90,6 +91,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -160,9 +162,6 @@ SAN = SAN_COMMON + SAN_FLAGS['asan']
 
 def build_asan_rt(rtdir, flavor='asan'):
     san = SAN_COMMON + SAN_FLAGS[flavor]
-    lib = os.path.join(rtdir, f'libironrt_{flavor}.a')
-    if os.path.exists(lib):
-        return lib
     src = os.path.normpath(os.path.join(HERE, '..', '..', 'src'))
     os.makedirs(rtdir, exist_ok=True)
     files = [f for f in glob.glob(os.path.join(src, 'runtime', 'iron_*.c'))
@@ -171,14 +170,29 @@ def build_asan_rt(rtdir, flavor='asan'):
               ('math', 'io', 'time', 'log', 'hint', 'net', 'http', 'tls', 'websocket',
                'encoding', 'json', 'crypto')]
     files += [os.path.join(src, 'util', n) for n in ('stb_ds_impl.c', 'arena.c', 'strbuf.c')]
-    objs = []
-    for f in files:
-        o = os.path.join(rtdir, os.path.basename(f)[:-2] + '.o')
-        subprocess.run(['clang', '-c'] + san + ssl_flags() + [f'-I{src}', f'-I{src}/vendor',
-                        f'-I{src}/stdlib', f, '-o', o], check=True)
-        objs.append(o)
-    subprocess.run(['ar', 'rcs', lib + '.tmp'] + objs, check=True)
-    os.replace(lib + '.tmp', lib)
+    flags = san + ssl_flags() + [f'-I{src}', f'-I{src}/vendor', f'-I{src}/stdlib']
+    # Preprocessing includes the transitive headers and target-specific macros.
+    compiler = shutil.which('clang') or 'clang'
+    key = hashlib.sha256(json.dumps([compiler, flags]).encode())
+    key.update(subprocess.check_output([compiler, '--version']))
+    files.sort()
+    for source in files:
+        key.update(hashlib.sha256(subprocess.check_output(
+            [compiler, *flags, '-E', source])).digest())
+    lib = os.path.join(rtdir, f'libironrt_{flavor}_{key.hexdigest()}.a')
+    if os.path.isfile(lib):
+        return lib
+    # Concurrent invocations may populate the same key. Publish only a
+    # complete archive and keep each compiler's objects private.
+    with tempfile.TemporaryDirectory(dir=rtdir) as work:
+        objs = []
+        for source in files:
+            obj = os.path.join(work, os.path.basename(source)[:-2] + '.o')
+            subprocess.run([compiler, *flags, '-c', source, '-o', obj], check=True)
+            objs.append(obj)
+        archive = os.path.join(work, 'runtime.a')
+        subprocess.run(['ar', 'rcs', archive, *objs], check=True)
+        os.replace(archive, lib)
     return lib
 
 

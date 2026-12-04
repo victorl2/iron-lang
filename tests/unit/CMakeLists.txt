@@ -1304,6 +1304,7 @@ target_compile_definitions(test_runtime_panic_stale_release PRIVATE NDEBUG=1)
 target_compile_options(test_runtime_panic_stale_release PRIVATE -O2)
 add_test(NAME test_runtime_panic_stale_release COMMAND test_runtime_panic_stale_release)
 set_tests_properties(test_runtime_panic_stale_release PROPERTIES
+    RUN_SERIAL TRUE
     LABELS "unit;phase19-invariant"
     TIMEOUT 30
 )

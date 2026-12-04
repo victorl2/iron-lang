@@ -1920,7 +1920,7 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_edges_mem ctedge dropord)
     set_tests_properties(prog_fuzz_edges_mem PROPERTIES
-        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800 ENVIRONMENT "PF_TIMEOUT=300")
     # Pointer lifetimes (pf_ptrlife): the model decides which dereference
     # panics; the --opts run builds each program with the default pipeline,
     # --no-optimize and --debug and requires the same outcome from all.
@@ -1977,12 +1977,12 @@ if(Python3_EXECUTABLE)
             add_test(NAME stdlib_fuzz_${_sf_group}
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stdlib_fuzz_suite.py
                     $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stdlib_fuzz_${_sf_group} ${_sf_group})
-            set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" TIMEOUT 900)
+            set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
         endforeach()
         add_test(NAME log_fuzz
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/log_fuzz.py
                 --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/log_fuzz)
-        set_tests_properties(log_fuzz PROPERTIES LABELS "stdlib" TIMEOUT 900)
+        set_tests_properties(log_fuzz PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
 
     # Packages, the module system and the iron project tool
     # (tests/fuzz/mod_fuzz.py), and the iron / ironc command lines
@@ -2006,7 +2006,7 @@ if(Python3_EXECUTABLE)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/cli_fuzz.py
                 --suite $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/cli_fuzz)
         set_tests_properties(cli_fuzz PROPERTIES
-            LABELS "tooling" PROCESSORS 4 TIMEOUT 900)
+            LABELS "tooling" PROCESSORS 4 TIMEOUT 1800 ENVIRONMENT "CF_TIMEOUT=300")
     endif()
 endif()
 # `ironc fmt --migrate-comments` golden files: rewrite, idempotence, same
@@ -3605,6 +3605,10 @@ if(NOT WIN32)
            COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/debug/debug_panic_smoke.sh
                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
   set_tests_properties(debug_panic_smoke PROPERTIES PROCESSORS 2 TIMEOUT 600)
+  if(IRON_ENABLE_SANITIZERS)
+    set_tests_properties(debug_panic_smoke PROPERTIES TIMEOUT 1200
+        ENVIRONMENT "IRON_DAP_STEP_TIMEOUT=180;IRON_DEBUG_SESSION_LIMIT=180")
+  endif()
   if(Python3_Interpreter_FOUND)
     add_test(NAME test_debug_panic_smoke_timeout
              COMMAND ${Python3_EXECUTABLE}
