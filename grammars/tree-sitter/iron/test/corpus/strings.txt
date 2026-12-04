@@ -114,3 +114,19 @@ func main() {
               (string_literal
                 (interpolation
                   (string_literal))))))))))
+
+==========
+triple-quoted string with JSON, a newline and an interpolation
+==========
+
+val s = """\{"key": "{value}"}
+two quotes "" in text"""
+
+---
+
+(source_file
+  (val_declaration
+    binding: (identifier)
+    value: (string_literal
+      (escape_sequence)
+      (interpolation (identifier)))))

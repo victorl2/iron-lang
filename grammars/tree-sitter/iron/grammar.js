@@ -949,14 +949,12 @@ module.exports = grammar({
     // not encoded in the grammar (tree-sitter does not support optional-
     // marker choice rules without conflicts) but downstream queries can
     // match `(string_literal (interpolation))` for the interpolated shape.
-    string_literal: $ => seq(
-      '"',
-      repeat(choice(
-        $._string_body,
-        $.escape_sequence,
-        $.interpolation,
-      )),
-      '"',
+    string_literal: $ => choice(
+      seq('"', repeat(choice($._string_body, $.escape_sequence, $.interpolation)), '"'),
+      seq('"""', repeat(choice(
+        $._string_body, $.escape_sequence, $.interpolation,
+        token.immediate('"'), token.immediate('""'),
+      )), '"""'),
     ),
 
     // A `}` inside a string is text (`"}"` in an interpolation, #382).
