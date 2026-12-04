@@ -2,7 +2,7 @@ name: parity
 
 # HARD-24 (Phase 7 Plan 07-08) — dedicated Core-Value parity gate.
 #
-# A single-job workflow produces a stable GitHub-status-check name (`parity`)
+# The test job produces a stable GitHub-status-check name (`parity`)
 # that can be wired into branch protection as a required status check. This
 # is intentionally NOT a matrix: branch-protection required-check names match
 # exactly, so `parity` is load-bearing — do not rename, do not introduce a
@@ -20,10 +20,25 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
   parity:
+    needs: scope
+    # Keep the named check red if the scope job could not classify the diff.
+    if: >-
+      !cancelled() &&
+      (needs.scope.result != 'success' || !needs.scope.outputs.suites ||
+       contains(fromJSON(needs.scope.outputs.suites), 'parity'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Require a successful scope classification
+        if: needs.scope.result != 'success' || !needs.scope.outputs.suites
+        run: |
+          echo "::error::CI scope classification failed or returned no result"
+          exit 1
+
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/toolchain
@@ -62,7 +77,7 @@ jobs:
           fi
 
       - name: Upload parity log on failure
-        if: failure()
+        if: failure() && steps.parity.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: parity-output

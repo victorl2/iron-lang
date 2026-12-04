@@ -1,0 +1,27 @@
+name: Select CI suites
+
+on:
+  workflow_call:
+    outputs:
+      suites:
+        description: JSON array of suites selected by the changed files
+        value: ${{ jobs.classify.outputs.suites }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          sparse-checkout: scripts/ci
+      - name: Select suites from the tested diff
+        id: plan
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci/ci_scope.py

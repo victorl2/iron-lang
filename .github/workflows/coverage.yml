@@ -30,6 +30,8 @@ on:
       - 'CMakeLists.txt'
       - 'scripts/coverage.sh'
       - '.github/workflows/coverage.yml'
+      - '.github/workflows/ci-scope.yml'
+      - 'scripts/ci/ci_scope.py'
   pull_request:
     branches: [main]
     paths:
@@ -38,6 +40,8 @@ on:
       - 'CMakeLists.txt'
       - 'scripts/coverage.sh'
       - '.github/workflows/coverage.yml'
+      - '.github/workflows/ci-scope.yml'
+      - 'scripts/ci/ci_scope.py'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -49,7 +53,14 @@ permissions:
   actions: read
 
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+    permissions:
+      contents: read
+
   coverage:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites), 'coverage')
     runs-on: ubuntu-latest
     # The instrumented corpus takes about 108 minutes before the serial
     # optimizer parity test starts. Leave time for parity and report upload.
