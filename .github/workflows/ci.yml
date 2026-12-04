@@ -188,8 +188,8 @@ jobs:
           tests/integration/run_integration.sh build/ironc
 
   build-and-test-windows:
-    needs: changes
-    if: needs.changes.outputs.ci == 'true'
+    needs: [scope, changes]
+    if: contains(fromJSON(needs.scope.outputs.suites), 'windows')
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -337,7 +337,7 @@ jobs:
   # selected owner's result so package-only changes are gated by their tests.
   build-and-test-release:
     if: ${{ always() }}
-    needs: [scope, changes, native-release, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]
+    needs: [scope, changes, native-release, build-and-test-windows, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: Verify selected CI results
@@ -357,6 +357,7 @@ jobs:
           suites = json.loads(jobs["scope"]["outputs"]["suites"])
           owners = {
               "native-release": "core",
+              "build-and-test-windows": "windows",
               "tree-sitter-wasm": "grammar",
               "textmate": "textmate",
               "vscode-package-dryrun": "vscode",
