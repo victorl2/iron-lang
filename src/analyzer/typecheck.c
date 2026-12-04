@@ -12629,7 +12629,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             int if_kill_mark = narrowing_mark(ctx);
             for (int i = 0; i < n_conds; i++) {
                 Iron_Type *cond_type = check_expr(ctx, conds[i]);
-                check_bool_condition(ctx, cond_type, conds[i]->span,
+                check_bool_condition(ctx, cond_type, conds[i] ? conds[i]->span : is_s->span,
                                      i == 0 ? "if condition must be Bool" : "elif condition must be Bool");
                 if (track_init) {
                     shfree(ctx->unassigned_fields);
@@ -12698,7 +12698,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
             Iron_Type *cond_type = check_expr(ctx, ws->condition);
-            check_bool_condition(ctx, cond_type, ws->condition->span, "while condition must be Bool");
+            check_bool_condition(ctx, cond_type, ws->span, "while condition must be Bool");
             /* Phase 85 INIT-04/06: while bodies may execute zero times, so
              * writes inside the body do NOT remove fields from the outer
              * unassigned set. Snapshot the set, traverse the body (so E0246
