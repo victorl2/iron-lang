@@ -44,6 +44,36 @@
   #include <malloc.h>
 #endif
 #include <stdarg.h>
+#if defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
+
+unsigned iron_simd_cpu_features(void) {
+    const char *cap = getenv("IRON_CPU");
+    unsigned features = 0;
+#if defined(__x86_64__) || defined(_M_X64)
+    if (cap && !strcmp(cap, "x86-64")) return 0;
+    if (__builtin_cpu_supports("x86-64-v2")) features |= 1u;
+    if (cap && !strcmp(cap, "x86-64-v2")) return features;
+    if (__builtin_cpu_supports("x86-64-v3")) features |= 2u;
+    if (cap && !strcmp(cap, "x86-64-v3")) return features;
+    if (__builtin_cpu_supports("x86-64-v4")) features |= 4u;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    if (cap && (!strcmp(cap, "armv8-a") || !strcmp(cap, "baseline"))) return 0;
+#if defined(__linux__)
+    unsigned long hw = getauxval(AT_HWCAP);
+    if ((hw & (HWCAP_AES | HWCAP_PMULL)) == (HWCAP_AES | HWCAP_PMULL)) features |= 8u;
+#elif defined(__APPLE__)
+    int pmull = 0;
+    size_t size = sizeof(pmull);
+    if (!sysctlbyname("hw.optional.arm.FEAT_PMULL", &pmull, &size, NULL, 0) && pmull) features |= 8u;
+#elif defined(_WIN32)
+    if (IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)) features |= 8u;
+#endif
+#endif
+    return cap && !strcmp(cap, "baseline") ? 0 : features;
+}
 
 /* ── Memory ─────────────────────────────────────────────────────────────── */
 

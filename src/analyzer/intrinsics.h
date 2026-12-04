@@ -55,6 +55,8 @@ typedef enum {
     IRON_INTR_HINT_PREFETCH,
     IRON_INTR_HINT_LIKELY,
     IRON_INTR_HINT_UNLIKELY,
+    IRON_INTR_TARGET_WIDTH,
+    IRON_INTR_TARGET_HAS,
 
     /* Views (manual 2.15). */
     IRON_INTR_STRING_BYTES,      /* s.bytes() -> Bytes                     */
@@ -117,6 +119,7 @@ enum {
     IRON_INTR_RECV_INT       = 1u << 0,  /* every integer type              */
     IRON_INTR_RECV_SIGNED    = 1u << 1,  /* signed integer types only       */
     IRON_INTR_RECV_FLOAT     = 1u << 2,  /* Float, Float32, Float64         */
+    IRON_INTR_RECV_TARGET    = 1u << 20,
     IRON_INTR_RECV_HINT      = 1u << 3,  /* the Hint namespace              */
     IRON_INTR_RECV_STRING    = 1u << 4,  /* String values                   */
     IRON_INTR_RECV_LIST      = 1u << 5,  /* [T], [T; N], [T; <=N]           */
@@ -226,6 +229,8 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
       "The value whose bit pattern is bits (T.from_bits(u))." },
     { "prefetch", IRON_INTR_HINT_PREFETCH, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
       "func prefetch(view: View[E], offset: Int)", "Hint that an element of a view will be read soon." },
+    { "has", IRON_INTR_TARGET_HAS, IRON_INTR_RECV_TARGET | IRON_INTR_RECV_STATIC,
+      "func has(feature: Int) -> Bool", "Test a feature of the current function target." },
     { "likely", IRON_INTR_HINT_LIKELY, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
       "func likely(c: Bool) -> Bool",
       "Returns c and tells the optimizer it is usually true." },

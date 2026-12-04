@@ -2683,8 +2683,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     IronHIR_Expr *obj = expr->method_call.object;
     Iron_Type *recv_t = obj ? obj->type : NULL;
     bool is_static = (id >= IRON_INTR_SIMD_SPLAT && id <= IRON_INTR_SIMD_LOAD_OR) ||
-                     id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_PREFETCH || id == IRON_INTR_HINT_LIKELY ||
-                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_STRING_FROM_UTF8 ||
+                     id == IRON_INTR_HINT_PREFETCH || id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_LIKELY ||
+                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_TARGET_WIDTH || id == IRON_INTR_TARGET_HAS || id == IRON_INTR_STRING_FROM_UTF8 ||
                      id == IRON_INTR_SB_NEW || id == IRON_INTR_SB_WITH_CAPACITY;
     IronLIR_ValueId *args = NULL;
     TempOwned *temps = NULL;
@@ -2761,6 +2761,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             break;
         }
         case IRON_INTR_HINT_PREFETCH: r = intr_call(ctx, "iron_hint_prefetch", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_TARGET_WIDTH: r = intr_call(ctx, "iron_simd_target_width", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_TARGET_HAS: r = intr_call(ctx, "iron_simd_target_has", NULL, args, argc, type, false, span); break;
         case IRON_INTR_HINT_LIKELY:   r = intr_call(ctx, "iron_hint_likely", NULL, args, argc, type, false, span); break;
         case IRON_INTR_HINT_UNLIKELY: r = intr_call(ctx, "iron_hint_unlikely", NULL, args, argc, type, false, span); break;
 
@@ -2952,6 +2954,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 [IRON_HIR_BINOP_BOR] = "iron_simd_bor",
                 [IRON_HIR_BINOP_BXOR] = "iron_simd_bxor",
             };
+            Iron_Type *lt = expr->binop.left->type, *rt = expr->binop.right->type;
+            if (lt->kind != IRON_TYPE_SIMD)
+                left = intr_call(ctx, "iron_t_simd_splat", NULL, &left, 1, rt, false, span);
+            if (rt->kind != IRON_TYPE_SIMD)
+                right = intr_call(ctx, "iron_t_simd_splat", NULL, &right, 1, lt, false, span);
             IronLIR_ValueId args[] = {left, right};
             return intr_call(ctx, helpers[op], NULL, args, 2, type, false, span);
         }
@@ -2982,6 +2989,9 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     case IRON_HIR_EXPR_UNOP: {
         IronLIR_ValueId operand = lower_expr(ctx, expr->unop.operand);
         if (!ctx->current_block) return IRON_LIR_VALUE_INVALID;
+        if (type && type->kind == IRON_TYPE_SIMD)
+            return intr_call(ctx, expr->unop.op == IRON_HIR_UNOP_NEG ? "iron_simd_neg" : "iron_simd_not",
+                             NULL, &operand, 1, type, false, span);
         IronLIR_InstrKind kind;
         switch (expr->unop.op) {
         case IRON_HIR_UNOP_NEG:  kind = IRON_LIR_NEG;  break;
@@ -6628,6 +6638,8 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
      * of a stack-local (set by Plan 20-02a's mark_takes_local_addr_pass). */
     lir_func->takes_local_addr = hir_func->takes_local_addr;
     lir_func->hints = hir_func->hints;
+    lir_func->target_features = hir_func->target_features;
+    lir_func->multiversion = hir_func->multiversion;
     /* Phase 22 READ-08: pure pass-through propagation HIR -> LIR.
      * Consumed by emit_c.c emit_func_use_sret helper for symmetric
      * sret ABI at function-decl and call-site emission. */

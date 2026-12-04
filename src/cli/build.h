@@ -35,6 +35,10 @@ typedef struct {
     bool        warn_fusion_break; /* --warn-fusion-break: emit diagnostics at fusion chain break points */
     bool        report_compression; /* --report-compression: show which fields were narrowed */
     bool        report_bounds_checks; /* --report-bounds-checks: list the bounds checks left after optimization */
+    const char *target_cpu;      /* CPU requested for generated code. */
+    const char *clang_cl_cpu_flag;
+    const char *cpu_flag;        /* Validated Clang argument, set by iron_build. */
+    const char *simd_mode;       /* dispatch, baseline, off (default dispatch). */
     IronBuildTarget target;   /* --target=native|web|<os>-<arch>. Default IRON_TARGET_NATIVE. */
     const struct IronCrossTarget *cross_target; /* when target == IRON_TARGET_CROSS */
     bool            release;  /* --release flag. Native: clang -O2. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */

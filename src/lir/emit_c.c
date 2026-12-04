@@ -10782,11 +10782,31 @@ static bool emit_func_needs_no_tre(IronLIR_Func *fn) {
     return false;
 }
 
+typedef struct {
+    unsigned feature;
+    const char *arch;
+    const char *attr;
+    unsigned query_bits;
+} SimdTarget;
+
+static const SimdTarget simd_targets[] = {
+    {IRON_CPU_X86_V2, "defined(__x86_64__)", "arch=x86-64-v2", 3},
+    {IRON_CPU_X86_V3, "defined(__x86_64__)", "arch=x86-64-v3", 7},
+    {IRON_CPU_X86_V4, "defined(__x86_64__)", "arch=x86-64-v4", 15},
+    {IRON_CPU_ARM_AES, "defined(__aarch64__)", "aes", 48},
+};
+
 void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                          EmitCtx *ctx, bool with_newline) {
     const char *c_name = fn->is_extern && fn->extern_c_name
                         ? fn->extern_c_name
                         : emit_mangle_func_name(fn->name, ctx->arena);
+    for (size_t i = 0; fn->target_features && i < 4; i++) {
+        if (fn->target_features != simd_targets[i].feature) continue;
+        iron_strbuf_appendf(sb, "\n#if %s && !defined(IRON_SIMD_SCALAR)\n"
+                            "__attribute__((target(\"%s\")))\n#endif\n",
+                            simd_targets[i].arch, simd_targets[i].attr);
+    }
     if (emit_func_needs_no_tre(fn)) iron_strbuf_appendf(sb, "IRON_NO_TRE ");
     if (fn->hints & IRON_HINT_INLINE)   iron_strbuf_appendf(sb, "__attribute__((always_inline)) ");
     if (fn->hints & IRON_HINT_NOINLINE) iron_strbuf_appendf(sb, "__attribute__((noinline)) ");
@@ -11695,8 +11715,87 @@ static void emit_closing_line(Iron_StrBuf *body, IronLIR_Func *fn) {
     *body = out;
 }
 
+/* A dispatcher's address and ABI stay constant. Each clone compiles the same
+ * body with its architecture's target attribute. Renaming the symbol in the
+ * clone also keeps recursive calls within the selected implementation. */
+static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
+    const char *name = emit_mangle_func_name(fn->name, ctx->arena);
+    Iron_StrBuf raw = iron_strbuf_create(4096);
+    emit_func_body_into(ctx, fn, &raw);
+    if (g_emit_line_directives) {
+        Iron_StrBuf debug = iron_strbuf_create(raw.len + 256);
+        emit_closing_line(&raw, fn);
+        emit_debug_body(&debug, &raw);
+        iron_strbuf_free(&raw);
+        raw = debug;
+    }
+    Iron_StrBuf *out = &ctx->implementations;
+    iron_strbuf_appendf(out, "\n#if defined(IRON_SIMD_BASELINE) || !(0");
+    for (size_t i = 0; i < 4; i++)
+        if (fn->multiversion & simd_targets[i].feature)
+            iron_strbuf_appendf(out, " || %s", simd_targets[i].arch);
+    iron_strbuf_appendf(out, ")\n#define IRON_SIMD_CLONE\n");
+    iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
+    iron_strbuf_appendf(out, "\n#undef IRON_SIMD_CLONE\n#else\n"
+                             "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static\n", name, name);
+    iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
+    iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n", name);
+    for (size_t i = 0; i < 4; i++) {
+        const SimdTarget *t = &simd_targets[i];
+        if (!(fn->multiversion & t->feature)) continue;
+        iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
+                                 "#define IRON_SIMD_CLONE static __attribute__((target(\"%s\")))\n",
+                                 t->arch, name, name, t->feature, t->attr);
+        iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
+        iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
+        iron_strbuf_appendf(out, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
+        iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n#endif\n", name);
+    }
+    iron_strbuf_free(&raw);
+    emit_func_signature(out, fn, ctx, false);
+    iron_strbuf_appendf(out, " {\n    typedef __typeof__(&iron__simd_%s_base) __iron_simd_impl_t;\n"
+                             "    static _Atomic(__iron_simd_impl_t) __iron_simd_cached;\n"
+                             "    __iron_simd_impl_t __iron_simd_f = __c11_atomic_load(&__iron_simd_cached, __ATOMIC_RELAXED);\n"
+                             "    if (!__iron_simd_f) {\n"
+                             "        unsigned __iron_simd_caps = iron_simd_cpu_features();\n"
+                             "        __iron_simd_f = iron__simd_%s_base;\n", name, name);
+    for (size_t i = 0; i < 4; i++) {
+        const SimdTarget *t = &simd_targets[i];
+        if (!(fn->multiversion & t->feature)) continue;
+        iron_strbuf_appendf(out, "#if %s\n        if (__iron_simd_caps & %u) __iron_simd_f = iron__simd_%s_%u;\n#endif\n",
+                            t->arch, t->feature, name, t->feature);
+    }
+    bool sret = emit_func_use_sret(fn);
+    bool returns = fn->return_type && fn->return_type->kind != IRON_TYPE_VOID && !sret;
+    iron_strbuf_appendf(out, "        __c11_atomic_store(&__iron_simd_cached, __iron_simd_f, __ATOMIC_RELAXED);\n    }\n    %s__iron_simd_f(%s",
+                        returns ? "return " : "", sret ? "_sret" : "");
+    for (int i = 0; i < fn->param_count; i++) {
+        const char *arg = emit_vname(i + 1);
+        iron_strbuf_appendf(out, "%s%s", i || sret ? ", " : "", arg);
+        if (fn->param_is_var && fn->param_is_var[i]) continue;
+        if (fn->params[i].type && fn->params[i].type->kind == IRON_TYPE_ARRAY) {
+            ArrayParamMode mode = emit_get_array_param_mode(ctx, fn->name, i);
+            if (mode == ARRAY_PARAM_CONST_PTR || mode == ARRAY_PARAM_MUT_PTR)
+                iron_strbuf_appendf(out, ", %s_len", arg);
+        }
+    }
+    iron_strbuf_appendf(out, ");\n}\n#endif\n");
+    emit_line_reset(out);
+}
+
 static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
+    if (fn->multiversion) {
+        emit_multiversion(ctx, fn);
+        return;
+    }
     if (!is_lifted_func(fn->name)) {
+        for (size_t i = 0; fn->target_features && i < 4; i++) {
+            const SimdTarget *t = &simd_targets[i];
+            if (t->feature != fn->target_features) continue;
+            iron_strbuf_appendf(&ctx->implementations,
+                "#if %s && !defined(IRON_SIMD_SCALAR)\n#undef IRON_SIMD_LOCAL_FEATURES\n"
+                "#define IRON_SIMD_LOCAL_FEATURES %uu\n#endif\n", t->arch, t->query_bits);
+        }
         if (g_emit_line_directives) {
             Iron_StrBuf body = iron_strbuf_create(4096);
             emit_func_body_into(ctx, fn, &body);
@@ -11706,6 +11805,8 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
         } else {
             emit_func_body_into(ctx, fn, &ctx->implementations);
         }
+        if (fn->target_features)
+            iron_strbuf_appendf(&ctx->implementations, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
         emit_line_reset(&ctx->implementations);
         return;
     }
@@ -12771,6 +12872,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         arrfree(fusible_calls);
     }
 
+    if (fn->multiversion) iron_strbuf_appendf(sb, "IRON_SIMD_CLONE ");
     emit_func_signature(sb, fn, ctx, false);
     iron_strbuf_appendf(sb, " {\n");
 

@@ -216,6 +216,13 @@ enum {
     IRON_HINT_NOINLINE = 1u << 1,
     IRON_HINT_COLD     = 1u << 2,
 };
+
+enum {
+    IRON_CPU_X86_V2 = 1,
+    IRON_CPU_X86_V3 = 2,
+    IRON_CPU_X86_V4 = 4,
+    IRON_CPU_ARM_AES = 8,
+};
 #define IRON_ALIGN_CACHELINE 0xFFFFu
 
 /* ── Top-level declarations ──────────────────────────────────────────────── */
@@ -408,6 +415,8 @@ typedef struct {
      * (`ironc build --test`); other builds drop it after checking. */
     bool               is_test;
     const char        *test_name;
+    uint8_t            target_features;
+    uint8_t            multiversion;
     uint8_t            hints;     /* IRON_HINT_* from `//iron:` directives */
     /* `static func` in an interface body: a function of the implementing
      * type, called as `T.f(args)` (no receiver). */
@@ -1045,6 +1054,7 @@ typedef struct {
     /* The parser cannot distinguish `Enum.lowercase_variant` from a static
      * member access. The resolver uses this bit to reinterpret the node once
      * it knows that the receiver names an enum. */
+    int                simd_query; /* Positive = target query, negative = CPU feature bit. */
     bool               is_enum_candidate;
 } Iron_FieldAccess;
 

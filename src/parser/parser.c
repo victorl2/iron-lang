@@ -439,6 +439,33 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` it is for");
             continue;
         }
+        bool target = vl >= 7 && !memcmp(v, "target=", 7);
+        bool multi = vl >= 13 && !memcmp(v, "multiversion=", 13);
+        if (target || multi) {
+            unsigned features = 0;
+            const char *pos = v + (target ? 7 : 13), *end = v + vl;
+            bool valid = pos < end;
+            while (valid && pos < end) {
+                const char *comma = memchr(pos, ',', (size_t)(end - pos));
+                const char *next = comma ? comma : end;
+                size_t n = (size_t)(next - pos);
+                unsigned feature = n == 9 && !memcmp(pos, "x86-64-v2", n) ? IRON_CPU_X86_V2 :
+                                   n == 9 && !memcmp(pos, "x86-64-v3", n) ? IRON_CPU_X86_V3 :
+                                   n == 9 && !memcmp(pos, "x86-64-v4", n) ? IRON_CPU_X86_V4 :
+                                   n == 9 && !memcmp(pos, "arm64+aes", n) ? IRON_CPU_ARM_AES : 0;
+                valid = feature && !(features & feature) && (!comma || (multi && comma + 1 < end));
+                features |= feature;
+                pos = comma ? comma + 1 : end;
+            }
+            Iron_FuncDecl *fd = n->kind == IRON_NODE_FUNC_DECL ? (Iron_FuncDecl *)n : NULL;
+            if (!valid || !fd || fd->is_extern || dirs[i].trailing || fd->target_features || fd->multiversion) {
+                iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_SIMD_TARGET, sp,
+                               "invalid or conflicting SIMD target directive",
+                               "use target=LEVEL or multiversion=LEVEL,... above a function definition");
+            } else if (target) fd->target_features = (uint8_t)features;
+            else fd->multiversion = (uint8_t)features;
+            continue;
+        }
         uint8_t fhint = (vl == 6 && memcmp(v, "inline", 6) == 0) ? IRON_HINT_INLINE
                       : (vl == 8 && memcmp(v, "noinline", 8) == 0) ? IRON_HINT_NOINLINE
                       : (vl == 4 && memcmp(v, "cold", 4) == 0) ? IRON_HINT_COLD : 0;

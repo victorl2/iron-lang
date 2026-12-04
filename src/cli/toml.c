@@ -301,6 +301,8 @@ IronProject *iron_toml_parse(const char *path) {
                     section = 3;
                 } else if (strcmp(sec_name, "fmt") == 0) {   /* Phase 5 Plan 05-01 (D-02) */
                     section = 4;
+                } else if (!strcmp(sec_name, "build")) {
+                    section = 5;
                 } else {
                     /* Unknown section: check if it's a typo of a known one (Levenshtein ≤2). */
                     int best_dist = INT_MAX;
@@ -331,7 +333,7 @@ IronProject *iron_toml_parse(const char *path) {
         char *key = trim(s);
         char *val_str = trim(eq + 1);
 
-        if (section == 1 && !proj->error) {
+        if ((section == 1 || section == 5) && !proj->error) {
             /* A malformed string in [package] stops iron (proj->error). */
             const char *verr = NULL;
             char *probe = extract_value_err(val_str, &verr);
@@ -365,6 +367,14 @@ IronProject *iron_toml_parse(const char *path) {
                  * compared by project_build.c's check_iron_version helper. */
                 free(proj->iron_constraint);
                 proj->iron_constraint = extract_value(val_str);
+            }
+        } else if (section == 5) {
+            if (!strcmp(key, "target_cpu")) {
+                free(proj->target_cpu);
+                proj->target_cpu = extract_value(val_str);
+            } else if (!strcmp(key, "simd")) {
+                free(proj->simd);
+                proj->simd = extract_value(val_str);
             }
         } else if (section == 2) {
             /* Legacy [dependencies]: remember the first real entry so the
@@ -493,6 +503,8 @@ void iron_toml_free(IronProject *proj) {
     free(proj->type);
     free(proj->description);
     free(proj->iron_constraint);   /* Phase 95 PIN-01 */
+    free(proj->target_cpu);
+    free(proj->simd);
     free(proj->legacy_dep_name);
     /* [web] section (Phase 2 — WEB-MANIFEST-01) */
     free(proj->web.title);

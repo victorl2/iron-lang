@@ -183,6 +183,7 @@ typedef struct {
      * start: `if c { x = null }` leaves x un-narrowed after the if. */
     const char       **narrow_kills;
     Iron_Program      *program;              /* for method return type lookup */
+    unsigned           target_features;
     int                spawn_body_depth;     /* value returns infer a task result only here */
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
@@ -4698,6 +4699,7 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (prim && iron_type_is_float(prim)) recv = IRON_INTR_RECV_FLOAT;
     else if (prim && intr_is_signed(prim)) recv = IRON_INTR_RECV_SIGNED | IRON_INTR_RECV_INT;
     else if (prim) recv = IRON_INTR_RECV_INT;
+    else if (!strcmp(type_name, "Target")) recv = IRON_INTR_RECV_TARGET;
     else if (strcmp(type_name, "Hint") == 0) recv = IRON_INTR_RECV_HINT;
     else if (strcmp(type_name, "String") == 0) recv = IRON_INTR_RECV_STRING;
     else if (strcmp(type_name, "StringBuilder") == 0) recv = IRON_INTR_RECV_SB;
@@ -4720,6 +4722,10 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             intr_arg(ctx, mc, 1, int_t);
             return intr_finish(mc, info->id, iron_type_make_primitive(IRON_TYPE_VOID));
         }
+        case IRON_INTR_TARGET_HAS:
+            if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
+            intr_arg(ctx, mc, 0, int_t);
+            return intr_finish(mc, info->id, bool_t);
         case IRON_INTR_HINT_LIKELY:
         case IRON_INTR_HINT_UNLIKELY:
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
@@ -6086,6 +6092,18 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            Iron_Symbol *target_sym = tc_lookup(ctx, id->name);
+            if (target_sym && target_sym->decl_node && target_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
+                unsigned required = ((Iron_FuncDecl *)target_sym->decl_node)->target_features;
+                bool compatible = ctx->target_features == required ||
+                    (required < IRON_CPU_ARM_AES && ctx->target_features < IRON_CPU_ARM_AES &&
+                     ctx->target_features >= required);
+                if (required && (node != ctx->call_callee || !compatible)) {
+                    emit_error(ctx, IRON_ERR_SIMD_TARGET, node->span,
+                               "target-specific function cannot be called or captured from this context",
+                               "use a multiversion entry point or an equally capable target on the caller");
+                }
+            }
             /* A built-in function (println, len, ...) has no function
              * value: the C emitter writes its calls inline. Naming one
              * anywhere but as a callee built a closure from nothing. */
@@ -7377,6 +7395,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
             /* Check arg count */
             int expected_count = callee_type->func.param_count;
+            if (ctx->target_features) {
+                for (int i = -1; i < expected_count; i++) {
+                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
+                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                        emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
+                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+                }
+            }
+
 
             /* Phase 18 PARM-03: lookup callee FuncDecl once for per-param
              * is_var enforcement at the call site. Free-function path; the
@@ -9475,6 +9502,25 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+            if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
+                const char *ns = ((Iron_Ident *)fa->object)->name;
+                if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
+                    if (!strcmp(ns, "Target") && !strcmp(fa->field, "simd_bytes"))
+                        fa->simd_query = IRON_INTR_TARGET_WIDTH;
+                    if (!strcmp(ns, "CpuFeature")) {
+                        static const char *const features[] = {
+                            "Sse2", "Ssse3", "Avx2", "Avx512bw", "Neon", "Pmull", "Simd128", "Pclmul"
+                        };
+                        for (unsigned i = 0; i < sizeof(features)/sizeof(features[0]); i++)
+                            if (!strcmp(features[i], fa->field)) fa->simd_query = -(int)(1u << i);
+                    }
+                    if (!fa->simd_query)
+                        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, fa->span, "unknown target property or CPU feature", NULL);
+                    result = iron_type_make_primitive(fa->simd_query ? IRON_TYPE_INT : IRON_TYPE_ERROR);
+                    fa->resolved_type = result;
+                    break;
+                }
+            }
             if (fa->reflected_field) {
                 emit_error(ctx, IRON_ERR_REFLECTION_CONTEXT, fa->span,
                            "reflected field access is only valid during compile-time field expansion",
@@ -10337,7 +10383,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 ctx->in_drop_method = false;
                 int saved_iter_lists = ctx->iter_list_count;
                 ctx->iter_list_count = 0;
+                unsigned saved_target = ctx->target_features;
+                ctx->target_features = 0;
                 if (le->body) check_stmt(ctx, le->body);
+                ctx->target_features = saved_target;
                 ctx->iter_list_count = saved_iter_lists;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
@@ -12741,6 +12790,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             bool saved_par = ctx->loop_is_parallel;
             ctx->loop_depth++;
             ctx->loop_is_parallel = fs->is_parallel;
+            unsigned saved_target = ctx->target_features;
+            if (fs->is_parallel) ctx->target_features = 0;
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
             /* The growable list this loop reads in place (#734). */
@@ -12761,6 +12812,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             } else {
                 if (fs->body) check_stmt(ctx, fs->body);
             }
+            ctx->target_features = saved_target;
             if (iter_pushed) ctx->iter_list_count--;
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
@@ -13310,7 +13362,10 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 ctx->defer_depth = 0;
                 ctx->current_return_type = NULL;
                 ctx->spawn_body_depth++;
+                unsigned saved_target = ctx->target_features;
+                ctx->target_features = 0;
                 if (ss->body) check_stmt(ctx, ss->body);
+                ctx->target_features = saved_target;
                 ctx->spawn_body_depth--;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
@@ -13815,6 +13870,16 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     ctx->global_scope = saved_global_scope;
 
     fd->resolved_param_types = param_types;
+    if (fd->target_features || fd->multiversion) {
+        if (fd->name && !strcmp(fd->name, "main"))
+            emit_error(ctx, IRON_ERR_SIMD_TARGET, fd->span, "main must use the program baseline", NULL);
+        for (int i = -1; i < fd->param_count; i++) {
+            Iron_Type *t = i < 0 ? ret_type : param_types[i];
+            if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                emit_error(ctx, IRON_ERR_SIMD_ABI, fd->span,
+                           "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+        }
+    }
 
     /* Build and assign function type to the global symbol */
     Iron_Symbol *func_sym = iron_scope_lookup(ctx->global_scope, fd->name);
@@ -13834,10 +13899,14 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                   p->is_var, param_types[i]);
     }
 
+    unsigned saved_target = ctx->target_features;
+    /* A dispatched body may call baseline helpers, but its clones use differing vector ABIs. */
+    ctx->target_features = fd->multiversion ? 16u : fd->target_features;
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
         check_block_stmts(ctx, body->stmts, body->stmt_count);
     }
+    ctx->target_features = saved_target;
 
     /* Phase 4 Plan 04-01 (EDIT-07): missing-return walker (code 236).
      * Runs AFTER body check so `current_return_type` narrowing and

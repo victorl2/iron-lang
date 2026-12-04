@@ -559,72 +559,9 @@ void Iron_stringbuilder__release(int64_t data);
        _r; })
 
 
-// Vector builtins expand in generated code with the particular lane type and count.
-// Keep all pointer arithmetic after range validation, including for empty views.
 IRON_INTR_FN int64_t iron_view_block_count(int64_t len, int64_t lanes) {
     return len / lanes + (len % lanes != 0);
 }
-#define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof((v)[0])))
-#define iron_t_simd_splat(T, x) ((T)(x))
-#define iron_t_simd_zero(T) ((T)0)
-#define iron_t_simd_iota(T) ({ T _v; for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) _v[_j] = _j; _v; })
-#define iron_t_simd_load(T, view, index) ({ \
-    __auto_type _b = (view); int64_t _i = (index); T _v; \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
-    __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); _v; })
-#define iron_t_simd_load_or(T, view, index, fill) ({ \
-    __auto_type _b = (view); int64_t _i = (index); T _v = (T)(fill); \
-    if ((uint64_t)_i >= (uint64_t)_b.len) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
-    int64_t _n = _b.len - _i; if (_n > IRON_SIMD_LANES(_v)) _n = IRON_SIMD_LANES(_v); \
-    __builtin_memcpy(&_v, _b.ptr + _i, (size_t)_n * sizeof(*_b.ptr)); _v; })
-#define iron_simd_store(value, view, index) do { \
-    __auto_type _v = (value); __auto_type _b = (view); int64_t _i = (index); \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
-    __builtin_memcpy(_b.ptr + _i, &_v, sizeof(_v)); } while (0)
-#define iron_simd_lane(value, index) ({ \
-    __auto_type _v = (value); int64_t _i = (index); \
-    if ((uint64_t)_i >= (uint64_t)IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, IRON_SIMD_LANES(_v)); \
-    _v[_i]; })
-#define iron_simd_with(value, index, x) ({ \
-    __auto_type _v = (value); int64_t _i = (index); \
-    if ((uint64_t)_i >= (uint64_t)IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, IRON_SIMD_LANES(_v)); \
-    _v[_i] = (x); _v; })
-#define iron_t_simd_lookup(T, table, indices) ({ \
-    __auto_type _tbl = (table); T _idx = (indices), _out; \
-    for (int _j = 0; _j < IRON_SIMD_LANES(_out); _j++) _out[_j] = _tbl[_idx[_j] & 15]; _out; })
-#if defined(__clang__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define iron_simd_bits(value) ({ \
-    __auto_type _v = (value); uint64_t _bits = 0; \
-    typedef _Bool _Packed __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
-    _Packed _packed = __builtin_convertvector(_v != 0, _Packed); \
-    __builtin_memcpy(&_bits, &_packed, sizeof(_packed)); \
-    _bits & (UINT64_MAX >> (64 - IRON_SIMD_LANES(_v))); })
-#else
-#define iron_simd_bits(value) ({ \
-    __auto_type _v = (value); uint64_t _bits = 0; \
-    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) _bits |= (uint64_t)(_v[_j] != 0) << _j; _bits; })
-#endif
-#define iron_simd_count(value) ({ \
-    __auto_type _v = (value); int64_t _count = 0; \
-    for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) _count += _v[_j] != 0; _count; })
-#define iron_simd_any(v) (__builtin_reduce_or(v) != 0)
-#define iron_simd_all(v) (__builtin_reduce_and(v) != 0)
-#define iron_simd_none(v) (__builtin_reduce_or(v) == 0)
-#define iron_simd_add(a, b) ((a) + (b))
-#define iron_simd_sub(a, b) ((a) - (b))
-#define iron_simd_mul(a, b) ((a) * (b))
-#define iron_simd_div(a, b) ((a) / (b))
-#define iron_t_simd_eq(T, a, b) ((T)((a) == (b)))
-#define iron_t_simd_neq(T, a, b) ((T)((a) != (b)))
-#define iron_t_simd_lt(T, a, b) ((T)((a) < (b)))
-#define iron_t_simd_lte(T, a, b) ((T)((a) <= (b)))
-#define iron_t_simd_gt(T, a, b) ((T)((a) > (b)))
-#define iron_t_simd_gte(T, a, b) ((T)((a) >= (b)))
-#define iron_simd_band(a, b) ((a) & (b))
-#define iron_simd_bor(a, b) ((a) | (b))
-#define iron_simd_bxor(a, b) ((a) ^ (b))
-#define iron_simd_select(mask, a, b) ((mask) ? (a) : (b))
-#define iron_simd_add_sat(a, b) __builtin_elementwise_add_sat((a), (b))
-#define iron_simd_sub_sat(a, b) __builtin_elementwise_sub_sat((a), (b))
+#include "runtime/iron_simd.h"
 
 #endif /* IRON_INTRINSICS_H */

@@ -805,6 +805,7 @@ static int build_src_list(const char **argv_buf, int *ai_out,
     argv_buf[ai++] = "/O2";
     /* Int overflow wraps (section 10.6): the same -fwrapv the other hosts
      * pass. clang-cl already relaxes strict aliasing, as MSVC does. */
+    if (opts.clang_cl_cpu_flag) argv_buf[ai++] = opts.clang_cl_cpu_flag;
     argv_buf[ai++] = "/clang:-fwrapv";
     /* Float arithmetic is IEEE double, rounded after every operation:
      * no fused multiply-add (section 10.6). */
@@ -904,6 +905,7 @@ static int build_src_list(const char **argv_buf, int *ai_out,
      * aliasing are UB that -O2/-O3 will exploit (checks deleted, wrong code).
      * Iron semantics: Int overflow wraps; pointer-heavy runtime is exempt
      * from strict aliasing. */
+    if (opts.cpu_flag) argv_buf[ai++] = opts.cpu_flag;
     argv_buf[ai++] = "-fwrapv";
     /* Overflow wraps by definition: clang's warning on the C is noise. */
     argv_buf[ai++] = "-Wno-integer-overflow";
@@ -1214,6 +1216,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     argv_buf[ai++] = "-std=gnu17";
     /* Mirror invoke_clang: wrap-on-overflow + no strict aliasing for all
      * Iron-emitted C (see the main link path for rationale). */
+    if (opts.cpu_flag) argv_buf[ai++] = opts.cpu_flag;
     argv_buf[ai++] = "-fwrapv";
     /* Overflow wraps by definition: clang's warning on the C is noise. */
     argv_buf[ai++] = "-Wno-integer-overflow";
@@ -1502,6 +1505,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     int ci = 0;
     cc[ci++] = (char *)clang_path;
     cc[ci++] = target_flag;
+    if (opts.cpu_flag) cc[ci++] = (char *)opts.cpu_flag;
     cc[ci++] = "-std=gnu17";
     cc[ci++] = "-fwrapv";
     cc[ci++] = "-Wno-integer-overflow";
@@ -1853,6 +1857,32 @@ static int invoke_clang(const char *c_file, const char *output,
 
 int iron_build(const char *source_path, const char *output_path,
                IronBuildOpts opts) {
+    if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
+        strcmp(opts.simd_mode, "off") && strcmp(opts.simd_mode, "baseline")) {
+        fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
+        return 1;
+    }
+#ifdef _WIN32
+    char clang_cl_cpu[64];
+#endif
+    if (opts.target_cpu) {
+        bool cross = opts.target == IRON_TARGET_CROSS;
+        const IronCrossTarget *t = cross ? opts.cross_target : iron_target_lookup(iron_toolchain_host());
+        opts.cpu_flag = opts.target == IRON_TARGET_WEB
+                      ? (!strcmp(opts.target_cpu, "simd128") ? "-msimd128" : NULL)
+                      : iron_target_cpu_flag(t, opts.target_cpu, cross);
+        if (!opts.cpu_flag) {
+            fprintf(stderr, "error: target CPU '%s' is unavailable for %s\n", opts.target_cpu,
+                    opts.target == IRON_TARGET_WEB ? "web" : t ? t->name : "this host");
+            return 1;
+        }
+#ifdef _WIN32
+        if (opts.target == IRON_TARGET_NATIVE) {
+            snprintf(clang_cl_cpu, sizeof(clang_cl_cpu), "/clang:%s", opts.cpu_flag);
+            opts.clang_cl_cpu_flag = clang_cl_cpu;
+        }
+#endif
+    }
     /* Phase 6: on --target=web run the Phase 2 preflight (find_emcc + banner +
      * config validation + drift warning) BEFORE the main pipeline. The preflight
      * was previously a full stub that returned 0 without compiling. Now it's a
@@ -2423,6 +2453,18 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     iron_lir_optimize_info_free(&optimize_info);
+
+    if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") != 0) {
+        const char *prefix = !strcmp(opts.simd_mode, "off")
+            ? "#define IRON_SIMD_SCALAR 1\n#define IRON_SIMD_BASELINE 1\n"
+            : "#define IRON_SIMD_BASELINE 1\n";
+        size_t n = strlen(prefix), body = strlen(c_src);
+        char *configured = iron_arena_alloc(&arena, n + body + 1, 1);
+        if (!configured) iron_oom_abort("SIMD build options");
+        memcpy(configured, prefix, n);
+        memcpy(configured + n, c_src, body + 1);
+        c_src = configured;
+    }
 
     /* 9. Verbose: print generated C */
     if (opts.verbose) {

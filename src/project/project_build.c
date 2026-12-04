@@ -1219,12 +1219,12 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* The flags `iron build --help` and `iron run --help` list (manual
      * 10.4); the ones iron does not act on itself go to ironc as given. */
     static const char *const allowed_build[] = {
-        "--verbose", "--release", "--debug", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--debug", "--target-cpu=", "--simd=", "--target=", "--target", "-o", "--output",
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break", NULL };
     static const char *const allowed_run[] = {
-        "--verbose", "--release", "--debug", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--debug", "--target-cpu=", "--simd=", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break", NULL };
@@ -1503,6 +1503,17 @@ static int cmd_build(bool run_after, int argc, char **argv) {
      * clang -c invocation. Applies to both type=bin and type=lib builds. */
     if (release) path_list_add(&args, "--release");
     if (debug) path_list_add(&args, "--debug");
+    /* CLI options follow manifest defaults so the last setting wins. */
+    if (proj->target_cpu) {
+        char flag[1100];
+        snprintf(flag, sizeof(flag), "--target-cpu=%s", proj->target_cpu);
+        path_list_add(&args, flag);
+    }
+    if (proj->simd) {
+        char flag[1100];
+        snprintf(flag, sizeof(flag), "--simd=%s", proj->simd);
+        path_list_add(&args, flag);
+    }
     for (int i = 0; i < passthrough_count; i++) path_list_add(&args, passthrough[i]);
     if (target) {
         char tflag[160];

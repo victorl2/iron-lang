@@ -70,3 +70,54 @@ on x86-64 and arm64 even when the target lowers a 64-byte operation to several
 narrower instructions. The checked loads and stores accept unaligned views and
 copy only bytes inside the view. Table lookup and mask packing have portable
 lane-wise implementations.
+
+## Building and dispatching a kernel
+
+Put the directive above the function that processes the whole input. Each
+supported level gets a separately compiled copy. The first call picks a copy
+for the running CPU and caches its address. Later calls reuse that choice.
+
+```iron
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func scan(input: Bytes) -> Int {
+    return (U8x64.load_or(input, 0, 0) == 97).count()
+}
+```
+
+This function counts ASCII `a` in the first 64 bytes. On a short view the
+zero-filled lanes compare false. On x86-64 the dispatcher tries v3, then v2,
+then the program baseline. On arm64 the optional AES/PMULL copy requires OS
+support. Other architectures use the baseline. Add `x86-64-v4` to request
+an AVX-512 copy. Use `IRON_CPU=baseline` when running a binary to test its
+baseline copy. The override can cap the detected CPU capabilities.
+
+```sh
+iron build --simd=dispatch
+iron build --simd=baseline
+iron build --simd=off
+iron build --target-cpu=native
+```
+
+Dispatch is the default. Baseline mode emits one version per kernel. Off mode
+uses scalar lane arrays and loops, which can help compare results during
+development. A program-wide target such as `--target-cpu=x86-64-v3` sets a
+minimum CPU requirement for the binary. `native` targets the build machine.
+Cross-compilation accepts the explicit CPU names for the destination.
+Web builds use WebAssembly SIMD128 by default. Select `--simd=off` for a
+scalar web build. Manifest builds accept the same settings.
+
+```toml
+[build]
+target_cpu = "x86-64-v2"
+simd = "dispatch"
+```
+
+Inside a kernel, `Target.simd_bytes` is the register width in bytes
+(16, 32 or 64) and `Target.has(CpuFeature.Avx2)` is a constant for each
+compiled copy. Supported queries are `Sse2`, `Ssse3`, `Avx2`, `Avx512bw`,
+`Neon`, `Pmull`, `Pclmul`, and `Simd128`. The scalar mode reports 16 for
+logical block sizing and clears all feature bits.
+
+A direct `//iron:target=x86-64-v3` helper requires an equally capable caller.
+Use a multiversion function as the public entry point. Pass views to specialized
+functions so vector register widths stay local to a compiled copy.
