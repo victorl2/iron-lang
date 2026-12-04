@@ -17,6 +17,10 @@ func main(args: [String]) {
             continue
         }
         val res = Json.parse(file.data)
+        if Json.validate(file.data) != (res.error == 0) {
+            println("{name} roundtrip-fail validator disagrees with parser")
+            continue
+        }
         if res.error != 0 {
             println("{name} reject {res.error} {res.error_message}")
             continue

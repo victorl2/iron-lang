@@ -645,6 +645,7 @@ typedef struct {
     Iron_Node    *array_elem_ann;
     /* `f.type` in a type position inside a reflected-field loop. */
     const char   *reflected_field;
+    struct Iron_Type *simd_type;  /* resolved vector shape for HIR lowering */
 } Iron_TypeAnnotation;
 
 #define IRON_LAYOUT_HINT_NONE 0

@@ -8363,8 +8363,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_debug_fatptr(ctx, val_type));
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb,
-            " = iron_heap_alloc(IRON_SITE, sizeof(%s));\n",
-            val_type);
+            " = iron_heap_alloc_aligned(IRON_SITE, sizeof(%s), _Alignof(%s));\n",
+            val_type, val_type);
         /* OOM guard: iron_heap_alloc returns fp.addr=NULL on OOM */
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (!");
@@ -8448,8 +8448,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s *", val_type);
         emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, " = (%s *)iron_rc_alloc(sizeof(%s), %s);\n",
-                            val_type, val_type, drop_fn_arg);
+        iron_strbuf_appendf(sb, " = (%s *)iron_rc_alloc_aligned(sizeof(%s), _Alignof(%s), %s);\n",
+                            val_type, val_type, val_type, drop_fn_arg);
         /* FIX-01 rank 4: OOM guard before dereference */
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (!");
@@ -8479,7 +8479,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_debug_fatptr(ctx, val_type));
         emit_val(sb, instr->id);
-        iron_strbuf_appendf(sb, " = iron_arena_rt_alloc(");
+        iron_strbuf_appendf(sb, " = iron_arena_rt_alloc_aligned(");
         if (instr->arena_alloc.arena_val != IRON_LIR_VALUE_INVALID) {
             /* Handle expression: unwraps heap-bound (fat-ptr) arenas to the
              * Iron_Arena_RT * handle; stack-bound arenas pass through. */
@@ -8487,7 +8487,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         } else {
             iron_strbuf_appendf(sb, "iron_arena_rt_current()");
         }
-        iron_strbuf_appendf(sb, ", sizeof(%s));\n", val_type);
+        iron_strbuf_appendf(sb, ", sizeof(%s), _Alignof(%s));\n", val_type, val_type);
         /* OOM guard: iron_arena_rt_alloc panics on OOM (ARENA-10), but guard
          * the .addr anyway to mirror the heap arm's defensive shape. */
         emit_indent(sb, ind);
@@ -9786,6 +9786,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Concurrency ────────────────────────────────────────────────────── */
 
     case IRON_LIR_SPAWN: {
+        char pool_name[48];
+        const char *pool = NULL;
+        if (instr->spawn.pool_val != IRON_LIR_VALUE_INVALID) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool_%u = (Iron_Pool *)(%s.handle);\n",
+                                instr->id, emit_vname(instr->spawn.pool_val));
+            snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
+            pool = pool_name;
+        }
         const char *func_name   = instr->spawn.lifted_func_name;
         const char *c_func_name = emit_mangle_func_name(func_name, ctx->arena);
         int cap_count = instr->spawn.capture_count;
@@ -9987,7 +9996,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
-                if (has_return) {
+                if (pool) {
+                    iron_strbuf_appendf(sb, " = iron_handle_start(%s, %s, %s, _env_%u, false);\n",
+                                        pool, has_return ? "NULL" : wrapper_name,
+                                        has_return ? wrapper_name : "NULL", instr->id);
+                } else if (has_return) {
                     iron_strbuf_appendf(sb, " = Iron_handle_create_result("
                                         "(void (*)(void *, Iron_Handle *))%s, _env_%u);\n",
                                         wrapper_name, instr->id);
@@ -10001,7 +10014,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
-                iron_strbuf_appendf(sb, " = iron_handle_create_self_ref("
+                if (pool)
+                    iron_strbuf_appendf(sb, " = iron_handle_start(%s, %s, NULL, NULL, true);\n",
+                                        pool, wrapper_name);
+                else iron_strbuf_appendf(sb, " = iron_handle_create_self_ref("
                                     "(void (*)(void *))%s);\n", wrapper_name);
             }
         } else {
@@ -10100,8 +10116,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
 
                 emit_indent(sb, inner);
-                iron_strbuf_appendf(sb, "Iron_pool_submit(Iron_global_pool, %s, _env_%u);\n",
-                    ff_wrapper, instr->id);
+                iron_strbuf_appendf(sb, "Iron_pool_submit(%s, %s, _env_%u);\n",
+                    pool ? pool : "Iron_global_pool", ff_wrapper, instr->id);
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "}\n");
             } else {
@@ -10123,11 +10139,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "Iron_pool_submit(");
-                if (instr->spawn.pool_val == IRON_LIR_VALUE_INVALID) {
-                    iron_strbuf_appendf(sb, "Iron_global_pool");
-                } else {
-                    emit_val(sb, instr->spawn.pool_val);
-                }
+                iron_strbuf_appendf(sb, "%s", pool ? pool : "Iron_global_pool");
                 iron_strbuf_appendf(sb, ", %s, NULL);\n", ffw);
             }
         }
@@ -10279,10 +10291,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_val(sb, instr->parallel_for.range_val);
         iron_strbuf_appendf(sb, ";\n");
 
+        const char *pool = "Iron_global_pool";
+        if (instr->parallel_for.pool_val != IRON_LIR_VALUE_INVALID) {
+            emit_indent(sb, inner);
+            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool = (Iron_Pool *)%s.handle;\n",
+                                emit_vname(instr->parallel_for.pool_val));
+            pool = "iron__pool";
+        }
         /* Thread count and chunk size */
         emit_indent(sb, inner);
         iron_strbuf_appendf(sb,
-            "int64_t _nthreads = (int64_t)Iron_pool_thread_count(Iron_global_pool);\n");
+            "int64_t _nthreads = (int64_t)Iron_pool_thread_count(%s);\n", pool);
         emit_indent(sb, inner);
         iron_strbuf_appendf(sb, "if (_nthreads < 1) _nthreads = 1;\n");
         emit_indent(sb, inner);
@@ -10334,13 +10353,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
         emit_indent(sb, inner2);
         iron_strbuf_appendf(sb,
-            "Iron_pool_submit_group(Iron_global_pool, %s, _pctx, &_pgrp);\n", wrapper_name);
+            "Iron_pool_submit_group(%s, %s, _pctx, &_pgrp);\n", pool, wrapper_name);
         emit_indent(sb, inner);
         iron_strbuf_appendf(sb, "}\n");
 
         /* Barrier */
         emit_indent(sb, inner);
-        iron_strbuf_appendf(sb, "Iron_pool_group_wait(Iron_global_pool, &_pgrp);\n");
+        iron_strbuf_appendf(sb, "Iron_pool_group_wait(%s, &_pgrp);\n", pool);
 
         /* Close scope */
         emit_indent(sb, ind);

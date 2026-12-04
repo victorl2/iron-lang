@@ -106,6 +106,7 @@ typedef struct {
 /* ── Public arena API (the Plan 28-01 unit-test contract) ──────────────────── */
 Iron_Arena_RT *iron_arena_rt_new(uint64_t capacity, bool threadsafe, const char *name);
 Iron_FatPtr    iron_arena_rt_alloc(Iron_Arena_RT *a, uint64_t size);
+Iron_FatPtr    iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t align);
 void           iron_arena_rt_reset(Iron_Arena_RT *a);                 /* ARENA-06 */
 Iron_ArenaSave iron_arena_rt_save(Iron_Arena_RT *a);                  /* ARENA-01 */
 void           iron_arena_rt_restore(Iron_Arena_RT *a, Iron_ArenaSave s); /* ARENA-07 */

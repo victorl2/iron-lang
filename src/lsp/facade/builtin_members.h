@@ -145,6 +145,8 @@ static inline unsigned ilsp_intrinsic_receiver(const Iron_Type *t) {
     if (iron_type_is_float(t)) return IRON_INTR_RECV_FLOAT;
     if (t->kind == IRON_TYPE_STRING) return IRON_INTR_RECV_STRING;
     if (t->kind == IRON_TYPE_ARRAY) return IRON_INTR_RECV_LIST;
+    if (t->kind == IRON_TYPE_SIMD)
+        return t->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR;
     if (t->kind == IRON_TYPE_VIEW) {
         unsigned result = IRON_INTR_RECV_VIEW;
         if (t->view.is_mut) result |= IRON_INTR_RECV_VIEW_MUT;

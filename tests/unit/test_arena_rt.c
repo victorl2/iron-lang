@@ -138,8 +138,26 @@ void test_arena_threadsafe_variant(void) {
 
 /* ── Unity entrypoint ─────────────────────────────────────────────────── */
 
+static void test_aligned_storage(void) {
+    for (int threadsafe = 0; threadsafe <= 1; threadsafe++) {
+        Iron_Arena_RT *arena = iron_arena_rt_new(128 * 1024, threadsafe != 0, "aligned");
+        for (size_t align = 16; align <= 4096; align *= 2) {
+            Iron_FatPtr heap = iron_heap_alloc_aligned(__FILE__, __LINE__, 33, align);
+            void *rc = iron_rc_alloc_aligned(33, align, NULL);
+            Iron_FatPtr slot = iron_arena_rt_alloc_aligned(arena, 33, align);
+            TEST_ASSERT_EQUAL_UINT64(0, (uintptr_t)heap.addr % align);
+            TEST_ASSERT_EQUAL_UINT64(0, (uintptr_t)rc % align);
+            TEST_ASSERT_EQUAL_UINT64(0, (uintptr_t)slot.addr % align);
+            iron_heap_free(heap);
+            iron_rc_release(rc);
+        }
+        iron_arena_rt_destroy(arena);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_aligned_storage);
     RUN_TEST(test_arena_new_used_capacity);
     RUN_TEST(test_arena_alloc_bumps);
     RUN_TEST(test_arena_reset_zeroes_used);

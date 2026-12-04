@@ -640,3 +640,13 @@ no Phase 19 source files touched), `src/parser/parser.c` +
 `src/diagnostics/diagnostics.h` (frontend surface; no runtime files touched),
 and `src/analyzer/scope.h` + `src/analyzer/resolve.c` (single bool field +
 one-line setter; not in src/runtime/).
+
+
+### Over-aligned allocations
+
+Heap and reference-counted payloads keep their existing headers immediately
+before the user address. When the allocator needs padding, bit 63 of the
+size word is set and the word immediately before the first header holds the
+original allocation address. The remaining bits give the payload size.
+Arenas charge alignment padding to the bump offset and retain the same
+generation as other allocations in the segment.

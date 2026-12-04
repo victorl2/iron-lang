@@ -328,6 +328,7 @@ struct IronHIR_Stmt {
 
         /* IRON_HIR_STMT_SPAWN */
         struct {
+            IronHIR_Expr      *pool;
             const char        *handle_name;
             IronHIR_Block     *body;
             const char        *lifted_name;   /* assigned top-level name e.g. "__spawn_0" */
@@ -516,6 +517,7 @@ struct IronHIR_Expr {
         /* IRON_HIR_EXPR_PARALLEL_FOR */
         struct {
             IronHIR_VarId      var_id;
+            IronHIR_Expr      *pool;
             IronHIR_Expr      *range;
             IronHIR_Block     *body;
             const char        *lifted_name;       /* assigned top-level name e.g. "__pfor_0" */

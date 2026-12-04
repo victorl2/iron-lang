@@ -1,0 +1,15 @@
+// Pool owns a fixed number of workers. Leaving its scope drains its queue.
+nocopy object Pool {
+    val handle: *unchecked UInt8
+
+    init(name: String, workers: Int) {
+        self.handle = iron_worker_pool_open(name, workers)
+    }
+
+    drop {
+        iron_worker_pool_close(self.handle)
+    }
+}
+
+extern func iron_worker_pool_open(name: String, workers: Int) -> *unchecked UInt8
+extern func iron_worker_pool_close(handle: *unchecked UInt8)

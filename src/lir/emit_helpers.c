@@ -142,6 +142,8 @@ const char *emit_c_user_member_path(const char *path, Iron_Arena *arena) {
 }
 
 const char *emit_mangle_name(const char *name, Iron_Arena *arena) {
+    /* Keep the Pool value distinct from the runtime worker pool. */
+    if (name && strcmp(name, "Pool") == 0) return "iron__Pool";
     /* __RcList is a compiler-synthesized generic wrapper, not a spelling
      * selected by an Iron program. Keep its established generated-C ABI;
      * source identifiers with reserved prefixes still go through the
@@ -845,6 +847,26 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
         case IRON_TYPE_FUNC:
             return "Iron_Closure";
 
+        case IRON_TYPE_SIMD: {
+            unsigned bits = iron_simd_lane_bits(t->simd.elem->kind);
+            const char *lane = emit_type_to_c(t->simd.elem, ctx);
+            char name[64], signed_lane[16];
+            snprintf(name, sizeof(name), "Iron_%s_%sx%u", t->simd.mask ? "Mask" : "Simd",
+                     lane, t->simd.lanes);
+            if (t->simd.mask) {
+                snprintf(signed_lane, sizeof(signed_lane), "int%u_t", bits);
+                lane = signed_lane;
+            }
+            const char *saved = iron_arena_strdup(ctx->arena, name, strlen(name));
+            if (!saved) iron_oom_abort("SIMD typedef");
+            if (shgeti(ctx->emitted_mono_list_types, saved) < 0) {
+                shput(ctx->emitted_mono_list_types, saved, true);
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "typedef %s %s __attribute__((ext_vector_type(%u), aligned(1)));\n",
+                    lane, saved, t->simd.lanes);
+            }
+            return saved;
+        }
         case IRON_TYPE_VIEW:
             return emit_ensure_view(ctx, t->view.elem);
 

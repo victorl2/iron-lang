@@ -833,11 +833,10 @@ module.exports = grammar({
 
     nullable_type: $ => prec(1, seq(choice($.type_identifier, $.generic_type), '?')),
 
-    generic_type: $ => prec(2, seq(
-      $.type_identifier,
-      '[',
-      seq($._type, repeat(seq(',', $._type))),
-      ']',
+    generic_type: $ => prec(2, choice(
+      seq($.type_identifier, '[', commaSep1($._type), ']'),
+      seq(alias(choice('Simd', 'Mask'), $.type_identifier),
+        '[', $._type, ',', $.integer_literal, ']'),
     )),
 
     // [T], [T]? or [T; Size] (the parser permits the nullable suffix on

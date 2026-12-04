@@ -13,6 +13,7 @@
 #include "iron_runtime.h"
 
 #include <stdlib.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -140,7 +141,7 @@ static void pool_queue_grow(Iron_Pool *pool) {
 /* Worker thread entry point (fixed-size pools) */
 static void *pool_worker(void *arg) {
     Iron_Pool *pool = (Iron_Pool *)arg;
-    iron_thread_set_name("iron pool");
+    iron_thread_set_name(pool->name);
 
     for (;;) {
         IRON_MUTEX_LOCK(pool->lock);
@@ -164,7 +165,7 @@ static void *pool_worker(void *arg) {
 
         /* Execute the work item (a named task renames the thread) */
         item.fn(item.arg);
-        iron_thread_set_name("iron pool");
+        iron_thread_set_name(pool->name);
         if (item.wait) {
             /* Treat ordinary submit on fixed pool as "worker finished the
              * work item" from the wait's perspective. NULL result since
@@ -507,7 +508,7 @@ static void pool_spawn_elastic_worker_locked(Iron_Pool *pool) {
  * and self-retires on IRON_TIMEDWAIT_EXPIRED with an empty queue. */
 static void *pool_worker_elastic(void *arg) {
     Iron_Pool *pool = (Iron_Pool *)arg;
-    iron_thread_set_name("iron pool");
+    iron_thread_set_name(pool->name);
 
     for (;;) {
         IRON_MUTEX_LOCK(pool->lock);
@@ -581,7 +582,7 @@ static void *pool_worker_elastic(void *arg) {
 
         /* Execute the work item (a named task renames the thread) */
         item.fn(item.arg);
-        iron_thread_set_name("iron pool");
+        iron_thread_set_name(pool->name);
         if (item.wait) {
             Iron_poolwait_worker_finish(item.wait, NULL, NULL);
         }
@@ -760,58 +761,57 @@ static void *handle_thread_fn(void *arg) {
     return NULL;
 }
 
-Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg) {
-    /* FIX-02: replace soft-NULL returns with iron_oom_abort. AUDIT-06 §24. */
-    Iron_Handle *h = (Iron_Handle *)malloc(sizeof(Iron_Handle));
-    if (!h) iron_oom_abort("iron_threads.c:Iron_handle_create handle");
+uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers) {
+    if (workers < 1 || workers > INT_MAX ||
+        (uint64_t)workers > SIZE_MAX / sizeof(iron_thread_t)) {
+        fputs("panic: Pool worker count out of range\n", stderr);
+        abort();
+    }
+    size_t bytes = strlen(name) + 1;
+    char *owned_name = malloc(bytes);
+    if (!owned_name) iron_oom_abort("worker pool name");
+    memcpy(owned_name, name, bytes);
+    return (uint8_t *)Iron_pool_create(owned_name, (int)workers);
+}
 
-    h->done      = false;
-    h->result    = NULL;
-    h->panic_msg = NULL;
+void IronWorkerPoolClose(uint8_t *handle) {
+    if (!handle) return;
+    Iron_Pool *pool = (Iron_Pool *)handle;
+    const char *name = pool->name;
+    Iron_pool_barrier(pool);
+    Iron_pool_destroy(pool);
+    free((void *)name);
+}
+
+static void run_pool_handle(void *work) {
+    handle_thread_fn(work);
+}
+
+Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
+                               void (*result_fn)(void *, Iron_Handle *),
+                               void *arg, bool pass_handle) {
+    Iron_Handle *h = calloc(1, sizeof(*h));
+    if (!h) iron_oom_abort("iron_handle_start handle");
+    h->pooled = pool != NULL;
     IRON_MUTEX_INIT(h->lock);
     IRON_COND_INIT(h->cond);
-
-    HandleWrapper *w = (HandleWrapper *)malloc(sizeof(HandleWrapper));
-    if (!w) iron_oom_abort("iron_threads.c:Iron_handle_create wrapper");
-    w->handle = h;
-    w->fn     = fn;
-    w->result_fn = NULL;
-    w->arg    = arg;
-
-    /* FIX-02: IRON_THREAD_CREATE failure → iron_oom_abort (AUDIT-03 §32). */
-    if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
-        iron_oom_abort("iron_threads.c:Iron_handle_create IRON_THREAD_CREATE");
+    HandleWrapper *w = malloc(sizeof(*w));
+    if (!w) iron_oom_abort("iron_handle_start wrapper");
+    *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg};
+    if (pool) {
+        Iron_pool_submit(pool, run_pool_handle, w);
+    } else if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
+        iron_oom_abort("iron_handle_start thread");
     }
     return h;
 }
 
-Iron_Handle *Iron_handle_create_result(
-    void (*fn)(void *, Iron_Handle *), void *arg) {
-    /* Result-bearing captured spawns need the handle while their generated
-     * wrapper is running so they can publish the value before completion is
-     * signalled. Construct the handle and wrapper fully before starting the
-     * thread; handle_thread_fn provides the synchronization edge. */
-    Iron_Handle *h = (Iron_Handle *)malloc(sizeof(Iron_Handle));
-    if (!h) iron_oom_abort("iron_threads.c:Iron_handle_create_result handle");
+Iron_Handle *Iron_handle_create(void (*fn)(void *), void *arg) {
+    return iron_handle_start(NULL, fn, NULL, arg, false);
+}
 
-    h->done      = false;
-    h->result    = NULL;
-    h->panic_msg = NULL;
-    IRON_MUTEX_INIT(h->lock);
-    IRON_COND_INIT(h->cond);
-
-    HandleWrapper *w = (HandleWrapper *)malloc(sizeof(HandleWrapper));
-    if (!w) iron_oom_abort("iron_threads.c:Iron_handle_create_result wrapper");
-    w->handle    = h;
-    w->fn        = NULL;
-    w->result_fn = fn;
-    w->arg       = arg;
-
-    if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
-        iron_oom_abort(
-            "iron_threads.c:Iron_handle_create_result IRON_THREAD_CREATE");
-    }
-    return h;
+Iron_Handle *Iron_handle_create_result(void (*fn)(void *, Iron_Handle *), void *arg) {
+    return iron_handle_start(NULL, NULL, fn, arg, false);
 }
 
 void Iron_handle_wait(Iron_Handle *handle) {
@@ -823,7 +823,7 @@ void Iron_handle_wait(Iron_Handle *handle) {
     }
     IRON_MUTEX_UNLOCK(handle->lock);
 
-    IRON_THREAD_JOIN(handle->thread);
+    if (!handle->pooled) IRON_THREAD_JOIN(handle->thread);
 
     if (handle->panic_msg) {
         fprintf(stderr, "panic in spawned task: %s\n", handle->panic_msg);
@@ -848,28 +848,7 @@ void *iron_future_await(Iron_Handle *handle) {
 }
 
 Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *)) {
-    /* FIX-02: replace soft-NULL returns with iron_oom_abort. AUDIT-06 §24. */
-    Iron_Handle *h = (Iron_Handle *)malloc(sizeof(Iron_Handle));
-    if (!h) iron_oom_abort("iron_threads.c:iron_handle_create_self_ref handle");
-
-    h->done      = false;
-    h->result    = NULL;
-    h->panic_msg = NULL;
-    IRON_MUTEX_INIT(h->lock);
-    IRON_COND_INIT(h->cond);
-
-    HandleWrapper *w = (HandleWrapper *)malloc(sizeof(HandleWrapper));
-    if (!w) iron_oom_abort("iron_threads.c:iron_handle_create_self_ref wrapper");
-    w->handle = h;
-    w->fn     = fn;
-    w->result_fn = NULL;
-    w->arg    = h;  /* self-referential: pass handle as arg */
-
-    /* FIX-02: IRON_THREAD_CREATE failure → iron_oom_abort (AUDIT-03 §32). */
-    if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
-        iron_oom_abort("iron_threads.c:iron_handle_create_self_ref IRON_THREAD_CREATE");
-    }
-    return h;
+    return iron_handle_start(NULL, fn, NULL, NULL, true);
 }
 
 /* ── Iron_Channel ────────────────────────────────────────────────────────── */

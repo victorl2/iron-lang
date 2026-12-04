@@ -213,6 +213,211 @@ func Json.default_limits() -> JsonLimits {
     return JsonLimits(512, 67108864)
 }
 
+enum JsonValidationState {
+    Value, AfterValue, Key, ObjectStart, ArrayStart, Colon,
+}
+
+/// Whether the input is a complete RFC 8259 document within the default
+/// limits. Validation skips values without constructing a tape or tree.
+func Json.validate(text: String) -> Bool {
+    return Json.validate_with(text, Json.default_limits())
+}
+
+func Json.validate_with(text: String, limits: JsonLimits) -> Bool {
+    val n = text.byte_len()
+    if limits.max_bytes >= 0 and n > limits.max_bytes { return false }
+    var max_depth = limits.max_depth
+    if max_depth < 1 { max_depth = 1 }
+    if max_depth > 4096 { max_depth = 4096 }
+    var closes: [Int] = []
+    var p = 0
+    // States distinguish an empty container from a trailing comma.
+    var state = JsonValidationState.Value
+    while true {
+        while p < n {
+            val w = text.byte_at(p)
+            if w != 32 and w != 10 and w != 13 and w != 9 { break }
+            p += 1
+        }
+        if p == n { return state == JsonValidationState.AfterValue and closes.len() == 0 }
+        val c = text.byte_at(p)
+        if state == JsonValidationState.AfterValue {
+            if closes.len() == 0 { return false }
+            val close = closes[closes.len() - 1]
+            if c == close {
+                closes.pop()
+                p += 1
+                continue
+            }
+            if c != 44 { return false }
+            p += 1
+            if close == 125 { state = JsonValidationState.Key } else { state = JsonValidationState.Value }
+            continue
+        }
+        if state == JsonValidationState.ObjectStart or state == JsonValidationState.ArrayStart {
+            if c == closes[closes.len() - 1] {
+                closes.pop()
+                p += 1
+                state = JsonValidationState.AfterValue
+                continue
+            }
+            if state == JsonValidationState.ObjectStart { state = JsonValidationState.Key } else { state = JsonValidationState.Value }
+        }
+        if state == JsonValidationState.Key {
+            if c != 34 { return false }
+            p = Json.string_end(text, p)
+            if p < 0 { return false }
+            state = JsonValidationState.Colon
+            continue
+        }
+        if state == JsonValidationState.Colon {
+            if c != 58 { return false }
+            p += 1
+            state = JsonValidationState.Value
+            continue
+        }
+
+        state = JsonValidationState.AfterValue
+        if c == 123 or c == 91 {
+            if closes.len() >= max_depth { return false }
+            if c == 123 {
+                closes.push(125)
+                state = JsonValidationState.ObjectStart
+            } else {
+                closes.push(93)
+                state = JsonValidationState.ArrayStart
+            }
+            p += 1
+        } elif c == 34 {
+            p = Json.string_end(text, p)
+        } elif c == 110 or c == 116 or c == 102 {
+            var literal = "null"
+            if c == 116 { literal = "true" }
+            if c == 102 { literal = "false" }
+            val size = literal.byte_len()
+            if n - p < size { return false }
+            for j in range(size) {
+                if text.byte_at(p + j) != literal.byte_at(j) { return false }
+            }
+            p += size
+        } elif c == 45 or (c >= 48 and c <= 57) {
+            p = Json.number_end(text, p)
+        } else {
+            return false
+        }
+        if p < 0 { return false }
+    }
+    return false
+}
+
+func Json.hex_quad(text: String, p: Int) -> Int {
+    if text.byte_len() - p < 4 { return -1 }
+    var cp = 0
+    for j in range(4) {
+        val c = text.byte_at(p + j)
+        if c >= 48 and c <= 57 { cp = cp * 16 + c - 48 }
+        elif c >= 65 and c <= 70 { cp = cp * 16 + c - 55 }
+        elif c >= 97 and c <= 102 { cp = cp * 16 + c - 87 }
+        else { return -1 }
+    }
+    return cp
+}
+
+func Json.string_end(text: String, quote: Int) -> Int {
+    val n = text.byte_len()
+    var p = quote + 1
+    while p < n {
+        val c = text.byte_at(p)
+        p += 1
+        if c == 34 { return p }
+        if c < 32 { return -1 }
+        if c == 92 {
+            if p == n { return -1 }
+            val e = text.byte_at(p)
+            p += 1
+            if e == 117 {
+                val cp = Json.hex_quad(text, p)
+                if cp < 0 or (cp >= 0xdc00 and cp <= 0xdfff) { return -1 }
+                p += 4
+                if cp >= 0xd800 and cp <= 0xdbff {
+                    if n - p < 6 or text.byte_at(p) != 92 or text.byte_at(p + 1) != 117 { return -1 }
+                    val low = Json.hex_quad(text, p + 2)
+                    if low < 0xdc00 or low > 0xdfff { return -1 }
+                    p += 6
+                }
+            } elif e != 34 and e != 92 and e != 47 and e != 98 and e != 102 and e != 110 and e != 114 and e != 116 {
+                return -1
+            }
+        } elif c >= 128 {
+            if c < 194 or c > 244 { return -1 }
+            var count = 1
+            if c >= 240 { count = 3 }
+            elif c >= 224 { count = 2 }
+            if n - p < count { return -1 }
+            val first = text.byte_at(p)
+            if (c == 224 and first < 160) or (c == 237 and first >= 160) or
+               (c == 240 and first < 144) or (c == 244 and first >= 144) { return -1 }
+            for j in range(count) {
+                if (text.byte_at(p + j) & 192) != 128 { return -1 }
+            }
+            p += count
+        }
+    }
+    return -1
+}
+
+func Json.number_end(text: String, start: Int) -> Int {
+    val n = text.byte_len()
+    var p = start
+    if text.byte_at(p) == 45 { p += 1 }
+    val int_start = p
+    var first = -1
+    while p < n {
+        val c = text.byte_at(p)
+        if c < 48 or c > 57 { break }
+        if c != 48 and first < 0 { first = p - int_start }
+        p += 1
+    }
+    val int_digits = p - int_start
+    if int_digits == 0 or (int_digits > 1 and text.byte_at(int_start) == 48) { return -1 }
+    if p < n and text.byte_at(p) == 46 {
+        p += 1
+        val frac_start = p
+        while p < n {
+            val c = text.byte_at(p)
+            if c < 48 or c > 57 { break }
+            if c != 48 and first < 0 { first = p - int_start - 1 }
+            p += 1
+        }
+        if p == frac_start { return -1 }
+    }
+    var exponent = 0
+    if p < n and (text.byte_at(p) | 32) == 101 {
+        p += 1
+        val negative = p < n and text.byte_at(p) == 45
+        if negative or (p < n and text.byte_at(p) == 43) { p += 1 }
+        val exp_start = p
+        while p < n {
+            val c = text.byte_at(p)
+            if c < 48 or c > 57 { break }
+            if exponent <= n + 309 { exponent = exponent * 10 + c - 48 }
+            p += 1
+        }
+        if exp_start == p { return -1 }
+        if negative { exponent = -exponent }
+    }
+    if first >= 0 {
+        val order = int_digits - first - 1 + exponent
+        if order > 308 { return -1 }
+        // Only this decimal exponent straddles the finite double limit.
+        if order == 308 {
+            val number = JsonNative.scan(text.byte_slice(start, p), 1, -1)
+            if number.error != 0 { return -1 }
+        }
+    }
+    return p
+}
+
 /// Parse strict RFC 8259 JSON with the default limits.
 func Json.parse(text: String) -> JsonResult {
     return Json.parse_with(text, Json.default_limits())
@@ -1203,6 +1408,166 @@ patch object JsonResult {
     }
 }
 
+func Json.kind_from_op(op: Int) -> JsonKind {
+    if op == 1 or op == 2 {
+        return JsonKind.Bool
+    }
+    if op == 3 {
+        return JsonKind.Int
+    }
+    if op == 4 {
+        return JsonKind.Float
+    }
+    if op == 5 {
+        return JsonKind.String
+    }
+    if op == 6 {
+        return JsonKind.Array
+    }
+    if op == 7 {
+        return JsonKind.Object
+    }
+    return JsonKind.Null
+}
+
+func Json.skip_at(tape: JsonTape, var p: Int, var s: Int, var f: Int) {
+    var depth = 0
+    while p < tape.ops.len() {
+        val op = tape.ops[p]
+        if op == 8 {
+            if depth == 0 {
+                return
+            }
+            depth -= 1
+            p += 1
+        } elif op == 6 or op == 7 {
+            depth += 1
+            p += 1
+        } elif op == 3 {
+            p += 2
+        } elif op == 4 {
+            f += 1
+            p += 1
+        } elif op == 5 or op == 9 {
+            s += 1
+            p += 1
+        } else {
+            p += 1
+        }
+        if depth == 0 and op != 9 {
+            return
+        }
+    }
+}
+
+object JsonDocStorage {
+    val tape: JsonTape
+}
+
+/// An immutable position in a scanned JSON document. Copies share the
+/// backing tape. A selected child remains valid after its parent goes out
+/// of scope. Materialize a mutable tree with value() when needed.
+object JsonDoc {
+    val storage: rc JsonDocStorage
+    val pos: Int
+    val si: Int
+    val fi: Int
+
+    init(text: String) {
+        val limits = Json.default_limits()
+        self.storage = rc JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        self.pos = 0
+        self.si = 0
+        self.fi = 0
+    }
+
+    init with_limits(text: String, limits: JsonLimits) {
+        self.storage = rc JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        self.pos = 0
+        self.si = 0
+        self.fi = 0
+    }
+
+    init at_position(storage: rc JsonDocStorage, pos: Int, si: Int, fi: Int) {
+        self.storage = storage
+        self.pos = pos
+        self.si = si
+        self.fi = fi
+    }
+
+    readonly func error() -> Int { return self.storage.tape.error }
+    readonly func error_message() -> String { return self.storage.tape.error_message }
+    readonly func offset() -> Int { return self.storage.tape.offset }
+    readonly func line() -> Int { return self.storage.tape.line }
+    readonly func column() -> Int { return self.storage.tape.column }
+
+    readonly func kind() -> JsonKind {
+        if self.error() != 0 { return JsonKind.Null }
+        return Json.kind_from_op(self.storage.tape.ops[self.pos])
+    }
+
+    readonly func int() -> Int? {
+        if self.kind() == JsonKind.Int { return self.storage.tape.ops[self.pos + 1] }
+        return null
+    }
+
+    readonly func string() -> String? {
+        if self.kind() == JsonKind.String { return self.storage.tape.strs[self.si] }
+        return null
+    }
+
+    readonly func float() -> Float? {
+        val k = self.kind()
+        if k == JsonKind.Float { return self.storage.tape.floats[self.fi] }
+        if k == JsonKind.Int { return Float(self.storage.tape.ops[self.pos + 1]) }
+        return null
+    }
+
+    readonly func bool() -> Bool? {
+        if self.kind() == JsonKind.Bool { return self.storage.tape.ops[self.pos] == 2 }
+        return null
+    }
+
+    readonly func value() -> Json {
+        if self.error() != 0 { return Json.null() }
+        val (v, _, _, _) = Json.build_at(self.storage.tape, self.pos, self.si, self.fi)
+        return v
+    }
+
+    /// Object member lookup, using the last value for a repeated key.
+    readonly func get(key: String) -> JsonDoc? {
+        if self.kind() != JsonKind.Object { return null }
+        var result: JsonDoc? = null
+        var p = self.pos + 1
+        var s = self.si
+        var f = self.fi
+        while self.storage.tape.ops[p] == 9 {
+            if self.storage.tape.strs[s] == key {
+                result = JsonDoc.at_position(self.storage, p + 1, s + 1, f)
+            }
+            p += 1
+            s += 1
+            Json.skip_at(self.storage.tape, p, s, f)
+        }
+        return result
+    }
+
+    /// Array element lookup. Negative and out-of-range indices return null.
+    readonly func at(index: Int) -> JsonDoc? {
+        if index < 0 or self.kind() != JsonKind.Array { return null }
+        var p = self.pos + 1
+        var s = self.si
+        var f = self.fi
+        var i = 0
+        while self.storage.tape.ops[p] != 8 {
+            if i == index { return JsonDoc.at_position(self.storage, p, s, f) }
+            Json.skip_at(self.storage.tape, p, s, f)
+            i += 1
+        }
+        return null
+    }
+}
+
 -- ── JsonReader: decoding without a tree ───────────────────────────────────
 
 /// A pull reader over a parsed document: walk it value by value and copy
@@ -1262,26 +1627,7 @@ object JsonReader {
     /// The type of the next value; Null also at the end of an array or
     /// object (see `next_item` / `next_key`).
     readonly func peek() -> JsonKind {
-        val op = self.op()
-        if op == 1 or op == 2 {
-            return JsonKind.Bool
-        }
-        if op == 3 {
-            return JsonKind.Int
-        }
-        if op == 4 {
-            return JsonKind.Float
-        }
-        if op == 5 {
-            return JsonKind.String
-        }
-        if op == 6 {
-            return JsonKind.Array
-        }
-        if op == 7 {
-            return JsonKind.Object
-        }
-        return JsonKind.Null
+        return Json.kind_from_op(self.op())
     }
 
     /// Enter an object; false (and the value is skipped) when the next
@@ -1429,33 +1775,7 @@ object JsonReader {
     /// Skip the next value, with everything nested in it. Does nothing at
     /// the end of an array or object.
     func skip() {
-        var depth = 0
-        while self.pos < self.tape.ops.len() {
-            val op = self.tape.ops[self.pos]
-            if op == 8 {
-                if depth == 0 {
-                    return
-                }
-                depth -= 1
-                self.pos += 1
-            } elif op == 6 or op == 7 {
-                depth += 1
-                self.pos += 1
-            } elif op == 3 {
-                self.pos += 2
-            } elif op == 4 {
-                self.fi += 1
-                self.pos += 1
-            } elif op == 5 or op == 9 {
-                self.si += 1
-                self.pos += 1
-            } else {
-                self.pos += 1
-            }
-            if depth == 0 and op != 9 {
-                return
-            }
-        }
+        Json.skip_at(self.tape, self.pos, self.si, self.fi)
     }
 }
 

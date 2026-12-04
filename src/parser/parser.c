@@ -1331,7 +1331,20 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->generic_args = NULL;
         ann->generic_arg_count = 0;
         while (!iron_check(p, IRON_TOK_RBRACKET) && !iron_check(p, IRON_TOK_EOF)) {
-            Iron_Node *arg = iron_parse_type_annotation(p);
+            Iron_Node *arg;
+            if (ann->generic_arg_count == 1 && iron_check(p, IRON_TOK_INTEGER) &&
+                (!strcmp(ann->name, "Simd") || !strcmp(ann->name, "Mask"))) {
+                Iron_Token *tok = iron_advance(p);
+                Iron_TypeAnnotation *width = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
+                if (!width) return iron_make_error(p);
+                memset(width, 0, sizeof(*width));
+                width->kind = IRON_NODE_TYPE_ANNOTATION;
+                width->span = iron_token_span(p, tok);
+                width->name = iron_arena_strdup(p->arena, tok->value, strlen(tok->value));
+                arg = (Iron_Node *)width;
+            } else {
+                arg = iron_parse_type_annotation(p);
+            }
             arrput(ann->generic_args, arg);
             ann->generic_arg_count++;
             iron_skip_newlines(p);

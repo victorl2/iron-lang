@@ -2131,6 +2131,8 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/channel.iron", line_markers);
     stdlib_prepended_lines +=
+        prepend_marked_file(&source, base_dir, "stdlib/concurrency.iron", line_markers);
+    stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/filehandle.iron", line_markers);
 
     /* 1r. Phase 33 STDLIB-10 (Plan 33-06): always prepend rawptr.iron — RawPtr

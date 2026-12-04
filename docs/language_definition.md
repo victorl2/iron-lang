@@ -166,8 +166,7 @@ val       var       weak      while
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
 valid use: the compiler rejects them with an explanation (`extends` and
 `super` because Iron has no inheritance, `mut` and `private` because `var`
-and default privacy replaced them, `pool` because thread pools are not
-implemented). `init`, `copy`, `drop`, `null` and `free` may additionally
+and default privacy replaced them, `pool` because named pools use the `Pool` constructor). `init`, `copy`, `drop`, `null` and `free` may additionally
 appear as method names after a `.` or after `func` inside an object body,
 which is how `Box.null()` and `b.free()` are spelled.
 
@@ -931,6 +930,18 @@ func main() {
 ```
 
 ---
+
+### 2.10 SIMD vectors and masks
+
+`Simd[T, N]` and `Mask[T, N]` are copyable values with a fixed lane count.
+The lane type is a fixed-width integer, `Float32` or `Float64`. The lane
+count must be a power of two that yields a total of 8, 16, 32 or 64 bytes.
+For 8-bit lanes the total can also be 128 bytes. Comparisons operate on
+corresponding lanes and return a mask. `m.any()` and `m.all()` convert a
+mask to a Boolean condition. A loaded vector holds a copy of its lanes.
+
+The `simd` module supplies aliases such as `U8x64` for `Simd[UInt8, 64]`.
+For the operations and an executable scanner example, see the [SIMD guide](simd.md).
 
 ## 3. Expressions
 
@@ -1705,10 +1716,10 @@ spelling of `Name(args)`.
 `var` raises its alignment to a power of two from 1 through 4096.
 `//iron:align=cacheline` means 64 bytes, or 128 on Apple arm64. An alignment
 below the natural alignment is `E0368`. Stack values, fields, fixed arrays
-and list element storage honor over-alignment. Over-aligned heap, rc, arena,
-interface, closure and spawned-task storage is not implemented yet and is
-also `E0368`; it is deferred until the generation-table allocator work is
-merged.
+and list elements honor over-alignment. Allocations with `heap`, `rc`,
+and `heap(in: arena)` preserve the alignment of the value. Arena capacity
+includes the padding needed to reach each aligned address. Interface, closure
+and spawned-task storage still diagnose unsupported alignments with `E0368`.
 
 **Methods** are declared inside the object body with `func`, take an
 implicit receiver `self` of the object type, and are called as
@@ -2935,8 +2946,14 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it. Named thread pools
-are not implemented: `spawn("name", pool)` is rejected (`E0326`).
+with it.
+
+`Pool(name, workers)` creates a named, fixed-size worker pool. The worker
+count must be a positive integer. A pool owns its workers and cannot be
+copied. Its destructor waits for submitted jobs before joining the workers.
+Both a spawn statement and a bound spawn accept a pool as their second
+argument, for example `val h = spawn("fetch", io) { return fetch() }`.
+A blocked task occupies one of the pool's workers until it can resume.
 
 ```iron
 func sum_to(n: Int) -> Int {
@@ -3078,8 +3095,7 @@ enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
 capture a `nocopy` value (`E0286`): share it as `rc` and guard it with a
-`Mutex`, since several worker threads may use it. The `parallel(pool)` form
-parses but pools are not implemented (`E0326`).
+`Mutex`, since several worker threads may use it. The `parallel(io)` form runs the loop on the named `Pool` bound to `io`.
 
 ```iron
 func main() {
@@ -4448,13 +4464,12 @@ codes cited in this manual:
 Settled design decisions that the compiler does not implement yet, listed
 so that older material is not mistaken for the current language:
 
-- Thread pools: the `pool` keyword, `spawn("name", pool)` and `for ... parallel(pool)`.
 - Reading and writing a primitive through a pointer (`*p`).
 - Lambda parameter inference outside a function-typed parameter position.
 - `String`, `Bool` and `Float` subjects in `match`.
 - raylib in Linux cross builds: it needs the system's OpenGL, which a
   static musl executable cannot load.
-- over-aligned heap, rc, arena, interface, closure and spawned-task storage;
+- over-aligned interface, closure and spawned-task storage;
   stack, field, fixed-array and list storage already honor `//iron:align`.
 
 ---

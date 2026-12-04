@@ -1,0 +1,28 @@
+import json
+
+func select() -> JsonDoc? {
+    val doc = JsonDoc("""\{"k": [1.5, "ignored"], "k": [null, \{"long-name": "a long string shared by a surviving child"}, 3.25, true]}""")
+    return doc.get("k")
+}
+
+func main() {
+    val array = select()
+    if array != null {
+        println("{array.at(-1) == null} {array.at(4) == null}")
+        val zero = array.at(0)
+        if zero != null { println("{zero.kind() == JsonKind.Null}") }
+        val obj = array.at(1)
+        if obj != null {
+            val s = obj.get("long-name")
+            if s != null { println("{s.string()} {s.int() == null}") }
+        }
+        val f = array.at(2)
+        if f != null { println("{f.float()}") }
+        val b = array.at(3)
+        if b != null { println("{b.bool()}") }
+        println(array.value().to_string())
+    }
+    val bad = JsonDoc.with_limits("[[]]", JsonLimits(1, 10))
+    println("{bad.error()} {bad.offset()} {bad.at(0) == null}")
+    println("{Json.validate("1.7976931348623157e308")} {Json.validate("1.7976931348623159e308")}")
+}

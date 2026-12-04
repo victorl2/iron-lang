@@ -133,6 +133,7 @@ typedef struct {
     const Iron_Node *decl;
     const char      *name;
     bool             is_decl;   /* the declaration's own name */
+    bool             is_write;  /* declaration or assignment target */
 } IronLsp_NameOcc;
 
 /* Every name in the document's own declarations (not the prelude's),
