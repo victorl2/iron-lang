@@ -409,32 +409,12 @@ static int headers_have_forbidden_framing(const char *headers, size_t len) {
            header_value_span(headers, len, "Host", &unused, &unused_len);
 }
 
+static int64_t Iron_http_kernel_headers(Iron_View_uint8_t data, bool trailing_crlf, int64_t *host_len);
+
 static int raw_headers_valid(const char *headers, size_t len) {
-    if (len == 0) return 1;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)headers[i];
-        if (c == 0 || c == 127 ||
-            (c < 32 && c != '\r' && c != '\n' && c != '\t')) return 0;
-        if (i + 3 < len && headers[i] == '\r' && headers[i + 1] == '\n' &&
-            headers[i + 2] == '\r' && headers[i + 3] == '\n') return 0;
-        if (c == '\n' && (i == 0 || headers[i - 1] != '\r')) return 0;
-        if (c == '\r' && (i + 1 >= len || headers[i + 1] != '\n')) return 0;
-    }
-    size_t pos = 0;
-    while (pos < len) {
-        size_t end = find_crlf(headers, pos, len);
-        if (end == SIZE_MAX) end = len;
-        if (end == pos || headers[pos] == ' ' || headers[pos] == '\t') return 0;
-        size_t colon = pos;
-        while (colon < end && headers[colon] != ':') colon++;
-        if (colon == pos || colon == end) return 0;
-        for (size_t i = pos; i < colon; i++) {
-            unsigned char c = (unsigned char)headers[i];
-            if (!http_is_tchar(c)) return 0;
-        }
-        pos = end == len ? len : end + 2;
-    }
-    return 1;
+    Iron_View_uint8_t data = {(uint8_t *)headers, (int64_t)len};
+    int64_t host_len = 0;
+    return Iron_http_kernel_headers(data, true, &host_len) >= 0;
 }
 
 static int header_count(const char *headers, size_t len, const char *name) {
@@ -450,62 +430,6 @@ static int header_count(const char *headers, size_t len, const char *name) {
         pos = end == len ? len : end + 2;
     }
     return count;
-}
-
-/* Validate a request header block and find Host in one pass. Framing fields
- * are scanned separately because RFC 9110 permits repeated, comma-combined
- * Content-Length and Connection fields. */
-typedef struct HttpHeaderScan {
-    int valid;
-    int host_count;
-    const char *host;
-    size_t host_len;
-} HttpHeaderScan;
-
-static unsigned char ascii_fold(unsigned char c) {
-    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32) : c;
-}
-
-static int name_is(const char *name, size_t n, const char *lower, size_t ln) {
-    if (n != ln) return 0;
-    for (size_t i = 0; i < n; i++)
-        if (ascii_fold((unsigned char)name[i]) != (unsigned char)lower[i]) return 0;
-    return 1;
-}
-
-static void http_scan_headers(const char *h, size_t len, HttpHeaderScan *sc) {
-    memset(sc, 0, sizeof(*sc));
-    size_t pos = 0;
-    while (pos < len) {
-        /* One line: name ":" value, ended by CRLF or the end of the block. */
-        if (h[pos] == ' ' || h[pos] == '\t' || h[pos] == '\r' || h[pos] == '\n') return;
-        size_t colon = pos;
-        while (colon < len && http_is_tchar((unsigned char)h[colon])) colon++;
-        if (colon == pos || colon >= len || h[colon] != ':') return;
-        size_t end = colon + 1;
-        while (end < len) {
-            unsigned char c = (unsigned char)h[end];
-            if (c == '\r') break;
-            if (c == 0 || c == 127 || c == '\n' || (c < 32 && c != '\t')) return;
-            end++;
-        }
-        size_t next = len;
-        if (end < len) {
-            if (end + 1 >= len || h[end + 1] != '\n') return;
-            next = end + 2;
-            if (next == len) return;               /* a trailing CRLF: empty last line */
-        }
-        size_t vstart = colon + 1, vend = end;
-        while (vstart < vend && (h[vstart] == ' ' || h[vstart] == '\t')) vstart++;
-        while (vend > vstart && (h[vend - 1] == ' ' || h[vend - 1] == '\t')) vend--;
-        size_t nl = colon - pos;
-        const char *name = h + pos;
-        if (nl == 4 && name_is(name, nl, "host", 4)) {
-            if (sc->host_count++ == 0) { sc->host = h + vstart; sc->host_len = vend - vstart; }
-        }
-        pos = next;
-    }
-    sc->valid = 1;
 }
 
 /* The implementation decodes chunked transfer coding only. Accept it when it
@@ -1572,11 +1496,10 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
 
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
-    HttpHeaderScan sc;
-    http_scan_headers(data + headers_start, headers_len, &sc);
-    if (!sc.valid ||
-        (version_11 ? sc.host_count != 1 : sc.host_count > 1) ||
-        (sc.host_count > 0 && sc.host_len == 0)) {
+    Iron_View_uint8_t fields = {h.data + headers_start, (int64_t)headers_len};
+    int64_t host_len = 0;
+    int64_t hosts = Iron_http_kernel_headers(fields, false, &host_len);
+    if (hosts < 0 || hosts > 1 || (version_11 && hosts != 1) || (hosts && host_len == 0)) {
         http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
