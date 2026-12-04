@@ -85,10 +85,33 @@ static char *slurp_file(const char *path, size_t *out_len) {
 static char *canonicalize(const char *path) {
     if (!path) return NULL;
     char resolved[PATH_MAX];
-    if (realpath(path, resolved)) {
-        return strdup(resolved);
+    char *canonical = strdup(realpath(path, resolved) ? resolved : path);
+#ifdef _WIN32
+    /* Package file markers and compiler spans use forward slashes.
+     * _fullpath returns backslashes, including for a decoded file URI. */
+    if (canonical) {
+        for (char *p = canonical; *p; p++) if (*p == '\\') *p = '/';
     }
-    return strdup(path);
+#endif
+    return canonical;
+}
+
+/* Stored keys already have the index's spelling and can be borrowed. */
+static const char *lookup_key(const char *path_or_uri, char **owned) {
+    *owned = NULL;
+    if (strncmp(path_or_uri, "file://", 7) == 0) {
+        char *path = ilsp_workspace_path_from_uri(path_or_uri);
+        *owned = canonicalize(path);
+        free(path);
+        return *owned;
+    }
+#ifdef _WIN32
+    if (strchr(path_or_uri, '\\')) {
+        *owned = canonicalize(path_or_uri);
+        return *owned;
+    }
+#endif
+    return path_or_uri;
 }
 
 static int str_ends_with(const char *s, const char *suf) {
@@ -397,31 +420,30 @@ void ilsp_workspace_index_warm_seed(IronLsp_WorkspaceIndex *wi,
 IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
                                                  const char *path_or_uri) {
     if (!wi || !path_or_uri || !wi->entries) return NULL;
-    char *canonical = NULL;
-    if (strncmp(path_or_uri, "file://", 7) == 0) {
-        char *path = ilsp_workspace_path_from_uri(path_or_uri);
-        canonical = canonicalize(path);
-        free(path);
-        if (!canonical) return NULL;
-        path_or_uri = canonical;
-    }
+    char *owned;
+    const char *key = lookup_key(path_or_uri, &owned);
+    if (!key) return NULL;
     IRON_MUTEX_LOCK(wi->lock);
-    ptrdiff_t idx = shgeti(wi->entries, path_or_uri);
+    ptrdiff_t idx = shgeti(wi->entries, key);
     IronLsp_IndexEntry *e = (idx >= 0) ? wi->entries[idx].value : NULL;
     if (e) {
         e->last_used_tick = atomic_fetch_add(&wi->tick, 1);
     }
     IRON_MUTEX_UNLOCK(wi->lock);
-    free(canonical);
+    free(owned);
     return e;
 }
 
 void ilsp_workspace_index_invalidate_path(IronLsp_WorkspaceIndex *wi,
                                            const char *canonical_path) {
     if (!wi || !canonical_path) return;
+    char *owned;
+    const char *key = lookup_key(canonical_path, &owned);
+    if (!key) return;
     IRON_MUTEX_LOCK(wi->lock);
-    invalidate_path_locked(wi, canonical_path);
+    invalidate_path_locked(wi, key);
     IRON_MUTEX_UNLOCK(wi->lock);
+    free(owned);
 }
 
 void ilsp_workspace_index_update_buffer(IronLsp_WorkspaceIndex *wi,
