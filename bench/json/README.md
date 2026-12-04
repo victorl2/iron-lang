@@ -85,3 +85,9 @@ means a new allocator each time, as a handler that does not pool them would.
 | gen_small.py | small.ndjson |
 | bench_iron.iron | the Iron side |
 | bench_ref.cpp | simdjson, yyjson and RapidJSON |
+
+To isolate filling loads from JSON tape building, compile
+`bench/json/load_or.iron` with `ironc build --release` and pass a corpus
+path to the resulting binary. Each of 50 samples times 32 complete scans,
+after five warmups. Divide 32 times the input length by the median
+nanoseconds to get GB/s. The final checksum must match between builds.

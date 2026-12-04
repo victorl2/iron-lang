@@ -65,11 +65,19 @@
     __auto_type _b = (view); int64_t _i = (index); T _v; \
     if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
     __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); _v; })
+/* Fixed-size memcpy becomes an unaligned vector load on complete blocks.
+ * Only a partial block needs to materialize the fill and copy a runtime
+ * length. Keep the fill expression's evaluation independent of the path. */
 #define iron_t_simd_load_or(T, view, index, fill) ({ \
-    __auto_type _b = (view); int64_t _i = (index); T _v = iron_t_simd_splat(T, fill); \
+    __auto_type _b = (view); int64_t _i = (index); __auto_type _tail_fill = (fill); T _v; \
     if ((uint64_t)_i >= (uint64_t)_b.len) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
-    int64_t _n = _b.len - _i; if (_n > IRON_SIMD_LANES(_v)) _n = IRON_SIMD_LANES(_v); \
-    __builtin_memcpy(&_v, _b.ptr + _i, (size_t)_n * sizeof(*_b.ptr)); _v; })
+    int64_t _n = _b.len - _i; \
+    if (_n >= IRON_SIMD_LANES(_v)) { \
+        __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); \
+    } else { \
+        _v = iron_t_simd_splat(T, _tail_fill); \
+        __builtin_memcpy(&_v, _b.ptr + _i, (size_t)_n * sizeof(*_b.ptr)); \
+    } _v; })
 #define iron_simd_store(value, view, index) do { \
     __auto_type _v = (value); __auto_type _b = (view); int64_t _i = (index); \
     if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \

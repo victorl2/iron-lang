@@ -19,6 +19,16 @@ func main() {
     println("{count_commas("")} {count_commas("red,green,blue")}")
     val long = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,,,"
     println("{count_commas(long)}")
+    // Slice into a larger allocation. Bytes beyond the slice must always
+    // return the fill, including when the source starts unaligned.
+    val source = long.bytes()
+    for tail in range(64) {
+        val width = tail + 1
+        val slice = source.slice(1, width + 1)
+        val block = U8x64.load_or(slice, 0, 255)
+        assert((block == 255).count() == 64 - width, "filled lane count")
+        assert(block[width - 1] == source[width], "last valid lane")
+    }
     val indices = U8x16.iota()
     val mask: Mask[UInt8, 16] = indices >= 8
     val chosen = mask.select(indices, U8x16.splat(99))
