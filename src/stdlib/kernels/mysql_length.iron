@@ -1,0 +1,47 @@
+// Return the number of bytes consumed. Zero signals a malformed or
+// truncated integer, and -1 is SQL NULL (one byte on the wire).
+pub func mysql_kernel_read_length(data: Bytes, start: Int, var value: UInt64) -> Int {
+    if start < 0 or start >= data.len() { return 0 }
+    val tag = data[start]
+    if tag < 251 {
+        value = UInt64(tag)
+        return 1
+    }
+    if tag == 251 { return -1 }
+    var width = 2
+    if tag == 253 { width = 3 }
+    elif tag == 254 { width = 8 }
+    elif tag != 252 { return 0 }
+    if width >= data.len() - start { return 0 }
+    var v: UInt64 = 0
+    for i in range(width) {
+        v |= UInt64(data[start + i + 1]) << (i * 8)
+    }
+    value = v
+    return width + 1
+}
+
+// Called with up to nine writable bytes in the transport's output buffer.
+// Return zero if the complete encoding would not fit.
+pub func mysql_kernel_write_length(out: ViewMut[UInt8], value: UInt64) -> Int {
+    if out.len() == 0 { return 0 }
+    if value < 251 {
+        out[0] = UInt8(value)
+        return 1
+    }
+    var tag: UInt8 = 252
+    var width = 2
+    if value >= 0x1000000 {
+        tag = 254
+        width = 8
+    } elif value >= 0x10000 {
+        tag = 253
+        width = 3
+    }
+    if width >= out.len() { return 0 }
+    out[0] = tag
+    for i in range(width) {
+        out[i + 1] = UInt8(value >> (i * 8))
+    }
+    return width + 1
+}

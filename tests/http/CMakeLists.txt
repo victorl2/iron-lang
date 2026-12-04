@@ -22,4 +22,9 @@ if(NOT WIN32)
     set_tests_properties(test_http_differential PROPERTIES
         LABELS "stdlib;networking"
         TIMEOUT 120)
+
+    add_test(NAME test_protocol_kernel_sources
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/regen_protocol_kernels.py
+                $<TARGET_FILE:ironc> --check)
+    set_tests_properties(test_protocol_kernel_sources PROPERTIES LABELS "stdlib")
 endif()
