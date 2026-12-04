@@ -6,7 +6,7 @@ on:
   # The three build matrix jobs are required status checks. Keep this trigger
   # unconditional so every pull request emits those contexts (see #111).
   pull_request:
-    branches: [main]
+    branches: [main, review/issue-933-routing-test-base]
   workflow_dispatch:
     inputs:
       tag:

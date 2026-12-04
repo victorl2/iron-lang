@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, review/issue-933-routing-test-base]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

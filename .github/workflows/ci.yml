@@ -7,7 +7,7 @@ on:
   # for PRs; the changes job below decides whether build steps are needed.
   # Workflow-level path filters leave docs-only PRs waiting forever (#116).
   pull_request:
-    branches: [main]
+    branches: [main, review/issue-933-routing-test-base]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
