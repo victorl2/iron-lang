@@ -46,7 +46,6 @@
 #include <stdarg.h>
 #if defined(__linux__) && defined(__aarch64__)
 #include <sys/auxv.h>
-#include <asm/hwcap.h>
 #endif
 
 #if defined(__x86_64__) || defined(_M_X64)
