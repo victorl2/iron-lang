@@ -230,6 +230,7 @@ jobs:
           .\build\iron.exe --version
 
       - name: Build the matching Windows runtime once for the test corpus
+        id: runtime
         if: needs.changes.outputs.ci == 'true'
         shell: bash
         run: |
@@ -247,19 +248,21 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File tests\windows\run_v4.ps1 build\ironc.exe tests\integration\v4
 
+      # Run independent checks even if a preceding test fails.
       - name: Run the language server smoke tests
-        if: needs.changes.outputs.ci == 'true'
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         shell: pwsh
         run: python -m pytest -q tests\lsp\smoke --lsp-binary "$PWD\build\ironls.exe" -p no:cacheprovider
 
       # Every target, not just the three binaries: the unit and LSP test
       # programs only stay buildable on Windows if CI builds them.
       - name: Build the test programs
-        if: needs.changes.outputs.ci == 'true'
+        id: test_build
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         run: cmake --build build
 
       - name: Run ctest
-        if: needs.changes.outputs.ci == 'true'
+        if: ${{ !cancelled() && steps.test_build.outcome == 'success' }}
         run: ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
   build-and-test-release:
