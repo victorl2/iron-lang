@@ -155,7 +155,7 @@ done
 
 # 3. Link stubs: every symbol the bundle leaves undefined, minus what it
 #    and the builtins define, attributed to the SDK library that exports
-#    it. libSystem.tbd serves every program; the others are raylib's.
+#    it. libSystem.tbd also serves application extern calls to the C library.
 echo "== link stubs"
 inputs=("$work"/objs/*.o "$work"/tls/*.o "$work"/raylib/*.o "$dest/lib/libssl.a" "$dest/lib/libcrypto.a")
 "$nm" --defined-only -j "${inputs[@]}" 2>/dev/null | sort -u > "$work/defined.txt"
@@ -183,7 +183,9 @@ MAIN
 echo "== smoke test"
 cat > "$work/smoke.c" <<'SMOKE'
 #include "runtime/iron_runtime.h"
+extern int toupper(int);
 int main(int argc, char **argv) {
+    if (toupper('a') != 'A') return 4;
     /* A _Thread_local with an initializer (dyld's thread-local variables). */
     if (iron_stack_gen != IRON_STACK_GEN_INIT) return 3;
     iron_runtime_init(argc, argv);
@@ -191,7 +193,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 SMOKE
-"$clang" --target="$triple" -O2 -std=gnu17 -nostdinc -isystem "$resource/include" \
+"$clang" --target="$triple" -O2 -fno-builtin-toupper -std=gnu17 -nostdinc -isystem "$resource/include" \
     -I "$here/src" -I "$here/src/stdlib" -c "$work/smoke.c" -o "$work/smoke.o"
 "$tc/bin/ld64.lld" -arch "$arch" -platform_version macos 11.0 11.0 -o "$work/smoke" \
     "$work/smoke.o" "$dest/lib/libiron_rt.a" "$dest/lib/libiron_tls_none.a" "$dest/lib/libSystem.tbd" "$dest/lib/libclang_rt.builtins.a"
