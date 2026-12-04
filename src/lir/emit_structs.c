@@ -1576,7 +1576,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 mangled, mangled, mangled);
 
         /* Tag enum */
-        iron_strbuf_appendf(&ctx->struct_bodies, "typedef enum {\n");
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef enum %s_Tag {\n", mangled);
         for (int j = 0; j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
@@ -1864,7 +1864,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         if (self_list) emit_ensure_enum_list(ctx, td->type);
     } else {
         /* Plain enum: emit unchanged typedef enum */
-        iron_strbuf_appendf(&ctx->enum_defs, "typedef enum {\n");
+        iron_strbuf_appendf(&ctx->enum_defs, "typedef enum %s {\n", mangled);
         for (int j = 0; j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
@@ -2089,7 +2089,7 @@ void emit_type_decls(EmitCtx *ctx) {
                                  "typedef struct %s %s;\n", iface_mangled, iface_mangled);
 
             /* Tag enum — canonical alphabetical order */
-            iron_strbuf_appendf(sb, "typedef enum {\n");
+            iron_strbuf_appendf(sb, "typedef enum %s_Tag {\n", iface_mangled);
             for (int j = 0; j < entry->impl_count; j++) {
                 Iron_IfaceImpl *impl = &entry->impls[j];
                 if (!impl->is_alive) continue;

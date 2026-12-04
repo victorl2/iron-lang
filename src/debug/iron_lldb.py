@@ -511,9 +511,23 @@ def is_rc_pointer(sbtype, _dict):
             not name.startswith(("Iron_List_", "Iron_Map_", "Iron_Set_", "Iron_Optional_")))
 
 
+def _windows_binding_type(value):
+    """Recover a source binding's payload when CodeView erased its typedef."""
+    frame = value.GetFrame()
+    name = frame.GetFunctionName() or ""
+    record = value.GetTarget().FindFirstType("iron_dbg_bindings_" + name)
+    for index in range(record.GetNumberOfFields()):
+        field = record.GetFieldAtIndex(index)
+        if field.GetName() == value.GetName():
+            return field.GetType().GetPointeeType()
+    return lldb.SBType()
+
+
 def is_mutex_pointer(sbtype, _dict):
-    return sbtype.IsPointerType() and \
-        (sbtype.GetPointeeType().GetName() or "").startswith("Iron_Mutex__")
+    if not sbtype.IsPointerType():
+        return False
+    pointee = sbtype.GetPointeeType().GetName() or ""
+    return pointee.startswith("Iron_Mutex__") or (_os.name == "nt" and pointee == "Iron_Mutex")
 
 
 def _mutex_value(valobj):
@@ -524,7 +538,9 @@ def _mutex_value(valobj):
     if not addr:
         return None, 0
     m = v.Dereference()
-    t = v.GetTarget().FindFirstType((v.GetType().GetPointeeType().GetName() or "")[len("Iron_Mutex__"):])
+    name = v.GetType().GetPointeeType().GetName() or ""
+    t = (v.GetTarget().FindFirstType(name[len("Iron_Mutex__"):])
+         if name.startswith("Iron_Mutex__") else _windows_binding_type(v))
     holder = m.GetChildMemberWithName("holder").GetValueAsUnsigned(0)
     p = m.GetChildMemberWithName("value").GetValueAsUnsigned(0)
     if not t.IsValid() or not p:
@@ -650,7 +666,9 @@ class ClosureProvider:
         t = c.GetType()
         # A captured var: a pointer to its cell (<env>_cell_<name>), shown
         # as the value it holds.
-        if t.IsPointerType() and "_cell_" in (t.GetPointeeType().GetName() or ""):
+        if t.IsPointerType() and ("_cell_" in (t.GetPointeeType().GetName() or "") or
+                (_os.name == "nt" and self.env.GetTarget().FindFirstType(
+                    "iron_dbg_cell_%s_%s" % (self.env.GetTypeName(), c.GetName())).IsValid())):
             addr = c.GetValueAsUnsigned(0)
             if addr:
                 return self.valobj.CreateValueFromAddress(_iron_name(c.GetName()), addr,
@@ -665,7 +683,8 @@ class ClosureProvider:
 
 
 def is_fatptr(sbtype, _dict):
-    return (sbtype.GetName() or "").startswith("Iron_FatPtr__")
+    name = sbtype.GetName() or ""
+    return name.startswith("Iron_FatPtr__") or (_os.name == "nt" and name == "Iron_FatPtr")
 
 
 def _fatptr_target(valobj):
@@ -676,7 +695,8 @@ def _fatptr_target(valobj):
     gen = v.GetChildMemberWithName("gen").GetValueAsUnsigned(0)
     if not addr:
         return None, "null"
-    t = v.GetTarget().FindFirstType(name[len("Iron_FatPtr__"):])
+    t = (v.GetTarget().FindFirstType(name[len("Iron_FatPtr__"):])
+         if name.startswith("Iron_FatPtr__") else _windows_binding_type(v))
     if not t.IsValid():
         return None, ""
     hdr = v.GetTarget().FindFirstType("IronAllocHdr")

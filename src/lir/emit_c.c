@@ -117,6 +117,14 @@ static void emit_closure_env_typedef(EmitCtx *ctx, const char *env_type,
                                  : "void*";
         iron_strbuf_appendf(&ctx->struct_bodies, "typedef %s %s_cell_%s;\n",
                             field_type, env_type, cap_c_name(cap_meta[ci].name, ctx));
+        if (iron_lir_emit_debug_build()) {
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "#ifdef _WIN32\nstruct iron_dbg_cell_%s_%s { char marker; };\n"
+                "__attribute__((used)) static const struct iron_dbg_cell_%s_%s "
+                "iron_dbg_cell_%s_%s = {0};\n#endif\n",
+                env_type, cap_c_name(cap_meta[ci].name, ctx), env_type,
+                cap_c_name(cap_meta[ci].name, ctx), env_type, cap_c_name(cap_meta[ci].name, ctx));
+        }
     }
     iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct {\n");
     for (int ci = 0; ci < cap_count; ci++) {
@@ -11725,12 +11733,49 @@ static EmitValueName *debug_value_names(EmitCtx *ctx, IronLIR_Func *fn, Iron_Are
     return map;
 }
 
+/* CodeView encodes a local's canonical record, dropping the typedef that
+ * carries the pointee of Iron_FatPtr or the payload of Iron_Mutex. Keep a
+ * per-function record with the concrete C types, keyed by the same debug
+ * names that are used for the variables themselves. */
+static void emit_windows_binding_types(EmitCtx *ctx, IronLIR_Func *fn, EmitValueName *names) {
+    Iron_StrBuf fields = iron_strbuf_create(128);
+    for (ptrdiff_t i = 0; i < hmlen(names); i++) {
+        IronLIR_ValueId id = names[i].key;
+        IronLIR_Instr *in = id < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[id] : NULL;
+        Iron_Type *type = in && in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type :
+                          in ? in->type : NULL;
+        if (id > 0 && id <= (IronLIR_ValueId)fn->param_count)
+            type = fn->params[id - 1].type;
+        const char *payload = NULL;
+        if (type && type->kind == IRON_TYPE_PTR && !type->ptr.is_unchecked && type->ptr.pointee)
+            payload = emit_type_to_c(type->ptr.pointee, ctx);
+        else if (type && type->kind == IRON_TYPE_OBJECT && type->object.decl &&
+                 strcmp(type->object.decl->name, "Mutex") == 0 && type->object.elem)
+            payload = emit_type_to_c(type->object.elem, ctx);
+        else if (in && (in->kind == IRON_LIR_HEAP_ALLOC || in->kind == IRON_LIR_ARENA_ALLOC))
+            payload = emit_type_to_c(in->type, ctx);
+        else if (in && emit_val_is_any_fat_ptr(fn, id))
+            payload = emit_fat_ptr_pointee_type_c(fn, id, ctx);
+        if (payload)
+            iron_strbuf_appendf(&fields, "    %s *%s;\n", payload, names[i].value);
+    }
+    if (fields.len) {
+        const char *name = emit_mangle_func_name(fn->name, ctx->arena);
+        iron_strbuf_appendf(&ctx->struct_bodies,
+            "#ifdef _WIN32\nstruct iron_dbg_bindings_%s {\n%s};\n"
+            "__attribute__((used)) static const struct iron_dbg_bindings_%s "
+            "iron_dbg_bindings_%s = {0};\n#endif\n", name, iron_strbuf_get(&fields), name, name);
+    }
+    iron_strbuf_free(&fields);
+}
+
 void emit_func_body(EmitCtx *ctx, IronLIR_Func *fn) {
     EmitValueName *names = NULL, *refs = NULL;
     if (g_emit_line_directives) {
         names = debug_value_names(ctx, fn, ctx->arena, &refs);
         emit_set_value_names(names);
         g_debug_ref_names = refs;
+        emit_windows_binding_types(ctx, fn, names);
     }
     emit_func_body_named(ctx, fn);
     emit_set_value_names(NULL);
