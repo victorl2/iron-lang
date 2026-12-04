@@ -17,15 +17,18 @@ name: tsan
 
 on:
   pull_request:
-    paths:
+    paths: &suite_paths
       - 'src/lsp/**'
       - 'src/**/*.c'
       - 'src/**/*.h'
       - 'tests/lsp/tsan/**'
       - 'CMakeLists.txt'
       - '.github/workflows/tsan.yml'
+      - '.github/workflows/ci-scope.yml'
+      - 'scripts/ci/ci_scope.py'
   push:
     branches: [main]
+    paths: *suite_paths
   workflow_dispatch: {}
 
 jobs:
