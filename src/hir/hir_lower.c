@@ -3492,33 +3492,21 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                     f->is_mut_receiver_method = true;
                 }
             }
-            /* PARM-02 for methods (#604): a `var` parameter takes the
-             * caller's binding by reference, as for a free function; the
-             * writes went to a copy. Parameter positions shift by the
-             * synthesized self. */
-            if (!is_stub) {
-                int off = total_params - md->param_count;
-                /* The receiver is not a `var` parameter. A `static func` has
-                 * none: its first parameter is an ordinary one (it was
-                 * skipped as if it were the receiver, so `static func
-                 * f(var x: Int)` wrote to a copy). */
-                int recv = iron_method_recv_count(md);
-                bool any_var = false;
-                for (int p = 0; p < md->param_count; p++) {
-                    Iron_Param *ap = (Iron_Param *)md->params[p];
-                    if (ap && ap->is_var && p >= recv) any_var = true;
-                }
-                if (any_var && off >= 0) {
-                    bool *pv = (bool *)iron_arena_alloc(
+            /* Map source parameters to their ABI positions: the receiver
+             * can be prepended for an Iron method or removed for a native
+             * namespace stub. Only explicit var parameters pass by address. */
+            int off = total_params - md->param_count;
+            int first = iron_method_recv_count(md);
+            for (int p = first; p < md->param_count; p++) {
+                Iron_Param *ap = (Iron_Param *)md->params[p];
+                if (!ap || !ap->is_var) continue;
+                if (!f->param_is_var) {
+                    f->param_is_var = (bool *)iron_arena_alloc(
                         mod->arena, (size_t)total_params * sizeof(bool), _Alignof(bool));
-                    if (!pv) iron_oom_abort("hir_lower.c:method_decl param_is_var");
-                    memset(pv, 0, (size_t)total_params * sizeof(bool));
-                    for (int p = 0; p < md->param_count; p++) {
-                        Iron_Param *ap = (Iron_Param *)md->params[p];
-                        pv[p + off] = ap && ap->is_var && p >= recv;
-                    }
-                    f->param_is_var = pv;
+                    if (!f->param_is_var) iron_oom_abort("hir_lower.c:method_decl param_is_var");
+                    memset(f->param_is_var, 0, (size_t)total_params * sizeof(bool));
                 }
+                f->param_is_var[p + off] = true;
             }
             /* Phase 20 PTR-10 (Plan 20-02b): propagate takes_local_addr from
              * AST method decl (set by Plan 20-02a's mark_takes_local_addr_pass). */

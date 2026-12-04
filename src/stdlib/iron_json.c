@@ -1095,11 +1095,9 @@ Iron_String Iron_jsonnative_quote(Iron_String s) {
 static uint64_t Iron_json_kernel_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
                                         uint64_t *string, uint64_t *atom);
 
-Iron_JsonStructuralBlock Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t escape,
-                                              uint64_t string_mask, uint64_t atom) {
-    Iron_JsonStructuralBlock block = {0, escape, string_mask, atom};
-    block.marks = Iron_json_kernel_marks(data, base, &block.escape, &block.string_mask, &block.atom);
-    return block;
+uint64_t Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
+                               uint64_t *string_mask, uint64_t *atom) {
+    return Iron_json_kernel_marks(data, base, escape, string_mask, atom);
 }
 
 #include "kernels/json.generated.h"
