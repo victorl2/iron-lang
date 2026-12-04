@@ -245,6 +245,15 @@ class RequiredWorkflowTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, install)
 
+    def test_superseded_pr_commits_share_a_cancellable_group(self):
+        for name in ("parity", "v4-acceptance", "build-time", "slos", "soak", "tsan"):
+            with self.subTest(workflow=name):
+                concurrency = read_workflow(name + ".yml")["concurrency"]
+                self.assertIn("github.ref", concurrency["group"])
+                self.assertIn("github.event_name == 'pull_request'", concurrency["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push' && 'main'",
+                      read_workflow("build-time.yml")["concurrency"]["group"])
+
     def test_contract_tests_run_on_every_ci_event(self):
         job = read_workflow("ci.yml")["jobs"]["changes"]
         self.assertIn("!cancelled()", job["if"])

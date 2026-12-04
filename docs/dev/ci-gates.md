@@ -25,7 +25,8 @@ compares the trees before and after the entire push. The changed components
 determine which jobs run, regardless of the author or number of changed lines.
 A rename includes both paths. Mixed changes run the union of their suites.
 Unknown paths, an unavailable diff, releases and manual dispatches select all
-suites in the workflows that were triggered.
+suites in the workflows that were triggered. Pushing a new commit to an open
+PR cancels superseded runs. Main-branch build-time baseline writes stay serialized.
 
 | Change | Work selected by the shared planner |
 |---|---|
