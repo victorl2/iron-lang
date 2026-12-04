@@ -1534,9 +1534,46 @@ func Json.sorted_members(keys: [String]) -> [Int] {
     return out
 }
 
-/// Encode `v` into writer handle `h`. Works without recursion (an explicit
-/// stack of open containers), so a tree of any depth can be written.
+/// Write the common unsorted case directly. A container beyond the depth
+/// budget uses the iterative traversal for the remainder of its subtree.
 func Json.write_value(h: Int, v: Json, sort_keys: Bool) {
+    if sort_keys {
+        Json.write_iterative(h, v, true)
+    } else {
+        Json.write_direct(h, v, 32)
+    }
+}
+
+func Json.write_direct(h: Int, v: Json, remaining: Int) {
+    if remaining == 0 {
+        Json.write_iterative(h, v, false)
+        return
+    }
+    match v.node {
+        JsonNode.Null -> JsonNative.w_null(h)
+        JsonNode.Bool(b) -> JsonNative.w_bool(h, b)
+        JsonNode.Int(i) -> JsonNative.w_int(h, i)
+        JsonNode.Float(f) -> JsonNative.w_float(h, f)
+        JsonNode.Str(s) -> JsonNative.w_string(h, s)
+        JsonNode.Arr(xs) -> {
+            JsonNative.w_begin_array(h)
+            for x in xs {
+                Json.write_direct(h, x, remaining - 1)
+            }
+            JsonNative.w_end_array(h)
+        }
+        JsonNode.Obj(o) -> {
+            JsonNative.w_begin_object(h)
+            for i in range(o.keys.len()) {
+                JsonNative.w_key(h, o.keys[i])
+                Json.write_direct(h, o.values[i], remaining - 1)
+            }
+            JsonNative.w_end_object(h)
+        }
+    }
+}
+
+func Json.write_iterative(h: Int, v: Json, sort_keys: Bool) {
     var stack: [Json] = []
     var pos: [Int] = []
     var orders: [[Int]] = []
