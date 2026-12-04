@@ -113,7 +113,12 @@ cflags=(--target="$triple" -isysroot "$sdk" -std=gnu17 -fwrapv -fno-strict-alias
         -I "$here/src" -I "$here/src/stdlib" -I "$here/src/vendor")
 for s in $sources; do
     o="$work/objs/$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
-    "$clang" "${cflags[@]}" -c "$here/$s" -o "$o"
+    # Debugger summaries read the private allocation and JSON writer layouts.
+    flags=("${cflags[@]}")
+    case "$s" in
+        src/runtime/iron_rc.c|src/stdlib/iron_json.c) flags+=(-g) ;;
+    esac
+    "$clang" "${flags[@]}" -c "$here/$s" -o "$o"
 done
 rm -f "$dest/lib/libiron_rt.a"
 "$tc/bin/llvm-ar" rcs "$dest/lib/libiron_rt.a" "$work"/objs/*.o
