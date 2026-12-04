@@ -1429,7 +1429,7 @@ static void dns_worker_fn(void *arg) {
 static Iron_List_Iron_Address build_address_list_from_addrinfo(
     struct addrinfo *ai)
 {
-    Iron_List_Iron_Address list;
+    Iron_List_Iron_Address list = {0};
     list.items    = NULL;
     list.count    = 0;
     list.capacity = 0;

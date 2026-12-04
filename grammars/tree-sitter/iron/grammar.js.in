@@ -847,6 +847,7 @@ module.exports = grammar({
       // Phase 48 layout hints: , layout: soa / , unordered — tolerated.
       repeat(seq(',', choice(
         seq('layout', ':', choice('soa', 'aos')),
+        seq('align', ':', choice($.integer_literal, 'cacheline')),
         'unordered',
       ))),
       optional(seq(';', $._expression)),
@@ -862,6 +863,7 @@ module.exports = grammar({
       '[', $._type,
       repeat(seq(',', choice(
         seq('layout', ':', choice('soa', 'aos')),
+        seq('align', ':', choice($.integer_literal, 'cacheline')),
         'unordered',
       ))),
       ';', '<=', $._expression, ']',

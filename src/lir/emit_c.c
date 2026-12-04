@@ -408,12 +408,28 @@ void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, cons
     }
 }
 
+/* C spelling of a storage alignment, including the target cache line. */
+static const char *list_align_c(uint16_t align, char buf[16]) {
+    if (align == IRON_ALIGN_CACHELINE) return "IRON_CACHELINE";
+    snprintf(buf, 16, "%u", (unsigned)align);
+    return buf;
+}
+
+static void emit_list_alignment(Iron_StrBuf *sb, IronLIR_ValueId id, const Iron_Type *type, int ind) {
+    if (!type || type->kind != IRON_TYPE_ARRAY || !type->array.storage_align) return;
+    char buf[16];
+    emit_indent(sb, ind);
+    emit_val(sb, id);
+    iron_strbuf_appendf(sb, ".storage_align = %s;\n", list_align_c(type->array.storage_align, buf));
+}
+
 /* The layout of a list just made with _create(): that of the list it was
  * derived from (`src`, a C expression, for a slice or a filter), or else
  * the one its type asks for. Lists that cannot hold columns have none. */
 static void emit_new_list_layout(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
                                  IronLIR_ValueId result, const Iron_Type *rt,
                                  const char *src) {
+    emit_list_alignment(sb, result, rt, ind);
     if (!emit_list_has_columns(ctx, rt)) return;
     if (!src && rt->array.layout_hint != 1) return;
     emit_indent(sb, ind);
@@ -1317,7 +1333,10 @@ void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global
     }
     /* List: the elements in a static const array, the list header pointing
      * at them (a `val` list is never grown, shrunk, written or freed). */
+    char abuf[16];
+    const char *align = list_align_c(t->array.storage_align, abuf);
     if (g->const_count > 0) {
+        if (t->array.storage_align) iron_strbuf_appendf(sb, "_Alignas(%s) ", align);
         iron_strbuf_appendf(sb, "static const %s %s__items[%d] = {", ect, nm, g->const_count);
         for (int i = 0; i < g->const_count; i++) {
             iron_strbuf_appendf(sb, i ? ", " : " ");
@@ -1325,13 +1344,13 @@ void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global
         }
         iron_strbuf_appendf(sb, " };\n");
         iron_strbuf_appendf(sb, "static const %s %s = { .items = (%s *)%s__items, "
-                                ".count = %d, .capacity = %d }; "
+                                ".count = %d, .capacity = %d, .storage_align = %s }; "
                                 "/* module global '%s' (val, constant) */\n",
-                            ct, nm, ect, nm, g->const_count, g->const_count, g->name);
+                            ct, nm, ect, nm, g->const_count, g->const_count, align, g->name);
     } else {
         iron_strbuf_appendf(sb, "static const %s %s = { .items = NULL, .count = 0, "
-                                ".capacity = 0 }; /* module global '%s' (val, constant) */\n",
-                            ct, nm, g->name);
+                                ".capacity = 0, .storage_align = %s }; /* module global '%s' (val, constant) */\n",
+                            ct, nm, align, g->name);
     }
 }
 
@@ -5140,6 +5159,28 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * ValueId (emitted by emit_var_param_writebacks before each RETURN)
          * writes the final value through the `T *_vN` by-ref slot. */
         if (vid_is_var_param(fn, instr->store.ptr)) {
+            Iron_Type *value_type = emit_get_value_type(fn, instr->store.value);
+            if (value_type && value_type->kind == IRON_TYPE_ARRAY && value_type->array.size < 0) {
+                /* Rebinding a plain var parameter can replace an aligned
+                 * caller's buffer. Restore its promised alignment on return. */
+                const char *lt = emit_type_to_c(value_type, ctx);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "{ %s _next = ", lt);
+                emit_expr_to_buf(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, "; uint16_t _align = ");
+                emit_val(sb, instr->store.ptr);
+                iron_strbuf_appendf(sb, "->storage_align; ");
+                if (value_type->array.elem && value_type->array.elem->kind == IRON_TYPE_INTERFACE)
+                    iron_strbuf_appendf(sb, "%s_realign(&_next, _align); ", lt);
+                else if (emit_list_has_columns(ctx, value_type))
+                    iron_strbuf_appendf(sb, "iron_list_realign(&_next, _align, _next.soa ? %s_ROW : sizeof(*_next.items)); ", lt);
+                else
+                    iron_strbuf_appendf(sb, "iron_list_realign(&_next, _align, sizeof(*_next.items)); ");
+                iron_strbuf_appendf(sb, "*");
+                emit_val(sb, instr->store.ptr);
+                iron_strbuf_appendf(sb, " = _next; }\n");
+                break;
+            }
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "*");
             emit_val(sb, instr->store.ptr);
@@ -6488,6 +6529,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, " = %s_create%s();\n", list_type,
                 emit_list_has_columns(ctx, instr->type) && instr->type->array.layout_hint == 1
                     ? "_soa" : "");
+                        emit_list_alignment(sb, instr->id, instr->type, ind);
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < ");
                         emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
@@ -8998,6 +9040,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_val(sb, instr->id);
                 iron_strbuf_appendf(sb, " = {0};\n");
             }
+            emit_list_alignment(sb, instr->id, instr->type, ind);
             /* Push each element to the correct type sub-array */
             for (int i = 0; i < instr->array_lit.element_count; i++) {
                 IronLIR_ValueId eid = instr->array_lit.elements[i];
@@ -9049,6 +9092,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, " = %s_create%s();\n", list_type,
                 emit_list_has_columns(ctx, instr->type) && instr->type->array.layout_hint == 1
                     ? "_soa" : "");
+            emit_list_alignment(sb, instr->id, instr->type, ind);
             for (int i = 0; i < instr->array_lit.element_count; i++) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "%s_push(&", list_type);
@@ -14609,7 +14653,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                     "typedef struct Iron_List_Iron_Address {\n"
                     "    Iron_Address *items;\n"
                     "    int64_t       count;\n"
-                    "    int64_t       capacity;\n"
+                    "    int64_t       capacity;\n    uint16_t storage_align;\n"
                     "} Iron_List_Iron_Address;\n"
                     "IRON_LIST_DECL(Iron_Address, Iron_Address)\n"
                     "IRON_LIST_IMPL(Iron_Address, Iron_Address)\n\n");

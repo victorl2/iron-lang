@@ -3195,6 +3195,10 @@
     "named": false
   },
   {
+    "type": "align",
+    "named": false
+  },
+  {
     "type": "allow_drop_skip",
     "named": false
   },
@@ -3217,6 +3221,10 @@
   {
     "type": "break_statement",
     "named": true
+  },
+  {
+    "type": "cacheline",
+    "named": false
   },
   {
     "type": "comptime",

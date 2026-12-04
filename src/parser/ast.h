@@ -610,6 +610,7 @@ typedef struct {
     int           func_param_count;
     Iron_Node    *func_return;      /* return type annotation, NULL means void */
     /* Phase 48: layout annotations for array types [T, layout: soa/aos] [T, unordered] */
+    uint16_t      storage_align;    /* requested alignment for list elements */
     int           layout_hint;      /* 0 = none, 1 = soa, 2 = aos */
     bool          is_unordered;     /* true if [T, unordered] */
     /* Phase 23 VEC-01: true when source is `[T; <=N]` bounded-vector form.

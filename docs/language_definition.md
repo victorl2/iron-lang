@@ -1721,6 +1721,14 @@ and `heap(in: arena)` preserve the alignment of the value. Arena capacity
 includes the padding needed to reach each aligned address. Interface, closure
 and spawned-task storage still diagnose unsupported alignments with `E0368`.
 
+A dynamic list can request storage alignment in its type.
+For example, `var bytes: [UInt8, align: 64] = []` aligns the start of
+its element buffer to 64 bytes. The numeric range and `cacheline`
+spelling match the alignment directive. Growing, copying, and taking a
+list preserve its storage alignment, including the empty list left by
+`take()`. A `[UInt8]` parameter can borrow a list with any storage
+alignment. A `[UInt8, align: 64]` parameter expects that exact list type.
+
 **Methods** are declared inside the object body with `func`, take an
 implicit receiver `self` of the object type, and are called as
 `value.method(args)`. A method has one of three tiers:

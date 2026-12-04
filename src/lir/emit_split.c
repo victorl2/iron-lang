@@ -120,8 +120,8 @@ void emit_split_arena_helpers(EmitCtx *ctx) {
         "    (*tracked_arr)[(*count)++] = ptr;\n"
         "    return ptr;\n"
         "}\n"
-        "static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, void *old, size_t sz) {\n"
-        "    void *p = iron_mem_realloc(old, sz);\n"
+        "static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, size_t align, size_t old_bytes, void *old, size_t sz) {\n"
+        "    void *p = iron_list_grow_bytes(old, old_bytes, sz, align);\n"
         "    if (!p) return NULL;\n"
         "    if (old) {\n"
         "        for (int i = 0; i < *count; i++) {\n"
@@ -130,8 +130,11 @@ void emit_split_arena_helpers(EmitCtx *ctx) {
         "    }\n"
         "    return _iron_sl_track(tracked_arr, count, cap, p);\n"
         "}\n"
-        "static inline void _iron_sl_free_all(void **tracked, int count) {\n"
-        "    for (int i = 0; i < count; i++) iron_mem_free(tracked[i]);\n"
+        "#define _iron_sl_grow(sl, old_cap, p, bytes) "
+        "_iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, "
+        "(sl)->storage_align, (size_t)(old_cap) * sizeof(*(p)), (p), (bytes))\n"
+        "static inline void _iron_sl_free_all(void **tracked, int count, size_t align) {\n"
+        "    for (int i = 0; i < count; i++) iron_list_free_bytes(tracked[i], align);\n"
         "    iron_mem_free(tracked);\n"
         "}\n\n");
 }
@@ -673,7 +676,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         iron_strbuf_appendf(sb, "    int64_t _order_count;\n");
         iron_strbuf_appendf(sb, "    int64_t _order_cap;\n");
     }
-    iron_strbuf_appendf(sb, "    int64_t _total_count;\n");
+    iron_strbuf_appendf(sb, "    uint16_t storage_align;\n    int64_t _total_count;\n");
     iron_strbuf_appendf(sb, "} Iron_SplitList_%s;\n\n", iface_mangled);
 
     /* Push functions per type */
@@ -706,7 +709,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             /* Capacity growth (shared across all field arrays) */
             iron_strbuf_appendf(sb,
                 "    if (_sl->%s_count >= _sl->%s_cap) {\n"
-                "        _sl->%s_cap = _sl->%s_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n",
+                "        int64_t _old_cap = _sl->%s_cap; _sl->%s_cap = _old_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n",
                 lower_name, lower_name,
                 lower_name, lower_name, lower_name);
             /* Realloc each used non-common field array */
@@ -746,8 +749,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                     &ctx->value_range, impl2->type_name, f->name);
                 if (narrowed_r) c_type = narrowed_r;
                 iron_strbuf_appendf(sb,
-                    "        _sl->%s_%s = (%s *)_iron_sl_realloc_tracked("
-                    "&_sl->_tracked, &_sl->_tracked_count, &_sl->_tracked_cap, "
+                    "        _sl->%s_%s = (%s *)_iron_sl_grow("
+                    "_sl, _old_cap, "
                     "_sl->%s_%s, (size_t)_sl->%s_cap * sizeof(%s));\n",
                     lower_name, emit_c_user_identifier(f->name, ctx->arena), c_type,
                     lower_name, emit_c_user_identifier(f->name, ctx->arena),
@@ -808,13 +811,13 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             if (common_fields && arrlen(common_fields) > 0) {
                 iron_strbuf_appendf(sb,
                     "    if (_sl->%s_common_count >= _sl->%s_common_cap) {\n"
-                    "        _sl->%s_common_cap = _sl->%s_common_cap ? (int64_t)(_sl->%s_common_cap * 1.5) : 8;\n",
+                    "        int64_t _old_cap = _sl->%s_common_cap; _sl->%s_common_cap = _old_cap ? (int64_t)(_sl->%s_common_cap * 1.5) : 8;\n",
                     iface_lower, iface_lower,
                     iface_lower, iface_lower, iface_lower);
                 for (int cfi = 0; cfi < (int)arrlen(common_fields); cfi++) {
                     iron_strbuf_appendf(sb,
-                        "        _sl->%s_%s = (%s *)_iron_sl_realloc_tracked("
-                        "&_sl->_tracked, &_sl->_tracked_count, &_sl->_tracked_cap, "
+                        "        _sl->%s_%s = (%s *)_iron_sl_grow("
+                        "_sl, _old_cap, "
                         "_sl->%s_%s, (size_t)_sl->%s_common_cap * sizeof(%s));\n",
                         iface_lower,
                         emit_c_user_identifier(common_fields[cfi].name, ctx->arena),
@@ -846,9 +849,9 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             /* Grow type-specific sub-array */
             iron_strbuf_appendf(sb,
                 "    if (_sl->%s_count >= _sl->%s_cap) {\n"
-                "        _sl->%s_cap = _sl->%s_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n"
-                "        _sl->%s_items = (%s *)_iron_sl_realloc_tracked("
-                "&_sl->_tracked, &_sl->_tracked_count, &_sl->_tracked_cap, "
+                "        int64_t _old_cap = _sl->%s_cap; _sl->%s_cap = _old_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n"
+                "        _sl->%s_items = (%s *)_iron_sl_grow("
+                "_sl, _old_cap, "
                 "_sl->%s_items, (size_t)_sl->%s_cap * sizeof(%s));\n"
                 "    }\n",
                 lower_name, lower_name,
@@ -899,9 +902,9 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         if (!all_unordered) {
             iron_strbuf_appendf(sb,
                 "    if (_sl->_order_count >= _sl->_order_cap) {\n"
-                "        _sl->_order_cap = _sl->_order_cap ? (int64_t)(_sl->_order_cap * 1.5) : 8;\n"
-                "        _sl->_order = _iron_sl_realloc_tracked("
-                "&_sl->_tracked, &_sl->_tracked_count, &_sl->_tracked_cap, "
+                "        int64_t _old_cap = _sl->_order_cap; _sl->_order_cap = _old_cap ? (int64_t)(_sl->_order_cap * 1.5) : 8;\n"
+                "        _sl->_order = _iron_sl_grow("
+                "_sl, _old_cap, "
                 "_sl->_order, (size_t)_sl->_order_cap * sizeof(*_sl->_order));\n"
                 "    }\n"
                 "    _sl->_order[_sl->_order_count].tag = %d;\n"
@@ -921,7 +924,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     iron_strbuf_appendf(sb,
         "static inline Iron_SplitList_%s Iron_SplitList_%s_take(Iron_SplitList_%s *_sl) {\n"
         "    Iron_SplitList_%s out = *_sl;\n"
-        "    iron_mem_set(_sl, 0, sizeof(*_sl));\n"
+        "    iron_mem_set(_sl, 0, sizeof(*_sl)); _sl->storage_align = out.storage_align;\n"
         "    return out;\n"
         "}\n\n",
         iface_mangled, iface_mangled, iface_mangled, iface_mangled);
@@ -937,8 +940,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         iron_strbuf_appendf(sb, "static void %s_copied(%s *self);\n", im, im);
     }
     iron_strbuf_appendf(sb,
-        "static inline Iron_SplitList_%s Iron_SplitList_%s_clone(const Iron_SplitList_%s *_src) {\n"
-        "    Iron_SplitList_%s dst = *_src;\n"
+        "static inline Iron_SplitList_%s Iron_SplitList_%s_copy_buffers(const Iron_SplitList_%s *_src, uint16_t align) {\n"
+        "    Iron_SplitList_%s dst = *_src; dst.storage_align = align;\n"
         "    dst._tracked = NULL; dst._tracked_count = 0; dst._tracked_cap = 0;\n",
         iface_mangled, iface_mangled, iface_mangled, iface_mangled);
     for (int mi = 0; mi < (int)arrlen(sl_members); mi++) {
@@ -954,7 +957,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "        size_t _cap = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        size_t _n = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        dst.%s = _iron_sl_realloc_tracked(&dst._tracked, &dst._tracked_count, "
-            "&dst._tracked_cap, NULL, _cap ? _cap : 1);\n"
+            "&dst._tracked_cap, dst.storage_align, 0, NULL, _cap ? _cap : 1);\n"
             "        if (!dst.%s) iron_oom_abort(\"split list copy\");\n"
             "        if (_n) iron_mem_copy(dst.%s, _src->%s, _n);\n"
             "    }\n",
@@ -962,6 +965,16 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             cnt, sl_members[mi].arr,
             sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr);
     }
+    iron_strbuf_appendf(sb, "    return dst;\n}\n"
+        "static inline void Iron_SplitList_%s_realign(Iron_SplitList_%s *sl, uint16_t align) {\n"
+        "    if (!align || sl->storage_align == align) return;\n"
+        "    Iron_SplitList_%s moved = Iron_SplitList_%s_copy_buffers(sl, align);\n"
+        "    _iron_sl_free_all(sl->_tracked, sl->_tracked_count, sl->storage_align);\n"
+        "    *sl = moved;\n}\n"
+        "static inline Iron_SplitList_%s Iron_SplitList_%s_clone(const Iron_SplitList_%s *src) {\n"
+        "    Iron_SplitList_%s dst = Iron_SplitList_%s_copy_buffers(src, src->storage_align);\n",
+        iface_mangled, iface_mangled, iface_mangled, iface_mangled, iface_mangled,
+        iface_mangled, iface_mangled, iface_mangled, iface_mangled);
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_copy_fixup(ctx, impl2->decl)) continue;
@@ -1000,7 +1013,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             lower_name, im, lower_name);
     }
     iron_strbuf_appendf(sb,
-        "    _iron_sl_free_all(_sl->_tracked, _sl->_tracked_count);\n");
+        "    _iron_sl_free_all(_sl->_tracked, _sl->_tracked_count, _sl->storage_align);\n");
     iron_strbuf_appendf(sb, "}\n\n");
     arrfree(iface_collection_vids);
 }

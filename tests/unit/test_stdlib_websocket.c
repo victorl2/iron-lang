@@ -501,7 +501,7 @@ void test_websocket_negotiates_ordered_subprotocols(void) {
     Iron_String requested_items[] = {
         istr("graphql-transport-ws"), istr("graphql-ws")
     };
-    Iron_List_Iron_String requested = { requested_items, 2, 2 };
+    Iron_List_Iron_String requested = { .items = requested_items, .count = 2, .capacity = 2 };
     Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
         istr(url), istr(""), requested, 1024, 5000);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
@@ -527,7 +527,7 @@ void test_websocket_rejects_unoffered_server_protocol(void) {
     snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/protocol",
              (long long)port);
     Iron_String requested_items[] = { istr("graphql-transport-ws") };
-    Iron_List_Iron_String requested = { requested_items, 1, 1 };
+    Iron_List_Iron_String requested = { .items = requested_items, .count = 1, .capacity = 1 };
     Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
         istr(url), istr(""), requested, 1024, 5000);
     TEST_ASSERT_NOT_EQUAL(0, connected.error);
@@ -540,14 +540,14 @@ void test_websocket_rejects_unoffered_server_protocol(void) {
 
 void test_websocket_rejects_invalid_or_duplicate_protocols(void) {
     Iron_String invalid_items[] = { istr("graphql transport") };
-    Iron_List_Iron_String invalid = { invalid_items, 1, 1 };
+    Iron_List_Iron_String invalid = { .items = invalid_items, .count = 1, .capacity = 1 };
     Iron_WebSocketResult bad = Iron_websocket_connect_with_protocols(
         istr("ws://127.0.0.1:1/"), istr(""), invalid, 1024, 100);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_INVALID_ARGUMENT, bad.error);
     Iron_websocketresult_release(bad);
 
     Iron_String duplicate_items[] = { istr("mqtt"), istr("mqtt") };
-    Iron_List_Iron_String duplicate = { duplicate_items, 2, 2 };
+    Iron_List_Iron_String duplicate = { .items = duplicate_items, .count = 2, .capacity = 2 };
     bad = Iron_websocket_connect_with_protocols(
         istr("ws://127.0.0.1:1/"), istr(""), duplicate, 1024, 100);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_INVALID_ARGUMENT, bad.error);
@@ -654,7 +654,7 @@ void test_websocket_stale_handle_after_close_and_abort(void) {
         char url[128];
         snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/", (long long)port);
         Iron_String offered[] = { istr("graphql-transport-ws") };
-        Iron_List_Iron_String protocols = { offered, 1, 1 };
+        Iron_List_Iron_String protocols = { .items = offered, .count = 1, .capacity = 1 };
         Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
             istr(url), istr(""), protocols, 1024, 5000);
         TEST_ASSERT_EQUAL_INT64(0, connected.error);

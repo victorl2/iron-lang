@@ -361,7 +361,7 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
         "typedef struct %s {\n"
         "    %s *items;\n"
         "    int64_t count;\n"
-        "    int64_t capacity;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
         "} %s;\n"
         "IRON_LIST_DECL(%s, %s)\n"
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
@@ -370,10 +370,10 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
         "%s %s_clone(const %s *src) {\n"
         "    %s dst;\n"
         "    dst.count = src->count;\n"
-        "    dst.capacity = src->count;\n"
+        "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
         "    dst.items = NULL;\n"
         "    if (src->count > 0) {\n"
-        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
         "        for (int64_t _i = 0; _i < src->count; _i++)\n"
         "            dst.items[_i] = %s_clone(&src->items[_i]);\n"
@@ -382,7 +382,7 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
         "}\n"
         "void %s_free(%s *self) {\n"
         "    for (int64_t _i = 0; _i < self->count; _i++) %s_free(&self->items[_i]);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
         "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
@@ -423,7 +423,7 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
         "typedef struct %s {\n"
         "    %s *items;\n"
         "    int64_t count;\n"
-        "    int64_t capacity;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
         "} %s;\n"
         "IRON_LIST_DECL(%s, %s)\n"
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
@@ -432,10 +432,10 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
         "%s %s_clone(const %s *src) {\n"
         "    %s dst;\n"
         "    dst.count = src->count;\n"
-        "    dst.capacity = src->count;\n"
+        "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
         "    dst.items = NULL;\n"
         "    if (src->count > 0) {\n"
-        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
         "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
         "            dst.items[_i] = src->items[_i];\n"
@@ -446,7 +446,7 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
         "}\n"
         "void %s_free(%s *self) {\n"
         "    for (int64_t _i = 0; _i < self->count; _i++) %s((void *)self->items[_i]);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
         "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
@@ -483,7 +483,7 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         "typedef struct %s {\n"
         "    %s *items;\n"
         "    int64_t count;\n"
-        "    int64_t capacity;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
         "} %s;\n"
         "IRON_LIST_DECL(%s, %s)\n"
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
@@ -497,10 +497,10 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         "%s %s_clone(const %s *src) {\n"
         "    %s dst;\n"
         "    dst.count = src->count;\n"
-        "    dst.capacity = src->count;\n"
+        "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
         "    dst.items = NULL;\n"
         "    if (src->count > 0) {\n"
-        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
         "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
         "            dst.items[_i] = src->items[_i];\n"
@@ -518,7 +518,7 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
         "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
         "}\n\n",
         result, result, result,
@@ -572,7 +572,7 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "typedef struct %s {\n"
         "    %s *items;\n"
         "    int64_t count;\n"
-        "    int64_t capacity;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
         "} %s;\n"
         "IRON_LIST_DECL(%s, %s)\n"
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
@@ -593,10 +593,10 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "%s %s_clone(const %s *src) {\n"
         "    %s dst;\n"
         "    dst.count = src->count;\n"
-        "    dst.capacity = src->count;\n"
+        "    dst.storage_align = src->storage_align; dst.capacity = src->count;\n"
         "    dst.items = NULL;\n"
         "    if (src->count > 0) {\n"
-        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), (size_t)src->count * sizeof(%s));\n"
+        "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), src->storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
         "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
         "            dst.items[_i] = src->items[_i];\n"
@@ -614,7 +614,7 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->items);\n"
+        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
         "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
         "}\n\n",
         result, result, result,
@@ -910,7 +910,8 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
             /* A list of pointers (`[*Int]`, #324): plain values with no
              * glue, so the trivial list implementation fits. The type was
              * named but never declared, and the C did not compile. */
-            if (t->array.elem && t->array.elem->kind == IRON_TYPE_PTR) {
+            if (t->array.elem && (t->array.elem->kind == IRON_TYPE_PTR ||
+                                  t->array.elem->kind == IRON_TYPE_SIMD)) {
                 const char *pe = emit_type_to_c(t->array.elem, ctx);
                 char suffix[256];
                 snprintf(suffix, sizeof(suffix), "%s", pe);
@@ -921,15 +922,25 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                 if (!res) iron_oom_abort("emit_helpers.c:emit_type_to_c ptr list");
                 if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
                     shput(ctx->emitted_mono_list_types, res, true);
+                    const char *storage = pe;
+                    char aligned[320];
+                    if (t->array.elem->kind == IRON_TYPE_SIMD) {
+                        /* Vector operations allow unaligned loads, but owned
+                         * rows are allocated at their logical vector width. */
+                        snprintf(aligned, sizeof(aligned), "%s_element", res);
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "typedef %s %s __attribute__((aligned(sizeof(%s))));\n", pe, aligned, pe);
+                        storage = aligned;
+                    }
                     iron_strbuf_appendf(&ctx->struct_bodies,
                         "typedef struct %s {\n"
                         "    %s *items;\n"
                         "    int64_t count;\n"
-                        "    int64_t capacity;\n"
+                        "    int64_t capacity;\n    uint16_t storage_align;\n"
                         "} %s;\n"
                         "IRON_LIST_DECL(%s, %s)\n"
                         "IRON_LIST_IMPL(%s, %s)\n",
-                        res, pe, res, pe, suffix, pe, suffix);
+                        res, storage, res, storage, suffix, storage, suffix);
                 }
                 return res;
             }

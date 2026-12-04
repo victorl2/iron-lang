@@ -2992,7 +2992,7 @@ Iron_List_Iron_Color Iron_image_load_colors(struct Iron_Image img) {
     memcpy(&src, &img, sizeof(Image));
     Color *colors = LoadImageColors(src);
     int64_t count = (int64_t)src.width * src.height;
-    Iron_List_Iron_Color out;
+    Iron_List_Iron_Color out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -3013,7 +3013,7 @@ Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_
     memcpy(&src, &img, sizeof(Image));
     int color_count = 0;
     Color *colors = LoadImagePalette(src, (int)max_palette_size, &color_count);
-    Iron_List_Iron_Color out;
+    Iron_List_Iron_Color out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -4008,7 +4008,7 @@ Iron_font_gen_image_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
     /* Build Iron_List_Iron_Rectangle by memcpy'ing each rec into an
      * Iron-owned calloc buffer. raylib allocates recs_out via RL_MALLOC
      * which is plain malloc by default; free() is the matched deallocator. */
-    Iron_List_Iron_Rectangle recs;
+    Iron_List_Iron_Rectangle recs = {0};
     recs.items    = NULL;
     recs.count    = 0;
     recs.capacity = 0;
@@ -4199,7 +4199,7 @@ struct Iron_Rectangle Iron_font_get_glyph_atlas_rec(struct Iron_Font font, int32
 Iron_List_int32_t Iron_text_load_codepoints(Iron_String text) {
     int count = 0;
     int *cps = LoadCodepoints(iron_string_cstr(&text), &count);
-    Iron_List_int32_t out;
+    Iron_List_int32_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6135,7 +6135,7 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Image cubicmap, struct Iron_Vect
 Iron_List_Iron_Material Iron_material_load(Iron_String file_name) {
     int count = 0;
     Material *raw = LoadMaterials(iron_string_cstr(&file_name), &count);
-    Iron_List_Iron_Material out;
+    Iron_List_Iron_Material out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6214,7 +6214,7 @@ struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
 Iron_List_Iron_ModelAnimation Iron_modelanimation_load(Iron_String file_name) {
     int count = 0;
     ModelAnimation *raw = LoadModelAnimations(iron_string_cstr(&file_name), &count);
-    Iron_List_Iron_ModelAnimation out;
+    Iron_List_Iron_ModelAnimation out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6481,7 +6481,7 @@ Iron_List_uint8_t Iron_files_load_data(Iron_String path) {
     const char *cpath = iron_string_cstr(&path);
     int size = 0;
     unsigned char *buf = LoadFileData(cpath, &size);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6682,7 +6682,7 @@ Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data) {
     int comp_size = 0;
     unsigned char *buf = CompressData((const unsigned char *)data.items,
                                       (int)data.count, &comp_size);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6703,7 +6703,7 @@ Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data) {
     int orig_size = 0;
     unsigned char *buf = DecompressData((const unsigned char *)data.items,
                                         (int)data.count, &orig_size);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6736,7 +6736,7 @@ Iron_List_uint8_t Iron_files_decode_base64(Iron_String b64) {
     const char *cb64 = iron_string_cstr(&b64);
     int out_size = 0;
     unsigned char *buf = DecodeDataBase64(cb64, &out_size);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6762,7 +6762,7 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
  * MUST memcpy 16 bytes into Iron-owned buffer BEFORE any subsequent raylib call. */
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
     unsigned int *hash = ComputeMD5((unsigned char *)data.items, (int)data.count);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6782,7 +6782,7 @@ Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
  * MUST memcpy 20 bytes into Iron-owned buffer BEFORE any subsequent raylib call. */
 Iron_List_uint8_t Iron_files_compute_sha1(Iron_List_uint8_t data) {
     unsigned int *hash = ComputeSHA1((unsigned char *)data.items, (int)data.count);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6811,7 +6811,7 @@ int32_t Iron_random_get_value(int32_t min, int32_t max) {
  * Pitfall 9: raylib returns NULL when count > (max - min + 1); shim returns empty list. */
 Iron_List_int32_t Iron_random_load_sequence(uint32_t count, int32_t min, int32_t max) {
     int *seq = LoadRandomSequence((unsigned int)count, (int)min, (int)max);
-    Iron_List_int32_t out;
+    Iron_List_int32_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6897,7 +6897,7 @@ Iron_List_Iron_GlyphInfo Iron_font_load_data(Iron_List_uint8_t file_data,
                                   (int)type,
                                   &glyph_count);
     int64_t count = (int64_t)glyph_count;
-    Iron_List_Iron_GlyphInfo out;
+    Iron_List_Iron_GlyphInfo out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
@@ -6971,7 +6971,7 @@ Iron_List_uint8_t Iron_image_export_to_memory(struct Iron_Image image,
     const char *cft = iron_string_cstr(&file_type);
     int size = 0;
     unsigned char *buf = ExportImageToMemory(img, cft ? cft : "", &size);
-    Iron_List_uint8_t out;
+    Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;

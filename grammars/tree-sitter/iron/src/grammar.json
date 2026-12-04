@@ -4795,6 +4795,32 @@
                       ]
                     },
                     {
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "align"
+                        },
+                        {
+                          "type": "STRING",
+                          "value": ":"
+                        },
+                        {
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "integer_literal"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "cacheline"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
                       "type": "STRING",
                       "value": "unordered"
                     }
@@ -4894,6 +4920,32 @@
                             {
                               "type": "STRING",
                               "value": "aos"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "align"
+                        },
+                        {
+                          "type": "STRING",
+                          "value": ":"
+                        },
+                        {
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "integer_literal"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "cacheline"
                             }
                           ]
                         }

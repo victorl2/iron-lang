@@ -409,6 +409,16 @@ static bool iron_doc_slots(Iron_Node *n, const char ***doc,
  *   fusible   on a func or method: same as the `@fusible` annotation.
  * Any other name, or a hint on a declaration it does not apply to, gets
  * W0617 (a typo like `//iron:fusable` must not pass silently). */
+static unsigned parse_alignment(const char *text, size_t length) {
+    if (length == 9 && memcmp(text, "cacheline", 9) == 0) return IRON_ALIGN_CACHELINE;
+    unsigned n = 0;
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] < '0' || text[i] > '9' || n > 4096) return 0;
+        n = n * 10 + (unsigned)(text[i] - '0');
+    }
+    return n && n <= 4096 && (n & (n - 1)) == 0 ? n : 0;
+}
+
 static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                                   const Iron_Directive *dirs, int count) {
     for (int i = 0; i < count; i++) {
@@ -499,18 +509,8 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                          : n->kind == IRON_NODE_VAL_DECL ? &((Iron_ValDecl *)n)->align
                          : n->kind == IRON_NODE_VAR_DECL ? &((Iron_VarDecl *)n)->align
                          : NULL;
-            unsigned long val = 0;
-            bool ok = true;
-            if (al == 9 && memcmp(av, "cacheline", 9) == 0) {
-                val = IRON_ALIGN_CACHELINE;
-            } else {
-                for (size_t k = 0; k < al; k++) {
-                    if (av[k] < '0' || av[k] > '9' || val > 100000) { ok = false; break; }
-                    val = val * 10 + (unsigned long)(av[k] - '0');
-                }
-                ok = ok && al > 0 && val >= 1 && val <= 4096 && (val & (val - 1)) == 0;
-            }
-            if (!ok) {
+            unsigned val = parse_alignment(av, al);
+            if (!val) {
                 snprintf(msg, sizeof(msg),
                          "invalid alignment `//iron:%.*s`: use a power of two from 1 to 4096, "
                          "or cacheline", (int)(vl > 120 ? 120 : vl), v);
@@ -1183,6 +1183,20 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                             iron_advance(p);
                         }
                     }
+                } else if (strcmp(attr->value, "align") == 0) {
+                    iron_advance(p);
+                    iron_expect(p, IRON_TOK_COLON);
+                    Iron_Token *v = iron_current(p);
+                    unsigned align = 0;
+                    if (iron_check(p, IRON_TOK_INTEGER) || iron_check(p, IRON_TOK_IDENTIFIER)) {
+                        align = parse_alignment(v->value, strlen(v->value));
+                        iron_advance(p);
+                    }
+                    if (!align || ann->storage_align)
+                        iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_ALIGN_VALUE,
+                                       iron_token_span(p, v), "invalid or repeated list alignment",
+                                       "use one power of two from 1 to 4096, or cacheline");
+                    ann->storage_align = (uint16_t)align;
                 } else if (strcmp(attr->value, "unordered") == 0) {
                     ann->is_unordered = true;
                     iron_advance(p);
@@ -1190,7 +1204,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                     iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
                         IRON_ERR_UNEXPECTED_TOKEN,
                         iron_token_span(p, attr),
-                        "expected 'layout' or 'unordered' in array type attribute", NULL);
+                        "expected 'layout', 'align' or 'unordered' in list type attribute", NULL);
                     iron_advance(p);
                 }
             }
@@ -1216,6 +1230,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                                "`layout:` and `unordered` belong to a list: "
                                "`[T, layout: soa]`, `[T, unordered]`");
                 ann->layout_hint  = IRON_LAYOUT_HINT_NONE;
+                ann->storage_align = 0;
                 ann->is_unordered = false;
             }
         }

@@ -32,6 +32,7 @@
 #include "util/strbuf.h"
 #include "analyzer/typo_candidate.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/view_check.h"
 #include "comptime/comptime.h"
 #include "vendor/stb_ds.h"
 
@@ -1609,6 +1610,14 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
         iron_type_equals(decl_t->array.elem, init_t->array.elem)) {
         return false;
     }
+    /* A plain list accepts any storage alignment. Its descriptor retains
+     * the actual alignment when borrowed by a mutable parameter. */
+    if (decl_t->kind == IRON_TYPE_ARRAY && init_t->kind == IRON_TYPE_ARRAY &&
+        decl_t->array.size < 0 && init_t->array.size < 0 &&
+        (decl_t->array.storage_align || init_t->array.storage_align))
+        return (!decl_t->array.storage_align ||
+                 decl_t->array.storage_align == init_t->array.storage_align) &&
+               iron_type_equals(decl_t->array.elem, init_t->array.elem);
     if (iron_type_equals(decl_t, init_t)) return true;
     /* No implicit numeric conversion, Int32 -> Int included (manual 2):
      * `a *= b` with a: Int and b: Int32 built while `b *= a` did not. */
@@ -2458,6 +2467,16 @@ static int array_size_value(TypeCtx *ctx, Iron_Node *n) {
     return -1;
 }
 
+static void set_list_attributes(TypeCtx *ctx, Iron_Type *type, const Iron_TypeAnnotation *ann) {
+    type->array.layout_hint = ann->layout_hint;
+    type->array.is_unordered = ann->is_unordered;
+    type->array.storage_align = ann->storage_align;
+    if (ann->storage_align && ann->storage_align != IRON_ALIGN_CACHELINE &&
+        ann->storage_align < iron_natural_alignment(type->array.elem))
+        emit_error(ctx, IRON_ERR_ALIGN_VALUE, ann->span,
+                   "list storage alignment is below its element's natural alignment", NULL);
+}
+
 static bool task_representation_name(const char *name) {
     return name && (strcmp(name, "IronTaskHandle") == 0 ||
                     strcmp(name, "IronTaskTicket") == 0);
@@ -2537,8 +2556,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, elem, size, ann->bounded);
         if (!arr) return iron_type_make_primitive(IRON_TYPE_ERROR);
-        arr->array.layout_hint  = ann->layout_hint;
-        arr->array.is_unordered = ann->is_unordered;
+        set_list_attributes(ctx, arr, ann);
         arr->array.is_bounded   = ann->bounded;
         if (ann->is_nullable) {
             Iron_Type *nb = iron_type_make_nullable(ctx->arena, arr);
@@ -2714,8 +2732,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             /* Phase 48: propagate layout annotations; only safe if the wrapped
              * type is IRON_TYPE_ARRAY (not the IRON_TYPE_ERROR fallback). */
             if (base && base->kind == IRON_TYPE_ARRAY) {
-                base->array.layout_hint  = ann->layout_hint;
-                base->array.is_unordered = ann->is_unordered;
+                set_list_attributes(ctx, base, ann);
                 /* Phase 23 VEC-01: propagate bounded flag from annotation to type */
                 base->array.is_bounded   = ann->bounded;
             }
@@ -3089,8 +3106,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         /* Phase 48: propagate layout annotations; only safe if the wrapped
          * type is IRON_TYPE_ARRAY (not the IRON_TYPE_ERROR fallback). */
         if (base && base->kind == IRON_TYPE_ARRAY) {
-            base->array.layout_hint  = ann->layout_hint;
-            base->array.is_unordered = ann->is_unordered;
+            set_list_attributes(ctx, base, ann);
             /* Phase 23 VEC-01: propagate bounded flag from annotation to type */
             base->array.is_bounded   = ann->bounded;
         }

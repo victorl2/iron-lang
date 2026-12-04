@@ -1014,6 +1014,13 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
         snprintf(s, slen, "Iron_BVec_%s_%d", inner, elem->array.size);
         return s;
     }
+    if (elem && elem->kind == IRON_TYPE_SIMD) {
+        const char *lane = list_elem_suffix(ctx, elem->simd.elem);
+        char *suffix = (char *)iron_arena_alloc(ctx->lir_arena, 80, 1);
+        if (!suffix) iron_oom_abort("list_elem_suffix SIMD");
+        snprintf(suffix, 80, "Iron_%s_%sx%u", elem->simd.mask ? "Mask" : "Simd", lane, elem->simd.lanes);
+        return suffix;
+    }
     if (elem) {
         switch ((int)(elem->kind)) {
             case IRON_TYPE_INT:    elem_suffix = "int64_t";     break;
