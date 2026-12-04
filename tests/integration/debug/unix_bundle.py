@@ -38,6 +38,17 @@ def main():
             obj = Path(str(exe) + ".dSYM") if target.startswith("macos-") else exe
             info = subprocess.check_output([dump, "--name=product", obj], text=True)
             assert "DW_TAG_variable" in info and str(source) in info, (target, info)
+            # dsymutil retains runtime records only when the program uses them.
+            handles_source = source.with_name("regress.iron")
+            handles = work / "handles"
+            subprocess.run([compiler, "build", "--debug", "--target=" + target,
+                            handles_source, "-o", handles], cwd=work, check=True)
+            symbols = Path(str(handles) + ".dSYM") if target.startswith("macos-") else handles
+            writer = subprocess.check_output([dump, "--name=JsonWriter", symbols], text=True)
+            assert "DW_TAG_typedef" in writer and "iron_json.c" in writer, (target, writer)
+            for header in ("IronAllocHdr", "Iron_RcHeader"):
+                record = subprocess.check_output([dump, "--name=" + header, symbols], text=True)
+                assert "DW_TAG_structure_type" in record and "DW_AT_byte_size" in record, (target, record)
             kept = work / "retained"
             subprocess.run([compiler, "build", "--debug-build", "--target=" + target,
                             source, "-o", kept], cwd=work, check=True)
@@ -45,10 +56,11 @@ def main():
             assert not (work / "retained.dSYM").exists()
             release = work / "release"
             subprocess.run([compiler, "build", "--release", "--debug", "--target=" + target,
-                            source, "-o", release], cwd=work, check=True)
+                            handles_source, "-o", release], cwd=work, check=True)
             assert not (work / "release.dSYM").exists()
-            assert "DW_TAG_variable" not in subprocess.check_output(
-                [dump, "--name=product", release], text=True)
+            release_info = subprocess.check_output(
+                [dump, "--name=jw", "--name=JsonWriter", release], text=True)
+            assert "DW_TAG_" not in release_info, (target, release_info)
             count += 1
     if not count:
         print("No ELF or Mach-O cross runtime configured")

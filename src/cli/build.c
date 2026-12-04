@@ -1404,6 +1404,7 @@ static int link_macos(const IronToolchain *tc, const IronRtBundle *rt, const cha
     ld[li++] = "11.0";
     ld[li++] = "11.0";
     ld[li++] = "-dead_strip";
+    if (!opts.debug_info || opts.release) ld[li++] = "-S";
     ld[li++] = "-o";
     ld[li++] = (char *)output;
     ld[li++] = (char *)obj;
@@ -1603,6 +1604,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     ld[li++] = (char *)lld_path;
     ld[li++] = "-static";
     ld[li++] = "--gc-sections";
+    if (!source_debug) ld[li++] = "--strip-debug";
     ld[li++] = "-o";
     ld[li++] = (char *)output;
     ld[li++] = crt1;

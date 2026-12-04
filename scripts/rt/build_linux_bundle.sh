@@ -136,7 +136,10 @@ cflags=(--target="$triple" --sysroot="$musl_prefix" -std=gnu17 -fwrapv -fno-stri
         -O2 -fPIC -I "$here/src" -I "$here/src/stdlib" -I "$here/src/vendor" -D_GNU_SOURCE)
 for s in $sources; do
     o="$objs/$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
-    "$clang" "${cflags[@]}" -c "$here/$s" -o "$o"
+    # Debugger summaries read the private JSON writer layout.
+    flags=("${cflags[@]}")
+    if [[ "$s" == src/stdlib/iron_json.c ]]; then flags+=(-g); fi
+    "$clang" "${flags[@]}" -c "$here/$s" -o "$o"
 done
 rm -f "$dest/lib/libiron_rt.a" "$dest/lib/libiron_tls.a" "$dest/lib/libiron_tls_none.a"
 "$tc/bin/llvm-ar" rcs "$dest/lib/libiron_rt.a" "$objs"/*.o
