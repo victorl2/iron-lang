@@ -62,6 +62,7 @@ typedef enum {
     IRON_INTR_LIST_SPARE,        /* xs.spare(n) -> ViewMut[T]              */
     IRON_INTR_LIST_COMMIT,       /* xs.commit(n)                           */
     IRON_INTR_VIEW_LEN,          /* v.len() -> Int                         */
+    IRON_INTR_VIEW_BLOCKS,
     IRON_INTR_VIEW_SLICE,        /* v.slice(a, z) -> same view type        */
     IRON_INTR_VIEW_INDEX_OF,     /* v.index_of(x) -> Int                   */
     IRON_INTR_VIEW_STARTS_WITH,  /* v.starts_with(other) -> Bool           */
@@ -246,6 +247,8 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
     { "len", IRON_INTR_VIEW_LEN, IRON_INTR_RECV_VIEW,
       "func len() -> Int",
       "Number of elements in the view." },
+    { "blocks", IRON_INTR_VIEW_BLOCKS, IRON_INTR_RECV_VIEW,
+      "func blocks[V](fill: E)", "Iterate consecutive vectors, filling the final partial block." },
     { "slice", IRON_INTR_VIEW_SLICE, IRON_INTR_RECV_VIEW,
       "func slice(start: Int, end: Int) -> Self",
       "The elements [start, end) as a view of the same kind; checked once, no copy." },

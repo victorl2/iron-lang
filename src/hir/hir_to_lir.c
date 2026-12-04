@@ -5779,11 +5779,18 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
         /* Pre-header: evaluate iterable, create iter alloca, init index to 0 */
         switch_block(ctx, pre_header);
-        IronLIR_ValueId iterable_val = lower_expr(ctx, stmt->for_loop.iterable);
+        IronHIR_Expr *iterable = stmt->for_loop.iterable;
+        bool blocks = iterable && iterable->kind == IRON_HIR_EXPR_METHOD_CALL &&
+                      iterable->method_call.intrinsic == IRON_INTR_VIEW_BLOCKS;
+        IronHIR_Expr *source = blocks ? iterable->method_call.object : iterable;
+        IronLIR_ValueId iterable_val = lower_expr(ctx, source);
+        IronLIR_ValueId fill = blocks ? lower_expr(ctx, iterable->method_call.args[0])
+                                      : IRON_LIR_VALUE_INVALID;
+        pre_header = ctx->current_block;
         /* A temporary iterable (`for x in build()`) is owned by the loop
          * and dropped once it is done (or left behind by a break). */
         TempOwned *iter_temps = NULL;
-        note_owned_temp(ctx, &iter_temps, stmt->for_loop.iterable, iterable_val, span);
+        note_owned_temp(ctx, &iter_temps, source, iterable_val, span);
         /* A temporary held in a slot is registered for scope-exit drop in a
          * scope of its own around the loop, so a `return` from the body
          * frees it too (it used to leak); break and the normal exit drop it
@@ -5808,7 +5815,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * on every way out (the exit block below, a return). */
         int pin_scope_depth = 0;
         {
-            Iron_Type *it = stmt->for_loop.iterable ? stmt->for_loop.iterable->type : NULL;
+            Iron_Type *it = source ? source->type : NULL;
             if (iter_scope_depth == 0 && arrlen(iter_temps) == 0 && it &&
                 it->kind == IRON_TYPE_ARRAY && it->array.size < 0 && !it->array.is_bounded &&
                 /* (an interface list is split by implementor: no one buffer) */
@@ -5842,13 +5849,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
         /* Alloca for loop variable */
         Iron_Type *elem_type = NULL;
-        if (stmt->for_loop.iterable && stmt->for_loop.iterable->type &&
-            stmt->for_loop.iterable->type->kind == IRON_TYPE_ARRAY) {
-            elem_type = stmt->for_loop.iterable->type->array.elem;
-        }
-        bool iter_is_view = stmt->for_loop.iterable && stmt->for_loop.iterable->type &&
-                            stmt->for_loop.iterable->type->kind == IRON_TYPE_VIEW;
-        if (iter_is_view) elem_type = stmt->for_loop.iterable->type->view.elem;
+        if (source && source->type && source->type->kind == IRON_TYPE_ARRAY)
+            elem_type = source->type->array.elem;
+        bool iter_is_view = source && source->type && source->type->kind == IRON_TYPE_VIEW;
+        if (iter_is_view) elem_type = blocks ? iterable->type : source->type->view.elem;
         if (!elem_type) elem_type = int_type;
 
         /* The element slot carries the loop variable's name, so a debugger
@@ -5864,6 +5868,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_ValueId count_init = iron_lir_get_field(ctx->current_func, pre_header,
                                                           iterable_val, iter_is_view ? "len" : "count",
                                                           int_type, span)->id;
+        IronLIR_ValueId lanes = IRON_LIR_VALUE_INVALID;
+        if (blocks) {
+            lanes = iron_lir_const_int(ctx->current_func, pre_header, elem_type->simd.lanes,
+                                       int_type, span)->id;
+            IronLIR_ValueId args[] = { count_init, lanes };
+            count_init = intr_call(ctx, "iron_view_block_count", NULL, args, 2, int_type, false, span);
+        }
         iron_lir_store(ctx->current_func, pre_header, count_alloca, count_init, span);
 
         if (!block_is_terminated(pre_header)) {
@@ -5884,8 +5895,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Body: load element, store to var, execute body */
         switch_block(ctx, body_blk);
         IronLIR_ValueId idx_body = iron_lir_load(ctx->current_func, body_blk, idx_alloca, int_type, span)->id;
-        IronLIR_ValueId elem_val = iron_lir_get_index(ctx->current_func, body_blk,
-                                                       iterable_val, idx_body, elem_type, span)->id;
+        IronLIR_ValueId elem_val;
+        if (blocks) {
+            IronLIR_ValueId offset = iron_lir_binop(ctx->current_func, body_blk, IRON_LIR_MUL,
+                                                    idx_body, lanes, int_type, span)->id;
+            IronLIR_ValueId args[] = { iterable_val, offset, fill };
+            elem_val = intr_call(ctx, "iron_t_simd_load_or", NULL, args, 3, elem_type, false, span);
+        } else {
+            elem_val = iron_lir_get_index(ctx->current_func, body_blk, iterable_val,
+                                          idx_body, elem_type, span)->id;
+        }
         iron_lir_store(ctx->current_func, body_blk, var_alloca, elem_val, span);
         push_defer_scope(ctx);
         /* The loop variable is a local of the iteration: a pointer to it

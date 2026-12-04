@@ -553,6 +553,9 @@ void Iron_stringbuilder__release(int64_t data);
 
 // Vector builtins expand in generated code with the particular lane type and count.
 // Keep all pointer arithmetic after range validation, including for empty views.
+IRON_INTR_FN int64_t iron_view_block_count(int64_t len, int64_t lanes) {
+    return len / lanes + (len % lanes != 0);
+}
 #define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof((v)[0])))
 #define iron_t_simd_splat(T, x) ((T)(x))
 #define iron_t_simd_zero(T) ((T)0)

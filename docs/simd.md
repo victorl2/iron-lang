@@ -26,6 +26,11 @@ Save this as `commas.iron` and run `iron run commas.iron`. It prints `2`.
 A String argument lends its bytes for the call. The final block fills missing lanes
 with zero, which cannot match a comma. To count zero bytes, use a nonzero fill.
 
+Use `for block in input.blocks[U8x64](0)` to traverse a view without maintaining
+an index. The loop evaluates the view and fill once. An empty view produces no
+blocks, an exact multiple produces only full blocks, and a partial final block
+uses the fill for its missing lanes.
+
 ## Types and operations
 
 `Simd[T, N]` holds N numeric lanes. T is a fixed-width signed or unsigned integer,

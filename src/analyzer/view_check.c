@@ -465,11 +465,15 @@ static bool borrow_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            if (is_view(expr_type(fs->iterable))) {
-                Root r = root_of_view(f, fs->iterable);
+            Iron_Node *source = fs->iterable;
+            if (source && source->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)source)->intrinsic == IRON_INTR_VIEW_BLOCKS)
+                source = ((Iron_MethodCallExpr *)source)->object;
+            if (is_view(expr_type(source))) {
+                Root r = root_of_view(f, source);
                 if (r.kind == ROOT_TEMP || r.kind == ROOT_HANDLE) { check_borrowable(f, fs->iterable, r); break; }
                 if (r.kind == ROOT_SYM)
-                    add_borrow(f, r.sym, end_of(fs->iterable->span), subtree_end(n),
+                    add_borrow(f, r.sym, end_of(source->span), subtree_end(n),
                                fs->iterable->span);
             }
             break;

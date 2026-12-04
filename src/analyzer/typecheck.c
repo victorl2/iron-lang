@@ -4794,6 +4794,25 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     Iron_Type *elem = recv_t->kind == IRON_TYPE_ARRAY ? recv_t->array.elem
                     : recv_t->kind == IRON_TYPE_VIEW ? recv_t->view.elem : NULL;
     switch ((int)info->id) {
+        case IRON_INTR_VIEW_BLOCKS: {
+            if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
+            if (ctx->for_iterable != (Iron_Node *)mc) {
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span,
+                           "blocks is only available as the iterable of a for loop", NULL);
+                return intr_error(mc);
+            }
+            Iron_Type *v = mc->generic_arg_count == 1
+                ? resolve_type_annotation(ctx, mc->generic_args[0]) : NULL;
+            if (!v || v->kind != IRON_TYPE_SIMD || v->simd.mask ||
+                !iron_type_equals(v->simd.elem, elem)) {
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
+                           "blocks requires a vector type with the same element type as its view",
+                           "for example, for block in bytes.blocks[U8x64](0)");
+                return intr_error(mc);
+            }
+            intr_arg(ctx, mc, 0, elem);
+            return intr_finish(mc, info->id, v);
+        }
         /* ── integers ── */
         case IRON_INTR_LEADING_ZEROS:
         case IRON_INTR_TRAILING_ZEROS:
@@ -12646,6 +12665,14 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                            "only a Map is iterated with two variables",
                            "write `for x in xs`");
             }
+            bool block_iter = fs->iterable && fs->iterable->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)fs->iterable)->intrinsic == IRON_INTR_VIEW_BLOCKS;
+            if (block_iter) {
+                loop_var_type = iter_t;
+                if (fs->is_parallel)
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
+                               "parallel for cannot iterate SIMD blocks", NULL);
+            }
             if (hk && fs->is_parallel) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
                            "parallel for cannot iterate a Map or Set",
@@ -12684,7 +12711,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
                            "a for loop does not iterate over an integer",
                            "count with range: `for i in range(n)` goes from 0 to n - 1");
-            } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk &&
+            } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk && !block_iter &&
                 iter_t->kind != IRON_TYPE_ARRAY && iter_t->kind != IRON_TYPE_STRING &&
                 iter_t->kind != IRON_TYPE_VIEW && !iron_type_is_integer(iter_t)) {
                 char msg[256];

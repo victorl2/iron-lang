@@ -1,0 +1,9 @@
+import simd
+
+func main() {
+    var bytes: [UInt8] = [1, 2, 3]
+    for block in bytes.view().blocks[U8x16](0) {
+        bytes.push(4)
+        println("{block[0]}")
+    }
+}

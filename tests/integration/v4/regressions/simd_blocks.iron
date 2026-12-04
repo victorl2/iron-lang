@@ -1,0 +1,22 @@
+import simd
+
+func fill_byte() -> UInt8 {
+    println("fill")
+    return 0
+}
+
+func scan(b: Bytes) {
+    var blocks = 0
+    var zeros = 0
+    for block in b.blocks[U8x16](fill_byte()) {
+        blocks += 1
+        zeros += (block == 0).count()
+    }
+    println("{blocks} {zeros}")
+}
+
+func main() {
+    scan("")
+    scan("0123456789abcdef")
+    scan("0123456789abcdefx")
+}
