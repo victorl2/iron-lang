@@ -73,7 +73,7 @@ static void arena_seg_end_from(Iron_Arena_RT *a, uint64_t from) {
 
 Iron_Arena_RT *iron_arena_rt_new(uint64_t capacity, bool threadsafe,
                               const char *name) {
-    Iron_Arena_RT *a = (Iron_Arena_RT *)malloc(sizeof *a);
+    Iron_Arena_RT *a = (Iron_Arena_RT *)iron_mem_alloc_aligned(sizeof *a, _Alignof(Iron_Arena_RT));
     if (!a) iron_oom_abort("iron_arena_rt_new");
     a->base = (char *)malloc(capacity ? capacity : 1);
     if (!a->base) iron_panic_arena_oom(name, capacity, 0);  /* ARENA-10 */
@@ -212,7 +212,7 @@ void iron_arena_rt_destroy(Iron_Arena_RT *a) {
     arena_seg_end_from(a, 0);
     free(a->segs);
     free(a->base);
-    free(a);
+    iron_mem_free_aligned(a);
 }
 
 /* ── Thread-local active-arena stack (ARENA-11) ────────────────────────────

@@ -21,6 +21,15 @@
 
 #include "runtime/iron_errors.h"
 
+/* ── Alignment ───────────────────────────────────────────────────────────────
+ * `//iron:align=cacheline`: 128 on Apple arm64 (its cores prefetch 128-byte
+ * line pairs), 64 everywhere else. */
+#if defined(__APPLE__) && defined(__aarch64__)
+#define IRON_CACHELINE 128
+#else
+#define IRON_CACHELINE 64
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 #define IRON_NORETURN __attribute__((noreturn))
 #else
@@ -1629,7 +1638,7 @@ void          Iron_channel_destroy_with(Iron_Channel *ch,
  * Iron_mutex_lock() returns a pointer to the wrapped value.
  */
 typedef struct {
-    iron_mutex_t    lock;
+    _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     void           *value;
     size_t          value_size;
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */

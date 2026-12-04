@@ -123,6 +123,9 @@ target_cpu = "x86-64-v2"
 simd = "dispatch"
 ```
 
+`Target.cacheline` is the alignment used by `//iron:align=cacheline` in bytes
+(128 on Apple arm64 and 64 on other targets).
+
 Inside a kernel, `Target.simd_bytes` is the register width in bytes
 (16, 32 or 64) and `Target.has(CpuFeature.Avx2)` is a constant for each
 compiled copy. Supported queries are `Sse2`, `Ssse3`, `Avx2`, `Avx512bw`,

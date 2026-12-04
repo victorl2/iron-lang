@@ -56,6 +56,7 @@ typedef enum {
     IRON_INTR_HINT_LIKELY,
     IRON_INTR_HINT_UNLIKELY,
     IRON_INTR_TARGET_WIDTH,
+    IRON_INTR_TARGET_CACHELINE,
     IRON_INTR_TARGET_HAS,
 
     /* Views (manual 2.15). */

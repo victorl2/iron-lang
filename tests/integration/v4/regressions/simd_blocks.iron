@@ -19,6 +19,7 @@ func scan(b: Bytes) {
 }
 
 func main() {
+    assert(Target.cacheline == 64 or Target.cacheline == 128)
     scan("")
     scan("0123456789abcdef")
     scan("0123456789abcdefx")

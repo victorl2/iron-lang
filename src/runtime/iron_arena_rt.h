@@ -66,12 +66,11 @@ _Static_assert(offsetof(IronArenaAllocHdr, size) == 8,
 /* ── Arena runtime struct ──────────────────────────────────────────────────
  * `gen` starts at 1 (gen=0 is the Phase-19 reserved freed sentinel,
  * iron_runtime.h:153). new() uses a plain `offset` bump; new_threadsafe()
- * uses the DEDICATED `atomic_offset` field via IRON_ATOMIC_U64_FETCH_ADD_RELAXED
+ * uses the DEDICATED `atomic_offset` field with a compare-and-swap loop
  * (NOT `gen` — gen is the invalidation counter, not the bump pointer). */
 typedef struct Iron_Arena_RT {
     char            *base;          /* malloc-backed buffer */
     uint64_t         offset;        /* current bump offset (plain path) */
-    iron_atomic_u64  atomic_offset; /* current bump offset (threadsafe path) */
     uint64_t         capacity;      /* ARENA-01 capacity() */
     iron_atomic_u64  gen;           /* the current segment's generation (see below) */
     bool             threadsafe;    /* ARENA-02 selects atomic vs plain bump */
@@ -90,6 +89,7 @@ typedef struct Iron_Arena_RT {
     uint64_t         nsegs, segcap;
     iron_atomic_u64  used;
     uint64_t         epoch;
+    _Alignas(IRON_CACHELINE) iron_atomic_u64 atomic_offset; /* hot threadsafe bump counter */
 } Iron_Arena_RT;
 
 /* ── Save point ─────────────────────────────────────────────────────────────

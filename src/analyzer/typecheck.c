@@ -9507,6 +9507,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
                     if (!strcmp(ns, "Target") && !strcmp(fa->field, "simd_bytes"))
                         fa->simd_query = IRON_INTR_TARGET_WIDTH;
+                    if (!strcmp(ns, "Target") && !strcmp(fa->field, "cacheline"))
+                        fa->simd_query = IRON_INTR_TARGET_CACHELINE;
                     if (!strcmp(ns, "CpuFeature")) {
                         static const char *const features[] = {
                             "Sse2", "Ssse3", "Avx2", "Avx512bw", "Neon", "Pmull", "Simd128", "Pclmul"

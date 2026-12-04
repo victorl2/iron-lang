@@ -946,7 +946,7 @@ struct Iron_Channel {
     int             head;
     int             tail;
     int             count;
-    iron_mutex_t    lock;
+    _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
     bool            closed;
@@ -956,7 +956,7 @@ struct Iron_Channel {
 Iron_Channel *Iron_channel_create(int capacity) {
     if (capacity < 1) capacity = 1; /* unbuffered = capacity 1 */
     /* FIX-02: replace soft-NULL returns with iron_oom_abort. */
-    Iron_Channel *ch = (Iron_Channel *)malloc(sizeof(Iron_Channel));
+    Iron_Channel *ch = (Iron_Channel *)iron_mem_alloc_aligned(sizeof(Iron_Channel), _Alignof(Iron_Channel));
     if (!ch) iron_oom_abort("iron_threads.c:Iron_channel_create channel");
 
     ch->ring     = (void **)malloc((size_t)capacity * sizeof(void *));
@@ -1059,7 +1059,7 @@ void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
     IRON_MUTEX_DESTROY(ch->lock);
     IRON_COND_DESTROY(ch->not_full);
     IRON_COND_DESTROY(ch->not_empty);
-    free(ch);
+    iron_mem_free_aligned(ch);
 }
 
 void Iron_channel_destroy(Iron_Channel *ch) {
@@ -1073,7 +1073,7 @@ void Iron_channel_destroy(Iron_Channel *ch) {
 
 Iron_Mutex *Iron_mutex_create(void *initial_value, size_t size) {
     /* FIX-02: replace soft-NULL returns with iron_oom_abort. */
-    Iron_Mutex *m = (Iron_Mutex *)malloc(sizeof(Iron_Mutex));
+    Iron_Mutex *m = (Iron_Mutex *)iron_mem_alloc_aligned(sizeof(Iron_Mutex), _Alignof(Iron_Mutex));
     if (!m) iron_oom_abort("iron_threads.c:Iron_mutex_create mutex");
 
     m->value = malloc(size);
@@ -1125,7 +1125,7 @@ void Iron_mutex_destroy_with(Iron_Mutex *m, void (*elem_drop)(void *)) {
     if (m->value && elem_drop) elem_drop(m->value);
     free(m->value);
     IRON_MUTEX_DESTROY(m->lock);
-    free(m);
+    iron_mem_free_aligned(m);
 }
 
 void Iron_mutex_destroy(Iron_Mutex *m) {

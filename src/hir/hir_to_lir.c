@@ -2684,7 +2684,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     Iron_Type *recv_t = obj ? obj->type : NULL;
     bool is_static = (id >= IRON_INTR_SIMD_SPLAT && id <= IRON_INTR_SIMD_LOAD_OR) ||
                      id == IRON_INTR_HINT_PREFETCH || id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_LIKELY ||
-                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_TARGET_WIDTH || id == IRON_INTR_TARGET_HAS || id == IRON_INTR_STRING_FROM_UTF8 ||
+                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_TARGET_WIDTH || id == IRON_INTR_TARGET_CACHELINE ||
+                     id == IRON_INTR_TARGET_HAS || id == IRON_INTR_STRING_FROM_UTF8 ||
                      id == IRON_INTR_SB_NEW || id == IRON_INTR_SB_WITH_CAPACITY;
     IronLIR_ValueId *args = NULL;
     TempOwned *temps = NULL;
@@ -2761,6 +2762,7 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             break;
         }
         case IRON_INTR_HINT_PREFETCH: r = intr_call(ctx, "iron_hint_prefetch", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_TARGET_CACHELINE: r = intr_call(ctx, "iron_target_cacheline", NULL, args, argc, type, false, span); break;
         case IRON_INTR_TARGET_WIDTH: r = intr_call(ctx, "iron_simd_target_width", NULL, args, argc, type, false, span); break;
         case IRON_INTR_TARGET_HAS: r = intr_call(ctx, "iron_simd_target_has", NULL, args, argc, type, false, span); break;
         case IRON_INTR_HINT_LIKELY:   r = intr_call(ctx, "iron_hint_likely", NULL, args, argc, type, false, span); break;
