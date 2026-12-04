@@ -33,9 +33,7 @@ jobs:
         env:
           LLDB_PYTHON: ${{ steps.lldb_python.outputs.python-path }}
           DAP_TRACE: '1'
+          LLDB_USE_NATIVE_PDB_READER: '1'
         run: |
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
-          ctest --test-dir build -R '^debug_dap_smoke$' -j 4 --output-on-failure
-      - name: Report CodeView type layout
-        if: always()
-        run: Get-Content "$env:RUNNER_TEMP/iron-sb-probe.txt"
+          ctest --test-dir build -R '^debug_dap_(smoke|eval_smoke|temporaries|regress)$' -j 4 --output-on-failure
