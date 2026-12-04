@@ -62,7 +62,7 @@ args=(
     -DLLVM_ENABLE_BINDINGS=OFF -DLLVM_ENABLE_OCAMLDOC=OFF
     -DLLVM_ENABLE_LIBCXX=OFF
     -DLLVM_PARALLEL_LINK_JOBS="${LLVM_LINK_JOBS:-2}"
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;lld;llvm-ar;llvm-ranlib;llvm-dlltool;llvm-lib;llvm-nm;llvm-objcopy;llvm-strip;builtins;runtimes"
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;lld;dsymutil;llvm-ar;llvm-ranlib;llvm-dlltool;llvm-lib;llvm-nm;llvm-objcopy;llvm-strip;builtins;runtimes"
     # compiler-rt: builtins plus the host sanitizers Iron's CI runs with.
     -DCOMPILER_RT_BUILD_SANITIZERS=ON
     -DCOMPILER_RT_BUILD_XRAY=OFF -DCOMPILER_RT_BUILD_LIBFUZZER=OFF

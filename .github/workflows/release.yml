@@ -428,6 +428,10 @@ jobs:
           file hello
           ./hello | grep -q "runtime bundle ok: 3" || { echo "FAIL: the cross-built program did not run"; exit 1; }
 
+      - name: Check source-level debug information in the macOS bundle
+        if: runner.os == 'macOS'
+        run: IRON_RT_DIR="$PWD/rtdir" python3 tests/integration/debug/unix_bundle.py ./build/ironc
+
       - name: Upload release asset (runtime bundle)
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2

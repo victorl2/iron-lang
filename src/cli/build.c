@@ -194,9 +194,14 @@ static char *read_file(const char *path, long *out_size) {
  * depth: the run_after branch also unlinks the path immediately at each return
  * site so a long-running parent process does not accumulate stale tempfiles. */
 static char iron_run_tempfile_path[4096] = {0};
+static char iron_run_debug_object[4200] = {0};
 static bool iron_run_tempfile_atexit_registered = false;
 
 static void iron_run_tempfile_cleanup(void) {
+    if (iron_run_debug_object[0]) {
+        unlink(iron_run_debug_object);
+        iron_run_debug_object[0] = '\0';
+    }
     if (iron_run_tempfile_path[0] != '\0') {
         unlink(iron_run_tempfile_path);
         iron_run_tempfile_path[0] = '\0';
@@ -1437,6 +1442,28 @@ static int link_macos(const IronToolchain *tc, const IronRtBundle *rt, const cha
         fprintf(stderr, "error: %s\n", rc < 0 ? "failed to start ld64.lld" : "ld64.lld failed to link the program");
         return 1;
     }
+    if (opts.debug_info && !opts.release && output != iron_run_tempfile_path) {
+        /* The Mach-O debug map points into obj. Link its DWARF into the
+         * adjacent dSYM before invoke_cross removes the temporary object. */
+        char image[PATH_MAX];
+        if (!realpath(output, image)) {
+            fprintf(stderr, "error: cannot locate %s for dsymutil: %s\n", output, strerror(errno));
+            return 1;
+        }
+        char *dsym[] = { (char *)iron_toolchain_tool(tc, "dsymutil"), image, NULL };
+        if (access(dsym[0], F_OK) != 0) {
+            const char *host_tool = getenv("DSYMUTIL");
+            dsym[0] = (char *)(host_tool && *host_tool ? host_tool : "dsymutil");
+        }
+        rc = iron_toolchain_run(dsym);
+        if (rc != 0) {
+            if (rc < 0)
+                fprintf(stderr, "error: macOS --debug builds need dsymutil; add it to PATH or set DSYMUTIL to its executable\n");
+            else
+                fprintf(stderr, "error: dsymutil failed to create debug symbols for %s\n", output);
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -1514,8 +1541,8 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-Wno-tautological-compare";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=off";
-    bool windows_debug = t->os == IRON_OS_WINDOWS && opts.debug_info && !opts.release;
-    if (windows_debug) {
+    bool source_debug = opts.debug_info && !opts.release;
+    if (source_debug) {
         cc[ci++] = "-O0";
         cc[ci++] = "-g";
         cc[ci++] = "-fno-eliminate-unused-debug-types";
@@ -1528,7 +1555,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = resource_inc;
     cc[ci++] = src_i;
     cc[ci++] = stdlib_i;
-    if (windows_debug || (t->os == IRON_OS_WINDOWS && opts.debug_build)) cc[ci++] = "-gcodeview";
+    if (t->os == IRON_OS_WINDOWS && (source_debug || opts.debug_build)) cc[ci++] = "-gcodeview";
     cc[ci++] = "-c";
     cc[ci++] = (char *)c_file;
     cc[ci++] = "-o";
@@ -1550,7 +1577,13 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     if (t->os == IRON_OS_WINDOWS || t->os == IRON_OS_MACOS) {
         rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, obj, output, opts)
                                       : link_macos(tc, rt, obj, output, opts);
-        if (!opts.debug_build) unlink(obj);
+        /* A temporary 'run --debug' executable only needs the debug map
+         * until it exits. Keep the object with it instead of leaving a dSYM. */
+        if (!rc && source_debug && t->os == IRON_OS_MACOS && output == iron_run_tempfile_path &&
+            !opts.debug_build)
+            snprintf(iron_run_debug_object, sizeof(iron_run_debug_object), "%s", obj);
+        else if (!opts.debug_build)
+            unlink(obj);
         free(base_dir);
         return rc;
     }
@@ -2842,10 +2875,7 @@ int iron_build(const char *source_path, const char *output_path,
         CloseHandle(run_pi.hProcess);
         CloseHandle(run_pi.hThread);
         /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-        if (iron_run_tempfile_path[0] != '\0') {
-            unlink(iron_run_tempfile_path);
-            iron_run_tempfile_path[0] = '\0';
-        }
+        iron_run_tempfile_cleanup();
         free(derived_output);
         return (int)run_exit;
 #else
@@ -2880,10 +2910,7 @@ int iron_build(const char *source_path, const char *output_path,
                 return 1;
             }
             /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-            if (iron_run_tempfile_path[0] != '\0') {
-                unlink(iron_run_tempfile_path);
-                iron_run_tempfile_path[0] = '\0';
-            }
+            iron_run_tempfile_cleanup();
             free(derived_output);
             return WIFEXITED(emrun_wstatus) ? WEXITSTATUS(emrun_wstatus) : 1;
         }
@@ -2942,10 +2969,7 @@ int iron_build(const char *source_path, const char *output_path,
             return 1;
         }
         /* Phase 96 RUN-01: prompt unlink (atexit is the safety net). */
-        if (iron_run_tempfile_path[0] != '\0') {
-            unlink(iron_run_tempfile_path);
-            iron_run_tempfile_path[0] = '\0';
-        }
+        iron_run_tempfile_cleanup();
         free(derived_output);
         if (WIFEXITED(wstatus)) return WEXITSTATUS(wstatus);
         if (WIFSIGNALED(wstatus)) {
