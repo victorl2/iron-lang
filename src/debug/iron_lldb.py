@@ -45,44 +45,7 @@ def _iron_name(name):
     return _ENCODED_IRON_NAME.sub(decode, name or "")
 
 
-_probed_values = False
-def _probe_aggregates(val):
-    global _probed_values
-    if _probed_values:
-        return
-    frame = val.GetProcess().GetSelectedThread().GetSelectedFrame()
-    vars = {v.GetName():v.GetNonSyntheticValue() for v in frame.GetVariables(True,True,False,True)}
-    if 'nm' not in vars:
-        return
-    _probed_values = True
-    def outline(v, depth=0):
-        ty=v.GetType()
-        out=(v.GetName(),v.GetTypeName(),ty.GetName(),ty.GetCanonicalType().GetName(),
-             ty.GetTypeClass(),ty.GetNumberOfFields(),v.GetByteSize(),v.GetValue())
-        if depth<2 and not v.GetType().IsPointerType():
-            kids = [outline(v.GetChildAtIndex(i).GetNonSyntheticValue(),depth+1)
-                    for i in range(min(10,v.GetNumChildren()))]
-            return out,kids
-        return out
-    def desc(t):
-        return (t.GetName(), t.GetTypeClass(), t.GetNumberOfFields(), t.IsValid(), t.GetByteSize())
-    target=val.GetTarget()
-    with open(_os.path.join(_os.environ['RUNNER_TEMP'],'aggregate-'+_os.environ.get('LLDB_USE_NATIVE_PDB_READER','0')+'.txt'),'a') as f:
-        print('VARNAMES',list(vars),file=f)
-        for name in ('color','nm','hp','mx','js','add','_ref_cap','k','r','w','xs','gb'):
-            v=vars.get(name)
-            if v is None:continue
-            print('VAR',name,outline(v),file=f)
-            if v.GetType().IsPointerType(): print('DEREF', name,outline(v.Dereference().GetNonSyntheticValue()),file=f)
-            print('RECOG',name, [fn(v.GetType(),{}) for fn in (is_rc_pointer,is_tagged,is_fatptr,is_mutex_pointer)],file=f)
-        for name in ('Iron_Color','Iron_Named_Tag','Iron_Point','Iron_Mutex__int64_t','int64_t','long long','Iron_Json','Iron_Closure'):
-            t=target.FindFirstType(name);print('FIND',name,desc(t),file=f)
-        for name in ('counter', 'Iron_counter'):
-            try: print('GLOBAL',name,outline(target.FindFirstGlobalVariable(name)),file=f)
-            except Exception as e: print('GLOBALERR',e,file=f)
-
 def _string(valobj):
-    _probe_aggregates(valobj)
     heap = valobj.GetChildMemberWithName("heap")
     flags = heap.GetChildMemberWithName("flags").GetValueAsUnsigned(0)
     err = lldb.SBError()

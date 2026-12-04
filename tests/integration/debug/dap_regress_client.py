@@ -82,11 +82,6 @@ def main():
             for v in c.call("variables", {"variablesReference": sc["variablesReference"]})["variables"]:
                 shown[v["name"]] = v
 
-    for n in ("color","nm","hp","mx","js","add","cap","k","r"):
-        print("RAW",n,repr(shown.get(n)))
-    c.p.stdin.close()
-    c.kill()
-    return
     def val(n):
         return str(shown.get(n, {}).get("value"))
     want = {"i8": "-5", "u8": "200", "i32": "-70000", "f": "0.1", "f32": "0.1",
