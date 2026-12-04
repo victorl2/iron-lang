@@ -789,6 +789,7 @@ if(IRON_BUILD_LSP)
         TIMEOUT 60)
 
     add_executable(test_workspace_index test_workspace_index.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/store/workspace.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/workspace_index.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/document.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/line_index.c
