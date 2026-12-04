@@ -120,15 +120,8 @@ object JsonWriter {
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
 
-object JsonStructuralBlock {
-    val marks: UInt64
-    val escape: UInt64
-    val string_mask: UInt64
-    val atom: UInt64
-}
-
-func JsonNative.marks(data: Bytes, base: Int, escape: UInt64,
-                      string_mask: UInt64, atom: UInt64) -> JsonStructuralBlock {}
+func JsonNative.marks(data: Bytes, base: Int, var escape: UInt64,
+                      var string_mask: UInt64, var atom: UInt64) -> UInt64 {}
 func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.quote(s: String) -> String {}
@@ -343,11 +336,7 @@ object JsonStructuralCursor {
         while self.marks == 0 {
             self.base += 64
             if self.base >= data.len() { return data.len() }
-            val block = JsonNative.marks(data, self.base, self.prev_escape, self.prev_string, self.prev_atom)
-            self.marks = block.marks
-            self.prev_escape = block.escape
-            self.prev_string = block.string_mask
-            self.prev_atom = block.atom
+            self.marks = JsonNative.marks(data, self.base, self.prev_escape, self.prev_string, self.prev_atom)
         }
         val p = self.base + self.marks.trailing_zeros()
         self.marks = self.marks.clear_lowest_bit()

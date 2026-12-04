@@ -2556,7 +2556,8 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
                 const char *pname = fn->params[p].name
                     ? emit_c_user_identifier(fn->params[p].name, ctx->arena)
                     : "";
-                iron_strbuf_appendf(&ctx->prototypes, "%s %s", pt_c, pname);
+                const char *ref = fn->param_is_var && fn->param_is_var[p] ? "*" : "";
+                iron_strbuf_appendf(&ctx->prototypes, "%s %s%s", pt_c, ref, pname);
             }
         }
         iron_strbuf_appendf(&ctx->prototypes, ");\n");
