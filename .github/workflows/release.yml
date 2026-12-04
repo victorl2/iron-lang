@@ -34,8 +34,12 @@ jobs:
   test:
     needs: scope
     # Toolchain bundle releases (toolchain.yml, tags toolchain-*) carry no
-    # compiler build. Release packaging depends on these tests.
-    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') && contains(fromJSON(needs.scope.outputs.suites), 'release') }}
+    # compiler build. PRs test actual archives and executables below; the
+    # native CI jobs already run CTest and the integration suite.
+    if: >-
+      github.event_name != 'pull_request' &&
+      !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') &&
+      contains(fromJSON(needs.scope.outputs.suites), 'release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +77,11 @@ jobs:
           tests/integration/run_integration.sh build/ironc
 
   package:
-    needs: test
+    needs: [scope, test]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' &&
+      (needs.test.result == 'success' || (github.event_name == 'pull_request' && needs.test.result == 'skipped')) &&
+      contains(fromJSON(needs.scope.outputs.suites), 'release')
     strategy:
       matrix: &release-platforms
         include:
@@ -258,7 +266,7 @@ jobs:
   # Branch protection requires these platform names on every pull request.
   # Validate both the plan and the native workload before reporting success.
   build:
-    needs: [scope, package]
+    needs: [scope, package, build-windows, runtime-bundles]
     if: ${{ !cancelled() && !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') }}
     strategy:
       fail-fast: false
@@ -269,18 +277,32 @@ jobs:
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           SUITES: ${{ needs.scope.outputs.suites }}
-          WORK_RESULT: ${{ needs.package.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          UNIX_BUNDLE_RESULT: ${{ needs.runtime-bundles.result }}
         run: |
           test "$SCOPE_RESULT" = success
-          expected=$(jq -ner --argjson suites "$SUITES" '
-            $suites | if type == "array" and all(.[]; type == "string") then
-              if index("release") != null then "success" else "skipped" end
-            else error("invalid CI suite list") end')
-          echo "release: expected $expected, got $WORK_RESULT"
-          test "$WORK_RESULT" = "$expected"
+          jq -ne --argjson suites "$SUITES" '$suites | type == "array" and all(.[]; type == "string")' >/dev/null
+          check_result() {
+            local job=$1 actual=$2 expected=skipped
+            shift 2
+            if jq -ne --argjson suites "$SUITES" --args 'any($suites[]; IN($ARGS.positional[]))' "$@" >/dev/null; then
+              expected=success
+            fi
+            echo "$job: expected $expected, got $actual"
+            test "$actual" = "$expected"
+          }
+          check_result package "$PACKAGE_RESULT" release
+          check_result windows "$WINDOWS_RESULT" release bundle_windows
+          check_result runtime-bundles "$UNIX_BUNDLE_RESULT" release bundle_linux bundle_macos
 
   build-windows:
-    needs: test
+    needs: [scope, test]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' &&
+      (needs.test.result == 'success' || (github.event_name == 'pull_request' && needs.test.result == 'skipped')) &&
+      (contains(fromJSON(needs.scope.outputs.suites), 'release') ||
+       contains(fromJSON(needs.scope.outputs.suites), 'bundle_windows'))
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -393,22 +415,28 @@ jobs:
   # a matching target would select native glibc. QEMU runs the resulting
   # static musl executable. macOS runs its bundled executable directly.
   runtime-bundles:
-    needs: test
+    needs: [scope, test]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' &&
+      (needs.test.result == 'success' || (github.event_name == 'pull_request' && needs.test.result == 'skipped')) &&
+      (contains(fromJSON(needs.scope.outputs.suites), 'release') ||
+       contains(fromJSON(needs.scope.outputs.suites), 'bundle_linux') ||
+       contains(fromJSON(needs.scope.outputs.suites), 'bundle_macos'))
     strategy:
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-arm64
-            emulator: qemu-aarch64
-          - os: ubuntu-24.04-arm
-            target: linux-x86_64
-            emulator: qemu-x86_64
-          - os: macos-26
-            target: macos-arm64
-          - os: macos-26-intel
-            target: macos-x86_64
+        platform: >-
+          ${{ fromJSON((contains(fromJSON(needs.scope.outputs.suites), 'release') ||
+                       (contains(fromJSON(needs.scope.outputs.suites), 'bundle_linux') &&
+                        contains(fromJSON(needs.scope.outputs.suites), 'bundle_macos'))) && '["linux","macos"]' ||
+                       contains(fromJSON(needs.scope.outputs.suites), 'bundle_linux') && '["linux"]' || '["macos"]') }}
+        arch: [arm64, x86_64]
       fail-fast: false
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.platform == 'linux' &&
+          (matrix.arch == 'arm64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') ||
+          (matrix.arch == 'arm64' && 'macos-26' || 'macos-26-intel') }}
+    env:
+      BUNDLE_TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
 
@@ -444,23 +472,23 @@ jobs:
           llvm=$(sed -n 's/^#define IRON_TOOLCHAIN_LLVM *"\(.*\)".*/\1/p' src/cli/toolchain_pins.h)
           bundle=$(sed -n 's/^#define IRON_TOOLCHAIN_BUNDLE *"\(.*\)".*/\1/p' src/cli/toolchain_pins.h)
           export IRON_TOOLCHAIN="$HOME/.iron/toolchain/$llvm-$bundle"
-          case "${{ matrix.target }}" in
-            linux-*) scripts/rt/build_linux_bundle.sh "${{ matrix.target }}" "$VERSION" rt-out;;
-            macos-*) scripts/rt/build_macos_bundle.sh "${{ matrix.target }}" "$VERSION" rt-out;;
+          case "${BUNDLE_TARGET}" in
+            linux-*) scripts/rt/build_linux_bundle.sh "${BUNDLE_TARGET}" "$VERSION" rt-out;;
+            macos-*) scripts/rt/build_macos_bundle.sh "${BUNDLE_TARGET}" "$VERSION" rt-out;;
           esac
-          echo "RT_ARCHIVE=rt-out/iron-rt-${VERSION}-${{ matrix.target }}.tar.gz" >> $GITHUB_ENV
+          echo "RT_ARCHIVE=rt-out/iron-rt-${VERSION}-${BUNDLE_TARGET}.tar.gz" >> $GITHUB_ENV
           echo "RT_VERSION=${VERSION}" >> $GITHUB_ENV
 
       - name: Smoke-test a cross-built program against the bundle
         env:
-          EMULATOR: ${{ matrix.emulator }}
+          EMULATOR: ${{ matrix.arch == 'arm64' && 'qemu-aarch64' || 'qemu-x86_64' }}
         run: |
           set -euo pipefail
           # Unpack the archive exactly as ironc would and point it there.
-          mkdir -p rtdir/${{ matrix.target }}
-          tar -xzf "${RT_ARCHIVE}" -C rtdir/${{ matrix.target }} --strip-components=1
+          mkdir -p "rtdir/${BUNDLE_TARGET}"
+          tar -xzf "${RT_ARCHIVE}" -C "rtdir/${BUNDLE_TARGET}" --strip-components=1
           printf 'func main() {\n    val xs = [1, 2, 3]\n    println("runtime bundle ok: " + xs.len().to_string())\n}\n' > hello.iron
-          IRON_RT_DIR="$PWD/rtdir" ./build/ironc build --target=${{ matrix.target }} hello.iron -o hello
+          IRON_RT_DIR="$PWD/rtdir" ./build/ironc build --target="${BUNDLE_TARGET}" hello.iron -o hello
           file hello
           runner=(./hello)
           if [[ "$RUNNER_OS" == Linux ]]; then
