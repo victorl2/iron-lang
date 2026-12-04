@@ -469,6 +469,28 @@ static int candidate_cmp(const void *pa, const void *pb) {
 
 #define ILSP_COMPLETION_MAX_RESULTS 128
 
+static bool complete_hint(const IronLsp_Document *doc, size_t cursor, Iron_Arena *arena,
+                          IronLsp_CompletionCandidate **out, size_t *out_n) {
+    size_t start = cursor;
+    while (start && doc->text[start - 1] != '\n') start--;
+    while (start < cursor && (doc->text[start] == ' ' || doc->text[start] == '\t')) start++;
+    if (cursor - start < 7 || memcmp(doc->text + start, "//iron:", 7)) return false;
+    size_t n = cursor - start - 7;
+    const char *names[] = {"align=", "cold", "fusible", "inline", "multiversion=", "noinline", "target="};
+    IronLsp_CompletionCandidate *items = iron_arena_alloc(arena, sizeof(*items) * 7,
+                                                          _Alignof(IronLsp_CompletionCandidate));
+    if (!items) return true;
+    for (size_t i = 0; i < 7; i++) {
+        if (strncmp(names[i], doc->text + start + 7, n)) continue;
+        items[(*out_n)++] = (IronLsp_CompletionCandidate){
+            .label = names[i], .insert_text = names[i], .kind = 14, .insert_text_format = 1,
+            .detail = "Iron compiler directive"
+        };
+    }
+    *out = items;
+    return true;
+}
+
 void ilsp_facade_complete(struct IronLsp_Server          *server,
                             struct IronLsp_Document        *doc,
                             IronLsp_Position                pos,
@@ -485,6 +507,7 @@ void ilsp_facade_complete(struct IronLsp_Server          *server,
     IronLsp_PositionEncoding enc = server->position_encoding;
 
     size_t cursor_byte = pos_to_byte(doc, pos, enc);
+    if (doc->text && complete_hint(doc, cursor_byte, arena, out, out_n)) return;
     const char *qp = extract_query_prefix(doc, cursor_byte, arena);
     IronLsp_CompletionContext ctx =
         ilsp_completion_context_classify(doc, cursor_byte);

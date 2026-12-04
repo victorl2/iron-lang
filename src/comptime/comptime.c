@@ -1129,8 +1129,17 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
             return arr->as_array.elems[idx->as_int];
         }
 
+        case IRON_NODE_FIELD_ACCESS: {
+            Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+            if (fa->target_text) return cval_string(ctx, fa->target_text, strlen(fa->target_text));
+            if (ctx->program && fa->simd_query && !strcmp(fa->field, "cacheline")) {
+                const char *arch = ctx->program->target_arch, *os = ctx->program->target_os;
+                return cval_int(ctx, arch && os && !strcmp(arch, "aarch64") && !strcmp(os, "macos") ? 128 : 64);
+            }
+            comptime_unavailable_kind(ctx, node);
+            return cval_null(ctx);
+        }
         case IRON_NODE_METHOD_CALL:
-        case IRON_NODE_FIELD_ACCESS:
         case IRON_NODE_SLICE:
         case IRON_NODE_INTERP_STRING:
         case IRON_NODE_LAMBDA:

@@ -680,6 +680,10 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_LOOP_JUMP_OUTSIDE        335   /* `break` / `continue` outside a loop, in a lambda, defer or spawn body inside one, or in a parallel for */
 #define IRON_ERR_RETURN_IN_DEFER          336   /* `return` inside a defer body */
 #define IRON_ERR_LIST_CHANGED_IN_LOOP     346   /* a `for` loop body adds to, removes from or replaces the list it iterates (#734) */
+#define IRON_ERR_SIMD_LANE_COUNT        362   /* literal count differs from vector width */
+#define IRON_ERR_SIMD_DIVISION          363   /* numeric division is only defined on float vectors */
+#define IRON_ERR_SIMD_SHUFFLE           364   /* shuffle index is not a valid constant */
+#define IRON_ERR_SIMD_CONVERT           365   /* incompatible lane counts, sizes or element types */
 #define IRON_ERR_SIMD_TARGET            366   /* unsafe or invalid target-specific function */
 #define IRON_ERR_SIMD_ABI               367   /* vector ABI across a target boundary */
 #define IRON_ERR_ALIGN_VALUE           368   /* `//iron:align=N`: N not a power of two from 1 to 4096 (or cacheline), below the natural alignment, or for storage that cannot honor it yet */

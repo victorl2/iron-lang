@@ -162,6 +162,8 @@ static inline unsigned ilsp_intrinsic_receiver(const Iron_Type *t) {
 
 static inline unsigned ilsp_static_intrinsic_receiver(const char *name) {
     if (!name) return 0;
+    if (strcmp(name, "Target") == 0) return IRON_INTR_RECV_TARGET;
+    if (strcmp(name, "Simd") == 0) return IRON_INTR_RECV_SIMD_NS;
     if (strcmp(name, "Hint") == 0) return IRON_INTR_RECV_HINT;
     if (strcmp(name, "String") == 0) return IRON_INTR_RECV_STRING;
     if (strcmp(name, "StringBuilder") == 0) return IRON_INTR_RECV_SB;

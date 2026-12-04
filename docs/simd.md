@@ -148,3 +148,21 @@ For 128 lanes, `bits()` returns `(low, high)`, and `from_bits` takes that
 pair. `Simd.carryless_mul(a, b)` returns the polynomial product of two
 `UInt64` values as `(high, low)`, matching `mul_wide`. For example,
 multiplying 3 by 3 gives `(0, 5)` because overlapping bit products XOR.
+
+## Inspecting a build
+
+`Target.arch` and `Target.os` are strings usable in `comptime` expressions.
+Architecture names are `x86_64`, `aarch64`, and `wasm32`. Operating system
+names are `linux`, `macos`, `windows`, and `web`. They describe the selected
+destination even when the compiler runs on a different machine.
+
+Build with `iron build --debug` and inspect a vector in Iron DAP, LLDB, or GDB.
+Vector summaries show each lane. A byte value from 32 through 126 also shows
+its printable ASCII character. Mask summaries show a binary number and the
+indices of set lanes, with lane zero as the rightmost bit. Visual Studio's
+Iron Natvis file exposes vector, mask and view elements in the variables pane.
+
+On x64 Windows, internal functions that accept or return vector values use
+the vector calling convention. Public functions and C declarations retain
+their external calling convention. Use views when passing bulk data across
+CPU target boundaries.

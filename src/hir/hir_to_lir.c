@@ -6639,6 +6639,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
      * of a stack-local (set by Plan 20-02a's mark_takes_local_addr_pass). */
     lir_func->takes_local_addr = hir_func->takes_local_addr;
     lir_func->hints = hir_func->hints;
+    lir_func->public_api = hir_func->public_api;
     lir_func->target_features = hir_func->target_features;
     lir_func->multiversion = hir_func->multiversion;
     /* Phase 22 READ-08: pure pass-through propagation HIR -> LIR.

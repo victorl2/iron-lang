@@ -20,6 +20,14 @@ compiler's temporaries (see iron_variables).
 import lldb
 import re
 
+# Debugger script loaders do not consistently add the script directory to sys.path.
+import importlib.util as _importlib
+import os as _os
+_simd_spec = _importlib.spec_from_file_location("iron_simd_debug", _os.path.join(_os.path.dirname(__file__), "iron_simd_debug.py"))
+_simd = _importlib.module_from_spec(_simd_spec)
+_simd_spec.loader.exec_module(_simd)
+
+
 
 _ENCODED_IRON_NAME = re.compile(r"Iron__id_([0-9a-f]+)")
 
@@ -955,6 +963,24 @@ def _command(debugger, cmd):
     return res.Succeeded()
 
 
+def simd_summary(valobj, _dict):
+    import struct
+    value = valobj.GetNonSyntheticValue()
+    shape = _simd.simd_type(value.GetTypeName())
+    if not shape:
+        return None
+    prefix, bits, count = shape
+    formats = {"U": "BHIQ", "I": "bhiq", "M": "bhiq"}
+    fmt = ("f" if bits == 32 else "d") if prefix == "F" else formats[prefix][(8, 16, 32, 64).index(bits)]
+    data = value.GetData()
+    err = lldb.SBError()
+    raw = data.ReadRawData(err, 0, count * bits // 8)
+    if err.Fail():
+        return None
+    endian = ">" if data.GetByteOrder() == lldb.eByteOrderBig else "<"
+    return _simd.simd_summary(shape, struct.unpack(endian + str(count) + fmt, raw))
+
+
 def __lldb_init_module(debugger, _dict):
     _command(debugger, "command script add -o -f %s.panic_stop_command iron-panic-stop"
              % __name__)
@@ -965,6 +991,7 @@ def __lldb_init_module(debugger, _dict):
 
     run('command script add -o -f %s.locals_command locals' % m)
     run('type summary add -F %s.string_summary "Iron_String"' % m)
+    run('type summary add -x "^Iron_(Simd|Mask)_" -F %s.simd_summary' % m)
     run('type synthetic add -x "^Iron_List_" -l %s.ListProvider' % m)
     run('type summary add -e -x "^Iron_List_" -F %s.list_summary' % m)
     run('type synthetic add -x "^Iron_(Map|Set)_" -l %s.SlotProvider' % m)

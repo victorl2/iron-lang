@@ -3,6 +3,42 @@
      with the debug build of `iron build`. Point the launch configuration's
      "visualizerFile" at this file. -->
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="Iron_Simd_*" Priority="High">
+    <DisplayString>Simd[{sizeof(data)/sizeof(data[0])}]</DisplayString>
+    <Expand><CustomListItems>
+      <Variable Name="i" InitialValue="0"/>
+      <Size>sizeof(data)/sizeof(data[0])</Size>
+      <Loop><Item>data[i]</Item><Exec>i++</Exec></Loop>
+    </CustomListItems></Expand>
+  </Type>
+  <Type Name="Iron_Simd_*" Priority="Medium">
+    <DisplayString>Simd[{sizeof(*this)/sizeof((*this)[0])}]</DisplayString>
+    <Expand><CustomListItems>
+      <Variable Name="i" InitialValue="0"/>
+      <Size>sizeof(*this)/sizeof((*this)[0])</Size>
+      <Loop><Item>(*this)[i]</Item><Exec>i++</Exec></Loop>
+    </CustomListItems></Expand>
+  </Type>
+  <Type Name="Iron_Mask_*" Priority="High">
+    <DisplayString>Mask[{sizeof(data)/sizeof(data[0])}]</DisplayString>
+    <Expand><CustomListItems>
+      <Variable Name="i" InitialValue="0"/>
+      <Size>sizeof(data)/sizeof(data[0])</Size>
+      <Loop><Item>data[i]</Item><Exec>i++</Exec></Loop>
+    </CustomListItems></Expand>
+  </Type>
+  <Type Name="Iron_Mask_*" Priority="Medium">
+    <DisplayString>Mask[{sizeof(*this)/sizeof((*this)[0])}]</DisplayString>
+    <Expand><CustomListItems>
+      <Variable Name="i" InitialValue="0"/>
+      <Size>sizeof(*this)/sizeof((*this)[0])</Size>
+      <Loop><Item>(*this)[i]</Item><Exec>i++</Exec></Loop>
+    </CustomListItems></Expand>
+  </Type>
+  <Type Name="Iron_View_*">
+    <DisplayString>View[{len}]</DisplayString>
+    <Expand><ArrayItems><Size>len</Size><ValuePointer>ptr</ValuePointer></ArrayItems></Expand>
+  </Type>
   <Type Name="Iron_String">
     <DisplayString Condition="(heap.flags &amp; 1) != 0">{heap.data,[heap.byte_length]s8}</DisplayString>
     <DisplayString>{sso.data,[sso.len]s8}</DisplayString>

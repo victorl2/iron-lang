@@ -536,7 +536,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, align=N");
+                       "the known hints are: fusible, inline, noinline, cold, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 
@@ -7689,6 +7689,22 @@ Iron_Node *iron_parse(Iron_Parser *p) {
     Iron_Program *prog  = ARENA_ALLOC(p->arena, Iron_Program);
     if (!prog) { /* HARD-09 REPLACE (iron_parse Program) */ p->in_error_recovery = true; return iron_make_error(p); }
     prog->kind          = IRON_NODE_PROGRAM;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    prog->target_arch = "aarch64";
+#elif defined(__wasm32__)
+    prog->target_arch = "wasm32";
+#else
+    prog->target_arch = "x86_64";
+#endif
+#if defined(_WIN32)
+    prog->target_os = "windows";
+#elif defined(__APPLE__)
+    prog->target_os = "macos";
+#elif defined(__EMSCRIPTEN__)
+    prog->target_os = "web";
+#else
+    prog->target_os = "linux";
+#endif
     prog->span          = iron_span_merge(iron_token_span(p, start),
                                            iron_token_span(p, iron_current(p)));
     prog->decls         = decls;

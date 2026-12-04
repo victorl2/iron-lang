@@ -244,6 +244,7 @@ typedef struct {
      * carve-out is active (single-file user code with no prepended
      * stdlib). */
     int           user_source_start_line;
+    const char   *target_arch, *target_os; /* selected code generation platform */
     /* LSP mode with a stdlib prelude (iron_analyze_buffer): decls[0 ..
      * decl_count) are the analyzed buffer's own declarations, and the
      * prelude's follow at decls[decl_count .. decl_count +
@@ -1053,6 +1054,7 @@ typedef struct {
     /* The parser cannot distinguish `Enum.lowercase_variant` from a static
      * member access. The resolver uses this bit to reinterpret the node once
      * it knows that the receiver names an enum. */
+    const char        *target_text; /* constant platform name when reading Target.arch or Target.os */
     int                simd_query; /* Positive = target query, negative = CPU feature bit. */
     bool               is_enum_candidate;
 } Iron_FieldAccess;

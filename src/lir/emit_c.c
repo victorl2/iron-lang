@@ -10765,6 +10765,12 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                             "__attribute__((target(\"%s\")))\n#endif\n",
                             simd_targets[i].arch, simd_targets[i].attr);
     }
+    if (!fn->is_extern && !fn->public_api && !is_lifted_func(fn->name)) {
+        bool simd_signature = fn->return_type && fn->return_type->kind == IRON_TYPE_SIMD;
+        for (int i = 0; !simd_signature && i < fn->param_count; i++)
+            simd_signature = fn->params[i].type && fn->params[i].type->kind == IRON_TYPE_SIMD;
+        if (simd_signature) iron_strbuf_appendf(sb, "IRON_SIMD_VECTORCALL ");
+    }
     if (emit_func_needs_no_tre(fn)) iron_strbuf_appendf(sb, "IRON_NO_TRE ");
     if (fn->hints & IRON_HINT_INLINE)   iron_strbuf_appendf(sb, "__attribute__((always_inline)) ");
     if (fn->hints & IRON_HINT_NOINLINE) iron_strbuf_appendf(sb, "__attribute__((noinline)) ");
