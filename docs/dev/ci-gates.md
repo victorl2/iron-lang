@@ -37,7 +37,11 @@ suites in the workflows that were triggered.
 | TextMate grammar | Check for unsafe regexes, test grammar snapshots, and exercise the VS Code extension |
 | Documentation | Existing documentation, link, site and executable-example checks select their own inputs |
 | Compiler or runtime | Run native tests, CLI/LSP parity, acceptance, coverage and performance checks. Runtime and packaging inputs also exercise release bundles |
+| Windows test harness | Run the Windows CI suite |
+| OS-specific runtime bundle recipe | Build and smoke-test that platform’s bundle, including both cross-build directions for Linux |
 | Language server | Run native tests, parity, coverage, build-time and editor integration checks |
+
+Release dry runs build and exercise the selected archives immediately. Published releases and manual release runs also execute the complete release preflight.
 
 The complete path rules live in [ci_scope.py](../../scripts/ci/ci_scope.py).
 The `Select suites from the tested diff` step prints its decision in each

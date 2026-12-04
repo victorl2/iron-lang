@@ -151,7 +151,10 @@ class RequiredWorkflowTests(unittest.TestCase):
                 self.assertNotIn("name", report)
                 self.assertIn("!cancelled()", report["if"])
                 self.assertEqual("ubuntu-latest", report["runs-on"])
-                self.assertEqual({"scope", workload}, set(report["needs"]))
+                dependencies = {"scope", workload}
+                if workflow == "release.yml":
+                    dependencies.update({"build-windows", "runtime-bundles"})
+                self.assertEqual(dependencies, set(report["needs"]))
                 self.assertEqual(jobs[workload]["strategy"]["matrix"], report["strategy"]["matrix"])
                 if workflow == "release.yml":
                     rows = report["strategy"]["matrix"]["include"]
@@ -173,8 +176,28 @@ class RequiredWorkflowTests(unittest.TestCase):
                 ):
                     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
                                             env=dict(os.environ, SUITES=suites, SCOPE_RESULT=plan,
-                                                     WORK_RESULT=work), capture_output=True)
+                                                     WORK_RESULT=work, PACKAGE_RESULT=work,
+                                                     WINDOWS_RESULT=work, UNIX_BUNDLE_RESULT=work),
+                                            capture_output=True)
                     self.assertEqual(success, result.returncode == 0, (suites, plan, work))
+
+    def test_single_bundle_requires_its_own_platform(self):
+        jobs = read_workflow("release.yml")["jobs"]
+        self.assertIn("github.event_name != 'pull_request'", jobs["test"]["if"])
+        command = jobs["build"]["steps"][0]["run"]
+        for suites, windows, unix, success in (
+            (["bundle_linux"], "skipped", "success", True),
+            (["bundle_macos"], "skipped", "skipped", False),
+            (["bundle_windows"], "success", "skipped", True),
+            (["bundle_windows"], "failure", "skipped", False),
+            (["bundle_windows", "bundle_linux"], "success", "success", True),
+        ):
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
+                                    env=dict(os.environ, SUITES=json.dumps(suites),
+                                             SCOPE_RESULT="success", PACKAGE_RESULT="skipped",
+                                             WINDOWS_RESULT=windows, UNIX_BUNDLE_RESULT=unix),
+                                    capture_output=True)
+            self.assertEqual(success, result.returncode == 0, (suites, windows, unix))
 
     def test_scoped_workflows_share_the_same_planner(self):
         for workflow in ("ci", "release", "build-time", "benchmark", "parity",
