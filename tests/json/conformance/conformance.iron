@@ -37,6 +37,9 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
         limits = JsonLimits(depth, bytes)
     }
     val r = Json.parse_with(input, limits)
+    if Json.validate_with(input, limits) != (r.error == 0) {
+        return "validator disagrees with parser on {shown(input)}"
+    }
     if expect.starts_with("reject") {
         if r.error == 0 {
             return "expected reject, accepted as {shown(r.value.to_string())}"
