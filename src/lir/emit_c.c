@@ -10848,8 +10848,19 @@ static const SimdTarget simd_targets[] = {
     {IRON_CPU_ARM_AES, "defined(__aarch64__)", "aes", 48},
 };
 
-void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
-                         EmitCtx *ctx, bool with_newline) {
+/* The Win64 ABI passes these aggregates indirectly. Both Windows LLDB PDB
+ * readers can lose their parameter locations. Give a source-named argument
+ * a real local stack slot in the debugging build. */
+static bool debug_parameter_home(EmitCtx *ctx, IronLIR_Func *fn, int i) {
+    Iron_Type *pt = fn->params[i].type;
+    if (!pt || (fn->param_is_var && fn->param_is_var[i]) ||
+        (fn->is_mut_receiver_method && i == 0)) return false;
+    if (pt->kind == IRON_TYPE_PTR) return !pt->ptr.is_unchecked && pt->ptr.pointee;
+    return pt->kind == IRON_TYPE_ARRAY && emit_get_array_param_mode(ctx, fn->name, i) == ARRAY_PARAM_LIST;
+}
+
+static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
+                         EmitCtx *ctx, bool with_newline, bool windows_homes) {
     const char *c_name = fn->is_extern && fn->extern_c_name
                         ? fn->extern_c_name
                         : emit_mangle_func_name(fn->name, ctx->arena);
@@ -10883,7 +10894,12 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
         for (int i = 0; i < fn->param_count; i++) {
             iron_strbuf_appendf(sb, ", ");
             Iron_Type *pt = fn->params[i].type;
-            int param_val_id = i + 1;
+            char incoming[32];
+            const char *arg = emit_vname(i + 1);
+            if (windows_homes && debug_parameter_home(ctx, fn, i)) {
+                snprintf(incoming, sizeof(incoming), "_iron_arg_%d", i + 1);
+                arg = incoming;
+            }
             /* PARM-02: `var` params use the mutable-reference ABI — the C
              * slot is a pointer to the caller's binding. Checked before the
              * ARRAY pointer-mode branch (the analysis skips var params, but
@@ -10891,29 +10907,29 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
             if (fn->param_is_var && fn->param_is_var[i]) {
                 iron_strbuf_appendf(sb, "%s *%s",
                                     pt ? emit_type_to_c(pt, ctx) : "void*",
-                                    emit_vname(param_val_id));
+                                    arg);
             } else if (pt && pt->kind == IRON_TYPE_ARRAY) {
                 ArrayParamMode pmode = emit_get_array_param_mode(ctx, fn->name, i);
                 if (pmode == ARRAY_PARAM_CONST_PTR) {
                     const char *elem_c = emit_type_to_c(pt->array.elem, ctx);
                     iron_strbuf_appendf(sb, "%s const *%s, int64_t %s_len",
-                                        elem_c, emit_vname(param_val_id), emit_vname(param_val_id));
+                                        elem_c, arg, arg);
                 } else if (pmode == ARRAY_PARAM_MUT_PTR) {
                     const char *elem_c = emit_type_to_c(pt->array.elem, ctx);
                     iron_strbuf_appendf(sb, "%s *%s, int64_t %s_len",
-                                        elem_c, emit_vname(param_val_id), emit_vname(param_val_id));
+                                        elem_c, arg, arg);
                 } else {
                     iron_strbuf_appendf(sb, "%s %s",
-                                        emit_type_to_c(pt, ctx), emit_vname(param_val_id));
+                                        emit_type_to_c(pt, ctx), arg);
                 }
             } else if (fn->is_mut_receiver_method && i == 0) {
                 iron_strbuf_appendf(sb, "%s *%s",
                                     pt ? emit_type_to_c(pt, ctx) : "void*",
-                                    emit_vname(param_val_id));
+                                    arg);
             } else {
                 iron_strbuf_appendf(sb, "%s %s",
                                     pt ? emit_type_to_c(pt, ctx) : "void*",
-                                    emit_vname(param_val_id));
+                                    arg);
             }
         }
         if (fn->param_count == 0) {
@@ -10935,7 +10951,12 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
          * The C signature uses the synthetic id so the STORE in the entry
          * block (store alloca_slot = param_val_id) resolves correctly. */
         Iron_Type *pt = fn->params[i].type;
-        int param_val_id = i + 1;
+        char incoming[32];
+        const char *arg = emit_vname(i + 1);
+        if (windows_homes && debug_parameter_home(ctx, fn, i)) {
+            snprintf(incoming, sizeof(incoming), "_iron_arg_%d", i + 1);
+            arg = incoming;
+        }
         /* PARM-02: `var` params use the mutable-reference ABI — the C slot
          * is a pointer to the caller's binding. Checked before the ARRAY
          * pointer-mode branch (the analysis skips var params, but keep the
@@ -10943,7 +10964,7 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
         if (fn->param_is_var && fn->param_is_var[i]) {
             iron_strbuf_appendf(sb, "%s *%s",
                                 pt ? emit_type_to_c(pt, ctx) : "void*",
-                                emit_vname(param_val_id));
+                                arg);
             continue;
         }
         /* PARAM-01/02: Check if this array param uses pointer mode */
@@ -10953,11 +10974,11 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
         if (pmode == ARRAY_PARAM_CONST_PTR) {
             const char *elem_c = emit_type_to_c(pt->array.elem, ctx);
             iron_strbuf_appendf(sb, "%s const *%s, int64_t %s_len",
-                                elem_c, emit_vname(param_val_id), emit_vname(param_val_id));
+                                elem_c, arg, arg);
         } else if (pmode == ARRAY_PARAM_MUT_PTR) {
             const char *elem_c = emit_type_to_c(pt->array.elem, ctx);
             iron_strbuf_appendf(sb, "%s *%s, int64_t %s_len",
-                                elem_c, emit_vname(param_val_id), emit_vname(param_val_id));
+                                elem_c, arg, arg);
         } else if (pt) {
             /* Phase 80 MUT-07: mut-receiver methods take self by pointer so
              * field mutations persist to the caller's binding. The AST/HIR
@@ -10966,17 +10987,17 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
              * functions, classic-form methods, or stdlib externs. */
             if (fn->is_mut_receiver_method && i == 0) {
                 iron_strbuf_appendf(sb, "%s *%s",
-                                    emit_type_to_c(pt, ctx), emit_vname(param_val_id));
+                                    emit_type_to_c(pt, ctx), arg);
             } else if (pt->kind == IRON_TYPE_PTR && !pt->ptr.is_unchecked && pt->ptr.pointee) {
                 iron_strbuf_appendf(sb, "%s %s",
                                     emit_debug_fatptr(ctx, emit_type_to_c(pt->ptr.pointee, ctx)),
-                                    emit_vname(param_val_id));
+                                    arg);
             } else {
                 iron_strbuf_appendf(sb, "%s %s",
-                                    emit_type_to_c(pt, ctx), emit_vname(param_val_id));
+                                    emit_type_to_c(pt, ctx), arg);
             }
         } else {
-            iron_strbuf_appendf(sb, "void* %s", emit_vname(param_val_id));
+            iron_strbuf_appendf(sb, "void* %s", arg);
         }
     }
     if (fn->param_count == 0) {
@@ -10986,6 +11007,10 @@ void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     if (with_newline) {
         iron_strbuf_appendf(sb, ";\n");
     }
+}
+
+void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, bool with_newline) {
+    emit_signature(sb, fn, ctx, with_newline, false);
 }
 
 /* Phase 33 STDLIB-02 (Plan 33-04): true when `instr` is a CALL to a
@@ -11750,7 +11775,8 @@ static void emit_windows_binding_types(EmitCtx *ctx, IronLIR_Func *fn, EmitValue
         if (type && type->kind == IRON_TYPE_PTR && !type->ptr.is_unchecked && type->ptr.pointee)
             payload = emit_type_to_c(type->ptr.pointee, ctx);
         else if (type && type->kind == IRON_TYPE_OBJECT && type->object.decl &&
-                 strcmp(type->object.decl->name, "Mutex") == 0 && type->object.elem)
+                 type->object.decl->name && type->object.elem &&
+                 strcmp(type->object.decl->name, "Mutex") == 0)
             payload = emit_type_to_c(type->object.elem, ctx);
         else if (in && (in->kind == IRON_LIR_HEAP_ALLOC || in->kind == IRON_LIR_ARENA_ALLOC))
             payload = emit_type_to_c(in->type, ctx);
@@ -12972,9 +12998,25 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         arrfree(fusible_calls);
     }
 
+    bool windows_homes = false;
+    for (int i = 0; g_emit_line_directives && i < fn->param_count; i++)
+        if (debug_parameter_home(ctx, fn, i)) windows_homes = true;
+    if (windows_homes) {
+        iron_strbuf_appendf(sb, "#ifdef _WIN32\n");
+        if (fn->multiversion) iron_strbuf_appendf(sb, "IRON_SIMD_CLONE ");
+        emit_signature(sb, fn, ctx, false, true);
+        iron_strbuf_appendf(sb, " {\n");
+        for (int i = 0; i < fn->param_count; i++) {
+            if (debug_parameter_home(ctx, fn, i))
+                iron_strbuf_appendf(sb, "    __typeof__(_iron_arg_%d) %s = _iron_arg_%d;\n",
+                                    i + 1, emit_vname(i + 1), i + 1);
+        }
+        iron_strbuf_appendf(sb, "#else\n");
+    }
     if (fn->multiversion) iron_strbuf_appendf(sb, "IRON_SIMD_CLONE ");
     emit_func_signature(sb, fn, ctx, false);
     iron_strbuf_appendf(sb, " {\n");
+    if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
 
     ctx->indent = 1;
 
