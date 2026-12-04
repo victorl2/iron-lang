@@ -92,6 +92,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -229,6 +230,48 @@ def asan_build(ironc, src, workdir, exe, rtlib, flavor='asan', build_args=()):
 
 # ----------------------------------------------------------------- running
 
+def normalize_panic(panic, directory):
+    """Make only source sites inside this variant relative to its directory."""
+    def site_file(filename):
+        path = type(directory)(filename)
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        try:
+            relative = path.relative_to(directory)
+        except ValueError:
+            return filename
+        if '..' in relative.parts:
+            return filename
+        return '<program>/' + relative.as_posix()
+
+    def json_site(obj):
+        if isinstance(obj.get('file'), str):
+            obj['file'] = site_file(obj['file'])
+        return obj
+
+    lines = []
+    for line in panic.split('\n'):
+        if line.startswith('{"panic":'):
+            # Decode file strings before interpreting Windows path separators.
+            try:
+                line = json.dumps(json.loads(line, object_hook=json_site))
+            except ValueError:
+                pass  # Leave malformed diagnostics visible to the comparison.
+        else:
+            match = re.fullmatch(r'(  (?:[a-z ]+ )?site: )(.+)(:\d+)', line)
+            if match:
+                line = match[1] + site_file(match[2]) + match[3]
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def outcome(directory):
+    with open(os.path.join(directory, 'outcome.json'), encoding='utf-8') as f:
+        value = json.load(f)
+    value['panic'] = normalize_panic(value['panic'], Path(directory).absolute())
+    return value
+
+
 def check(ironc, outdir, area, seed, mode='plain', rtlib=None):
     """Build and run one program. Returns (status, message)."""
     src_text, expected = make_program(area, seed)
@@ -240,14 +283,8 @@ def check(ironc, outdir, area, seed, mode='plain', rtlib=None):
         aos = os.path.join(d, 'aos')
         aos_text = src_text.replace(', layout: soa]', ']')
         st, msg, _ = check_text(ironc, aos, f'{area}_{seed}', aos_text, expected, mode, rtlib)
-        if st == 'ok':
-            def outcome(path):
-                with open(os.path.join(path, 'outcome.json'), encoding='utf-8') as f:
-                    value = json.load(f)
-                value['panic'] = value['panic'].replace(path, '<program>')
-                return value
-            if outcome(d) != outcome(aos):
-                st, msg = 'wrong', 'SoA and AoS output, exit code or panic differs'
+        if st == 'ok' and outcome(d) != outcome(aos):
+            st, msg = 'wrong', 'SoA and AoS output, exit code or panic differs'
     if st == 'ok' and area == 'fusible':
         st, msg = check_fusible(ironc, d, f'{area}_{seed}', src_text, expected, mode, rtlib)
     if st == 'ok':
@@ -263,12 +300,6 @@ def check_fusible(ironc, d, name, src_text, expected, mode, rtlib):
     exactly the marked hints."""
     sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', 'integration')))
     import fusible_parity as fp
-
-    def outcome(path):
-        with open(os.path.join(path, 'outcome.json'), encoding='utf-8') as f:
-            value = json.load(f)
-        value['panic'] = value['panic'].replace(path, '<program>')
-        return value
 
     texts = {'hinted': (src_text, ()), 'plain': (fp.strip_hints(src_text), ()),
              'noopt': (src_text, ('--no-optimize',))}
