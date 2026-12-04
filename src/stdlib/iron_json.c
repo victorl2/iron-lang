@@ -1019,11 +1019,19 @@ Iron_String Iron_jsonnative_quote(Iron_String s) {
 }
 
 static uint64_t Iron_json_kernel_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
-                                        uint64_t *string, uint64_t *atom);
+                                       uint64_t *string_mask, uint64_t *atom,
+                                       uint64_t *special, uint64_t *special_quotes);
 
 uint64_t Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
                                uint64_t *string_mask, uint64_t *atom) {
-    return Iron_json_kernel_marks(data, base, escape, string_mask, atom);
+    uint64_t special = 0, quotes = 0;
+    return Iron_json_kernel_marks(data, base, escape, string_mask, atom, &special, &quotes);
+}
+
+uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
+                                      uint64_t *string_mask, uint64_t *atom,
+                                      uint64_t *special, uint64_t *special_quotes) {
+    return Iron_json_kernel_marks(data, base, escape, string_mask, atom, special, special_quotes);
 }
 
 #include "kernels/json.generated.h"
