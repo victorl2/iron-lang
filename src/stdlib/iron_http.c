@@ -268,11 +268,14 @@ static int ascii_ieq_n(const char *a, size_t an, const char *b, size_t bn) {
     return 1;
 }
 
+static bool Iron_http_kernel_tchar(uint8_t c);
+static int64_t Iron_http_kernel_version(Iron_View_uint8_t data, int64_t at);
+static int64_t Iron_http_kernel_request_line(Iron_View_uint8_t line, int64_t *method_end,
+                                             int64_t *target_end);
+static int64_t Iron_http_kernel_status_line(Iron_View_uint8_t line, int64_t *status);
+
 static int http_is_tchar(unsigned char c) {
-    return isalnum(c) || c == '!' || c == '#' || c == '$' || c == '%' ||
-           c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' ||
-           c == '.' || c == '^' || c == '_' || c == '`' || c == '|' ||
-           c == '~';
+    return Iron_http_kernel_tchar(c);
 }
 
 static int http_is_hex(unsigned char c) {
@@ -280,20 +283,19 @@ static int http_is_hex(unsigned char c) {
            (c >= 'A' && c <= 'F');
 }
 
+/* Implementations are compiled from kernels/http_head.iron below, in the
+ * same translation unit as the transport so the C optimizer can inline them. */
+static int64_t Iron_http_kernel_head_end(Iron_View_uint8_t data);
+static int64_t Iron_http_kernel_line_end(Iron_View_uint8_t data, int64_t start);
+
 static size_t find_header_end(const uint8_t *buf, size_t len) {
-    if (len < 4) return SIZE_MAX;
-    for (size_t i = 0; i + 3 < len; i++) {
-        if (buf[i] == '\r' && buf[i + 1] == '\n' &&
-            buf[i + 2] == '\r' && buf[i + 3] == '\n') return i;
-    }
-    return SIZE_MAX;
+    Iron_View_uint8_t data = {(uint8_t *)buf, (int64_t)len};
+    return (size_t)Iron_http_kernel_head_end(data);
 }
 
 static size_t find_crlf(const char *buf, size_t start, size_t len) {
-    for (size_t i = start; i + 1 < len; i++) {
-        if (buf[i] == '\r' && buf[i + 1] == '\n') return i;
-    }
-    return SIZE_MAX;
+    Iron_View_uint8_t data = {(uint8_t *)buf, (int64_t)len};
+    return (size_t)Iron_http_kernel_line_end(data, (int64_t)start);
 }
 
 static int header_value_span(const char *headers, size_t len, const char *name,
@@ -1543,16 +1545,11 @@ static Iron_HttpRequest read_request_transport(HttpTransport transport,
         free(h.data);
         return out;
     }
-    size_t sp1 = 0;
-    while (sp1 < line_end && data[sp1] != ' ') sp1++;
-    size_t sp2 = sp1 + 1;
-    while (sp2 < line_end && data[sp2] != ' ') sp2++;
-    int version_11 = sp2 < line_end && line_end - sp2 - 1 == 8 &&
-        memcmp(data + sp2 + 1, "HTTP/1.1", 8) == 0;
-    int version_10 = sp2 < line_end && line_end - sp2 - 1 == 8 &&
-        memcmp(data + sp2 + 1, "HTTP/1.0", 8) == 0;
-    if (sp1 == 0 || sp1 >= line_end || sp2 <= sp1 + 1 || sp2 >= line_end ||
-        !valid_method(data, sp1) || (!version_11 && !version_10)) {
+    Iron_View_uint8_t line = {h.data, (int64_t)line_end};
+    int64_t sp1 = 0, sp2 = 0;
+    int64_t version = Iron_http_kernel_request_line(line, &sp1, &sp2);
+    int version_11 = version == 11;
+    if (!version) {
         http_request_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
@@ -1965,42 +1962,15 @@ static Iron_HttpResponse read_one_client_response(HttpTransport transport,
     /* The start line ends at the first CRLF, which is the one at the
      * marker itself when the message has no header lines. */
     size_t line_end = find_crlf(data, 0, h.marker + 2);
-    int response_version_11 = line_end != SIZE_MAX && line_end >= 8 &&
-        memcmp(data, "HTTP/1.1", 8) == 0;
-    int response_version_10 = line_end != SIZE_MAX && line_end >= 8 &&
-        memcmp(data, "HTTP/1.0", 8) == 0;
-    int supported_version = response_version_11 || response_version_10;
-    if (line_end == SIZE_MAX || line_end < 13 || !supported_version ||
-        data[8] != ' ' || data[12] != ' ') {
+    Iron_View_uint8_t line = {h.data, line_end == SIZE_MAX ? 0 : (int64_t)line_end};
+    int64_t version = Iron_http_kernel_status_line(line, &out.status);
+    if (!version) {
         http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
         free(h.data);
         return out;
     }
-    size_t status_end = 9;
-    while (status_end < line_end && data[status_end] != ' ') status_end++;
-    if (status_end != 12 || !isdigit((unsigned char)data[9]) ||
-        !isdigit((unsigned char)data[10]) || !isdigit((unsigned char)data[11])) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.status = (data[9] - '0') * 100 + (data[10] - '0') * 10 + (data[11] - '0');
-    if (out.status < 100 || out.status > 599) {
-        http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-        free(h.data);
-        return out;
-    }
-    out.reason = status_end < line_end
-        ? http_slice(data + status_end + 1, line_end - status_end - 1)
-        : http_str("");
-    for (size_t i = status_end + 1; i < line_end; i++) {
-        unsigned char c = (unsigned char)data[i];
-        if ((c < 32 && c != '\t') || c == 127) {
-            http_response_error(&out, IRON_ERR_HTTP_MALFORMED_MESSAGE);
-            free(h.data);
-            return out;
-        }
-    }
+    int response_version_11 = version == 11;
+    out.reason = http_slice(data + 13, line_end - 13);
     size_t headers_start = line_end + 2;
     size_t headers_len = h.marker >= headers_start ? h.marker - headers_start : 0;
     if (!raw_headers_valid(data + headers_start, headers_len)) {
@@ -3358,3 +3328,5 @@ bool Iron_httppollernative_closed(int64_t h) {
 Iron_String Iron_httppollernative_error_message(int64_t code) {
     return http_str(http_error_message(code));
 }
+
+#include "kernels/http_head.generated.h"

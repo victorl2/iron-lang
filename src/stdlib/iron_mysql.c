@@ -172,14 +172,15 @@ static int buf_u64(MyBuf *b, uint64_t v) {
     return buf_put(b, x, 8);
 }
 
+/* Length-encoded integers occupy at most nine bytes. */
+static int64_t Iron_mysql_kernel_write_length(Iron_View_uint8_t out, uint64_t value);
+
 static int buf_lenenc(MyBuf *b, uint64_t v) {
-    if (v < 251) return buf_u8(b, (uint8_t)v);
-    if (v < 0x10000) return buf_u8(b, 0xfc) && buf_u16(b, (uint16_t)v);
-    if (v < 0x1000000) {
-        uint8_t x[4] = { 0xfd, (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16) };
-        return buf_put(b, x, 4);
-    }
-    return buf_u8(b, 0xfe) && buf_u64(b, v);
+    if (!buf_reserve(b, 9)) return 0;
+    Iron_View_uint8_t out = {b->p + b->len, 9};
+    int64_t used = Iron_mysql_kernel_write_length(out, v);
+    b->len += (size_t)used;
+    return used > 0;
 }
 
 static int buf_lenstr(MyBuf *b, const void *s, size_t n) {
@@ -225,27 +226,27 @@ static uint32_t rd_u32(Rd *r) {
 }
 static void rd_skip(Rd *r, size_t k) { if (rd_need(r, k)) r->i += k; }
 
+/* Implemented in kernels/mysql_length.iron and compiled into this
+ * transport, including its precompiled runtime bundle. */
+static int64_t Iron_mysql_kernel_read_length(Iron_View_uint8_t data, int64_t start,
+                                              uint64_t *value);
+
 /* Length-encoded integer. *is_null is set for 0xfb. */
 static uint64_t rd_lenenc(Rd *r, int *is_null) {
     if (is_null) *is_null = 0;
-    uint8_t c = rd_u8(r);
-    if (c < 0xfb) return c;
-    if (c == 0xfb) { if (is_null) *is_null = 1; return 0; }
-    if (c == 0xfc) return rd_u16(r);
-    if (c == 0xfd) {
-        if (!rd_need(r, 3)) return 0;
-        uint64_t v = rd24(r->p + r->i);
-        r->i += 3;
-        return v;
+    if (r->bad) return 0;
+    Iron_View_uint8_t data = {(uint8_t *)r->p, (int64_t)r->n};
+    uint64_t value = 0;
+    int64_t used = Iron_mysql_kernel_read_length(data, (int64_t)r->i, &value);
+    if (used == 0) {
+        r->bad = 1;
+    } else if (used < 0) {
+        if (is_null) *is_null = 1;
+        r->i++;
+    } else {
+        r->i += (size_t)used;
     }
-    if (c == 0xfe) {
-        if (!rd_need(r, 8)) return 0;
-        uint64_t v = rd64(r->p + r->i);
-        r->i += 8;
-        return v;
-    }
-    r->bad = 1;
-    return 0;
+    return value;
 }
 
 /* Length-encoded string: returns a pointer into the packet. */
@@ -4245,3 +4246,5 @@ void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes) {
     bytes->data = NULL;
     bytes->len = 0;
 }
+
+#include "kernels/mysql_length.generated.h"
