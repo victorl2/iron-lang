@@ -626,6 +626,8 @@ struct IronHIR_Func {
      * iron_hir_func_create memset. OQ-E lock: per-call bump semantics. */
     bool               takes_local_addr;
     /* IRON_HINT_* (parser/ast.h) from `//iron:inline` / `noinline` / `cold`. */
+    uint8_t            target_features;
+    uint8_t            multiversion;
     uint8_t            hints;
     /* Phase 22 READ-08: true when lowered from a readonly FuncDecl/MethodDecl.
      * Consumed by hir_to_lir.c to propagate to IronLIR_Func for sret codegen.

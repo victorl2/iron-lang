@@ -6886,6 +6886,7 @@ static void run_function_inlining(IronLIR_Module *module,
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
         /* `//iron:noinline` / `//iron:cold`: keep the call. */
+        if (fn->target_features || fn->multiversion) continue;
         if (fn->hints & (IRON_HINT_NOINLINE | IRON_HINT_COLD)) continue;
         /* Skip lifted functions — their void *_env calling convention
          * is incompatible with the inliner's parameter remapping. */

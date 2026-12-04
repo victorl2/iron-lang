@@ -19,6 +19,8 @@ typedef struct {
      * the field is absent (no constraint = no check). Heap-owned; freed
      * in iron_toml_free. */
     char *iron_constraint;
+    char *target_cpu;   /* [build] settings forwarded to ironc */
+    char *simd;
 
     /* Legacy [dependencies] table. It is no longer supported (no package
      * manager); the parser only records what it saw so the iron CLI can

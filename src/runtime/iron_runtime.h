@@ -126,6 +126,8 @@ void  *iron_mem_copy(void *dst, const void *src, size_t n);
 void  *iron_mem_move(void *dst, const void *src, size_t n);
 void  *iron_mem_set(void *dst, int byte, size_t n);
 int    iron_mem_cmp(const void *a, const void *b, size_t n);
+/* CPU capabilities usable by this process, capped by IRON_CPU. */
+unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
 void   iron_sort(void *base, size_t count, size_t size,

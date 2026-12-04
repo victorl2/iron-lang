@@ -1239,7 +1239,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                            strcmp(tn, "Float64") == 0 || strcmp(tn, "Int") == 0 ||
                            strcmp(tn, "Int8") == 0 || strcmp(tn, "Int16") == 0 ||
                            strcmp(tn, "Int32") == 0 || strcmp(tn, "Int64") == 0;
-                unsigned recv = hint ? IRON_INTR_RECV_HINT
+                unsigned recv = !strcmp(tn, "Target") ? IRON_INTR_RECV_TARGET : hint ? IRON_INTR_RECV_HINT
                               : num ? (IRON_INTR_RECV_FLOAT | IRON_INTR_RECV_SIGNED)
                               : strcmp(tn, "String") == 0 ? IRON_INTR_RECV_STRING : 0;
                 is_static_intrinsic = recv && iron_intrinsic_find(mc->method, recv, true) &&
@@ -1254,6 +1254,11 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+            if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
+                const char *ns = ((Iron_Ident *)fa->object)->name;
+                if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) &&
+                    !iron_scope_lookup(ctx->current_scope, ns)) break;
+            }
             if (fa->is_enum_candidate && fa->object &&
                 fa->object->kind == IRON_NODE_IDENT) {
                 Iron_Ident *obj_id = (Iron_Ident *)fa->object;

@@ -25,3 +25,23 @@ bool iron_target_is_host(const char *name) {
     const char *host = iron_toolchain_host();
     return name && host && strcmp(name, host) == 0;
 }
+
+/* Only generate known backend flags. In particular, native must describe
+ * the CPU on which Clang runs, so it is unavailable for cross builds. */
+const char *iron_target_cpu_flag(const IronCrossTarget *target, const char *cpu, bool cross) {
+    if (!target || !cpu) return NULL;
+    bool x86 = strcmp(target->arch, "x86_64") == 0;
+    if (!strcmp(cpu, "native")) return cross ? NULL : (x86 ? "-march=native" : "-mcpu=native");
+    if (x86) {
+        if (!strcmp(cpu, "x86-64")) return "-march=x86-64";
+        if (!strcmp(cpu, "x86-64-v2")) return "-march=x86-64-v2";
+        if (!strcmp(cpu, "x86-64-v3")) return "-march=x86-64-v3";
+        if (!strcmp(cpu, "x86-64-v4")) return "-march=x86-64-v4";
+    } else if (!strcmp(target->arch, "aarch64")) {
+        if (!strcmp(cpu, "apple-m1")) return "-mcpu=apple-m1";
+        if (!strcmp(cpu, "armv8-a")) return "-march=armv8-a";
+        if (!strcmp(cpu, "armv8.2-a+crypto")) return "-march=armv8.2-a+crypto";
+        if (!strcmp(cpu, "neoverse-n1")) return "-mcpu=neoverse-n1";
+    }
+    return NULL;
+}

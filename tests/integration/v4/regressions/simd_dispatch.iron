@@ -1,0 +1,17 @@
+import simd
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func scan(input: Bytes) -> Int {
+    val width = Target.simd_bytes
+    if width != 16 and width != 32 and width != 64 {
+        return -1
+    }
+    if Target.has(CpuFeature.Avx512bw) and width != 64 {
+        return -1
+    }
+    return (U8x64.load_or(input, 0, 0) == 97).count()
+}
+
+func main() {
+    println("{scan("ada")} {scan("apple")}")
+}

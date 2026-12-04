@@ -860,8 +860,10 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
             if (shgeti(ctx->emitted_mono_list_types, saved) < 0) {
                 shput(ctx->emitted_mono_list_types, saved, true);
                 iron_strbuf_appendf(&ctx->struct_bodies,
-                    "typedef %s %s __attribute__((ext_vector_type(%u), aligned(1)));\n",
-                    lane, saved, t->simd.lanes);
+                    "#ifdef IRON_SIMD_SCALAR\n"
+                    "typedef struct { %s data[%u]; } %s;\n"
+                    "#else\ntypedef %s %s __attribute__((ext_vector_type(%u), aligned(1)));\n#endif\n",
+                    lane, t->simd.lanes, saved, lane, saved, t->simd.lanes);
             }
             return saved;
         }

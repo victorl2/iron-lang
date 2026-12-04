@@ -2665,6 +2665,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Field access ────────────────────────────────────────────────────── */
     case IRON_NODE_FIELD_ACCESS: {
         Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+        if (fa->simd_query < 0)
+            return iron_hir_expr_int_lit(mod, -fa->simd_query, fa->resolved_type, span);
+        if (fa->simd_query > 0) {
+            IronHIR_Expr *ns = iron_hir_expr_int_lit(mod, 0, fa->resolved_type, span);
+            IronHIR_Expr *q = iron_hir_expr_method_call(mod, ns, fa->field, NULL, 0, fa->resolved_type, span);
+            q->method_call.intrinsic = fa->simd_query;
+            return q;
+        }
         IronHIR_Expr *obj = lower_expr_hir(ctx, fa->object);
         /* Phase 83-02 ACCESS-05: pub-getter dispatch.
          * When the typechecker flagged this read as a pub-field access, lower
@@ -3171,6 +3179,8 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
              * AST decl (set by Plan 20-02a's mark_takes_local_addr_pass). */
             f->takes_local_addr = fd->takes_local_addr;
             f->hints = fd->hints;
+            f->target_features = fd->target_features;
+            f->multiversion = fd->multiversion;
             f->is_user_func = !fd->is_extern &&
                 iron_stdlib_origin_classify(fd->span.filename) == 0;
             if (fd->is_fusible && f->is_user_func) {
