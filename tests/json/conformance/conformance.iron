@@ -37,6 +37,13 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
         limits = JsonLimits(depth, bytes)
     }
     val r = Json.parse_with(input, limits)
+    val doc = JsonDoc.vector_with_limits(input, limits)
+    if doc.error() != r.error or doc.offset() != r.offset or doc.error_message() != r.error_message {
+        return "tape scanner and tree parser disagree on diagnostics"
+    }
+    if r.error == 0 and doc.value().to_string() != r.value.to_string() {
+        return "tape scanner and tree parser disagree on values"
+    }
     if Json.validate_with(input, limits) != (r.error == 0) {
         return "validator disagrees with parser on {shown(input)}"
     }

@@ -104,6 +104,11 @@ ownership of the tape. An object lookup returns the last matching member.
 Use `kind()`, `int()`, `float()`, `bool()` and `string()` to read the
 selected value, or `value()` to build an independent `Json` subtree.
 A present JSON null has kind `JsonKind.Null`. An absent member returns null.
+`JsonDoc.vector(text)` and `JsonDoc.vector_with_limits(text, limits)` use
+the Iron SIMD structural scanner and tape builder. They expose the same
+navigation and diagnostics as `JsonDoc(text)`. Their relative speed varies
+with the document's mix of strings, numbers and punctuation.
+
 `JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
 before reading. On failure, `error_message()`, `line()`, `column()` and
 `offset()` provide the same details as `Json.parse_with`.

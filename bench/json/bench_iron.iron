@@ -98,6 +98,12 @@ func main(args: [String]) {
         if mode == "parse" {
             val r = Json.parse(text)
             check += r.error + r.value.len()
+        } elif mode == "tape" {
+            val doc = JsonDoc(text)
+            check += doc.error() + Int(doc.kind() != JsonKind.Null)
+        } elif mode == "tape_vector" {
+            val doc = JsonDoc.vector(text)
+            check += doc.error() + Int(doc.kind() != JsonKind.Null)
         } elif mode == "validate" {
             if Json.validate_with(text, JsonLimits(512, -1)) { check += 1 }
         } elif mode == "serialize" {
