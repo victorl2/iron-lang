@@ -7,7 +7,7 @@ WORK="$(mktemp -d -t iron-runner-worker-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 
 mkdir -p "${WORK}/tests/integration/v4" "${WORK}/bin"
-cp "${ROOT}/tests/run_tests.sh" "${WORK}/tests/run_tests.sh"
+cp "${ROOT}/tests/run_tests.sh" "${ROOT}/tests/current_phase.txt" "${WORK}/tests/"
 printf 'func main() {\n}\n' > "${WORK}/tests/integration/v4/case.iron"
 printf 'ok\n' > "${WORK}/tests/integration/v4/case.expected"
 

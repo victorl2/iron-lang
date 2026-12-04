@@ -522,7 +522,8 @@ endif()
 # 2026-07 remediation: bumped 15 → 37. Everything shipped through phase 37 now
 # genuinely passes; fixtures resting on missing surfaces carry phase-38 markers
 # naming the gap (see docs/dev/REMEDIATION-PLAN-2026-07.md).
-set(IRON_CURRENT_PHASE "37" CACHE STRING "Phase baseline for @expected-pass-after XFAIL gating")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/current_phase.txt" _default_test_phase LIMIT_COUNT 1)
+set(IRON_CURRENT_PHASE "${_default_test_phase}" CACHE STRING "Phase baseline for @expected-pass-after XFAIL gating")
 function(iron_fixture_xfail out_var fixture_path)
     set(${out_var} NO PARENT_SCOPE)
     if(NOT EXISTS "${fixture_path}")

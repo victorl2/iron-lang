@@ -86,14 +86,11 @@ if [ "${IRON_TEST_PRINT_JOBS:-}" = 1 ]; then
 fi
 
 # Returns 0 (true) if the fixture should be treated as XFAIL given the directive
-# and the current phase. Phase 15 baseline: IRON_CURRENT_PHASE defaults to 15;
-# fixtures with @expected-pass-after: phase-N where N > IRON_CURRENT_PHASE are XFAIL.
-# Override with env IRON_CURRENT_PHASE for testing.
+# and the current phase. CMake and the standalone runner share the default.
 classify_xfail() {
     local pass_after_phase="$1"   # e.g. "21" (digits only)
-    local current_phase="${IRON_CURRENT_PHASE:-15}"
     [ -z "${pass_after_phase}" ] && return 1
-    [ "${pass_after_phase}" -gt "${current_phase}" ] && return 0
+    [ "${pass_after_phase}" -gt "${IRON_CURRENT_PHASE}" ] && return 0
     return 1
 }
 
@@ -101,6 +98,10 @@ CATEGORY="${1:?usage: run_tests.sh <category> [iron-bin]}"
 IRON_BIN_ARG="${2:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -z "${IRON_CURRENT_PHASE:-}" ]; then
+    read -r IRON_CURRENT_PHASE < "${SCRIPT_DIR}/current_phase.txt"
+    export IRON_CURRENT_PHASE
+fi
 TEST_DIR="${SCRIPT_DIR}/${CATEGORY}"
 
 # v4-acceptance corpus lives under tests/integration/v4* not tests/v4*; reroute.
