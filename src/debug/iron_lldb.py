@@ -1042,7 +1042,8 @@ def __lldb_init_module(debugger, _dict):
     run('type summary add -x "^Iron_Optional_" -F %s.optional_summary' % m)
     # Int8 and UInt8 are numbers, not characters; floats print as Iron's
     # text (0.1, not 0.10000000000000001).
-    run('type format add -p -r -f decimal int8_t')
-    run('type format add -p -r -f unsigned uint8_t')
+    # CodeView can preserve only the canonical C type of an element.
+    run('type format add -p -r -f decimal int8_t "signed char"')
+    run('type format add -p -r -f unsigned uint8_t "unsigned char"')
     run('type summary add -p -r -v -F %s.float_summary double float' % m)
     _register_values(debugger)
