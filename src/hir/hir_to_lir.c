@@ -2684,8 +2684,9 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     Iron_Type *recv_t = obj ? obj->type : NULL;
     bool is_static = (id >= IRON_INTR_SIMD_SPLAT && id <= IRON_INTR_SIMD_LOAD_OR) ||
                      id == IRON_INTR_HINT_PREFETCH || id == IRON_INTR_FROM_BITS || id == IRON_INTR_HINT_LIKELY ||
-                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_TARGET_WIDTH || id == IRON_INTR_TARGET_CACHELINE ||
-                     id == IRON_INTR_TARGET_HAS || id == IRON_INTR_STRING_FROM_UTF8 ||
+                     id == IRON_INTR_SIMD_CONCAT || id == IRON_INTR_SIMD_SHUFFLE || id == IRON_INTR_SIMD_CLMUL ||
+                     id == IRON_INTR_SIMD_FROM_ARRAY || id == IRON_INTR_SIMD_FROM_BITS || id == IRON_INTR_SIMD_FROM_LANES ||
+                     id == IRON_INTR_HINT_UNLIKELY || id == IRON_INTR_TARGET_WIDTH || id == IRON_INTR_TARGET_CACHELINE || id == IRON_INTR_TARGET_HAS || id == IRON_INTR_STRING_FROM_UTF8 ||
                      id == IRON_INTR_SB_NEW || id == IRON_INTR_SB_WITH_CAPACITY;
     IronLIR_ValueId *args = NULL;
     TempOwned *temps = NULL;
@@ -2703,12 +2704,36 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     Iron_Type *t1 = (type && type->kind == IRON_TYPE_TUPLE) ? type->tuple.elem_types[1] : NULL;
     bool bvec = recv_t && recv_t->kind == IRON_TYPE_ARRAY && recv_t->array.size >= 0;
     switch (id) {
+        case IRON_INTR_SIMD_MIN: r = intr_call(ctx, "iron_simd_min", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_MAX: r = intr_call(ctx, "iron_simd_max", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_ABS: r = intr_call(ctx, "iron_simd_abs", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_BLEND: r = intr_call(ctx, "iron_simd_blend", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REVERSE: r = intr_call(ctx, "iron_simd_reverse", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_PREV: r = intr_call(ctx, "iron_simd_prev", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_LOW: r = intr_call(ctx, "iron_t_simd_low", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_HIGH: r = intr_call(ctx, "iron_t_simd_high", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_TO_ARRAY: r = intr_call(ctx, "iron_t_simd_to_array", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_FROM_ARRAY: r = intr_call(ctx, "iron_t_simd_from_array", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_FROM_BITS: r = intr_call(ctx, (type->simd.lanes == 128 ? "iron_t_simd_from_bits_pair" : "iron_t_simd_from_bits"), NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_FROM_LANES: r = intr_call(ctx, "iron_t_simd_from_lanes", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_ADD: r = intr_call(ctx, "iron_simd_reduce_add", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_MIN: r = intr_call(ctx, "iron_simd_reduce_min", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_MAX: r = intr_call(ctx, "iron_simd_reduce_max", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_AND: r = intr_call(ctx, "iron_simd_reduce_and", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_OR: r = intr_call(ctx, "iron_simd_reduce_or", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_REDUCE_XOR: r = intr_call(ctx, "iron_simd_reduce_xor", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_CONVERT: r = intr_call(ctx, "iron_t_simd_convert", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_BITCAST: r = intr_call(ctx, "iron_t_simd_bitcast", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_NARROW_SAT: r = intr_call(ctx, "iron_t_simd_narrow_sat", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_CONCAT: r = intr_call(ctx, "iron_t_simd_concat", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_SHUFFLE: r = intr_call(ctx, "iron_t_simd_shuffle", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_CLMUL: r = intr_call(ctx, "iron_t_simd_carryless_mul", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_SPLAT: r = intr_call(ctx, "iron_t_simd_splat", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_ZERO: r = intr_call(ctx, "iron_t_simd_zero", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_IOTA: r = intr_call(ctx, "iron_t_simd_iota", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_LOAD: r = intr_call(ctx, "iron_t_simd_load", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_LOAD_OR: r = intr_call(ctx, "iron_t_simd_load_or", NULL, args, argc, type, false, span); break;
-        case IRON_INTR_SIMD_BITS: r = intr_call(ctx, "iron_simd_bits", NULL, args, argc, type, false, span); break;
+        case IRON_INTR_SIMD_BITS: r = intr_call(ctx, (type->kind == IRON_TYPE_TUPLE ? "iron_t_simd_bits_pair" : "iron_simd_bits"), NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_ANY: r = intr_call(ctx, "iron_simd_any", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_ALL: r = intr_call(ctx, "iron_simd_all", NULL, args, argc, type, false, span); break;
         case IRON_INTR_SIMD_NONE: r = intr_call(ctx, "iron_simd_none", NULL, args, argc, type, false, span); break;
@@ -2727,7 +2752,7 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
         case IRON_INTR_ROTATE_LEFT:    r = intr_call(ctx, "iron_rotl", sfx, args, argc, type, false, span); break;
         case IRON_INTR_ROTATE_RIGHT:   r = intr_call(ctx, "iron_rotr", sfx, args, argc, type, false, span); break;
         case IRON_INTR_BYTE_SWAP:      r = intr_call(ctx, "iron_bswap", sfx, args, argc, type, false, span); break;
-        case IRON_INTR_PREFIX_XOR:     r = intr_call(ctx, "iron_prefix_xor", sfx, args, argc, type, false, span); break;
+        case IRON_INTR_PREFIX_XOR:     r = intr_call(ctx, "iron_simd_prefix_xor", sfx, args, argc, type, false, span); break;
         case IRON_INTR_MUL_HIGH:       r = intr_call(ctx, "iron_mul_hi", sfx, args, argc, type, false, span); break;
         case IRON_INTR_MUL_WIDE:
             r = intr_tuple(ctx, type,
@@ -2957,6 +2982,14 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 [IRON_HIR_BINOP_BXOR] = "iron_simd_bxor",
             };
             Iron_Type *lt = expr->binop.left->type, *rt = expr->binop.right->type;
+            if (op == IRON_HIR_BINOP_SHL || op == IRON_HIR_BINOP_SHR) {
+                bool vector = rt->kind == IRON_TYPE_SIMD;
+                const char *helper = op == IRON_HIR_BINOP_SHL
+                    ? (vector ? "iron_simd_shl_vector" : "iron_simd_shl_scalar")
+                    : (vector ? "iron_simd_shr_vector" : "iron_simd_shr_scalar");
+                IronLIR_ValueId args[] = {left, right};
+                return intr_call(ctx, helper, NULL, args, 2, type, false, span);
+            }
             if (lt->kind != IRON_TYPE_SIMD)
                 left = intr_call(ctx, "iron_t_simd_splat", NULL, &left, 1, rt, false, span);
             if (rt->kind != IRON_TYPE_SIMD)

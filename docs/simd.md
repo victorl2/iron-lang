@@ -68,8 +68,8 @@ prefetch ahead on its final iteration.
 The compiler emits Clang extended vectors. The logical lane count stays the same
 on x86-64 and arm64 even when the target lowers a 64-byte operation to several
 narrower instructions. The checked loads and stores accept unaligned views and
-copy only bytes inside the view. Table lookup and mask packing have portable
-lane-wise implementations.
+copy only bytes inside the view. Table lookup uses NEON table lookup on arm64 and SSSE3 byte shuffles in
+capable x86 clones. Each operation has a portable fallback.
 
 ## Building and dispatching a kernel
 
@@ -135,3 +135,39 @@ logical block sizing and clears all feature bits.
 A direct `//iron:target=x86-64-v3` helper requires an equally capable caller.
 Use a multiversion function as the public entry point. Pass views to specialized
 functions so vector register widths stay local to a compiled copy.
+
+## Working with lanes
+
+Build a vector with one argument per lane, or load a fixed array with
+`U8x8.from_array(a)`. `to_array()` returns a fixed array of the same length.
+
+```iron
+val v = U8x8(1, 2, 3, 4, 5, 6, 7, 8)
+val wide = v.convert[U16x8]() + 249
+val bytes = wide.narrow_sat[U8x8]()
+val total = v.reduce_add()                  // 36
+val tail = v.prev(2, bytes)                 // starts with 255, 255, 1
+val both = Simd.concat(v, bytes)            // U8x16
+val part = Simd.shuffle(v, bytes, [0, 8, 15, 7, 3, 11, 10, 4])
+```
+
+`min`, `max`, `abs`, `reverse`, `low`, and `high` operate on numeric
+vectors. The low and high halves must be supported vector shapes.
+`reduce_add`, `reduce_min`, and `reduce_max` combine adjacent pairs of lanes,
+then pairs of results. This fixes the addition order for floating-point lanes.
+Floating min and max choose the numeric input when just one input is NaN.
+Integer vectors also support `reduce_and`, `reduce_or`, and `reduce_xor`.
+Shifts accept an integer count or a vector of integer counts of the same
+length. An out-of-range count produces zero, or the sign on a signed right shift.
+
+`convert[D]()` converts each lane with the same lane count, including
+saturating floating-point to integer conversion. `narrow_sat[D]()` clamps
+integers to the destination lane's range. `bitcast[D]()` reinterprets the
+same bytes, preserving the target's byte order. Use `a.blend(b, mask)` as
+an alternative spelling for `mask.select(a, b)`.
+
+`M8x64.from_bits(bits)` builds a mask with its first lane in bit zero.
+For 128 lanes, `bits()` returns `(low, high)`, and `from_bits` takes that
+pair. `Simd.carryless_mul(a, b)` returns the polynomial product of two
+`UInt64` values as `(high, low)`, matching `mul_wide`. For example,
+multiplying 3 by 3 gives `(0, 5)` because overlapping bit products XOR.
