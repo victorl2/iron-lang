@@ -52,7 +52,6 @@ jobs:
     uses: ./.github/workflows/ci-scope.yml
     permissions:
       contents: read
-      pull-requests: read
 
   measure:
     needs: scope
