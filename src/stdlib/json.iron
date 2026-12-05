@@ -130,6 +130,7 @@ func JsonNative.string_marks(data: Bytes, base: Int, var escape: UInt64,
 func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.ascii_string(bytes: Bytes) -> String {}
+func JsonNative.classified_string(s: String) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
 func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
@@ -497,10 +498,10 @@ func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var s
         p = next
         run = p
     }
-    if run == quote + 1 { strings.push(text.byte_slice(run, close)) }
+    if run == quote + 1 { strings.push(JsonNative.ascii_string(data.slice(run, close))) }
     else {
         out.push_bytes(data.slice(run, close))
-        strings.push(out.finish())
+        strings.push(JsonNative.classified_string(out.finish()))
     }
     return true
 }

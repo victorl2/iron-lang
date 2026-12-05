@@ -97,6 +97,16 @@ func writer_boundaries(t: Tally) {
     val want = "\"" + escaped.repeat(3) + "\""
     ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
 
+    -- The native constructors are also callable with arbitrary bytes.
+    val checked_bytes = JsonNative.ascii_string(input.bytes())
+    val checked_copy = JsonNative.classified_string(input)
+    ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"" and
+       Json.str(checked_copy).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")
+    val nonascii = "😀é".repeat(16)
+    val checked_utf8 = JsonNative.ascii_string(nonascii.bytes())
+    ok(t, "classified Unicode count", checked_utf8.len() == 32 and
+       Json.str(checked_utf8).to_string() == "\"" + nonascii + "\"", nonascii)
+
     -- Every escape lane, including the boundary between full SIMD blocks.
     val unicode = "é中😀"
     for i in range(33) {

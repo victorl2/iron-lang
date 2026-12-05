@@ -58,8 +58,9 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
                                       uint64_t *string_mask, uint64_t *atom,
                                       uint64_t *special, uint64_t *special_quotes);
 
-/* The structural scanner has already proved every byte is plain ASCII. */
+/* Copy and classify string bytes, or classify an already decoded string. */
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes);
+Iron_String Iron_jsonnative_classified_string(Iron_String s);
 
 /* Correctly rounded binary64 bits for an exact, nonzero significand of
  * at most 19 digits. Zero requests the general decimal conversion path. */

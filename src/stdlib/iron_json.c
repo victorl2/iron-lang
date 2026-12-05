@@ -331,14 +331,59 @@ static int js_string(JsonScan *j, int64_t op) {
 static uint64_t Iron_json_kernel_decimal_bits(uint64_t significand, int64_t exponent, bool negative,
                                                uint64_t scale_hi, uint64_t scale_lo);
 
+/* Strings may be constructed from arbitrary bytes, including by direct
+ * callers of JsonNative. Only classify the actual copied/decoded bytes. */
+static uint8_t json_string_properties(const unsigned char *p, size_t n, uint32_t *characters) {
+    size_t i = 0, count = n;
+    bool plain = true;
+    while (i < n) {
+        while (n - i >= 8) {
+            uint64_t block;
+            memcpy(&block, p + i, sizeof block);
+            if (json_special8(block)) break;
+            i += sizeof block;
+        }
+        if (i == n) break;
+        unsigned char c = p[i++];
+        if (c >= 0x80) {
+            size_t width = json_utf8_len(p, i - 1, n);
+            if (!width) {
+                *characters = IRON_STRING_COUNT_UNKNOWN;
+                return 0;
+            }
+            count -= width - 1;
+            i += width - 1;
+        } else if (c < 0x20 || c == '"' || c == 92) {
+            plain = false;
+        }
+    }
+    *characters = (uint32_t)count;
+    return plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
+}
+
+static void json_classify_string(Iron_String *s) {
+    size_t n = (size_t)iron_string_byte_len_p(s);
+    if (n == IRON_STRING_SSO_MAX) return;
+    uint32_t characters;
+    uint8_t properties = json_string_properties((const unsigned char *)iron_string_data_p(s), n, &characters);
+    s->heap.flags = (uint8_t)((s->heap.flags & ~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8)) | properties);
+    if (n > IRON_STRING_SSO_MAX) s->heap.codepoint_count = characters;
+}
+
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
     size_t len = (size_t)bytes.len;
     Iron_String out;
     char *dst;
     iron_string_alloc_bytes(&out, len, &dst);
     if (len) memcpy(dst, bytes.ptr, len);
-    if (len > IRON_STRING_SSO_MAX) out.heap.codepoint_count = (uint32_t)len;
+    json_classify_string(&out);
     return out;
+}
+
+Iron_String Iron_jsonnative_classified_string(Iron_String s) {
+    iron_string_retain(&s);
+    json_classify_string(&s);
+    return s;
 }
 
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
