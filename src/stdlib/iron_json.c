@@ -680,10 +680,40 @@ static uint64_t Iron_json_kernel_ryu_digits(uint64_t mantissa, int64_t exponent,
                                             uint64_t low, uint64_t high,
                                             int64_t shift, int64_t *decimal);
 
-/* Shortest decimal digits of finite, nonzero v: fills digits (no dot, no
- * trailing zeros), returns the count, and sets *exp to the decimal exponent
- * of the first digit (v = d.ddd * 10^exp). */
-static int json_shortest(double v, char *digits, int *exp, int *neg) {
+/* Two decimal digits for each remainder modulo 100. Both JSON number
+ * primitives need ordinary ASCII digits independent of the C locale. */
+static const char json_digits2[] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+static char *json_uint_digits(uint64_t n, char *end) {
+    while (n >= 10000) {
+        unsigned tail = (unsigned)(n % 10000);
+        end -= 4;
+        memcpy(end, json_digits2 + 2 * (tail / 100), 2);
+        memcpy(end + 2, json_digits2 + 2 * (tail % 100), 2);
+        n /= 10000;
+    }
+    if (n >= 100) {
+        end -= 2;
+        memcpy(end, json_digits2 + 2 * (n % 100), 2);
+        n /= 100;
+    }
+    if (n < 10) {
+        *--end = (char)('0' + n);
+    } else {
+        end -= 2;
+        memcpy(end, json_digits2 + 2 * n, 2);
+    }
+    return end;
+}
+
+/* Write the shortest digits of finite, nonzero v backwards from end.
+ * The caller supplies 20 bytes before end and one byte at end for NUL. */
+static char *json_shortest(double v, char *end, int *count, int *exp, int *neg) {
     uint64_t bits;
     memcpy(&bits, &v, sizeof bits);
     *neg = (int)(bits >> 63);
@@ -693,14 +723,12 @@ static int json_shortest(double v, char *digits, int *exp, int *neg) {
     const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
     uint64_t out = Iron_json_kernel_ryu_digits(bits & ((1ULL << 52) - 1),
                                                exponent, scale[0], scale[1], shift, &e10);
-    char tmp[24];
-    int n = 0;
-    do { tmp[n++] = (char)('0' + out % 10); out /= 10; } while (out);
-    for (int i = 0; i < n; i++) digits[i] = tmp[n - 1 - i];
-    while (n > 1 && digits[n - 1] == '0') { n--; e10++; }
-    digits[n] = '\0';
-    *exp = e10 + n - 1;
-    return n;
+    char *start = json_uint_digits(out, end);
+    *exp = (int)e10 + (int)(end - start) - 1;
+    while (end > start + 1 && end[-1] == '0') end--;
+    *end = '\0';
+    *count = (int)(end - start);
+    return start;
 }
 
 /* JSON text for a float into out (>= 40 bytes); returns the length.
@@ -714,33 +742,51 @@ static size_t json_fmt_float(double v, char *out) {
         memcpy(out, "0.0", 3);
         return 3;
     }
-    char digits[24];
-    int e, neg;
-    int n = json_shortest(v, digits, &e, &neg);
+    char storage[21];
+    int n, e, neg;
+    char *digits = json_shortest(v, storage + 20, &n, &e, &neg);
     char *o = out;
     if (neg) *o++ = '-';
-    if (e >= -7 && e < 21) {
-        if (e >= 0) {
-            for (int i = 0; i <= e; i++) *o++ = (i < n) ? digits[i] : '0';
-            *o++ = '.';
-            if (n > e + 1) {
-                for (int i = e + 1; i < n; i++) *o++ = digits[i];
-            } else {
-                *o++ = '0';
-            }
+    if (e >= 0 && e < 21) {
+        int whole = e + 1;
+        int prefix = whole < n ? whole : n;
+        memcpy(o, digits, (size_t)prefix);
+        memset(o + prefix, '0', (size_t)(whole - prefix));
+        o += whole;
+        *o++ = '.';
+        if (whole < n) {
+            memcpy(o, digits + whole, (size_t)(n - whole));
+            o += n - whole;
         } else {
             *o++ = '0';
-            *o++ = '.';
-            for (int i = 0; i < -e - 1; i++) *o++ = '0';
-            for (int i = 0; i < n; i++) *o++ = digits[i];
         }
+    } else if (e < 0 && e >= -7) {
+        *o++ = '0';
+        *o++ = '.';
+        memset(o, '0', (size_t)(-e - 1));
+        o += -e - 1;
+        memcpy(o, digits, (size_t)n);
+        o += n;
     } else {
         *o++ = digits[0];
         if (n > 1) {
             *o++ = '.';
-            for (int i = 1; i < n; i++) *o++ = digits[i];
+            memcpy(o, digits + 1, (size_t)(n - 1));
+            o += n - 1;
         }
-        o += snprintf(o, 8, "e%c%d", e < 0 ? '-' : '+', e < 0 ? -e : e);
+        *o++ = 'e';
+        *o++ = e < 0 ? '-' : '+';
+        unsigned magnitude = (unsigned)(e < 0 ? -e : e);
+        if (magnitude < 10) {
+            *o++ = (char)('0' + magnitude);
+        } else {
+            if (magnitude >= 100) {
+                *o++ = (char)('0' + magnitude / 100);
+                magnitude %= 100;
+            }
+            memcpy(o, json_digits2 + 2 * magnitude, 2);
+            o += 2;
+        }
     }
     return (size_t)(o - out);
 }
@@ -791,51 +837,67 @@ static void jw_newline(JsonWriter *w, size_t depth) {
 
 static const char json_hex[] = "0123456789abcdef";
 
-/* Append s as a JSON string literal. Ill-formed UTF-8 (Iron strings are
- * byte strings) is replaced by U+FFFD so the output is always valid. */
+/* Append a quoted string. Reserve for unescaped input once; only escapes
+ * can expand the output, so only they can invalidate the destination. */
 static void jw_quote(JsonWriter *w, const unsigned char *p, size_t len) {
-    iron_sb_reserve(&w->output, (int64_t)len + 2);
-    jw_ch(w, '"');
+    Iron_SBRT *sb = &w->output;
+    iron_sb_reserve(sb, (int64_t)len + 2);
+    char *dst = (char *)(uintptr_t)sb->data + sb->length;
+    *dst++ = '"';
     size_t i = 0;
     while (i < len) {
-        size_t r = i;
-        while (r + 8 <= len) {
-            uint64_t x;
-            memcpy(&x, p + r, 8);
-            if (json_special8(x)) break;
-            r += 8;
+        while (len - i >= 8) {
+            uint64_t block;
+            memcpy(&block, p + i, 8);
+            if (json_special8(block)) break;
+            memcpy(dst, &block, 8);
+            dst += 8;
+            i += 8;
         }
-        while (r < len) {
-            unsigned char c = p[r];
-            if (c == '"' || c == '\\' || c < 0x20 || c >= 0x80) break;
-            r++;
-        }
-        if (r > i) { jw_put(w, (const char *)p + i, r - i); i = r; }
-        if (i >= len) break;
-        unsigned char c = p[i];
-        if (c >= 0x80) {
-            size_t n = json_utf8_len(p, i, len);
-            if (n) { jw_put(w, (const char *)p + i, n); i += n; }
-            else { jw_put(w, "\xEF\xBF\xBD", 3); i++; }
+        if (i == len) break;
+        unsigned char c = p[i++];
+        if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
+            *dst++ = (char)c;
             continue;
         }
-        char esc[6];
-        switch (c) {
-            case '"': jw_put(w, "\\\"", 2); break;
-            case '\\': jw_put(w, "\\\\", 2); break;
-            case '\n': jw_put(w, "\\n", 2); break;
-            case '\r': jw_put(w, "\\r", 2); break;
-            case '\t': jw_put(w, "\\t", 2); break;
-            case '\b': jw_put(w, "\\b", 2); break;
-            case '\f': jw_put(w, "\\f", 2); break;
-            default:
-                esc[0] = '\\'; esc[1] = 'u'; esc[2] = '0'; esc[3] = '0';
-                esc[4] = json_hex[c >> 4]; esc[5] = json_hex[c & 15];
-                jw_put(w, esc, 6);
+        if (c >= 0x80) {
+            size_t n = json_utf8_len(p, i - 1, len);
+            if (n) {
+                memcpy(dst, p + i - 1, n);
+                dst += n;
+                i += n - 1;
+                continue;
+            }
         }
-        i++;
+        char esc[6];
+        size_t n = 2;
+        esc[0] = '\\';
+        switch (c) {
+            case '"':  esc[1] = '"';  break;
+            case '\\': esc[1] = '\\'; break;
+            case '\n': esc[1] = 'n';  break;
+            case '\r': esc[1] = 'r';  break;
+            case '\t': esc[1] = 't';  break;
+            case '\b': esc[1] = 'b';  break;
+            case '\f': esc[1] = 'f';  break;
+            default:
+                if (c >= 0x80) {
+                    memcpy(esc, "\xEF\xBF\xBD", 3); /* malformed UTF-8 */
+                    n = 3;
+                } else {
+                    memcpy(esc + 1, "u00", 3);
+                    esc[4] = json_hex[c >> 4]; esc[5] = json_hex[c & 15];
+                    n = 6;
+                }
+        }
+        sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
+        iron_sb_reserve(sb, (int64_t)(len - i) + (int64_t)n + 1);
+        dst = (char *)(uintptr_t)sb->data + sb->length;
+        memcpy(dst, esc, n);
+        dst += n;
     }
-    jw_ch(w, '"');
+    *dst++ = '"';
+    sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
 }
 
 /* Separator and indentation before a value; panics on misuse. */
@@ -924,9 +986,9 @@ void Iron_jsonnative_w_string(int64_t h, Iron_String s) {
 
 static void jw_int(JsonWriter *w, int64_t v) {
     char buf[24];
-    char *e = buf + sizeof(buf), *b = e;
+    char *e = buf + sizeof(buf);
     uint64_t u = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
-    do { *--b = (char)('0' + u % 10); u /= 10; } while (u);
+    char *b = json_uint_digits(u, e);
     if (v < 0) *--b = '-';
     jw_put(w, b, (size_t)(e - b));
 }
@@ -941,8 +1003,13 @@ void Iron_jsonnative_w_int(int64_t h, int64_t v) {
 void Iron_jsonnative_w_float(int64_t h, double v) {
     JsonWriter *w = jw(h);
     jw_before_value(w);
-    char buf[48];
-    jw_put(w, buf, json_fmt_float(v, buf));
+    if (w->output.capacity - w->output.length >= 40) {
+        char *dst = (char *)(uintptr_t)w->output.data + w->output.length;
+        w->output.length += (int64_t)json_fmt_float(v, dst);
+    } else {
+        char buf[40];
+        jw_put(w, buf, json_fmt_float(v, buf));
+    }
     jw_after_value(w);
 }
 

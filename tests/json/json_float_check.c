@@ -92,8 +92,8 @@ int main(int argc, char **argv) {
         else if (mode == 2) { b = next() & 0x000FFFFFFFFFFFFFULL; memcpy(&v, &b, 8); } /* subnormals */
         else { v = (double)(next() % 1000000) * pow(10.0, (double)((int)(next() % 40) - 20)); }
         if (!isfinite(v) || v == 0.0) continue;
-        char d1[32], d2[32]; int e1, e2, n1, n2;
-        json_shortest(v, d1, &e1, &n1);
+        char storage[21], d2[32]; int e1, e2, n1, n2, count;
+        char *d1 = json_shortest(v, storage + 20, &count, &e1, &n1);
         json_shortest_slow(v, d2, &e2, &n2);
         if (strcmp(d1, d2) != 0 || e1 != e2 || n1 != n2) {
             if (bad < 10) printf("MISMATCH %.17g ryu=%s e%d slow=%s e%d\n", v, d1, e1, d2, e2);

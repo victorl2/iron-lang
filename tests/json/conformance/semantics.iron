@@ -80,6 +80,22 @@ func numbers(t: Tally) {
     ok(t, "as_int of float", parsed("3.0").as_int() == null, "as_int does not convert a Float")
 }
 
+func writer_boundaries(t: Tally) {
+    val floats = "[0.0000001,1e-8,1e-10,-1e-100,1e+21,1e+100,5e-324,1.7976931348623157e+308,9007199254740991.0]"
+    ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
+    val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
+    ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
+
+    -- Escapes expand the writer beyond its initial reservation. Invalid
+    -- bytes each become U+FFFD, including the final truncated UTF-8 lead.
+    val bad = String.from_byte(255) + String.from_byte(128)
+    val prefix = "abcd1234".repeat(4)
+    val input = prefix + "\"\\\n" + String.from_byte(1) + "é中😀" + bad + String.from_byte(226)
+    val escaped = prefix + "\\\"\\\\\\n\\u0001é中😀���"
+    val want = "\"" + escaped.repeat(3) + "\""
+    ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
+}
+
 func limits(t: Tally) {
     val max = 67108864
     val fits = " ".repeat(max - 2) + "[]"
@@ -211,6 +227,7 @@ func main() {
     }
     duplicate_keys(t)
     numbers(t)
+    writer_boundaries(t)
     limits(t)
     built_deep(t)
     large(t)
