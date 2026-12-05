@@ -121,6 +121,8 @@ object JsonWriter {
 
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
+func JsonNative.own_array(var values: [Json]) -> Json {}
+func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
 
 func JsonNative.marks(data: Bytes, base: Int, var escape: UInt64,
                       var string_mask: UInt64, var atom: UInt64) -> UInt64 {}
@@ -183,40 +185,42 @@ func Json.str(s: String) -> Json {
 
 /// A new, empty array.
 func Json.array() -> Json {
-    val items: rc [Json] = rc []
-    return Json(JsonNode.Arr(items))
+    var items: [Json] = []
+    return JsonNative.own_array(items)
 }
 
 /// A new, empty object.
 func Json.obj() -> Json {
-    return Json(JsonNode.Obj(rc JsonObject()))
+    var keys: [String] = []
+    var values: [Json] = []
+    return JsonNative.own_object(keys, values)
 }
 
 /// A new array holding copies of `items`.
 func Json.array_of(items: [Json]) -> Json {
-    val out: rc [Json] = rc []
+    var out: [Json] = []
     for x in items {
         out.push(x)
     }
-    return Json(JsonNode.Arr(out))
+    return JsonNative.own_array(out)
 }
 
 /// A new array of strings.
 func Json.strings(items: [String]) -> Json {
-    val out: rc [Json] = rc []
+    var out: [Json] = []
     for x in items {
         out.push(Json.str(x))
     }
-    return Json(JsonNode.Arr(out))
+    return JsonNative.own_array(out)
 }
 
 /// A new array of integers.
 func Json.ints(items: [Int]) -> Json {
-    val out: rc [Json] = rc []
+    var out: [Json] = []
     for x in items {
         out.push(Json.int(x))
     }
-    return Json(JsonNode.Arr(out))
+    return JsonNative.own_array(out)
 }
 
 -- ── Parsing ────────────────────────────────────────────────────────────────
@@ -1277,12 +1281,9 @@ func Json.build_iterative(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, I
             var xs = items.pop()
             var ks = keys.pop()
             if kind == 6 {
-                v = Json(JsonNode.Arr(rc xs.take()))
+                v = JsonNative.own_array(xs)
             } else {
-                val obj = rc JsonObject()
-                obj.keys = ks.take()
-                obj.values = xs.take()
-                v = Json(JsonNode.Obj(obj))
+                v = JsonNative.own_object(ks, xs)
             }
         } else {
             v = Json.tape_scalar(t, op, i, si, fi)

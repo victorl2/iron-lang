@@ -79,6 +79,10 @@ Iron_String Iron_jsonnative_quote(Iron_String s);
 Iron_String Iron_jsonnative_format_float(double f);
 
 /* ── Writer ───────────────────────────────────────────────────────────── */
+/* Move owned lists into containers with stack-bounded child finalization. */
+Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values);
+Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values);
+
 /* A valid compact string, or an empty sentinel to use the Iron traversal. */
 Iron_String Iron_jsonnative_compact_tree(Iron_Json tree);
 int64_t     Iron_jsonnative_w_new(int64_t indent);

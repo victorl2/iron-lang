@@ -51,6 +51,93 @@ static void *json_grow(void *p, size_t *cap, size_t need, size_t elem, const cha
     return np;
 }
 
+/* On the final strong release the callback owns its child list. A nested
+ * callback transfers this list into the active walk before its rc block
+ * is reclaimed. The normal release handles each child's refcount and
+ * weak references, so an independently retained subtree stays intact. */
+typedef struct {
+    Iron_List_Iron_Json *lists;
+    size_t count, cap;
+    Iron_List_Iron_Json first[8];
+} JsonDropStack;
+static _Thread_local JsonDropStack *json_dropping;
+
+static void json_drop_push(JsonDropStack *s, Iron_List_Iron_Json list) {
+    if (s->count == s->cap) {
+        size_t old_cap = s->cap;
+        if (s->lists == s->first) {
+            s->cap = 0;
+            s->lists = json_grow(NULL, &s->cap, old_cap + 1, sizeof(list), "json release");
+            memcpy(s->lists, s->first, old_cap * sizeof(list));
+        } else {
+            s->lists = json_grow(s->lists, &s->cap, old_cap + 1, sizeof(list), "json release");
+        }
+    }
+    s->lists[s->count++] = list;
+}
+
+static void json_drop_children(Iron_List_Iron_Json list) {
+    if (!list.items) return;
+    if (json_dropping) {
+        json_drop_push(json_dropping, list);
+        return;
+    }
+    JsonDropStack s;
+    s.count = 1;
+    s.cap = sizeof(s.first) / sizeof(s.first[0]);
+    s.lists = s.first;
+    s.first[0] = list;
+    json_dropping = &s;
+    while (s.count) {
+        Iron_List_Iron_Json *top = &s.lists[s.count - 1];
+        if (top->count == 0) {
+            IRON_LIST_FREE(Iron_Json, top->storage_align, top->items);
+            s.count--;
+            continue;
+        }
+        Iron_JsonNode *node = &top->items[--top->count].node;
+        switch (node->tag) {
+        case Iron_JsonNode_TAG_Str: iron_string_release(&node->data.Str._0); break;
+        case Iron_JsonNode_TAG_Arr: iron_rc_release(node->data.Arr._0); break;
+        case Iron_JsonNode_TAG_Obj: iron_rc_release(node->data.Obj._0); break;
+        case Iron_JsonNode_TAG_Null:
+        case Iron_JsonNode_TAG_Bool:
+        case Iron_JsonNode_TAG_Int:
+        case Iron_JsonNode_TAG_Float: break;
+        }
+    }
+    json_dropping = NULL;
+    if (s.lists != s.first) iron_mem_free(s.lists);
+}
+
+static void json_drop_array(void *p) {
+    json_drop_children(((Iron___RcList__Json *)p)->items);
+}
+
+static void json_drop_object(void *p) {
+    Iron_JsonObject *obj = p;
+    Iron_List_Iron_String_free(&obj->keys);
+    json_drop_children(obj->values);
+}
+
+Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values) {
+    Iron___RcList__Json *array = iron_rc_alloc_aligned(
+        sizeof(*array), _Alignof(Iron___RcList__Json), json_drop_array);
+    array->items = *values;
+    *values = (Iron_List_Iron_Json){0};
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
+}
+
+Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values) {
+    Iron_JsonObject *object = iron_rc_alloc_aligned(
+        sizeof(*object), _Alignof(Iron_JsonObject), json_drop_object);
+    object->keys = *keys;
+    object->values = *values;
+    *keys = (Iron_List_Iron_String){0};
+    *values = (Iron_List_Iron_Json){0};
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Obj, .data.Obj._0 = object}};
+}
+
 Iron_String Iron_jsonnative_error_text(int64_t code) {
     switch (code) {
         case 0: return json_cstr("");
