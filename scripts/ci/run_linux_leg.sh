@@ -55,6 +55,8 @@ configure_and_build() {
     echo "$leg: waiting for the shared build slot"
     flock 9
     echo "$leg: configuring and building with -j$jobs"
+    # Iron is built with its pinned toolchain; fetch it if it is not here yet.
+    scripts/toolchain/install.sh
     cmake -S . -B "$build_dir" -G Ninja \
         -DCMAKE_BUILD_TYPE="$build_type" -DCMAKE_C_COMPILER=clang \
         -DIRON_TEST_TIMEOUT_SCALE="$scale" -DIRON_TEST_JOBS="$jobs" \

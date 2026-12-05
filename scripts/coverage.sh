@@ -102,8 +102,11 @@ echo ""
 if [ "$SKIP_BUILD" -eq 0 ]; then
     echo "[1/5] Configuring build-cov with IRON_ENABLE_COVERAGE=ON ..."
     rm -rf "$BUILD_DIR"
+    # The pinned toolchain has no profile runtime and no llvm-cov, so the
+    # coverage build uses the system's clang (IRON_SYSTEM_COMPILER).
     cmake -S "$REPO_ROOT" -B "$BUILD_DIR" \
         -DCMAKE_BUILD_TYPE=Debug \
+        -DIRON_SYSTEM_COMPILER=ON \
         -DCMAKE_C_COMPILER=clang \
         -DIRON_ENABLE_COVERAGE=ON \
         -G Ninja || { echo "ERROR: cmake configure failed" >&2; exit 1; }

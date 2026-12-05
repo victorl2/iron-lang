@@ -40,6 +40,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
       - name: Install build deps (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y ninja-build clang cmake
@@ -73,6 +74,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
       - name: Install build deps
         run: sudo apt-get update && sudo apt-get install -y ninja-build clang cmake
       - name: Configure + build ironls Release

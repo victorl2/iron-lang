@@ -67,6 +67,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
 
       - name: Install deps (Linux)
         if: matrix.os == 'ubuntu-latest'

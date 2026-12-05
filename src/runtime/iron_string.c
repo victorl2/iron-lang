@@ -478,9 +478,12 @@ void iron_threads_shutdown(void);
 
 /* ── Runtime lifecycle ───────────────────────────────────────────────────── */
 
-/* Stored during iron_runtime_init for later access by iron_os_args() */
+/* Stored during iron_runtime_init for later access by iron_os_args().
+ * Windows reads the arguments from the process's own command line. */
+#ifndef _WIN32
 static int    s_iron_argc = 0;
 static char **s_iron_argv = NULL;
+#endif
 
 #ifdef _WIN32
 int  iron_os_utf8_args(char ***out);            /* iron_os.c */
@@ -505,8 +508,13 @@ Iron_List_Iron_String iron_runtime_args(void) {
 }
 
 void iron_runtime_init(int argc, char **argv) {
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+#else
     s_iron_argc = argc;
     s_iron_argv = argv;
+#endif
     /* glibc otherwise creates up to eight arenas per CPU. Configure its
      * bounded default before the runtime creates any worker threads. */
     iron_allocator_init();
