@@ -26,6 +26,7 @@ func main() {
         val width = tail + 1
         val slice = source.slice(1, width + 1)
         val block = U8x64.load_or(slice, 0, 255)
+        assert((block == 255).bits() == ((~UInt64(0) << tail) << 1), "packed lane order")
         assert((block == 255).count() == 64 - width, "filled lane count")
         assert(block[width - 1] == source[width], "last valid lane")
     }
