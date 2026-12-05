@@ -196,6 +196,19 @@ func reader(t: Tally) {
 
 func main() {
     val t = Tally()
+    for depth in [31, 32, 33, 65] {
+        val nested = "[".repeat(depth) + "[\"nested\",1.5]" + "]".repeat(depth)
+        val text = "[\"first\",0.5," + nested + ",\"last\",2.5]"
+        var r = JsonReader.from(text)
+        val opened = r.begin_array()
+        val first = r.value().string_or("")
+        val first_float = r.value().float_or(0.0)
+        val subtree = r.value().to_string()
+        val last = r.value().string_or("")
+        val last_float = r.value().float_or(0.0)
+        ok(t, "subtree cursors {depth}", opened and first == "first" and first_float == 0.5 and
+           subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
+    }
     duplicate_keys(t)
     numbers(t)
     limits(t)

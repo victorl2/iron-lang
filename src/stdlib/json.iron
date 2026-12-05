@@ -824,6 +824,75 @@ func Json.from_tape(t: JsonTape) -> Json {
 /// past it. Children are collected in plain lists and each container is
 /// wrapped in its rc cell once, when it closes.
 func Json.build_at(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, Int, Int, Int) {
+    var i = start
+    var si = s0
+    var fi = f0
+    if i >= t.ops.len() { return (Json.null(), i, si, fi) }
+    val v = Json.read_value(t, i, si, fi, 32)
+    return (v, i, si, fi)
+}
+
+// Scalar children need no container-building stack frame.
+//iron:inline
+func Json.read_value(t: JsonTape, var i: Int, var si: Int, var fi: Int, remaining: Int) -> Json {
+    val op = t.ops[i]
+    if op == 6 or op == 7 { return Json.read_container(t, op, i, si, fi, remaining) }
+    i += 1
+    return Json.tape_scalar(t, op, i, si, fi)
+}
+
+// Build ordinary containers directly in their destination lists. Bound the
+// native call stack when an input contains a deeply nested subtree.
+func Json.read_container(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: Int, remaining: Int) -> Json {
+    if remaining == 0 {
+        val (v, end, s, f) = Json.build_iterative(t, i, si, fi)
+        i = end
+        si = s
+        fi = f
+        return v
+    }
+    i += 1
+    if op == 6 {
+        var values: [Json] = []
+        while t.ops[i] != 8 {
+            values.push(Json.read_value(t, i, si, fi, remaining - 1))
+        }
+        i += 1
+        return Json(JsonNode.Arr(rc values.take()))
+    }
+    var keys: [String] = []
+    var values: [Json] = []
+    while t.ops[i] == 9 {
+        i += 1
+        keys.push(t.strs[si])
+        si += 1
+        values.push(Json.read_value(t, i, si, fi, remaining - 1))
+    }
+    i += 1
+    val obj = rc JsonObject()
+    obj.keys = keys.take()
+    obj.values = values.take()
+    return Json(JsonNode.Obj(obj))
+}
+
+func Json.tape_scalar(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: Int) -> Json {
+    if op == 3 {
+        i += 1
+        return Json(JsonNode.Int(t.ops[i - 1]))
+    }
+    if op == 5 {
+        si += 1
+        return Json(JsonNode.Str(t.strs[si - 1]))
+    }
+    if op == 4 {
+        fi += 1
+        return Json(JsonNode.Float(t.floats[fi - 1]))
+    }
+    if op == 2 or op == 1 { return Json(JsonNode.Bool(op == 2)) }
+    return Json.null()
+}
+
+func Json.build_iterative(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, Int, Int, Int) {
     var items: [[Json]] = []
     var keys: [[String]] = []
     var kinds: [Int] = []
@@ -847,20 +916,7 @@ func Json.build_at(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, Int, Int
             continue
         }
         var v = Json.null()
-        if op == 3 {
-            v = Json(JsonNode.Int(t.ops[i]))
-            i += 1
-        } elif op == 5 {
-            v = Json(JsonNode.Str(t.strs[si]))
-            si += 1
-        } elif op == 4 {
-            v = Json(JsonNode.Float(t.floats[fi]))
-            fi += 1
-        } elif op == 2 {
-            v = Json(JsonNode.Bool(true))
-        } elif op == 1 {
-            v = Json(JsonNode.Bool(false))
-        } elif op == 8 {
+        if op == 8 {
             val kind = kinds.pop()
             var xs = items.pop()
             var ks = keys.pop()
@@ -872,6 +928,8 @@ func Json.build_at(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, Int, Int
                 obj.values = xs.take()
                 v = Json(JsonNode.Obj(obj))
             }
+        } else {
+            v = Json.tape_scalar(t, op, i, si, fi)
         }
         val depth = items.len()
         if depth == 0 {
