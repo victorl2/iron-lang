@@ -30,3 +30,16 @@ if "$capture" "$out" default iron parse "" sh -c \
     echo "capture accepted a result for the wrong mode" >&2
     exit 1
 fi
+
+for row in 'RESULT yyjson parse input.json 10 20' \
+           'RESULT iron parse input.json -1 20' \
+           'RESULT iron parse input.json 10 0,NaN' \
+           'RESULT iron parse input.json 10 20,' \
+           'SKIP iron parse'; do
+    if "$capture" "$out" default iron parse "" printf '%s\n' "$row" 2>/dev/null; then
+        echo "capture accepted invalid measurement: $row" >&2
+        exit 1
+    fi
+done
+"$capture" "$out" default iron_o3 parse "" printf '%s\n' 'RESULT iron parse input.json 10 20'
+grep -qx 'RESULT default iron_o3 parse input.json 10 20' "$out"

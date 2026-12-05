@@ -105,7 +105,8 @@ for r in $(seq 1 "$repeat"); do
             for m in parse validate serialize traverse; do
                 for lib in $libs; do measure "$v" "$lib" "$m" "$data/data/$c.json"; done
             done
-            for m in tape tape_vector; do
+            measure "$v" simdjson_dom stage1 "$data/data/$c.json"
+            for m in tape tape_vector parse_vector; do
                 for lib in iron iron_o3; do measure "$v" "$lib" "$m" "$data/data/$c.json"; done
             done
             if [ $cold -eq 1 ]; then

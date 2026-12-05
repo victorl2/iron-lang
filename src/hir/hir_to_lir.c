@@ -4339,16 +4339,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.args[0]);
             arrput(args, self_val);
         } else if (synth_self) {
-            /* Emit a zero-init value of the receiver type. We lean on the
-             * alloca + load pattern the rest of the lowerer already uses:
-             * alloca yields a pointer to zero-initialised storage; loading it
-             * produces a value of the expected type. The method body never
-             * touches self, so the contents don't matter. */
-            IronLIR_ValueId self_alloca = emit_alloca_in_entry(ctx, synth_self_type,
-                                                                 "__synth_self", span);
-            IronLIR_Instr *self_load = iron_lir_load(ctx->current_func, ctx->current_block,
-                                                       self_alloca, synth_self_type, span);
-            arrput(args, self_load->id);
+            /* The legacy stdlib ABI takes a receiver even at a type-qualified
+             * call. A fresh stack slot has no value until it is initialized. */
+            IronLIR_Instr *zero = iron_lir_const_null(ctx->current_func, ctx->current_block,
+                                                      synth_self_type, span);
+            arrput(args, zero->id);
         }
         /* Arguments are borrowed; owned temporaries are released after the
          * call. (List push / insert take ownership on the collection path

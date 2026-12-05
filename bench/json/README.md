@@ -36,6 +36,8 @@ generates small.ndjson deterministically.
 |---|---|---|---|---|---|
 | parse | `Json.parse` (tree) | `dom::parser::parse` | - (lazy: see traverse) | `yyjson_read` | `Document::Parse` |
 | tape / tape_vector | parse directly to `JsonDoc` with the native scanner or the Iron SIMD scanner | - | - | - | - |
+| parse_vector | parse with `JsonDoc.vector` and materialize the complete tree with `value()` | - | - | - | - |
+| stage1 | - | run the structural and UTF-8 scan on a padded input, reusing the parser allocation | - | - | - |
 | validate | `Json.validate_with` (checks structure, text and numeric range) | `parse` (its tape is the validation) | - | `yyjson_read` (no validate-only API) | SAX `Reader` with a null handler |
 | serialize | `to_string()` of the parsed tree | `minify` of the parsed DOM | - | `yyjson_write` | `Writer` over the parsed `Document` |
 | traverse | parse, then visit every value | parse, visit | iterate, visit (materializing every scalar) | read, visit | parse, visit |

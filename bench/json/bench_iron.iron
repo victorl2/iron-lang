@@ -12,7 +12,15 @@
 -- With "cold", a 128 MiB buffer is swept before every sample.
 import io
 import json
+import os
 import time
+
+func require_valid(valid: Bool, path: String) {
+    if not valid {
+        println("benchmark rejected input: {path}")
+        OS.exit(1)
+    }
+}
 
 func traverse(v: Json) -> Int {
     var stack: [Json] = [v]
@@ -63,7 +71,9 @@ func main(args: [String]) {
     val warmup = args[2].to_int()
     val samples = args[3].to_int()
     val cold = args.len() > 4 and args[4] == "cold"
-    val text = IO.read_bytes(path, 2000000000).data
+    val file = IO.read_bytes(path, 2000000000)
+    require_valid(file.error == 0 and file.data.byte_len() > 0, path)
+    val text = file.data
     var docs: [String] = []
     var bytes = text.byte_len()
     if mode.starts_with("small_") {
@@ -81,11 +91,18 @@ func main(args: [String]) {
             flushbuf.push(i)
         }
     }
-    val tree = Json.parse(text).value
+    var tree = Json.null()
+    if mode == "serialize" {
+        val r = Json.parse(text)
+        require_valid(r.error == 0, path)
+        tree = r.value
+    }
     var smalltrees: [Json] = []
     if mode == "small_serialize" {
         for d in docs {
-            smalltrees.push(Json.parse(d).value)
+            val r = Json.parse(d)
+            require_valid(r.error == 0, path)
+            smalltrees.push(r.value)
         }
     }
     var check = 0
@@ -97,30 +114,44 @@ func main(args: [String]) {
         val t0 = Time.now_ns()
         if mode == "parse" {
             val r = Json.parse(text)
-            check += r.error + r.value.len()
+            require_valid(r.error == 0, path)
+            check += r.value.len()
         } elif mode == "tape" {
             val doc = JsonDoc(text)
-            check += doc.error() + Int(doc.kind() != JsonKind.Null)
-        } elif mode == "tape_vector" {
+            require_valid(doc.error() == 0, path)
+            check += Int(doc.kind() != JsonKind.Null)
+        } elif mode == "tape_vector" or mode == "parse_vector" {
             val doc = JsonDoc.vector(text)
-            check += doc.error() + Int(doc.kind() != JsonKind.Null)
+            require_valid(doc.error() == 0, path)
+            if mode == "parse_vector" {
+                check += doc.value().len()
+            } else {
+                check += Int(doc.kind() != JsonKind.Null)
+            }
         } elif mode == "validate" {
-            if Json.validate_with(text, JsonLimits(512, -1)) { check += 1 }
+            require_valid(Json.validate_with(text, JsonLimits(512, -1)), path)
+            check += 1
         } elif mode == "serialize" {
             check += tree.to_string().byte_len()
         } elif mode == "traverse" {
-            check += traverse(Json.parse(text).value)
+            val r = Json.parse(text)
+            require_valid(r.error == 0, path)
+            check += traverse(r.value)
         } elif mode == "small_parse" {
             for d in docs {
-                check += Json.parse(d).value.len()
+                val r = Json.parse(d)
+                require_valid(r.error == 0, path)
+                check += r.value.len()
             }
         } elif mode == "small_validate" {
             for d in docs {
-                if Json.validate_with(d, JsonLimits(512, -1)) { check += 1 }
+                require_valid(Json.validate_with(d, JsonLimits(512, -1)), path)
+                check += 1
             }
         } elif mode == "small_select" {
             for d in docs {
                 val doc = JsonDoc(d)
+                require_valid(doc.error() == 0, path)
                 val id = doc.get("id")
                 if id != null {
                     val n = id.int()
@@ -143,6 +174,7 @@ func main(args: [String]) {
             }
         } else {
             println("unknown mode {mode}")
+            OS.exit(2)
             return
         }
         val dt = Time.now_ns() - t0

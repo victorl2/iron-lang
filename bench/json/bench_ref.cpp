@@ -140,6 +140,7 @@ struct Ctx {
     std::vector<std::string> docs;
     std::vector<padded_string> pdocs;
     dom::parser dp;
+    std::unique_ptr<internal::dom_parser_implementation> stage1;
     ondemand::parser op;
     yyjson_doc *yy = nullptr;
     std::vector<yyjson_doc *> yydocs;
@@ -153,6 +154,11 @@ static uint64_t run_once(Ctx &c) {
     const std::string &L = c.lib, &M = c.mode;
     uint64_t check = 0;
     if (L == "simdjson_dom") {
+        if (M == "stage1") {
+            if (c.stage1->stage1(reinterpret_cast<const uint8_t *>(c.padded.data()),
+                                 c.padded.size(), stage1_mode::regular)) abort();
+            return c.stage1->n_structural_indexes;
+        }
         if (M == "parse" || M == "validate") {
             dom::element e;
             if (c.dp.parse(c.padded).get(e)) abort();
@@ -320,10 +326,12 @@ int main(int argc, char **argv) {
     int warmup = atoi(argv[4]), samples = atoi(argv[5]);
     bool cold = argc > 6 && strcmp(argv[6], "cold") == 0;
     std::ifstream in(path, std::ios::binary);
+    if (!in) return 1;
     std::stringstream ss;
     ss << in.rdbuf();
     c.text = ss.str();
     size_t bytes = c.text.size();
+    if (!bytes || samples < 1 || warmup < 0) return 1;
     bool small = c.mode.rfind("small_", 0) == 0;
     if (small) {
         bytes = 0;
@@ -337,16 +345,32 @@ int main(int argc, char **argv) {
             }
             i = j + 1;
         }
-        for (auto &d : c.docs) c.pdocs.emplace_back(d);
-        if (c.mode == "small_serialize") {
-            for (auto &d : c.docs) c.yydocs.push_back(yyjson_read(d.data(), d.size(), 0));
+        if (c.lib == "simdjson_dom" || c.lib == "simdjson_od") {
+            for (auto &d : c.docs) c.pdocs.emplace_back(d);
+        }
+        if (c.mode == "small_serialize" && c.lib == "yyjson") {
+            for (auto &d : c.docs) {
+                auto *doc = yyjson_read(d.data(), d.size(), 0);
+                if (!doc) return 1;
+                c.yydocs.push_back(doc);
+            }
+        }
+        if (c.mode == "small_serialize" && c.lib == "rapidjson") {
             c.rjdocs.resize(c.docs.size());
-            for (size_t k = 0; k < c.docs.size(); k++) c.rjdocs[k].Parse<RJ_FLAGS>(c.docs[k].data(), c.docs[k].size());
+            for (size_t k = 0; k < c.docs.size(); k++) {
+                if (c.rjdocs[k].Parse<RJ_FLAGS>(c.docs[k].data(), c.docs[k].size()).HasParseError()) return 1;
+            }
         }
     } else {
-        c.padded = padded_string(c.text);
-        c.yy = yyjson_read(c.text.data(), c.text.size(), 0);
-        c.rj.Parse<RJ_FLAGS>(c.text.data(), c.text.size());
+        if (c.lib == "simdjson_dom" || c.lib == "simdjson_od") c.padded = padded_string(c.text);
+        if (c.lib == "yyjson" && c.mode == "serialize") {
+            c.yy = yyjson_read(c.text.data(), c.text.size(), 0);
+            if (!c.yy) return 1;
+        }
+        if (c.lib == "rapidjson" && c.mode == "serialize" &&
+            c.rj.Parse<RJ_FLAGS>(c.text.data(), c.text.size()).HasParseError()) return 1;
+        if (c.lib == "simdjson_dom" && c.mode == "stage1" &&
+            get_active_implementation()->create_dom_parser_implementation(bytes, 1024, c.stage1)) return 1;
     }
     // simdjson DOM serialize: the document lives in the parser, so parse once
     // and time minify() alone.
