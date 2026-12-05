@@ -9,9 +9,9 @@ import simd
 -- array through one copy is visible through all of them (as in most JSON
 -- libraries). `clone()` makes an independent deep copy.
 --
--- The text is scanned and validated in C (iron_json.c), which hands back a
--- flat tape that `Json.parse` turns into the tree below. `JsonWriter`
--- appends encoded JSON straight into a native buffer.
+-- Json.parse builds a mutable tree as it consumes the structural index.
+-- The native scanner supplies diagnostics and handles deeply nested input.
+-- JsonWriter appends encoded JSON straight into a native buffer.
 --
 -- Error codes (src/runtime/iron_errors.h, 4000..4099):
 --   4000 IRON_ERR_JSON_SYNTAX      malformed JSON text
@@ -636,6 +636,17 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UI
     return (4, f.to_bits())
 }
 
+// Tape opcodes for the exact little-endian spellings of null, false and true.
+//iron:inline
+func Json.literal_op(bytes: Bytes, start: Int, end: Int) -> Int {
+    val word = bytes.load_u64_le_or(start, 0)
+    val length = end - start
+    if length == 4 and (word & 0xffffffff) == 0x6c6c756e { return 0 }
+    if length == 5 and (word & 0xffffffffff) == 0x65736c6166 { return 1 }
+    if length == 4 and (word & 0xffffffff) == 0x65757274 { return 2 }
+    return -1
+}
+
 func Json.is_space(c: Int) -> Bool { return c == 32 or c == 10 or c == 13 or c == 9 }
 
 // A single machine word holds the innermost 64 container kinds.
@@ -777,16 +788,12 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                     var end = next
                     while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
                     if c == 110 or c == 116 or c == 102 {
-                        // Compare the little-endian spellings of null, true and false.
-                        val word = bytes.load_u64_le_or(p, 0)
-                        val length = end - p
-                        if length == 4 and (word & 0xffffffff) == 0x6c6c756e { room[used] = 0 }
-                        elif length == 4 and (word & 0xffffffff) == 0x65757274 { room[used] = 2 }
-                        elif length == 5 and (word & 0xffffffffff) == 0x65736c6166 { room[used] = 1 }
-                        else {
+                        val op = Json.literal_op(bytes, p, end)
+                        if op < 0 {
                             valid = false
                             break
                         }
+                        room[used] = op
                         used += 1
                     } else {
                         val (tag, payload) = Json.number_op(text, bytes, p, end)
@@ -915,6 +922,117 @@ func Json.number_end(text: String, start: Int) -> Int {
     return p
 }
 
+// Consume the structural index directly into independently mutable Json containers.
+object JsonTreeReader {
+    var cursor: JsonStructuralCursor
+    var pos: Int
+    var ok: Bool
+    var decoded: [String]
+
+    init() {
+        self.cursor = JsonStructuralCursor()
+        self.pos = 0
+        self.ok = true
+        self.decoded = []
+    }
+
+    //iron:inline
+    func string(text: String, bytes: Bytes) -> String {
+        val p = self.pos
+        val close = self.cursor.next(bytes)
+        if close == bytes.len() or bytes[close] != 34 {
+            self.ok = false
+            return ""
+        }
+        val bit = UInt64(1) << (close - self.cursor.base)
+        val special = (self.cursor.special_quotes & bit) != 0
+        self.pos = self.cursor.next(bytes)
+        if not special { return JsonNative.ascii_string(bytes.slice(p + 1, close)) }
+        if not Json.append_string(text, bytes, p, close, self.decoded) {
+            self.ok = false
+            return ""
+        }
+        return self.decoded.pop()
+    }
+
+    //iron:inline
+    func value(text: String, bytes: Bytes, remaining: Int) -> Json {
+        val p = self.pos
+        if p == bytes.len() {
+            self.ok = false
+            return Json.null()
+        }
+        val c = bytes[p]
+        if c == 34 { return Json.str(self.string(text, bytes)) }
+        self.pos = self.cursor.next(bytes)
+        if c == 123 or c == 91 {
+            if remaining == 0 {
+                self.ok = false
+                return Json.null()
+            }
+            return self.container(text, bytes, c, remaining - 1)
+        }
+        var end = self.pos
+        while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
+        if c == 110 or c == 116 or c == 102 {
+            val op = Json.literal_op(bytes, p, end)
+            if op == 0 { return Json.null() }
+            if op > 0 { return Json.bool(op == 2) }
+        } elif c == 45 or (c >= 48 and c <= 57) {
+            val (tag, payload) = Json.number_op(text, bytes, p, end)
+            if tag == 3 { return Json.int(Int(payload)) }
+            if tag == 4 { return Json.float(Float.from_bits(payload)) }
+        }
+        self.ok = false
+        return Json.null()
+    }
+
+    func container(text: String, bytes: Bytes, opening: UInt8, remaining: Int) -> Json {
+        var values: [Json] = []
+        var keys: [String] = []
+        val closing = opening + UInt8(2)
+        val n = bytes.len()
+        if self.pos >= n {
+            self.ok = false
+            return Json.null()
+        }
+        if bytes[self.pos] != closing {
+            while true {
+                if opening == 123 {
+                    if self.pos >= n or bytes[self.pos] != 34 {
+                        self.ok = false
+                        return Json.null()
+                    }
+                    keys.push(self.string(text, bytes))
+                    if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
+                        self.ok = false
+                        return Json.null()
+                    }
+                    self.pos = self.cursor.next(bytes)
+                }
+                values.push(self.value(text, bytes, remaining))
+                if not self.ok or self.pos >= n {
+                    self.ok = false
+                    return Json.null()
+                }
+                val separator = bytes[self.pos]
+                if separator == closing { break }
+                if separator != 44 {
+                    self.ok = false
+                    return Json.null()
+                }
+                self.pos = self.cursor.next(bytes)
+            }
+        }
+        self.pos = self.cursor.next(bytes)
+        if opening == 91 { return Json(JsonNode.Arr(rc values.take())) }
+        val obj = rc JsonObject()
+        obj.keys = keys.take()
+        obj.values = values.take()
+        return Json(JsonNode.Obj(obj))
+    }
+}
+
 /// Parse strict RFC 8259 JSON with the default limits.
 func Json.parse(text: String) -> JsonResult {
     return Json.parse_with(text, Json.default_limits())
@@ -924,6 +1042,20 @@ func Json.parse(text: String) -> JsonResult {
 /// zeros, single quotes, NaN/Infinity or invalid escapes; the input must be
 /// well-formed UTF-8 and \u escapes must pair surrogates.
 func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
+    val bytes = text.bytes()
+    if limits.max_bytes < 0 or bytes.len() <= limits.max_bytes {
+        var depth = limits.max_depth
+        if depth < 1 { depth = 1 }
+        // Bound native stack usage. The scanner below enforces the caller's
+        // full depth limit and builds deeper documents iteratively.
+        if depth > 32 { depth = 32 }
+        var reader = JsonTreeReader()
+        reader.pos = reader.cursor.next(bytes)
+        val value = reader.value(text, bytes, depth)
+        if reader.ok and reader.pos == bytes.len() {
+            return JsonResult(value, 0, "", 0, 0, 0)
+        }
+    }
     val tape = JsonNative.scan(text, limits.max_depth, limits.max_bytes)
     if tape.error != 0 {
         return JsonResult(Json.null(), tape.error, tape.error_message,
