@@ -327,6 +327,16 @@ static int js_string(JsonScan *j, int64_t op) {
 static uint64_t Iron_json_kernel_decimal_bits(uint64_t significand, int64_t exponent, bool negative,
                                                uint64_t scale_hi, uint64_t scale_lo);
 
+Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
+    size_t len = (size_t)bytes.len;
+    Iron_String out;
+    char *dst;
+    iron_string_alloc_bytes(&out, len, &dst);
+    if (len) memcpy(dst, bytes.ptr, len);
+    if (len > IRON_STRING_SSO_MAX) out.heap.codepoint_count = (uint32_t)len;
+    return out;
+}
+
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
     if (!significand || exponent < -342 || exponent > 308) return 0;
     const uint64_t *scale = json_pow5_128[exponent + 342];
