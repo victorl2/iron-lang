@@ -990,14 +990,18 @@ func Json.read_container(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: 
         i += 1
         return Json(JsonNode.Arr(rc values.take()))
     }
-    val obj = rc JsonObject()
+    var keys: [String] = []
+    var values: [Json] = []
     while t.ops[i] == 9 {
         i += 1
-        obj.keys.push(t.strs[si])
+        keys.push(t.strs[si])
         si += 1
-        obj.values.push(Json.read_value(t, i, si, fi, remaining - 1))
+        values.push(Json.read_value(t, i, si, fi, remaining - 1))
     }
     i += 1
+    val obj = rc JsonObject()
+    obj.keys = keys.take()
+    obj.values = values.take()
     return Json(JsonNode.Obj(obj))
 }
 
