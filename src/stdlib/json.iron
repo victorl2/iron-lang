@@ -130,6 +130,7 @@ func JsonNative.string_marks(data: Bytes, base: Int, var escape: UInt64,
 func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.ascii_string(bytes: Bytes) -> String {}
+func JsonNative.copy_string(bytes: Bytes) -> String {}
 func JsonNative.classified_string(s: String) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
@@ -463,6 +464,11 @@ func Json.escape_codepoint(text: String, slash: Int, limit: Int) -> (Int, Int) {
 // Validate and decode each byte once. Unescaped strings only need a
 // slice, including those containing well-formed, unescaped UTF-8.
 func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var strings: [String]) -> Bool {
+    return Json.append_decoded_string(text, data, quote, close, strings, false)
+}
+
+func Json.append_decoded_string(text: String, data: Bytes, quote: Int, close: Int,
+                                var strings: [String], for_tree: Bool) -> Bool {
     var out = StringBuilder()
     var p = quote + 1
     var run = p
@@ -498,10 +504,14 @@ func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var s
         p = next
         run = p
     }
-    if run == quote + 1 { strings.push(JsonNative.ascii_string(data.slice(run, close))) }
-    else {
+    if run == quote + 1 {
+        val bytes = data.slice(run, close)
+        if for_tree { strings.push(JsonNative.ascii_string(bytes)) }
+        else { strings.push(JsonNative.copy_string(bytes)) }
+    } else {
         out.push_bytes(data.slice(run, close))
-        strings.push(JsonNative.classified_string(out.finish()))
+        if for_tree { strings.push(JsonNative.classified_string(out.finish())) }
+        else { strings.push(out.finish()) }
     }
     return true
 }
@@ -749,7 +759,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                 }
                 val close = next
                 if ((cursor.special_quotes >> (close & 63)) & 1) == 0 {
-                    strs.push(JsonNative.ascii_string(bytes.slice(p + 1, close)))
+                    strs.push(JsonNative.copy_string(bytes.slice(p + 1, close)))
                 } elif not Json.append_string(text, bytes, p, close, strs) {
                     valid = false
                     break
@@ -973,7 +983,7 @@ object JsonTreeReader {
         val special = (self.cursor.special_quotes & bit) != 0
         self.pos = self.cursor.next(bytes)
         if not special { return JsonNative.ascii_string(bytes.slice(p + 1, close)) }
-        if not Json.append_string(text, bytes, p, close, self.decoded) {
+        if not Json.append_decoded_string(text, bytes, p, close, self.decoded, true) {
             self.ok = false
             return ""
         }

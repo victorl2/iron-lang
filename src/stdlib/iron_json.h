@@ -60,6 +60,7 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 
 /* Copy and classify string bytes, or classify an already decoded string. */
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes);
+Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes);
 Iron_String Iron_jsonnative_classified_string(Iron_String s);
 
 /* Correctly rounded binary64 bits for an exact, nonzero significand of

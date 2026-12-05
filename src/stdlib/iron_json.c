@@ -370,12 +370,18 @@ static void json_classify_string(Iron_String *s) {
     if (n > IRON_STRING_SSO_MAX) s->heap.codepoint_count = characters;
 }
 
-Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
+Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes) {
     size_t len = (size_t)bytes.len;
     Iron_String out;
     char *dst;
     iron_string_alloc_bytes(&out, len, &dst);
     if (len) memcpy(dst, bytes.ptr, len);
+    if (len > IRON_STRING_SSO_MAX) out.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
+    return out;
+}
+
+Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
+    Iron_String out = Iron_jsonnative_copy_string(bytes);
     json_classify_string(&out);
     return out;
 }
