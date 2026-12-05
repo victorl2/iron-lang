@@ -1,0 +1,18 @@
+import json
+import os
+import time
+
+func main() {
+    val row = "\{\"id\":42,\"text\":\"café\",\"points\":[1.25,true,null]}"
+    val input = "[" + (row + ",").repeat(255) + row + "]"
+    var count = 0
+    val start = Time.now_ns()
+    for i in range(256) {
+        val doc = JsonDoc.vector(input)
+        if doc.error() != 0 { OS.exit(1) }
+        count += doc.value().len()
+    }
+    val elapsed = Time.now_ns() - start
+    println("Test 1: {count} (expected 65536)")
+    println("Total time: {elapsed} ns")
+}
