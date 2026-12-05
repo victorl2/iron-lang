@@ -1,2 +1,5 @@
 # fixture Linux x86_64 cpu=0 warmup=1 samples=3
 RESULT default iron parse twitter.json 1000000000 1000000000,1000000000,1000000000
+RESULT default iron parse_vector twitter.json 1000000000 2000000000,2000000000,2000000000
+RESULT default yyjson parse twitter.json 1000000000 500000000,500000000,500000000
+RESULT default simdjson_dom parse twitter.json 1000000000 250000000,250000000,250000000
