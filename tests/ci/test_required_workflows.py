@@ -74,6 +74,8 @@ class RequiredWorkflowTests(unittest.TestCase):
             (["editors/vscode/package-lock.json"], {"vscode"}),
             (["editors/vscode/package.json", "editors/vscode/package-lock.json"], {"vscode"}),
             (["editors/zed/Cargo.lock"], {"zed"}),
+            (["tests/integration/web/json_vector.iron"], {"core", "coverage", "windows", "json_web"}),
+            (["src/stdlib/json.iron"], ci_scope.NATIVE | {"release", "json_web"}),
             (["scripts/rt/build_windows_bundle.sh"], {"bundle_windows"}),
             (["scripts/rt/build_linux_bundle.sh", "scripts/rt/macos_stubs.py"],
              {"bundle_linux", "bundle_macos"}),

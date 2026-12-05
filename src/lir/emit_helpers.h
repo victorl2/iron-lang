@@ -565,6 +565,9 @@ void emit_func_body(EmitCtx *ctx, IronLIR_Func *fn);
  * initialized static, or for constant data a `static const` with its
  * initializer. Shared by the native and web emitters. */
 void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global *g);
+void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced);
+void emit_interface_dispatchers(EmitCtx *ctx);
+void emit_program_main(EmitCtx *ctx);
 /* Declare the env structs of lambdas whose closure is never built. */
 void emit_unbuilt_closure_envs(EmitCtx *ctx, IronLIR_Module *module);
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,

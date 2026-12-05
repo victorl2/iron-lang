@@ -208,3 +208,11 @@ On x64 Windows, internal functions that accept or return vector values use
 the vector calling convention. Public functions and C declarations retain
 their external calling convention. Use views when passing bulk data across
 CPU target boundaries.
+
+## Parsing JSON
+
+Import `json` and call `JsonDoc.vector(text)` to use the vector parser. Check
+`doc.error()` before reading from the document. Use `doc.get(key)` or
+`doc.at(index)` to read a field from the tape. Call `doc.value()` when you
+need a mutable tree. The JSON guide includes a complete lookup example.
+[JSON validation and tape-backed access](json.md#validation-and-tape-backed-access)
