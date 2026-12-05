@@ -147,6 +147,27 @@ func vector_stage_two(t: Tally) {
     }
 }
 
+func tape_word_pages(t: Tally) {
+    val member = "\{\"i\":-7,\"f\":1.25,\"s\":\"x\\ny\"}"
+    val text = "[" + (member + ",").repeat(1400) + member + "]"
+    val expected = JsonReader(text)
+    val actual = Json.scan_document(text, Json.default_limits())
+    var same = actual.error == 0 and actual.ops.len() == expected.tape.ops.len() and
+               actual.strs.len() == expected.tape.strs.len() and actual.floats.len() == expected.tape.floats.len()
+    if same {
+        for i in range(actual.ops.len()) {
+            if actual.ops[i] != expected.tape.ops[i] { same = false }
+        }
+        for i in range(actual.strs.len()) {
+            if actual.strs[i] != expected.tape.strs[i] { same = false }
+        }
+        for i in range(actual.floats.len()) {
+            if actual.floats[i].to_bits() != expected.tape.floats[i].to_bits() { same = false }
+        }
+    }
+    ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native reader")
+}
+
 func limits(t: Tally) {
     val max = 67108864
     val fits = " ".repeat(max - 2) + "[]"
@@ -280,6 +301,7 @@ func main() {
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)
+    tape_word_pages(t)
     limits(t)
     built_deep(t)
     large(t)

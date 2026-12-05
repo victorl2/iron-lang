@@ -701,6 +701,8 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
     var cursor = JsonStructuralCursor()
     var closes = JsonContainerStack()
     var ops: [Int] = []
+    var pages: [[Int]] = []
+    var sealed_words = 0
     var strs: [String] = []
     var floats: [Float] = []
     var state = JsonValidationState.Value
@@ -815,8 +817,29 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
             }
         }
         ops.commit(used)
+        // Once the string table is large, keep completed opcode pages.
+        // Growing two contiguous allocations together can repeatedly move
+        // their contents. Each subsequent opcode page tops out at 32 KiB.
+        if valid and next != n and strs.len() >= 512 {
+            sealed_words += ops.len()
+            pages.push(ops.take())
+            if batch < 4096 { batch *= 2 }
+        }
     }
     if valid and state == JsonValidationState.AfterValue and closes.depth == 0 {
+        if sealed_words > 0 {
+            val total = sealed_words + ops.len()
+            pages.push(ops.take())
+            val out = ops.spare(total)
+            var end = total
+            while pages.len() > 0 {
+                val chunk = pages.pop()
+                val start = end - chunk.len()
+                out.slice(start, end).copy_from(chunk.view())
+                end = start
+            }
+            ops.commit(total)
+        }
         return JsonTape(ops.take(), floats.take(), strs.take(), 0, "", 0, 0, 0)
     }
     return JsonNative.scan(text, limits.max_depth, limits.max_bytes)
