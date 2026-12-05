@@ -995,7 +995,8 @@ object JsonTreeReader {
                 self.ok = false
                 return Json.null()
             }
-            return self.container(text, bytes, c, remaining - 1)
+            if c == 91 { return self.array(text, bytes, remaining - 1) }
+            return self.object_members(text, bytes, remaining - 1)
         }
         var end = self.pos
         while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
@@ -1012,45 +1013,117 @@ object JsonTreeReader {
         return Json.null()
     }
 
-    func container(text: String, bytes: Bytes, opening: UInt8, remaining: Int) -> Json {
+    // A number in an array can end only at a comma or closing bracket,
+    // with optional trailing whitespace. Once there is a run of values,
+    // classify these two separators in blocks and write each decoded
+    // number into the final list. The normal grammar resumes at the first
+    // separator that does not introduce another numeric element.
+    func numeric_run(text: String, bytes: Bytes, var values: [Json]) {
+        val n = bytes.len()
+        var p = self.pos
+        var base = p - 64
+        var separators: UInt64 = 0
+        while true {
+            while separators == 0 {
+                base += 64
+                if base >= n {
+                    self.ok = false
+                    return
+                }
+                val block = U8x64.load_or(bytes, base, UInt8(93))
+                separators = ((block == 44) | (block == 93)).bits()
+            }
+            val at = base + separators.trailing_zeros()
+            separators = separators.clear_lowest_bit()
+            if at >= n {
+                self.ok = false
+                return
+            }
+            var end = at
+            while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
+            val (kind, bits) = Json.number_op(text, bytes, p, end)
+            if kind == 4 { values.push(Json(JsonNode.Float(Float.from_bits(bits)))) }
+            elif kind == 3 { values.push(Json(JsonNode.Int(Int(bits)))) }
+            else {
+                self.ok = false
+                return
+            }
+            if bytes[at] == 44 {
+                p = Json.skip_space(bytes, at + 1)
+                if p < n and (bytes[p] == 45 or (bytes[p] >= 48 and bytes[p] <= 57)) { continue }
+            }
+            self.pos = at
+            if at < self.cursor.base + 64 {
+                val bit = UInt64(1) << (at - self.cursor.base)
+                self.cursor.marks &= ~(bit | (bit - 1))
+            } else {
+                // The next byte starts outside a string or atom.
+                self.cursor = JsonStructuralCursor()
+                self.cursor.base = at + 1 - 64
+            }
+            return
+        }
+    }
+
+    //iron:inline
+    func separator(bytes: Bytes, close: UInt8) -> Bool {
+        if not self.ok or self.pos >= bytes.len() {
+            self.ok = false
+            return false
+        }
+        val separator = bytes[self.pos]
+        if separator != close and separator != 44 {
+            self.ok = false
+            return false
+        }
+        self.pos = self.cursor.next(bytes)
+        return separator == 44
+    }
+
+    func array(text: String, bytes: Bytes, remaining: Int) -> Json {
+        var values: [Json] = []
+        val n = bytes.len()
+        if self.pos < n and bytes[self.pos] == 93 {
+            self.pos = self.cursor.next(bytes)
+        } else {
+            while true {
+                // Amortize the block setup only once the array has several elements.
+                if values.len() >= 4 and self.pos < n and
+                   (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
+                    self.numeric_run(text, bytes, values)
+                } else {
+                    values.push(self.value(text, bytes, remaining))
+                }
+                if not self.separator(bytes, 93) { break }
+            }
+        }
+        if not self.ok { return Json.null() }
+        return Json(JsonNode.Arr(rc values.take()))
+    }
+
+    func object_members(text: String, bytes: Bytes, remaining: Int) -> Json {
         var values: [Json] = []
         var keys: [String] = []
-        val closing = opening + UInt8(2)
         val n = bytes.len()
-        if self.pos >= n {
-            self.ok = false
-            return Json.null()
-        }
-        if bytes[self.pos] != closing {
+        if self.pos < n and bytes[self.pos] == 125 {
+            self.pos = self.cursor.next(bytes)
+        } else {
             while true {
-                if opening == 123 {
-                    if self.pos >= n or bytes[self.pos] != 34 {
-                        self.ok = false
-                        return Json.null()
-                    }
-                    keys.push(self.string(text, bytes))
-                    if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
-                        self.ok = false
-                        return Json.null()
-                    }
-                    self.pos = self.cursor.next(bytes)
-                }
-                values.push(self.value(text, bytes, remaining))
-                if not self.ok or self.pos >= n {
+                if self.pos >= n or bytes[self.pos] != 34 {
                     self.ok = false
                     return Json.null()
                 }
-                val separator = bytes[self.pos]
-                if separator == closing { break }
-                if separator != 44 {
+                keys.push(self.string(text, bytes))
+                if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
                     self.ok = false
                     return Json.null()
                 }
                 self.pos = self.cursor.next(bytes)
+                values.push(self.value(text, bytes, remaining))
+                if not self.separator(bytes, 125) { break }
             }
         }
-        self.pos = self.cursor.next(bytes)
-        if opening == 91 { return Json(JsonNode.Arr(rc values.take())) }
+        if not self.ok { return Json.null() }
         val obj = rc JsonObject()
         obj.keys = keys.take()
         obj.values = values.take()

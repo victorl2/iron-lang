@@ -576,6 +576,16 @@ def gen_structure():
         ('{"a":1}{"b":2}', "two objects (NDJSON is not one document)"), ("[1]\n[2]", "two lines"),
     ]:
         m.add("reject", doc, desc)
+    # Exercise the transition from a numeric run back to general values
+    # on either side of a 64-byte block boundary.
+    for padding in (0, 1, 54, 55, 56, 62, 63, 64, 65, 127):
+        prefix = "[0,1,2,3," + " " * padding
+        for suffix in ('-4.0e-2, 17]', '5, "x,]y", 6]', '5, [6,7], {"x":8}]'):
+            m.add("accept", prefix + suffix, f"numeric run followed by {suffix!r}, pad={padding}")
+        for suffix in ('4 5]', '4e+]', '4,]', '4,5}', '4\v,5]', '4', '4"bad",5]'):
+            m.add("reject", prefix + suffix, f"invalid numeric run {suffix!r}, pad={padding}")
+    m.add("accept", "[0,1,2,3,4" + " " * 130 + ",5]", "numeric separator after two empty blocks")
+    m.add("reject:4005", "[0,1,2,3,1e1000]", "overflow inside numeric run")
     m.add("reject", b"\xff\xfe[\x001\x00]\x00", "UTF-16 LE with BOM")
     m.add("reject", b"\x00[\x001\x00]", "UTF-16 BE without BOM")
     m.add("reject", b"\x00\x00\x00[", "UTF-32")
