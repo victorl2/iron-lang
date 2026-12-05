@@ -99,10 +99,15 @@ int main(int argc, char **argv) {
         if (neg) *out++ = '-';
         if (exponent < -7 || exponent >= 21) {
             *out++ = digits[0];
-            if (count > 1) out += sprintf(out, ".%s", digits + 1);
-            sprintf(out, "e%+d", exponent);
+            if (count > 1) {
+                *out++ = '.';
+                memcpy(out, digits + 1, (size_t)count - 1);
+                out += count - 1;
+            }
+            snprintf(out, (size_t)(want + sizeof want - out), "e%+d", exponent);
         } else if (exponent < 0) {
-            out += sprintf(out, "0.");
+            *out++ = '0';
+            *out++ = '.';
             for (int j = -1; j > exponent; j--) *out++ = '0';
             strcpy(out, digits);
         } else {
