@@ -129,6 +129,24 @@ static inline __attribute__((always_inline)) uint64_t iron_simd_bits_neon_64(con
         __auto_type _mask = _source != 0; _result = iron_simd_bits_neon_64(&_mask); \
     } else { _result = iron_simd_bits_packed(_source); } \
     _result; })
+#elif defined(__wasm_simd128__)
+/* Pack each 128-bit group explicitly. Wide packed _Bool vectors do not
+ * retain lane order with the pinned Emscripten wasm32 backend. */
+typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
+#define iron_simd_bits(value) __extension__ ({ \
+    __auto_type _v = (value); uint64_t _bits = 0; \
+    typedef signed char _TruthBytes __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
+    _TruthBytes _truth = __builtin_convertvector(_v != 0, _TruthBytes); \
+    if (sizeof(_truth) >= 16) { \
+        for (size_t _i = 0; _i < sizeof(_truth); _i += 16) { \
+            Iron_SimdWasmByteChunk _chunk; \
+            __builtin_memcpy(&_chunk, (const char *)&_truth + _i, sizeof(_chunk)); \
+            _bits |= (uint64_t)__builtin_wasm_bitmask_i8x16(_chunk) << _i; \
+        } \
+    } else { \
+        for (size_t _i = 0; _i < sizeof(_truth); ++_i) _bits |= (uint64_t)(_truth[_i] != 0) << _i; \
+    } \
+    _bits; })
 #else
 #define iron_simd_bits(value) iron_simd_bits_packed(value)
 #endif
