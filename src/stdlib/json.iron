@@ -973,27 +973,35 @@ func Json.read_container(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: 
     i += 1
     if op == 6 {
         var values: [Json] = []
+        // Numeric array elements can go straight from the tape into the result.
         while t.ops[i] != 8 {
-            values.push(Json.read_value(t, i, si, fi, remaining - 1))
+            val tag = t.ops[i]
+            if tag == 4 {
+                values.push(Json(JsonNode.Float(t.floats[fi])))
+                i += 1
+                fi += 1
+            } elif tag == 3 {
+                values.push(Json(JsonNode.Int(t.ops[i + 1])))
+                i += 2
+            } else {
+                values.push(Json.read_value(t, i, si, fi, remaining - 1))
+            }
         }
         i += 1
         return Json(JsonNode.Arr(rc values.take()))
     }
-    var keys: [String] = []
-    var values: [Json] = []
+    val obj = rc JsonObject()
     while t.ops[i] == 9 {
         i += 1
-        keys.push(t.strs[si])
+        obj.keys.push(t.strs[si])
         si += 1
-        values.push(Json.read_value(t, i, si, fi, remaining - 1))
+        obj.values.push(Json.read_value(t, i, si, fi, remaining - 1))
     }
     i += 1
-    val obj = rc JsonObject()
-    obj.keys = keys.take()
-    obj.values = values.take()
     return Json(JsonNode.Obj(obj))
 }
 
+//iron:inline
 func Json.tape_scalar(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: Int) -> Json {
     if op == 3 {
         i += 1

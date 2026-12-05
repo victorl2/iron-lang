@@ -127,6 +127,13 @@ func vector_stage_two(t: Tally) {
     val ascii = "long ASCII string ".repeat(32)
     val string_value = JsonDoc.vector("\"" + ascii + "\"").string()
     ok(t, "vector owned ASCII", string_value != null and string_value == ascii and string_value.len() == ascii.byte_len(), "bytes and character length")
+    val mixed = "[1.5,-0.0,2,3.25,\{\"f\":0.125},[2.5,3.5],null,4.75]"
+    val frozen = JsonDoc.vector(mixed)
+    val edited = frozen.value()
+    val child = edited.at(5)
+    child.push(Json.int(7))
+    ok(t, "vector materialized float runs", edited.at(5).to_string() == "[2.5,3.5,7]" and
+       frozen.value().to_string() == mixed, "mixed float and tape cursors, an independent mutable tree")
     for depth in [63, 64, 65, 127, 128, 129] {
         var text = "0"
         for i in range(depth) {
