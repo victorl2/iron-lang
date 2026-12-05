@@ -4343,6 +4343,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
              * call. A fresh stack slot has no value until it is initialized. */
             IronLIR_Instr *zero = iron_lir_const_null(ctx->current_func, ctx->current_block,
                                                       synth_self_type, span);
+            zero->const_null.synthetic_receiver = true;
             arrput(args, zero->id);
         }
         /* Arguments are borrowed; owned temporaries are released after the

@@ -4505,6 +4505,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         } else {
             zero = "{0}";
         }
+        if (g_emit_line_directives && instr->const_null.synthetic_receiver &&
+            strcmp(zero, "{0}") == 0) {
+            if (!is_hoisted) {
+                iron_strbuf_appendf(sb, "%s ", c_type);
+                emit_val(sb, instr->id);
+                iron_strbuf_appendf(sb, "; ");
+            }
+            iron_strbuf_appendf(sb, "IRON_DEBUG_ZERO_RECEIVER(");
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, ");\n");
+            break;
+        }
         if (!is_hoisted) {
             iron_strbuf_appendf(sb, "%s ", c_type);
             emit_val(sb, instr->id);
