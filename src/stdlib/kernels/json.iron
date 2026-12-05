@@ -159,10 +159,17 @@ pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
         prev_escape = 0
     }
     val quotes = (block == 34).bits() & ~escaped
-    // A special byte generates a carry; ordinary bytes propagate it,
-    // and each unescaped quote clears it. Read the incoming carries at
-    // quote positions to identify strings requiring validation or decoding.
     val special = bs | ((block < 32) | (block >= 128)).bits()
+    // A block entirely inside a string contributes no indexes. Preserve
+    // the escape and special-byte carries for its eventual closing quote.
+    if quotes == 0 and prev_string != 0 {
+        if special != 0 { prev_special = 1 }
+        special_quotes = 0
+        prev_atom = 0
+        return 0
+    }
+    // A special byte generates a carry; ordinary bytes propagate it, and
+    // each unescaped quote clears it. Read the carry at quote positions.
     val propagate = ~quotes
     val (sum, carry) = propagate.add_overflow(special)
     val (total, carry_in) = sum.add_overflow(prev_special)

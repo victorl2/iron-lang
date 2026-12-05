@@ -1,3 +1,5 @@
+import simd
+
 -- json.iron -- JSON values, a strict RFC 8259 parser, a serializer and a
 -- streaming writer.
 --
@@ -232,90 +234,87 @@ func Json.validate(text: String) -> Bool {
 }
 
 func Json.validate_with(text: String, limits: JsonLimits) -> Bool {
-    val n = text.byte_len()
+    val data = text.bytes()
+    val n = data.len()
     if limits.max_bytes >= 0 and n > limits.max_bytes { return false }
     var max_depth = limits.max_depth
     if max_depth < 1 { max_depth = 1 }
     if max_depth > 4096 { max_depth = 4096 }
-    var closes: [Int] = []
+    var closes: [UInt8] = []
     var p = 0
-    // States distinguish an empty container from a trailing comma.
-    var state = JsonValidationState.Value
+    var key = false
     while true {
-        while p < n {
-            val w = text.byte_at(p)
-            if w != 32 and w != 10 and w != 13 and w != 9 { break }
-            p += 1
-        }
-        if p == n { return state == JsonValidationState.AfterValue and closes.len() == 0 }
-        val c = text.byte_at(p)
-        if state == JsonValidationState.AfterValue {
-            if closes.len() == 0 { return false }
-            val close = closes[closes.len() - 1]
-            if c == close {
-                closes.pop()
-                p += 1
-                continue
-            }
-            if c != 44 { return false }
-            p += 1
-            if close == 125 { state = JsonValidationState.Key } else { state = JsonValidationState.Value }
-            continue
-        }
-        if state == JsonValidationState.ObjectStart or state == JsonValidationState.ArrayStart {
-            if c == closes[closes.len() - 1] {
-                closes.pop()
-                p += 1
-                state = JsonValidationState.AfterValue
-                continue
-            }
-            if state == JsonValidationState.ObjectStart { state = JsonValidationState.Key } else { state = JsonValidationState.Value }
-        }
-        if state == JsonValidationState.Key {
-            if c != 34 { return false }
+        p = Json.skip_space(data, p)
+        if key {
+            if p == n or data[p] != 34 { return false }
             p = Json.string_end(text, p)
             if p < 0 { return false }
-            state = JsonValidationState.Colon
-            continue
+            p = Json.skip_space(data, p)
+            if p == n or data[p] != 58 { return false }
+            p = Json.skip_space(data, p + 1)
         }
-        if state == JsonValidationState.Colon {
-            if c != 58 { return false }
-            p += 1
-            state = JsonValidationState.Value
-            continue
-        }
-
-        state = JsonValidationState.AfterValue
+        if p == n { return false }
+        val c = data[p]
         if c == 123 or c == 91 {
             if closes.len() >= max_depth { return false }
-            if c == 123 {
-                closes.push(125)
-                state = JsonValidationState.ObjectStart
-            } else {
-                closes.push(93)
-                state = JsonValidationState.ArrayStart
+            val close = c + UInt8(2)
+            p = Json.skip_space(data, p + 1)
+            if p == n { return false }
+            if data[p] != close {
+                closes.push(close)
+                key = c == 123
+                continue
             }
             p += 1
         } elif c == 34 {
             p = Json.string_end(text, p)
-        } elif c == 110 or c == 116 or c == 102 {
-            var literal = "null"
-            if c == 116 { literal = "true" }
-            if c == 102 { literal = "false" }
-            val size = literal.byte_len()
-            if n - p < size { return false }
-            for j in range(size) {
-                if text.byte_at(p + j) != literal.byte_at(j) { return false }
-            }
-            p += size
+            if p < 0 { return false }
         } elif c == 45 or (c >= 48 and c <= 57) {
             p = Json.number_end(text, p)
-        } else {
-            return false
+            if p < 0 { return false }
+        } elif c == 110 or c == 116 or c == 102 {
+            if n - p < 4 { return false }
+            if c == 110 and data[p + 1] == 117 and data[p + 2] == 108 and data[p + 3] == 108 { p += 4 }
+            elif c == 116 and data[p + 1] == 114 and data[p + 2] == 117 and data[p + 3] == 101 { p += 4 }
+            elif c == 102 and n - p >= 5 and data[p + 1] == 97 and data[p + 2] == 108 and data[p + 3] == 115 and data[p + 4] == 101 { p += 5 }
+            else { return false }
+        } else { return false }
+
+        // One finished value may close several containers. A comma
+        // always requires another key or value, even before a close.
+        while true {
+            p = Json.skip_space(data, p)
+            if closes.len() == 0 { return p == n }
+            if p == n { return false }
+            val close = closes[closes.len() - 1]
+            val delimiter = data[p]
+            p += 1
+            if delimiter == 44 {
+                key = close == 125
+                break
+            }
+            if delimiter != close { return false }
+            closes.pop()
         }
-        if p < 0 { return false }
     }
     return false
+}
+
+//iron:inline
+func Json.skip_space(data: Bytes, start: Int) -> Int {
+    var p = start
+    val n = data.len()
+    while p < n {
+        val w = data[p]
+        if w != 32 and w != 10 and w != 13 and w != 9 { break }
+        p += 1
+        if n - p >= 8 and data[p] == 32 {
+            val diff = data.load_u64_le_or(p, 0) ^ 0x2020202020202020
+            if diff == 0 { p += 8 }
+            else { p += diff.trailing_zeros() >> 3 }
+        }
+    }
+    return p
 }
 
 // Each set bit marks punctuation outside a string, an unescaped quote,
@@ -340,7 +339,7 @@ object JsonStructuralCursor {
         self.marks = 0
     }
 
-    //iron:inline
+   //iron:inline
     func next(data: Bytes) -> Int {
         while self.marks == 0 {
             self.base += 64
@@ -353,8 +352,8 @@ object JsonStructuralCursor {
     }
 }
 
-// Skip ordinary ASCII in groups of eight. A possible special byte in a
-// group falls through to the exact byte check. Both scans stop at limit.
+// Check eight bytes first for short strings, then 32 at a time on long ASCII runs.
+// The first set mask bit locates the quote, escape, control or non-ASCII byte.
 //iron:inline
 func Json.ascii_run(data: Bytes, start: Int, limit: Int) -> Int {
     var p = start
@@ -365,8 +364,15 @@ func Json.ascii_run(data: Bytes, start: Int, limit: Int) -> Int {
         val slash = w ^ 0x5c5c5c5c5c5c5c5c
         val special = w | ((w - 0x2020202020202020) & ~w) |
                       ((quote - ones) & ~quote) | ((slash - ones) & ~slash)
-        if (special & 0x8080808080808080) != 0 { break }
+        val stops = special & 0x8080808080808080
+        if stops != 0 { return p + (stops.trailing_zeros() >> 3) }
         p += 8
+        while limit - p >= 32 {
+            val chunk = U8x32.load(data, p)
+            val marks = (chunk == 34) | (chunk == 92) | (chunk < 32) | (chunk >= 128)
+            if marks.any() { return p + marks.bits().trailing_zeros() }
+            p += 32
+        }
     }
     while p < limit {
         val c = data[p]
@@ -374,6 +380,42 @@ func Json.ascii_run(data: Bytes, start: Int, limit: Int) -> Int {
         p += 1
     }
     return p
+}
+
+// Check a full run of ordinary UTF-8 string data without decoding its
+// code points. Each leading byte determines where continuation lanes must
+// occur. A trailing partial code point is left for the next block.
+func Json.utf8_run(data: Bytes, p: Int, limit: Int) -> Int {
+    if limit - p >= 16 {
+        val v = U8x16.load(data, p)
+        val boundary = (v == 34) | (v == 92) | (v < 32)
+        if not boundary.any() {
+            val high = (v >= 128).bits()
+            val lead = (v >= 192).bits()
+            val three = (v >= 224).bits()
+            val four = (v >= 240).bits()
+            val needed = (lead << 1) | (three << 2) | (four << 3)
+            if ((high ^ lead ^ needed) & 65535) != 0 { return 0 }
+            if ((v == 192) | (v == 193) | (v > 244)).any() { return 0 }
+
+            // Only these four leading bytes restrict their first tail
+            // byte more tightly than 0x80..0xbf.
+            var unusual = ((v == 224) | (v == 237) | (v == 240) | (v == 244)).bits() & 32767
+            while unusual != 0 {
+                val k = p + unusual.trailing_zeros()
+                val b = data[k]
+                val next = data[k + 1]
+                if (b == 224 and next < 160) or (b == 237 and next >= 160) or
+                   (b == 240 and next < 144) or (b == 244 and next >= 144) { return 0 }
+                unusual = unusual.clear_lowest_bit()
+            }
+            if needed >> 16 == 0 { return 16 }
+            if (lead & 32768) != 0 { return 15 }
+            if (three & 16384) != 0 { return 14 }
+            return 13
+        }
+    }
+    return Json.utf8_width(data, p, limit)
 }
 
 func Json.utf8_width(data: Bytes, p: Int, limit: Int) -> Int {
@@ -427,7 +469,7 @@ func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var s
         if p == close { break }
         val c = data[p]
         if c >= 128 {
-            val width = Json.utf8_width(data, p, close)
+            val width = Json.utf8_run(data, p, close)
             if width == 0 { return false }
             p += width
             continue
@@ -800,7 +842,7 @@ func Json.string_end(text: String, quote: Int) -> Int {
             if cp < 0 { return -1 }
             p = next
         } elif c >= 128 {
-            val width = Json.utf8_width(data, p, n)
+            val width = Json.utf8_run(data, p, n)
             if width == 0 { return -1 }
             p += width
         } else { return -1 }
@@ -808,54 +850,67 @@ func Json.string_end(text: String, quote: Int) -> Int {
     return -1
 }
 
-func Json.number_end(text: String, start: Int) -> Int {
-    val n = text.byte_len()
+// The first high bit marks the first non-digit. Addition or subtraction
+// cannot carry across an ASCII digit, so the first marked lane is exact.
+//iron:inline
+func Json.digit_end(data: Bytes, start: Int) -> Int {
     var p = start
-    if text.byte_at(p) == 45 { p += 1 }
-    val int_start = p
-    var first = -1
-    while p < n {
-        val c = text.byte_at(p)
-        if c < 48 or c > 57 { break }
-        if c != 48 and first < 0 { first = p - int_start }
-        p += 1
+    val n = data.len()
+    while n - p >= 8 {
+        val w = data.load_u64_le_or(p, 0)
+        val stops = ((w + 0x4646464646464646) | (w - 0x3030303030303030)) & 0x8080808080808080
+        if stops != 0 { return p + (stops.trailing_zeros() >> 3) }
+        p += 8
     }
-    val int_digits = p - int_start
-    if int_digits == 0 or (int_digits > 1 and text.byte_at(int_start) == 48) { return -1 }
-    if p < n and text.byte_at(p) == 46 {
-        p += 1
-        val frac_start = p
-        while p < n {
-            val c = text.byte_at(p)
-            if c < 48 or c > 57 { break }
-            if c != 48 and first < 0 { first = p - int_start - 1 }
-            p += 1
-        }
-        if p == frac_start { return -1 }
+    while p < n and data[p] >= 48 and data[p] <= 57 { p += 1 }
+    return p
+}
+
+func Json.number_end(text: String, start: Int) -> Int {
+    val data = text.bytes()
+    val n = data.len()
+    var first = start
+    if data[first] == 45 { first += 1 }
+    var p = Json.digit_end(data, first)
+    val integer_digits = p - first
+    if integer_digits == 0 or (integer_digits > 1 and data[first] == 48) { return -1 }
+    if p < n and data[p] == 46 {
+        val fraction = p + 1
+        p = Json.digit_end(data, fraction)
+        if p == fraction { return -1 }
     }
+    val mantissa_end = p
     var exponent = 0
-    if p < n and (text.byte_at(p) | 32) == 101 {
+    if p < n and (data[p] | 32) == 101 {
         p += 1
-        val negative = p < n and text.byte_at(p) == 45
-        if negative or (p < n and text.byte_at(p) == 43) { p += 1 }
-        val exp_start = p
-        while p < n {
-            val c = text.byte_at(p)
-            if c < 48 or c > 57 { break }
-            if exponent <= n + 309 { exponent = exponent * 10 + c - 48 }
-            p += 1
+        val negative = p < n and data[p] == 45
+        if negative or (p < n and data[p] == 43) { p += 1 }
+        val digits = p
+        p = Json.digit_end(data, digits)
+        if p == digits { return -1 }
+        // Any two-digit positive exponent is safe for this significand.
+        if integer_digits <= 209 and p - digits <= 2 { return p }
+        if negative and integer_digits <= 308 { return p }
+        for i in range(p - digits) {
+            if exponent <= n + 309 { exponent = exponent * 10 + Int(data[digits + i]) - 48 }
         }
-        if exp_start == p { return -1 }
         if negative { exponent = -exponent }
+    } elif integer_digits <= 308 { return p }
+
+    var order = integer_digits - 1
+    if data[first] == 48 {
+        // The integer part is exactly zero. Locate the first nonzero
+        // fractional digit only when the exponent can approach overflow.
+        var i = first + 2
+        while i < mantissa_end and data[i] == 48 { i += 1 }
+        if i >= mantissa_end { return p }
+        order = first + 1 - i
     }
-    if first >= 0 {
-        val order = int_digits - first - 1 + exponent
-        if order > 308 { return -1 }
-        // Only this decimal exponent straddles the finite double limit.
-        if order == 308 {
-            val number = JsonNative.scan(text.byte_slice(start, p), 1, -1)
-            if number.error != 0 { return -1 }
-        }
+    order += exponent
+    if order > 308 { return -1 }
+    if order == 308 {
+        val number = JsonNative.scan(text.byte_slice(start, p), 1, -1)
+        if number.error != 0 { return -1 }
     }
     return p
 }
