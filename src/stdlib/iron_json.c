@@ -684,6 +684,8 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
 /* Implementations from kernels/json.iron, compiled into the same
  * translation unit so the optimizer can inline the wide arithmetic. */
 static uint64_t Iron_json_kernel_small_integer(uint64_t mantissa, int64_t exponent);
+static uint64_t Iron_json_kernel_interval_digits(uint64_t mantissa, int64_t h,
+                                                 uint64_t high, uint64_t low);
 static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
 static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
 static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
@@ -722,27 +724,49 @@ static char *json_uint_digits(uint64_t n, char *end) {
     return end;
 }
 
-/* Write the shortest digits of finite, nonzero v backwards from end.
- * The caller supplies 20 bytes before end and one byte at end for NUL. */
-static char *json_shortest(double v, char *end, int *count, int *exp, int *neg) {
-    uint64_t bits;
-    memcpy(&bits, &v, sizeof bits);
-    *neg = (int)(bits >> 63);
+/* Return an unsigned significand and its decimal scale for finite, nonzero v. */
+static uint64_t json_shortest(uint64_t bits, int *decimal) {
     int64_t e10 = 0, shift = 0;
     int64_t exponent = (bits >> 52) & 0x7ff;
     uint64_t mantissa = bits & ((1ULL << 52) - 1);
     uint64_t out = Iron_json_kernel_small_integer(mantissa, exponent);
+    if (!out && mantissa && exponent) {
+        int e2 = (int)exponent - 1075;
+        int k = (e2 * 315653) >> 20; /* floor(log10(2^e2)) */
+        int q = -k;
+        if (q <= 308) {
+            const uint64_t *power = json_pow5_128[q + 342];
+            /* The parser's short reciprocal powers are rounded up by one. */
+            uint64_t low = power[1] - (q >= -27 && q < 0);
+            out = Iron_json_kernel_interval_digits(mantissa, e2 + ((q * 217707) >> 16),
+                                                   power[0], low);
+            e10 = k;
+        }
+    }
     if (out == 0) {
         int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
         const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
         out = Iron_json_kernel_ryu_digits(mantissa, exponent, scale[0], scale[1], shift, &e10);
     }
-    char *start = json_uint_digits(out, end);
-    *exp = (int)e10 + (int)(end - start) - 1;
-    while (end > start + 1 && end[-1] == '0') end--;
-    *end = '\0';
-    *count = (int)(end - start);
-    return start;
+    *decimal = (int)e10;
+    return out;
+}
+
+static void json_eight_digits(uint32_t n, char *dst) {
+    uint32_t a = n / 10000, b = n % 10000;
+    memcpy(dst, json_digits2 + 2 * (a / 100), 2);
+    memcpy(dst + 2, json_digits2 + 2 * (a % 100), 2);
+    memcpy(dst + 4, json_digits2 + 2 * (b / 100), 2);
+    memcpy(dst + 6, json_digits2 + 2 * (b % 100), 2);
+}
+
+/* The argument is a nonzero group of eight decimal digits, including
+ * any leading zeros. Constant divisors compile to multiplies and shifts. */
+static unsigned json_eight_trailing(uint32_t n) {
+    unsigned zeros = 0;
+    if (n % 10000 == 0) { n /= 10000; zeros += 4; }
+    if (n % 100 == 0) { n /= 100; zeros += 2; }
+    return zeros + (n % 10 == 0);
 }
 
 /* JSON text for a float into out (>= 40 bytes); returns the length.
@@ -756,38 +780,59 @@ static size_t json_fmt_float(double v, char *out) {
         memcpy(out, "0.0", 3);
         return 3;
     }
-    char storage[21];
-    int n, e, neg;
-    char *digits = json_shortest(v, storage + 20, &n, &e, &neg);
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
     char *o = out;
-    if (neg) *o++ = '-';
-    if (e >= 0 && e < 21) {
-        int whole = e + 1;
-        int prefix = whole < n ? whole : n;
-        memcpy(o, digits, (size_t)prefix);
-        memset(o + prefix, '0', (size_t)(whole - prefix));
-        o += whole;
-        *o++ = '.';
-        if (whole < n) {
-            memcpy(o, digits + whole, (size_t)(n - whole));
-            o += n - whole;
-        } else {
-            *o++ = '0';
-        }
-    } else if (e < 0 && e >= -7) {
-        *o++ = '0';
-        *o++ = '.';
-        memset(o, '0', (size_t)(-e - 1));
-        o += -e - 1;
-        memcpy(o, digits, (size_t)n);
-        o += n;
+    if (bits >> 63) *o++ = '-';
+    int decimal;
+    uint64_t sig = json_shortest(bits, &decimal);
+    uint64_t high = sig / UINT64_C(100000000);
+    bool grouped = sig >= UINT64_C(1000000000000000) && sig < UINT64_C(100000000000000000);
+    char scratch[20];
+    char *short_digits = NULL;
+    int n;
+    if (grouped) {
+        n = 16 + (high >= 100000000);
     } else {
-        *o++ = digits[0];
-        if (n > 1) {
-            *o++ = '.';
-            memcpy(o, digits + 1, (size_t)(n - 1));
-            o += n - 1;
+        short_digits = json_uint_digits(sig, scratch + sizeof scratch);
+        n = (int)(scratch + sizeof scratch - short_digits);
+    }
+    int e = decimal + n - 1;
+    bool fixed = e >= -7 && e < 21;
+    char *digits = o + (fixed ? (e < 0 ? 1 - e : 0) : 1);
+    if (fixed) memset(o, '0', 32);
+    if (grouped) {
+        uint32_t hi = (uint32_t)high;
+        if (n == 17) {
+            *digits = (char)('0' + hi / 100000000);
+            hi %= 100000000;
         }
+        json_eight_digits(hi, digits + n - 16);
+        uint32_t lo = (uint32_t)(sig % 100000000);
+        json_eight_digits(lo, digits + n - 8);
+        n -= lo ? json_eight_trailing(lo) : hi ? 8 + json_eight_trailing(hi) : 16;
+    } else {
+        memcpy(digits, short_digits, (size_t)n);
+        while (n > 1 && digits[n - 1] == '0') n--;
+    }
+    if (fixed && e >= 0) {
+        int whole = e + 1;
+        if (whole < n) {
+            /* At most 16 digits follow the point. */
+            memmove(o + whole + 1, o + whole, 16);
+            o[whole] = '.';
+            o += n + 1;
+        } else {
+            memcpy(o + whole, ".0", 2);
+            o += whole + 2;
+        }
+    } else if (fixed) {
+        o[1] = '.';
+        o = digits + n;
+    } else {
+        o[0] = digits[0];
+        o[1] = '.';
+        o += n + (n > 1);
         *o++ = 'e';
         *o++ = e < 0 ? '-' : '+';
         unsigned magnitude = (unsigned)(e < 0 ? -e : e);

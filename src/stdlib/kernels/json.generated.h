@@ -68,6 +68,7 @@ uint64_t Iron_json_kernel_ryu_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, ui
 uint64_t Iron_json_kernel_decimal_bits(uint64_t _v1, int64_t _v2, bool _v3, uint64_t _v4, uint64_t _v5);
 uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7);
 uint64_t Iron_json_kernel_small_integer(uint64_t _v1, int64_t _v2);
+uint64_t Iron_json_kernel_interval_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, uint64_t _v4);
 
 int64_t Iron_json_kernel_ryu_scale(int64_t _v1, int64_t *_v2, int64_t *_v3) {
 entry_b1:;
@@ -2231,5 +2232,120 @@ return_exit_122_b10:;
     return _v24;
 drop_cleanup_123_b11:;
     goto return_exit_122_b10;
+}
+
+uint64_t Iron_json_kernel_interval_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, uint64_t _v4) {
+entry_b1:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 219
+    bool _v93;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 218
+    bool _v92;
+    bool _v91;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 207
+    uint64_t _v18 = iron_shl_u64((_v1 | ((uint64_t)((uint64_t)(/* cast */ (uint64_t)/* _v9 */ ((int64_t)1LL)) << 52))), ((_v2 & ((int64_t)3LL)) + ((int64_t)1LL)), IRON_SITE);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 208
+    uint64_t _v20 = iron_mul_hi_u64(_v18, _v4);
+    uint64_t _v22 = iron_mul_lo_u64(_v18, _v4);
+    uint64_t _v24 = /* Iron_Tuple_UInt64_UInt64 */ (Iron_Tuple_UInt64_UInt64){ .v0 = _v20, .v1 = _v22 }.v0;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 209
+    uint64_t _v27 = iron_mul_hi_u64(_v18, _v3);
+    uint64_t _v29 = iron_mul_lo_u64(_v18, _v3);
+    Iron_Tuple_UInt64_UInt64 _v30 = { .v0 = _v27, .v1 = _v29 };
+    uint64_t _v31 = _v30.v0;
+    uint64_t _v32 = _v30.v1;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 210
+    uint64_t _v34 = iron_add_wrap_u64(_v32, _v24);
+    bool _v36 = iron_add_ovf_u64(_v32, _v24);
+    Iron_Tuple_UInt64_Bool _v37 = { .v0 = _v34, .v1 = _v36 };
+    uint64_t _v38 = _v37.v0;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 211
+    uint64_t _v41 = _v31 + (/* cast */ (uint64_t)_v37.v1);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 212
+    uint64_t _v43 = _v41 % ((uint64_t)10LL);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 213
+    uint64_t _v48 = ((uint64_t)((uint64_t)_v43 << 60)) | (_v38 >> 4);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 214
+    uint64_t _v53 = iron_shr_u64(_v3, (((int64_t)4LL) - (_v2 & ((int64_t)3LL))), IRON_SITE);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 215
+    uint64_t _v57 = ((uint64_t)((uint64_t)(/* cast */ (uint64_t)((int64_t)10LL)) << 60));
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 216
+    uint64_t _v58 = _v48 + _v53;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 217
+    uint64_t _v62 = ((uint64_t)((uint64_t)(/* cast */ (uint64_t)((int64_t)1LL)) << 63));
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 218
+    bool _v63 = _v38 == _v62;
+    bool _v71 = true;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 219
+    bool _v78 = true;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 221
+    uint64_t _v83;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 218
+    _v91 = true;
+    if (_v63) goto or_merge_125_b3; else goto or_rhs_124_b2;
+or_rhs_124_b2:;
+    _v91 = (_v48 == _v53);
+    goto or_merge_125_b3;
+or_merge_125_b3:;
+    _v92 = _v71;
+    if (_v91) goto or_merge_127_b5; else goto or_rhs_126_b4;
+or_rhs_126_b4:;
+    _v92 = ((_v57 - _v58) <= ((uint64_t)1LL));
+    goto or_merge_127_b5;
+or_merge_127_b5:;
+    if (_v92) goto if_then_128_b6; else goto if_merge_129_b7;
+if_then_128_b6:;
+    uint64_t _v72 = (uint64_t)0LL;
+    goto drop_cleanup_131_b9;
+if_merge_129_b7:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 219
+    bool _v75 = _v48 < _v53;
+    _v93 = _v78;
+    if (_v75) goto or_merge_133_b11; else goto or_rhs_132_b10;
+return_exit_130_b8:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 218
+    return _v72;
+drop_cleanup_131_b9:;
+    goto return_exit_130_b8;
+or_rhs_132_b10:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 219
+    _v93 = (_v58 >= _v57);
+    goto or_merge_133_b11;
+or_merge_133_b11:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 220
+    uint64_t _v82 = (/* cast */ (uint64_t)(_v58 >= _v57)) * ((uint64_t)10LL);
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 221
+    _v83 = (_v43 + (/* cast */ (uint64_t)(_v38 > _v62)));
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 222
+    if (_v93) goto if_then_134_b12; else goto if_merge_135_b13;
+if_then_134_b12:;
+    _v83 = _v82;
+    goto if_merge_135_b13;
+if_merge_135_b13:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 223
+    return ((_v41 - _v43) + _v83);
 }
 
