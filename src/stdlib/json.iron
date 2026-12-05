@@ -547,30 +547,37 @@ val JSON_POW10: [Float; 23] = [
 // Parse a whole numeric atom. Small decimals have an exact significand
 // and exact power of ten, so one IEEE operation rounds the result.
 // Wider significands use Eisel-Lemire; the general parser handles long
-// decimals, subnormals and overflow.
-func Json.number_op(text: String, data: Bytes, start: Int, end: Int, var integer_value: Int, var float_value: Float) -> Int {
+// decimals, subnormals and overflow. Return the tape opcode and the raw
+// integer or binary64 bits; a negative opcode rejects the atom.
+func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
     val token = data.slice(start, end)
     val limit = token.len()
     val negative = token[0] == 45
     var p = 0
     if negative { p += 1 }
     val integer = p
-    var v: UInt64 = 0
+    if p == limit { return (-1, UInt64(0)) }
+    val first_digit = Int(token[p]) - 48
+    if UInt64(first_digit) > 9 { return (-1, UInt64(0)) }
+    var v = UInt64(first_digit)
     var exact = true
-    while p < limit {
-        val d = Int(token[p]) - 48
-        if d < 0 or d > 9 { break }
-        if p - integer < 19 { v = v * 10 + UInt64(d) }
-        else { exact = false }
-        p += 1
+    p += 1
+    // The only permitted decimal integer part starting with zero is zero.
+    if first_digit != 0 {
+        while p < limit {
+            val d = Int(token[p]) - 48
+            if UInt64(d) > 9 { break }
+            if p - integer < 19 { v = v * 10 + UInt64(d) }
+            else { exact = false }
+            p += 1
+        }
     }
-    if p == integer or (p - integer > 1 and Int(token[integer]) == 48) { return -1 }
     if p == limit and exact {
         var max_magnitude: UInt64 = 0x7fffffffffffffff
         if negative { max_magnitude += 1 }
         if v <= max_magnitude {
-            if negative { integer_value = Int(UInt64(0) - v) } else { integer_value = Int(v) }
-            return 3
+            if negative { return (3, UInt64(0) - v) }
+            return (3, v)
         }
     }
     var decimal = 0
@@ -592,7 +599,7 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int, var integer
             else { exact = false }
             p += 1
         }
-        if p == first { return -1 }
+        if p == first { return (-1, UInt64(0)) }
         decimal = first - p
     }
     if p < limit and (Int(token[p]) | 32) == 101 {
@@ -603,14 +610,14 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int, var integer
         var exp = 0
         while p < limit {
             val d = Int(token[p]) - 48
-            if d < 0 or d > 9 { return -1 }
+            if d < 0 or d > 9 { return (-1, UInt64(0)) }
             if exp <= limit + 309 { exp = exp * 10 + d }
             p += 1
         }
-        if p == first { return -1 }
+        if p == first { return (-1, UInt64(0)) }
         if neg_exp { decimal -= exp } else { decimal += exp }
     }
-    if p != limit { return -1 }
+    if p != limit { return (-1, UInt64(0)) }
     var f = 0.0
     if exact and v <= 9007199254740992 and decimal >= -22 and decimal <= 22 {
         f = Float(v)
@@ -623,11 +630,10 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int, var integer
         if bits != 0 { f = Float.from_bits(bits) }
         else {
             f = text.byte_slice(start, end).to_float()
-            if (f.to_bits() & 0x7fffffffffffffff) >= 0x7ff0000000000000 { return -1 }
+            if (f.to_bits() & 0x7fffffffffffffff) >= 0x7ff0000000000000 { return (-1, UInt64(0)) }
         }
     }
-    float_value = f
-    return 4
+    return (4, f.to_bits())
 }
 
 func Json.is_space(c: Int) -> Bool { return c == 32 or c == 10 or c == 13 or c == 9 }
@@ -693,8 +699,6 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
     var valid = true
     while valid and next != n {
         val room = ops.spare(batch)
-        val numbers = floats.spare(batch)
-        var number_count = 0
         var used = 0
         // An integer occupies two consecutive tape words.
         while used + 1 < batch and next != n {
@@ -785,9 +789,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                         }
                         used += 1
                     } else {
-                        var integer_value = 0
-                        var float_value = 0.0
-                        val tag = Json.number_op(text, bytes, p, end, integer_value, float_value)
+                        val (tag, payload) = Json.number_op(text, bytes, p, end)
                         if tag < 0 {
                             valid = false
                             break
@@ -795,18 +797,16 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                         room[used] = tag
                         used += 1
                         if tag == 3 {
-                            room[used] = integer_value
+                            room[used] = Int(payload)
                             used += 1
                         } else {
-                            numbers[number_count] = float_value
-                            number_count += 1
+                            floats.push(Float.from_bits(payload))
                         }
                     }
                     state = JsonValidationState.AfterValue
                 }
             }
         }
-        floats.commit(number_count)
         ops.commit(used)
     }
     if valid and state == JsonValidationState.AfterValue and closes.depth == 0 {

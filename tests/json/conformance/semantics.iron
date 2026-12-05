@@ -119,7 +119,9 @@ func vector_stage_two(t: Tally) {
         val f = doc.float()
         ok(t, "vector decimal {decimals[i]}", doc.error() == 0 and f != null and f.to_bits() == expected[i], "binary64 value")
     }
-    for s in ["0.1234567x", "0.12345678x", "0.123456789012345x", "1.12345678e+", "[true,falsee]", "[true,]", "\{\"key\",1}"] {
+    val min = -9223372036854775807 - 1
+    ok(t, "vector signed integer payload", is_int(JsonDoc.vector("-9223372036854775808").int(), min), "minimum signed integer")
+    for s in ["01", "-01", "-", "-.1", "0.1234567x", "0.12345678x", "0.123456789012345x", "1.12345678e+", "[true,falsee]", "[true,]", "\{\"key\",1}"] {
         val v = JsonDoc.vector(s)
         val ref = JsonDoc(s)
         ok(t, "vector malformed {s}", v.error() != 0 and v.error() == ref.error() and v.offset() == ref.offset(), "diagnostic at byte {v.offset()}")
