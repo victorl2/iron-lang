@@ -1,0 +1,1 @@
+{"iterations": 256, "timeout_sec": 30, "max_ratio": 18, "rationale": "Thirty interleaved samples measured 10.8x yyjson time on Apple M5 and 14.6x on a pinned Linux i7-13700K core. The regression ceiling gives the slower host 23% headroom. The independent throughput targets for the standard corpora are in bench/json."}

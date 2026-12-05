@@ -8,6 +8,7 @@
 -- s:<hex>, members in document order (duplicates kept).
 import io
 import json
+import os
 import encoding
 
 func canon(v: Json) -> String {
@@ -58,6 +59,10 @@ func main(args: [String]) {
         }
         if vector {
             val tape = JsonDoc.vector(doc)
+            if Json.validate(doc) != (tape.error() == 0) {
+                println("validator and vector parser disagree: {line}")
+                OS.exit(1)
+            }
             if tape.error() != 0 {
                 println("ERR {tape.error()}")
             } else {

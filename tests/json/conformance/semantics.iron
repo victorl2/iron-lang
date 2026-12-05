@@ -80,6 +80,73 @@ func numbers(t: Tally) {
     ok(t, "as_int of float", parsed("3.0").as_int() == null, "as_int does not convert a Float")
 }
 
+func writer_boundaries(t: Tally) {
+    val floats = "[0.0000001,1e-8,1e-10,-1e-100,1e+21,1e+100,5e-324,1.7976931348623157e+308,9007199254740991.0]"
+    ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
+    val whole = "[-1.0,1.5,10.0,9007199254740991.0,9007199254740992.0,9007199254740994.0]"
+    ok(t, "float whole number cutoff", parsed(whole).to_string() == whole, whole)
+    val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
+    ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
+
+    -- Escapes expand the writer beyond its initial reservation. Invalid
+    -- bytes each become U+FFFD, including the final truncated UTF-8 lead.
+    val bad = String.from_byte(255) + String.from_byte(128)
+    val prefix = "abcd1234".repeat(4)
+    val input = prefix + "\"\\\n" + String.from_byte(1) + "é中😀" + bad + String.from_byte(226)
+    val escaped = prefix + "\\\"\\\\\\n\\u0001é中😀���"
+    val want = "\"" + escaped.repeat(3) + "\""
+    ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
+}
+
+func vector_stage_two(t: Tally) {
+    val decimals = ["0.1", "0.1234567", "0.12345678", "0.123456789", "-12.123456789012345", "123.1234567890123456", "999.9999999999999999", "9999999999999999.31", "0.12345678e-23", "-0.0000000000000000", "5e-324", "10.0000000000000000000000001"]
+    val expected: [UInt64] = [
+        0x3fb999999999999a,
+        0x3fbf9adbb8f8da72,
+        0x3fbf9add1091c895,
+        0x3fbf9add3739635f,
+        0xc0283f35ba6e8dec,
+        0x405ec7e6b74dd1be,
+        0x408f400000000000,
+        0x4341c37937e08000,
+        0x3af7e1489cd9697c,
+        0x8000000000000000,
+        0x0000000000000001,
+        0x4024000000000000
+    ]
+    for i in range(decimals.len()) {
+        val doc = JsonDoc.vector(decimals[i])
+        val f = doc.float()
+        ok(t, "vector decimal {decimals[i]}", doc.error() == 0 and f != null and f.to_bits() == expected[i], "binary64 value")
+    }
+    val min = -9223372036854775807 - 1
+    ok(t, "vector signed integer payload", is_int(JsonDoc.vector("-9223372036854775808").int(), min), "minimum signed integer")
+    for s in ["01", "-01", "-", "-.1", "0.1234567x", "0.12345678x", "0.123456789012345x", "1.12345678e+", "[true,falsee]", "[true,]", "\{\"key\",1}"] {
+        val v = JsonDoc.vector(s)
+        val ref = JsonDoc(s)
+        ok(t, "vector malformed {s}", v.error() != 0 and v.error() == ref.error() and v.offset() == ref.offset(), "diagnostic at byte {v.offset()}")
+    }
+    val ascii = "long ASCII string ".repeat(32)
+    val string_value = JsonDoc.vector("\"" + ascii + "\"").string()
+    ok(t, "vector owned ASCII", string_value != null and string_value == ascii and string_value.len() == ascii.byte_len(), "bytes and character length")
+    val mixed = "[1.5,-0.0,2,3.25,\{\"f\":0.125},[2.5,3.5],null,4.75]"
+    val frozen = JsonDoc.vector(mixed)
+    val edited = frozen.value()
+    val child = edited.at(5)
+    child.push(Json.int(7))
+    ok(t, "vector materialized float runs", edited.at(5).to_string() == "[2.5,3.5,7]" and
+       frozen.value().to_string() == mixed, "mixed float and tape cursors, an independent mutable tree")
+    for depth in [63, 64, 65, 127, 128, 129] {
+        var text = "0"
+        for i in range(depth) {
+            if (i & 1) == 0 { text = "[0," + text + ",true]" }
+            else { text = "\{\"first\":false,\"body\":" + text + ",\"last\":3}" }
+        }
+        val v = JsonDoc.vector(text)
+        ok(t, "vector container stack {depth}", v.error() == 0 and v.value().to_string() == text, "matching kinds and siblings after pop")
+    }
+}
+
 func limits(t: Tally) {
     val max = 67108864
     val fits = " ".repeat(max - 2) + "[]"
@@ -196,8 +263,23 @@ func reader(t: Tally) {
 
 func main() {
     val t = Tally()
+    for depth in [31, 32, 33, 65] {
+        val nested = "[".repeat(depth) + "[\"nested\",1.5]" + "]".repeat(depth)
+        val text = "[\"first\",0.5," + nested + ",\"last\",2.5]"
+        var r = JsonReader(text)
+        val opened = r.begin_array()
+        val first = r.value().string_or("")
+        val first_float = r.value().float_or(0.0)
+        val subtree = r.value().to_string()
+        val last = r.value().string_or("")
+        val last_float = r.value().float_or(0.0)
+        ok(t, "subtree cursors {depth}", opened and first == "first" and first_float == 0.5 and
+           subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
+    }
     duplicate_keys(t)
     numbers(t)
+    writer_boundaries(t)
+    vector_stage_two(t)
     limits(t)
     built_deep(t)
     large(t)

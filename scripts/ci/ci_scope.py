@@ -11,7 +11,13 @@ import sys
 
 EDITORS = {"vscode", "vscode_macos", "neovim", "zed", "zed_e2e"}
 NATIVE = {"core", "windows", "parity", "acceptance", "benchmark", "build_time", "coverage"}
-ALL = NATIVE | EDITORS | {"release", "grammar", "textmate", "bundle_linux", "bundle_macos", "bundle_windows"}
+ALL = NATIVE | EDITORS | {"json_web", "release", "grammar", "textmate", "bundle_linux", "bundle_macos", "bundle_windows"}
+
+JSON_WEB_INPUTS = {
+    ".emsdk-version", "src/cli/build_web.c", "src/lir/emit_c.c", "src/lir/emit_web.c",
+    "src/lir/emit_helpers.h", "src/runtime/iron_simd.h", "src/runtime/iron_os.c",
+    "src/runtime/iron_runtime.h", "src/stdlib/json.iron", "tests/integration/web/json_vector.iron",
+}
 
 
 def suites_for_path(path):
@@ -95,6 +101,8 @@ def classify(paths):
     selected = set()
     for path in paths:
         selected.update(suites_for_path(path))
+        if path in JSON_WEB_INPUTS or path.startswith(("src/stdlib/iron_json", "src/stdlib/kernels/json")):
+            selected.update({"core", "json_web"})
         if selected == ALL:
             break
     if "core" in selected:

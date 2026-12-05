@@ -159,10 +159,17 @@ pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
         prev_escape = 0
     }
     val quotes = (block == 34).bits() & ~escaped
-    // A special byte generates a carry; ordinary bytes propagate it,
-    // and each unescaped quote clears it. Read the incoming carries at
-    // quote positions to identify strings requiring validation or decoding.
     val special = bs | ((block < 32) | (block >= 128)).bits()
+    // A block entirely inside a string contributes no indexes. Preserve
+    // the escape and special-byte carries for its eventual closing quote.
+    if quotes == 0 and prev_string != 0 {
+        if special != 0 { prev_special = 1 }
+        special_quotes = 0
+        prev_atom = 0
+        return 0
+    }
+    // A special byte generates a carry; ordinary bytes propagate it, and
+    // each unescaped quote clears it. Read the carry at quote positions.
     val propagate = ~quotes
     val (sum, carry) = propagate.add_overflow(special)
     val (total, carry_in) = sum.add_overflow(prev_special)
@@ -177,4 +184,16 @@ pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
     val starts = atom & ~((atom << 1) | prev_atom)
     prev_atom = atom >> 63
     return quotes | (op & ~inside) | starts
+}
+
+
+// Whole, nonzero binary64 values below 2^53 have unique exact integer digits.
+// Return that integer, or zero when the full Ryu interval is needed.
+pub func json_kernel_small_integer(mantissa: UInt64, exponent: Int) -> UInt64 {
+    if exponent < 1023 or exponent > 1075 { return 0 }
+    val m = mantissa | (UInt64(1) << 52)
+    val fraction = 1075 - exponent
+    val whole = m >> fraction
+    if (whole << fraction) != m { return 0 }
+    return whole
 }

@@ -393,7 +393,7 @@ def debugger_env(kind):
 
 def debugger_exit_message(name, code):
     if code is None:
-        return "%s closed its DAP output" % name
+        return "%s closed its DAP connection" % name
     if os.name == "nt" and (code & 0xffffffff) == 0xc0000135:
         return ("%s exited with 0xC0000135 (a required DLL was not found). "
                 "Install the Python runtime matching this LLVM build and add its "
@@ -1554,12 +1554,18 @@ class Proxy:
             seq = self.own_seq
         slot = [threading.Event(), None]
         self.own[seq] = slot
-        self.to_child({"seq": seq, "type": "request", "command": command, "arguments": args})
-        if not slot[0].wait(timeout):
-            sys.stderr.write("iron dap: %s did not answer %s within %ss\n" %
-                             (self.kind or "the debugger", command, timeout))
-        self.own.pop(seq, None)
-        return slot[1] or {"success": False}
+        try:
+            if self.child_error:
+                return {"success": False, "message": self.child_error}
+            self.to_child({"seq": seq, "type": "request", "command": command, "arguments": args})
+            if not slot[0].wait(timeout):
+                sys.stderr.write("iron dap: %s did not answer %s within %ss\n" %
+                                 (self.kind or "the debugger", command, timeout))
+            return slot[1] or {"success": False}
+        except OSError as e:
+            return {"success": False, "message": self.write_error(e)}
+        finally:
+            self.own.pop(seq, None)
 
     def start_child(self):
         notes = []
@@ -1598,14 +1604,30 @@ class Proxy:
             except Exception as e:  # never drop the session over a rewrite
                 sys.stderr.write("iron dap: %r\n" % e)
                 self.send(msg)
+        self.child_error = self.exit_detail()
+        for seq in list(self.pending):
+            self.fail_pending(seq, self.child_error)
+        for slot in list(self.own.values()):
+            if slot[1] is None:
+                slot[1] = {"success": False, "message": self.child_error}
+                slot[0].set()
+        self.send({"seq": 0, "type": "event", "event": "terminated", "body": {}})
+
+    def exit_detail(self):
+        # Closing the pipes can precede the OS publishing the exit status.
         try:
             code = self.child.wait(timeout=0.25)
         except subprocess.TimeoutExpired:
             code = None
-        self.child_error = debugger_exit_message(self.adapter_path, code)
-        for seq in list(self.pending):
-            self.fail_pending(seq, self.child_error)
-        self.send({"seq": 0, "type": "event", "event": "terminated", "body": {}})
+        return debugger_exit_message(self.adapter_path, code)
+
+    def write_error(self, error):
+        if self.child_error:
+            return self.child_error
+        if isinstance(error, BrokenPipeError):
+            return self.exit_detail()
+        code = self.child.poll()
+        return debugger_exit_message(self.adapter_path, code) if code is not None else str(error)
 
     def fail_pending(self, seq, detail):
         req = self.pending.pop(seq, None)
@@ -1623,8 +1645,7 @@ class Proxy:
         try:
             self.to_child(msg)
         except OSError as e:
-            code = self.child.poll()
-            self.fail_pending(seq, debugger_exit_message(self.adapter_path, code) if code is not None else str(e))
+            self.fail_pending(seq, self.write_error(e))
 
     # Client -> debugger.
     def from_client(self, msg):

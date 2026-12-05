@@ -5,6 +5,7 @@ warning for an lldb-dap whose LLDB has no Python (#312).
 
 Usage: test_dap_setup.py <src/debug/iron_dap.py> <iron executable>
 """
+import errno
 import importlib.util
 import io
 import os
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 from contextlib import redirect_stdout
+from unittest.mock import Mock
 
 from dap_client import Client
 
@@ -60,6 +62,41 @@ try:
 finally:
     client.p.stdin.close()
     client.kill()
+
+# A child can close stdin before its exit status is available to poll().
+# Exercise both orderings without depending on how the OS schedules the child.
+def exiting_proxy():
+    p = dap.Proxy("iron", None)
+    p.adapter_path = "test-backend"
+    p.child = Mock(stdout=io.BytesIO())
+    p.child.poll.return_value = None
+    p.child.wait.return_value = 23
+    p.child.stdin.write.side_effect = BrokenPipeError(errno.EPIPE, "Broken pipe")
+    p.send = Mock()
+    return p
+
+
+for eof_first in (False, True):
+    p = exiting_proxy()
+    if eof_first:
+        p.child_reader()
+    p.forward_request({"seq": 7, "type": "request", "command": "initialize"})
+    if not eof_first:
+        p.child_reader()
+    replies = [m for (m,), _ in p.send.call_args_list if m.get("type") == "response"]
+    expect("backend exit produces one initialize failure (EOF first: %s)" % eof_first,
+           len(replies) == 1 and replies[0]["message"] ==
+           "initialize: test-backend exited with code 23" and not p.pending and not p.pending_since,
+           replies)
+
+p = exiting_proxy()
+result = p.request("threads", {}, timeout=0)
+expect("a failed internal write releases its waiter",
+       result.get("message") == "test-backend exited with code 23" and not p.own, result)
+p.child.stdin.write.side_effect = lambda data: p.child_reader()
+result = p.request("threads", {}, timeout=0)
+expect("backend EOF resolves an outstanding internal request",
+       result.get("message") == "test-backend exited with code 23" and not p.own, result)
 
 # --adapter (or IRON_DAP_ADAPTER) naming nothing: no fallback, a note.
 notes = []

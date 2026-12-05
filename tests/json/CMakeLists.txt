@@ -34,6 +34,17 @@ if(NOT WIN32)
         COMMAND ${CMAKE_SOURCE_DIR}/tests/json/test_bench_capture.sh
     )
     set_tests_properties(test_json_bench_capture PROPERTIES LABELS "stdlib")
+    add_test(
+        NAME test_json_bench_input
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/json/test_bench_input.sh
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_json_bench_input PROPERTIES LABELS "stdlib")
+    add_test(
+        NAME test_json_diff_protocol
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/json/test_diff_protocol.sh
+    )
+    set_tests_properties(test_json_diff_protocol PROPERTIES LABELS "stdlib")
 endif()
 
 # Spec conformance beyond JSONTestSuite: JSON_checker, number round trips,

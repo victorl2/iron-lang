@@ -19,6 +19,8 @@ LIB_NAMES = {"iron": "Iron (-O2)", "iron_o3": "Iron (-O3)", "simdjson_dom": "sim
              "simdjson_od": "simdjson On-Demand", "yyjson": "yyjson", "rapidjson": "RapidJSON"}
 MODES = [("parse", "Parse to a tree"), ("validate", "Validation only"), ("serialize", "Serialize a parsed tree"),
          ("tape", "Native tape parser"), ("tape_vector", "Iron SIMD tape parser"),
+         ("parse_vector", "Iron SIMD tape and full tree materialization"),
+         ("stage1", "simdjson stage one (structural and UTF-8 scan)"),
          ("traverse", "Parse and visit every value"), ("parse_cold", "Parse, cold caches"),
          ("small_parse", "Many small documents: parse each"), ("small_validate", "Many small documents: validate each"),
          ("small_select", "Many small documents: parse, read 3 fields"),
@@ -57,7 +59,7 @@ def main():
             continue
         libs = [l for l in LIBS if any((l, mode, c) in runs for c in rows)]
         print("\n**%s** (GB/s, median, ±MAD)\n" % title)
-        print("| input | " + " | ".join(LIB_NAMES[l] for l in libs) + " | Iron / best |")
+        print("| input | " + " | ".join(LIB_NAMES[l] for l in libs) + " | Best Iron / best reference |")
         print("|---|" + "---:|" * (len(libs) + 1))
         for c in rows:
             cells, best, iron = [], 0.0, None
@@ -80,6 +82,30 @@ def main():
                     best = max(best, gbs)
             ratio = "%.2fx" % (iron / best) if iron and best else "-"
             print("| %s (%.1f MB) | %s | %s |" % (c, sizes[c] / 1e6, " | ".join(cells), ratio))
+
+    targets = [("validate", "simdjson_dom", "stage1"), ("parse_vector", "yyjson", "parse"),
+               ("parse_vector", "simdjson_dom", "parse"), ("serialize", "yyjson", "serialize")]
+    comparisons = []
+    for corpus in CORPORA:
+        cells = []
+        for mode, reference, ref_mode in targets:
+            iron = runs.get(("iron", mode, corpus))
+            other = runs.get((reference, ref_mode, corpus))
+            if iron and other:
+                # Both measurements process the same input. Relative throughput
+                # is reference time divided by Iron time.
+                ratio = statistics.median(x[0] for x in other) / statistics.median(x[0] for x in iron)
+                cells.append("%.1f%%" % (100 * ratio))
+            else:
+                cells.append("-")
+        if any(cell != "-" for cell in cells):
+            comparisons.append([corpus, *cells])
+    if comparisons:
+        print("\n**Iron release throughput relative to the reference**\n")
+        print("| Input | Validate / simdjson stage 1 | Vector tree / yyjson | Vector tree / simdjson DOM | Serialize / yyjson |")
+        print("|---|---:|---:|---:|---:|")
+        for row in comparisons:
+            print("| " + " | ".join(row) + " |")
 
 
 if __name__ == "__main__":

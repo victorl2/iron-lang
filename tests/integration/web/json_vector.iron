@@ -1,0 +1,9 @@
+import json
+
+func main() {
+    val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
+    val doc = JsonDoc.vector(text)
+    val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text
+    val invalid = Json.validate("[1,]")
+    println("{ok} {invalid}")
+}

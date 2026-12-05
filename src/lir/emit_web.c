@@ -371,14 +371,17 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
     iron_strbuf_appendf(&ctx.includes, "#include \"runtime/iron_runtime.h\"\n");
     /* The browser has no command line: the shell calls Iron_main() with no
      * arguments, so `func main(args: [String])` cannot be a web entry point. */
-    for (int mi = 0; mi < module->func_count; mi++) {
-        if (module->funcs[mi] && module->funcs[mi]->name &&
-            strcmp(module->funcs[mi]->name, "main") == 0 &&
-            module->funcs[mi]->param_count > 0) {
-            iron_strbuf_appendf(&ctx.includes,
-                "#error \"--target=web: main takes no command-line arguments; write func main()\"\n");
-            break;
-        }
+    IronLIR_Func *entry = NULL;
+    int main_loop_fi = -1;
+    for (int i = 0; i < module->func_count; i++) {
+        IronLIR_Func *fn = module->funcs[i];
+        if (!fn || fn->is_extern) continue;
+        if (fn->name && strcmp(fn->name, "main") == 0) entry = fn;
+        if (main_loop_fi < 0 && fn->web_frame_capture_count > 0) main_loop_fi = i;
+    }
+    if (entry && entry->param_count > 0) {
+        iron_strbuf_appendf(&ctx.includes,
+            "#error \"--target=web: main takes no command-line arguments; write func main()\"\n");
     }
     /* Mirrors the native emitter (emit_c.c): emit_structs skips the struct
      * bodies for the runtime-provided Arena/ArenaSave surfaces, so the
@@ -419,12 +422,14 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
     emit_type_decls(&ctx);
     emit_resolve_hash_calls(&ctx);
     emit_resolve_resource_calls(&ctx);
+    emit_defined_func_prototypes(&ctx, main_loop_fi < 0 ? NULL : module->funcs[main_loop_fi]);
     emit_extern_prototypes(&ctx);
     /* Auto-gen prototypes for foreign-method stubs (Iron_window_*, Iron_draw_*,
      * Iron_audio_*, …). Without this, emcc fails with implicit-function-
      * declaration errors on any .iron file that exercises the namespaced
      * raylib surface — the native emit_c path has called this since Phase 61. */
     emit_foreign_method_prototypes(&ctx);
+    emit_interface_dispatchers(&ctx);
 
     /* Module-global statics (2026-07 remediation): mirror the native
      * emitter — one zero-initialized file-scope static per referenced
@@ -440,17 +445,6 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
         iron_strbuf_appendf(&ctx.global_consts, "\n");
     }
 
-    /* ── Identify the main-loop function ───────────────────────────────────── */
-    int main_loop_fi = -1;
-    for (int i = 0; i < module->func_count; i++) {
-        IronLIR_Func *fn = module->funcs[i];
-        if (!fn) continue;
-        if (fn->web_frame_capture_count > 0) {
-            main_loop_fi = i;
-            break;
-        }
-    }
-
     if (main_loop_fi < 0) {
         /* No web main-loop function detected (e.g. program has no raylib loop).
          * Emit all functions using the standard native helper — the output is
@@ -460,13 +454,11 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
             if (!fn || fn->is_extern) continue;
             emit_func_body(&ctx, fn);
         }
-        /* This shape has no main(): the JS shell drives Iron_main directly.
-         * Run the module-global initializers from a C constructor, which
-         * Emscripten executes at wasm instantiation — before any exported
-         * call — so globals are live by Iron_main, matching the native
-         * wrapper's ordering guarantee. (The main-loop shape below calls
-         * __iron_module_init from its main() wrapper instead.) */
-        if (module->global_count > 0) {
+        /* The generated Emscripten shell invokes C main. Library-only
+         * modules still need their globals initialized at instantiation. */
+        if (entry && entry->param_count == 0) {
+            emit_program_main(&ctx);
+        } else if (module->global_count > 0) {
             iron_strbuf_appendf(&ctx.main_wrapper,
                 "__attribute__((constructor)) static void "
                 "__iron_module_init_ctor(void) {\n"

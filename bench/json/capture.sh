@@ -25,20 +25,28 @@ if [ "$count" -ne 1 ]; then
     printf '%s\n' "$raw" >&2
     exit 1
 fi
-set -- $lines
+expected_lib=$lib
+if [ "$lib" = iron_o3 ]; then expected_lib=iron; fi
+read -r -a fields <<< "$lines"
+set -- "${fields[@]}"
 case $1 in
 RESULT)
-    if [ $# -ne 6 ] || [ "$3" != "$mode" ]; then
+    if [ $# -ne 6 ] || [ "$2" != "$expected_lib" ] || [ "$3" != "$mode" ] ||
+       ! [[ $5 =~ ^[1-9][0-9]*$ && $6 =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
         echo "run.sh: malformed result for $variant $lib $mode: $lines" >&2
         exit 1
     fi
     echo "RESULT $variant $lib ${3}${suffix} $4 $5 $6" >> "$out"
     ;;
 SKIP)
-    if [ $# -ne 3 ] || [ "$3" != "$mode" ]; then
+    if [ $# -ne 3 ] || [ "$2" != "$expected_lib" ] || [ "$3" != "$mode" ]; then
         echo "run.sh: malformed skip for $variant $lib $mode: $lines" >&2
         exit 1
     fi
+    case "$lib/$mode" in
+        simdjson_dom/small_serialize|simdjson_od/parse|simdjson_od/validate|simdjson_od/serialize|simdjson_od/small_parse|simdjson_od/small_validate|simdjson_od/small_serialize) ;;
+        *) echo "run.sh: unexpected skip for $variant $lib $mode" >&2; exit 1 ;;
+    esac
     ;;
 *)
     echo "run.sh: unexpected result for $variant $lib $mode: $lines" >&2

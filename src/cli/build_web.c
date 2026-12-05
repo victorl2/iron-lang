@@ -130,7 +130,7 @@ static char *find_emcc(void) {
  *   Copyright (C) 2014 the Emscripten authors (see AUTHORS.txt)
  *   ...
  *
- * We extract the first X.Y.Z version sequence from the first line.
+ * We extract the X.Y.Z version sequence from the emcc banner.
  */
 static char *get_emcc_version(const char *emcc_path) {
     /* Build the command string: "\"<emcc_path>\" --version 2>&1" */
@@ -144,31 +144,20 @@ static char *get_emcc_version(const char *emcc_path) {
     if (!fp) return NULL;
 
     char line[512];
-    if (!fgets(line, sizeof(line), fp)) {
-        pclose(fp);
-        return NULL;
-    }
-    pclose(fp);
-
-    /* Scan for the first X.Y.Z pattern (digits.digits.digits) */
-    const char *p = line;
-    while (*p) {
-        if (*p >= '0' && *p <= '9') {
-            /* Try to parse X.Y.Z starting here */
-            int major, minor, patch;
-            int consumed = 0;
-            if (sscanf(p, "%d.%d.%d%n", &major, &minor, &patch, &consumed) == 3
-                && consumed > 0) {
-                char version_buf[32];
-                snprintf(version_buf, sizeof(version_buf), "%d.%d.%d",
-                         major, minor, patch);
-                return strdup(version_buf);
+    char version[32] = {0};
+    while (fgets(line, sizeof(line), fp)) {
+        /* A fresh SDK may print cache initialization messages before its banner. */
+        if (version[0] || strncmp(line, "emcc ", 5) != 0) continue;
+        for (const char *p = line + 5; *p; p++) {
+            unsigned major, minor, patch;
+            if (*p >= '0' && *p <= '9' &&
+                sscanf(p, "%u.%u.%u", &major, &minor, &patch) == 3) {
+                snprintf(version, sizeof(version), "%u.%u.%u", major, minor, patch);
+                break;
             }
         }
-        p++;
     }
-
-    return NULL;
+    return pclose(fp) == 0 && version[0] ? strdup(version) : NULL;
 }
 
 /* ── Section E: print_install_one_liner ──────────────────────────────────── */
@@ -707,7 +696,6 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
      *      src/stdlib/iron_time_web.c      (NOT iron_time.c)
      *
      *    Explicitly NOT linked on web:
-     *      src/runtime/iron_net_init.c    (networking runtime — Phase 14)
      *      src/stdlib/iron_net.c          (networking stdlib — Phase 14)
      *      src/stdlib/iron_time.c         (native time shim — replaced by iron_time_web.c)
      *
@@ -716,12 +704,16 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
      */
     const char *iron_src_dir = lib_dir ? lib_dir : "src";
 
-#define IRON_WEB_SRC_COUNT 18
+#define IRON_WEB_SRC_COUNT 22
     const char *rel_paths[IRON_WEB_SRC_COUNT] = {
         "util/stb_ds_impl.c",
         "util/arena.c",
         "util/strbuf.c",
         "runtime/iron_string.c",
+        "runtime/iron_leakcheck.c",
+        "runtime/iron_net_init.c",
+        "runtime/iron_oom.c",
+        "runtime/iron_os.c",
         "runtime/iron_rc.c",
         "runtime/iron_builtins.c",
         "runtime/iron_threads.c",
@@ -853,34 +845,16 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
 
     /* WEB-ASSET-01/02/04/05: per-asset preload mapping strings.
      * Heap-allocated; freed on every return path below. */
-    char *preload_mappings[16] = {0};
+    enum { max_preloads = 16 };
+    char *preload_mappings[max_preloads] = {0};
     int   preload_count        = 0;
 
-    /* 4. Build the emcc argv.
-     *
-     *    Layout:
-     *      [0]     emcc
-     *      [1..12] canonical flags (12 entries from IRON_WEB_CANONICAL_FLAGS)
-     *      [13..15] release flag set (3 entries) OR [13..16] debug flag set (4 entries, includes -gsource-map)
-     *      [16]    --shell-file  (Phase 9 Plan 02)
-     *      [17]    <shell_path>  (cfg->shell or temp file)
-     *      [18]    -o
-     *      [19]    dist/web/index.html
-     *      [20..22] -I include paths (src, stdlib, vendor)
-     *      [23]    c_file_path (emitted C from emit_web_module)
-     *      [24..36] 13 Iron runtime/stdlib source files
-     *      [37..47] raylib entries when opts.use_raylib: 6 vendor raylib .c files +
-     *                2 Iron shim .c files + -DPLATFORM_WEB +
-     *                -DGRAPHICS_API_OPENGL_ES2 + -I<lib>/vendor/raylib (11 slots)
-     *      [48..63] up to 8 --preload-file pairs (8 assets × 2 slots)
-     *      [64]    NULL terminator
-     *
-     *    High-water mark with release flags and every feature on: 64 slots used;
-     *    debug adds one more slot, still leaving safe margin.
-     *    Allocate 80 slots — safe margin for future phases.
-     */
-    const int max_argv = 80;
-    const char *argv[80];
+    /* Fixed arguments include the compiler and SIMD flag, up to four build
+     * flags, shell/output paths, three includes, the C input, three raylib
+     * flags, and the terminating NULL. Each asset adds a flag and a path. */
+    const char *argv[1 + 1 + sizeof(IRON_WEB_CANONICAL_FLAGS) / sizeof(IRON_WEB_CANONICAL_FLAGS[0])
+                    + 4 + 4 + 3 + 1 + IRON_WEB_SRC_COUNT + IRON_WEB_RAYLIB_SRC_COUNT
+                    + 3 + 2 * max_preloads + 1];
     int n = 0;
 
     argv[n++] = emcc_path;
@@ -981,7 +955,7 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
      */
     if (cfg && cfg->assets && cfg->asset_count > 0) {
         const char *eff_toml_dir = toml_dir ? toml_dir : ".";
-        for (int ai = 0; ai < cfg->asset_count && ai < 16; ai++) {
+        for (int ai = 0; ai < cfg->asset_count && ai < max_preloads; ai++) {
             const char *rel = cfg->assets[ai];
             if (!rel || !*rel) continue;
 
@@ -1104,7 +1078,6 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
         return 1;
     }
 
-    (void)max_argv; /* suppress unused-variable warning */
     fprintf(stderr, "Built: dist/web/index.html\n");
     return 0;
 }

@@ -26,8 +26,14 @@ func main() {
         val width = tail + 1
         val slice = source.slice(1, width + 1)
         val block = U8x64.load_or(slice, 0, 255)
+        assert((block == 255).bits() == ((~UInt64(0) << tail) << 1), "packed lane order")
         assert((block == 255).count() == 64 - width, "filled lane count")
         assert(block[width - 1] == source[width], "last valid lane")
+    }
+    val lanes = U8x32.load(source, 0)
+    for i in range(32) {
+        val selected = lanes == U8x32.splat(source[i])
+        assert(selected.bits() == (UInt64(1) << i), "32-byte mask lane order")
     }
     val indices = U8x16.iota()
     val mask: Mask[UInt8, 16] = indices >= 8

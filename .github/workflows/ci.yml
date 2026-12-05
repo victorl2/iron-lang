@@ -270,7 +270,7 @@ jobs:
           ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
   native-release:
-    needs: changes
+    needs: [scope, changes]
     if: needs.changes.outputs.ci == 'true'
     # REG-01 (Phase 66): Linux Release CI job — the missing signal that would
     # have caught the Phase 65/66 motivating SIGSEGV months earlier. The
@@ -332,6 +332,29 @@ jobs:
         run: |
           chmod +x tests/integration/run_integration.sh
           tests/integration/run_integration.sh build/iron
+
+      - name: Read Emscripten version for the JSON smoke test
+        if: contains(fromJSON(needs.scope.outputs.suites), 'json_web')
+        id: json_emsdk
+        run: echo "version=$(cat .emsdk-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: mymindstorm/setup-emsdk@v14
+        if: contains(fromJSON(needs.scope.outputs.suites), 'json_web')
+        with:
+          version: ${{ steps.json_emsdk.outputs.version }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Execute the WebAssembly JSON parser with SIMD enabled and disabled
+        if: contains(fromJSON(needs.scope.outputs.suites), 'json_web')
+        run: |
+          compiler="$PWD/build/ironc"
+          fixture="$PWD/tests/integration/web/json_vector.iron"
+          cd "$RUNNER_TEMP"
+          for mode in baseline off; do
+            "$compiler" build --release --target=web --simd="$mode" "$fixture"
+            actual=$(node dist/web/index.js)
+            test "$actual" = "true false" || { echo "Unexpected output [$actual]"; exit 1; }
+          done
 
   # This exact check name is required by branch protection. Include each
   # selected owner's result so package-only changes are gated by their tests.

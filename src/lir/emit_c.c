@@ -4505,6 +4505,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         } else {
             zero = "{0}";
         }
+        if (g_emit_line_directives && instr->const_null.synthetic_receiver &&
+            strcmp(zero, "{0}") == 0) {
+            if (!is_hoisted) {
+                iron_strbuf_appendf(sb, "%s ", c_type);
+                emit_val(sb, instr->id);
+                iron_strbuf_appendf(sb, "; ");
+            }
+            iron_strbuf_appendf(sb, "IRON_DEBUG_ZERO_RECEIVER(");
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, ");\n");
+            break;
+        }
         if (!is_hoisted) {
             iron_strbuf_appendf(sb, "%s ", c_type);
             emit_val(sb, instr->id);
@@ -11009,6 +11021,13 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     }
 }
 
+void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced) {
+    for (int i = 0; i < ctx->module->func_count; i++) {
+        IronLIR_Func *fn = ctx->module->funcs[i];
+        if (fn && !fn->is_extern && fn != replaced) emit_func_signature(&ctx->prototypes, fn, ctx, true);
+    }
+}
+
 void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, bool with_newline) {
     emit_signature(sb, fn, ctx, with_newline, false);
 }
@@ -13964,6 +13983,329 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     ctx->adt_boxed_allocas = NULL;
 }
 
+void emit_interface_dispatchers(EmitCtx *ctx) {
+    if (ctx->iface_reg) {
+        /* The dispatch keys below are assembled in a reusable stack buffer. */
+        sh_new_strdup(ctx->specialization_registry);
+        for (int ri = 0; ri < shlen(ctx->iface_reg->map); ri++) {
+            Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
+            /* (emitted even without implementors; see emit_structs.c) */
+
+            const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx->arena);
+
+            /* Phase 49: Register interface dispatch functions in specialization
+             * registry to prevent duplicate emission of the same (func, type) pair */
+            {
+                char spec_key[512];
+                snprintf(spec_key, sizeof(spec_key), "__dispatch:%s", entry->iface_name);
+                if (shgeti(ctx->specialization_registry, spec_key) >= 0) continue;
+                shput(ctx->specialization_registry, spec_key, iface_mangled);
+            }
+
+            /* Build lowercased dispatch function name prefix:
+             * Iron_Shape → Iron_shape (matches hir_to_lir method call mangling) */
+            size_t iml = strlen(entry->iface_name);
+            char *iface_lower = (char *)iron_arena_alloc(ctx->arena, 5 + iml + 1, 1);
+            if (!iface_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_lower");
+            memcpy(iface_lower, "Iron_", 5);
+            for (size_t ci = 0; ci < iml; ci++) {
+                char ch = entry->iface_name[ci];
+                iface_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
+                    ? (char)(ch + ('a' - 'A')) : ch;
+            }
+            iface_lower[5 + iml] = '\0';
+
+            /* Generate one dispatch function per interface method */
+            for (int mi = 0; mi < entry->iface_decl->method_count; mi++) {
+                Iron_Node *sig_node = entry->iface_decl->method_sigs[mi];
+                if (!sig_node || sig_node->kind != IRON_NODE_FUNC_DECL) continue;
+                Iron_FuncDecl *sig = (Iron_FuncDecl *)sig_node;
+                /* Static functions and signatures built from Self are not
+                 * callable through an interface value (E0354). */
+                if (!iron_iface_sig_dispatchable(sig)) continue;
+
+                const char *ret_type_c = "void";
+                bool has_return = false;
+                /* `-> Self`: each implementor returns itself; the dispatcher
+                 * returns the interface, boxing the concrete result. */
+                bool returns_self = sig->return_type &&
+                    sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION &&
+                    (((Iron_TypeAnnotation *)sig->return_type)->is_self_type ||
+                     (((Iron_TypeAnnotation *)sig->return_type)->name &&
+                      strcmp(((Iron_TypeAnnotation *)sig->return_type)->name, "Self") == 0));
+                if (returns_self) {
+                    ret_type_c = iface_mangled;
+                    has_return = true;
+                } else if (sig->resolved_return_type) {
+                    ret_type_c = emit_type_to_c(sig->resolved_return_type, ctx);
+                    has_return = (sig->resolved_return_type->kind != IRON_TYPE_VOID);
+                } else if (sig->return_type) {
+                    /* Fall back to type annotation for interface method signatures
+                     * where resolved_return_type may not be set */
+                    if (sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
+                        Iron_TypeAnnotation *rta = (Iron_TypeAnnotation *)sig->return_type;
+                        ret_type_c = emit_annotation_to_c(rta->name, ctx);
+                        has_return = (strcmp(ret_type_c, "void") != 0);
+                    }
+                }
+
+                /* Build parameter list: self + extra params.
+                 * Mutating interface methods (not readonly/pure) take the
+                 * union by POINTER so the implementor mutates the caller's
+                 * storage in place; readonly/pure keep the by-value form so
+                 * rvalues and val bindings dispatch unchanged. Call sites
+                 * pass `&slot` via self_by_addr (hir_to_lir.c). */
+                bool sig_is_mut = !(sig->is_readonly || sig->is_pure);
+                Iron_StrBuf param_buf = iron_strbuf_create(128);
+                iron_strbuf_appendf(&param_buf, "%s %sself", iface_mangled,
+                                    sig_is_mut ? "*" : "");
+                for (int pi = 0; pi < sig->param_count; pi++) {
+                    Iron_Param *p = (Iron_Param *)sig->params[pi];
+                    const char *pt = "void*";
+                    /* The resolved type spells `String?` and `[Int]`; the
+                     * annotation's bare name gave Iron_String for a String?
+                     * parameter, which the implementor takes as an
+                     * Iron_Optional_Iron_String. */
+                    if (p->resolved_type) {
+                        pt = emit_type_to_c(p->resolved_type, ctx);
+                    } else if (p->type_ann) {
+                        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)p->type_ann;
+                        pt = emit_annotation_to_c(ta->name, ctx);
+                    }
+                    iron_strbuf_appendf(&param_buf, ", %s %s", pt,
+                                        emit_c_user_identifier(p->name, ctx->arena));
+                }
+                const char *params = iron_arena_strdup(ctx->arena,
+                    iron_strbuf_get(&param_buf), param_buf.len);
+                if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
+                iron_strbuf_free(&param_buf);
+
+                /* Prototype — use lowercased name to match call site mangling */
+                iron_strbuf_appendf(&ctx->prototypes,
+                    "static inline %s %s_%s(%s);\n",
+                    ret_type_c, iface_lower, sig->name, params);
+
+                /* Build argument forwarding string (extra params only) */
+                Iron_StrBuf fwd_buf = iron_strbuf_create(64);
+                for (int pi = 0; pi < sig->param_count; pi++) {
+                    Iron_Param *p = (Iron_Param *)sig->params[pi];
+                    iron_strbuf_appendf(&fwd_buf, ", %s",
+                                        emit_c_user_identifier(p->name, ctx->arena));
+                }
+                const char *fwd_args = iron_arena_strdup(ctx->arena,
+                    iron_strbuf_get(&fwd_buf), fwd_buf.len);
+                if (!fwd_args) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_fwd_args");
+                iron_strbuf_free(&fwd_buf);
+
+                /* Implementation — use lowercased name */
+                iron_strbuf_appendf(&ctx->lifted_funcs,
+                    "static inline %s %s_%s(%s) {\n"
+                    "    switch(self%stag) {\n",
+                    ret_type_c, iface_lower, sig->name, params,
+                    sig_is_mut ? "->" : ".");
+
+                for (int ji = 0; ji < entry->impl_count; ji++) {
+                    Iron_IfaceImpl *impl = &entry->impls[ji];
+                    if (!impl->is_alive) continue;
+                    const char *impl_c = emit_c_user_identifier(
+                        impl->type_name, ctx->arena);
+                    /* Build lowercased concrete method name: Iron_circle_area */
+                    size_t tnl = strlen(impl->type_name);
+                    char *impl_lower = (char *)iron_arena_alloc(ctx->arena, 5 + tnl + 1, 1);
+                    if (!impl_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_impl_lower");
+                    memcpy(impl_lower, "Iron_", 5);
+                    for (size_t ci = 0; ci < tnl; ci++) {
+                        char ch = impl->type_name[ci];
+                        impl_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
+                            ? (char)(ch + ('a' - 'A')) : ch;
+                    }
+                    impl_lower[5 + tnl] = '\0';
+                    /* Phase 48-03: dereference pointer for indirect (large) variants */
+                    char ikey[512];
+                    snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
+                    bool is_indirect = (ctx->indirect_variants &&
+                                        shgeti(ctx->indirect_variants, ikey) >= 0);
+
+                    /* The receiver ABI is the callee's to decide: Phase 82
+                     * default-mutating methods take a pointer receiver, while
+                     * readonly/pure take the value (MUTTIER-05). Read it off the
+                     * concrete method's LIR signature — the same source this
+                     * emitter uses for its prototype — rather than assuming a
+                     * value receiver, which passed a struct where a pointer was
+                     * expected and failed to compile for every mutating impl. */
+                    bool recv_is_ptr = false;
+                    const char *callee = NULL;
+                    bool wants_self_gen = false;
+                    {
+                        char want[512];
+                        snprintf(want, sizeof(want), "%s_%s", impl_lower, sig->name);
+                        char ir_want[512];
+                        snprintf(ir_want, sizeof(ir_want), "%s_%s",
+                                 impl->type_name, sig->name);
+                        for (int fi = 0; fi < ctx->module->func_count; fi++) {
+                            IronLIR_Func *f = ctx->module->funcs[fi];
+                            if (!f || !f->name) continue;
+                            const char *cname = emit_mangle_func_name(f->name, ctx->arena);
+                            /* The method of a generic instance keeps the case
+                             * of its type arguments (Iron_gh__Gp__Int_show for
+                             * GH[Gp[Int]]), and the method of a type whose
+                             * name collides with a C keyword is encoded whole
+                             * (`_Alignas.h`): call it by its own name. */
+                            if (cname && (strcmp(f->name, ir_want) == 0 ||
+                                          emit_ascii_caseeq(cname, want))) {
+                                callee = cname;
+                                /* Same predicate emit_func_signature uses to
+                                 * decide `T *_v1` for the receiver slot. */
+                                recv_is_ptr = f->is_mut_receiver_method &&
+                                              f->param_count > 0;
+                                wants_self_gen = f->needs_self_gen;
+                                break;
+                            }
+                        }
+                    }
+                    if (!callee) {
+                        size_t cl = strlen(impl_lower) + 1 + strlen(sig->name) + 1;
+                        char *fallback = (char *)iron_arena_alloc(ctx->arena, cl, 1);
+                        if (!fallback) iron_oom_abort("emit_c.c:iface dispatch impl name");
+                        snprintf(fallback, cl, "%s_%s", impl_lower, sig->name);
+                        callee = fallback;
+                    }
+                    /* The receiver's generation a caller handed over (#542)
+                     * goes to an implementor that reads it; for any other
+                     * it is cleared, so no later method reads it. */
+                    const char *gen_reset = (sig_is_mut && !wants_self_gen) ? "iron_self_gen = 0; " : "";
+                    /* The union holds the payload by value (direct) or by
+                     * pointer (indirect); adjust to whatever the callee wants. */
+                    const char *recv_prefix = recv_is_ptr
+                        ? (is_indirect ? ""  : "&")
+                        : (is_indirect ? "*" : "");
+                    if (returns_self) {
+                        iron_strbuf_appendf(&ctx->lifted_funcs,
+                            "        case %s_TAG_%s: %sreturn %s_from_%s(%s(%sself%sdata.%s%s));\n",
+                            iface_mangled, impl_c, gen_reset,
+                            iface_mangled, impl_c,
+                            callee,
+                            recv_prefix,
+                            sig_is_mut ? "->" : ".",
+                            impl_c,
+                            fwd_args);
+                    } else {
+                        iron_strbuf_appendf(&ctx->lifted_funcs,
+                            "        case %s_TAG_%s: %s%s%s(%sself%sdata.%s%s); break;\n",
+                            iface_mangled, impl_c, gen_reset,
+                            has_return ? "return " : "",
+                            callee,
+                            recv_prefix,
+                            sig_is_mut ? "->" : ".",
+                            impl_c,
+                            fwd_args);
+                    }
+                }
+
+                {
+                    const char *default_ret = "break;";
+                    if (has_return && !returns_self) {
+                        if (strcmp(ret_type_c, "Iron_String") == 0) {
+                            default_ret = "return iron_string_from_literal(\"\", 0);";
+                        } else if (strcmp(ret_type_c, "bool") == 0) {
+                            default_ret = "return false;";
+                        } else if (strcmp(ret_type_c, "double") == 0 ||
+                                   strcmp(ret_type_c, "float") == 0) {
+                            default_ret = "return 0.0;";
+                        } else {
+                            /* Unreachable, but it must type-check: a zeroed
+                             * value of the return type (an enum, object or
+                             * list returned through the interface is a
+                             * struct, where `return 0` does not compile). */
+                            size_t dl = strlen(ret_type_c) * 2 + 64;
+                            char *z = (char *)iron_arena_alloc(ctx->arena, dl, 1);
+                            if (!z) iron_oom_abort("emit_c.c:iface dispatch default return");
+                            snprintf(z, dl, "{ %s zero; iron_mem_set(&zero, 0, sizeof zero); return zero; }",
+                                     ret_type_c);
+                            default_ret = z;
+                        }
+                    }
+                    if (returns_self) {
+                        iron_strbuf_appendf(&ctx->lifted_funcs,
+                            "        default: { %s zero; iron_mem_set(&zero, 0, sizeof zero); return zero; }\n"
+                            "    }\n"
+                            "}\n\n",
+                            iface_mangled);
+                    } else {
+                        iron_strbuf_appendf(&ctx->lifted_funcs,
+                            "        default: %s\n"
+                            "    }\n"
+                            "}\n\n",
+                            default_ret);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void emit_program_main(EmitCtx *ctx) {
+    const IronLIR_Module *module = ctx->module;
+    /* Module-global lifecycle (2026-07 remediation):
+     *   __iron_module_init   — runs every referenced top-level binding's
+     *                          initializer in DECLARATION order, after
+     *                          iron_runtime_init and BEFORE Iron_main,
+     *                          so init side effects precede main's first
+     *                          statement and run exactly once.
+     *   __iron_module_deinit — synthesized only when some global owns a
+     *                          droppable/rc resource; releases in REVERSE
+     *                          declaration order after Iron_main returns
+     *                          (module-scope DROP-02 mirror), before
+     *                          runtime shutdown and before any atexit
+     *                          handler (e.g. the debug rc leak dump).
+     *                          Not reached on panic/abort paths — no
+     *                          drop guarantees exist on panic. */
+    bool has_module_deinit = false;
+    for (int di = 0; di < module->func_count; di++) {
+        if (module->funcs[di] && module->funcs[di]->name &&
+            strcmp(module->funcs[di]->name, "__iron_module_deinit") == 0) {
+            has_module_deinit = true;
+            break;
+        }
+    }
+    iron_strbuf_appendf(&ctx->main_wrapper,
+                         "int main(int argc, char** argv) {\n");
+    iron_strbuf_appendf(&ctx->main_wrapper,
+                         "    iron_runtime_init(argc, argv);\n");
+    if (module->global_count > 0) {
+        iron_strbuf_appendf(&ctx->main_wrapper,
+                             "    __iron_module_init();\n");
+    }
+    /* `func main(args: [String])` receives the command-line arguments
+     * after the program name; main borrows the list, freed here. */
+    bool main_takes_args = false;
+    for (int di = 0; di < module->func_count; di++) {
+        if (module->funcs[di] && module->funcs[di]->name &&
+            strcmp(module->funcs[di]->name, "main") == 0) {
+            main_takes_args = module->funcs[di]->param_count == 1;
+            break;
+        }
+    }
+    if (main_takes_args) {
+        iron_strbuf_appendf(&ctx->main_wrapper,
+                             "    Iron_List_Iron_String iron_main_args = iron_runtime_args();\n"
+                             "    Iron_main(iron_main_args);\n"
+                             "    Iron_List_Iron_String_free(&iron_main_args);\n");
+    } else {
+        iron_strbuf_appendf(&ctx->main_wrapper,
+                             "    Iron_main();\n");
+    }
+    if (has_module_deinit) {
+        iron_strbuf_appendf(&ctx->main_wrapper,
+                             "    __iron_module_deinit();\n");
+    }
+    iron_strbuf_appendf(&ctx->main_wrapper,
+                         "    iron_runtime_shutdown();\n");
+    iron_strbuf_appendf(&ctx->main_wrapper,
+                         "    return 0;\n");
+    iron_strbuf_appendf(&ctx->main_wrapper, "}\n");
+}
+
 /* ── Main entry point ─────────────────────────────────────────────────────── */
 
 const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
@@ -14546,11 +14888,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     emit_resolve_resource_calls(&ctx);
 
     /* ── Phase 3: Function prototypes ────────────────────────────────────── */
-    for (int i = 0; i < module->func_count; i++) {
-        IronLIR_Func *fn = module->funcs[i];
-        if (fn->is_extern) continue;
-        emit_func_signature(&ctx.prototypes, fn, &ctx, true);
-    }
+    emit_defined_func_prototypes(&ctx, NULL);
 
     /* Auto-generate C prototypes for extern functions whose parameter types
      * are resolved. Shared with emit_web_module so the web target also
@@ -14919,263 +15257,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
         iron_strbuf_appendf(&ctx.prototypes, "\n");
     }
 
-    /* ── Phase 3b: Interface dispatch functions ────────────────────────────── */
-    if (ctx.iface_reg) {
-        for (int ri = 0; ri < shlen(ctx.iface_reg->map); ri++) {
-            Iron_IfaceEntry *entry = &ctx.iface_reg->map[ri].value;
-            /* (emitted even without implementors; see emit_structs.c) */
-
-            const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx.arena);
-
-            /* Phase 49: Register interface dispatch functions in specialization
-             * registry to prevent duplicate emission of the same (func, type) pair */
-            {
-                char spec_key[512];
-                snprintf(spec_key, sizeof(spec_key), "__dispatch:%s", entry->iface_name);
-                if (shgeti(ctx.specialization_registry, spec_key) >= 0) continue;
-                shput(ctx.specialization_registry, spec_key, iface_mangled);
-            }
-
-            /* Build lowercased dispatch function name prefix:
-             * Iron_Shape → Iron_shape (matches hir_to_lir method call mangling) */
-            size_t iml = strlen(entry->iface_name);
-            char *iface_lower = (char *)iron_arena_alloc(ctx.arena, 5 + iml + 1, 1);
-            if (!iface_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_lower");
-            memcpy(iface_lower, "Iron_", 5);
-            for (size_t ci = 0; ci < iml; ci++) {
-                char ch = entry->iface_name[ci];
-                iface_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
-                    ? (char)(ch + ('a' - 'A')) : ch;
-            }
-            iface_lower[5 + iml] = '\0';
-
-            /* Generate one dispatch function per interface method */
-            for (int mi = 0; mi < entry->iface_decl->method_count; mi++) {
-                Iron_Node *sig_node = entry->iface_decl->method_sigs[mi];
-                if (!sig_node || sig_node->kind != IRON_NODE_FUNC_DECL) continue;
-                Iron_FuncDecl *sig = (Iron_FuncDecl *)sig_node;
-                /* Static functions and signatures built from Self are not
-                 * callable through an interface value (E0354). */
-                if (!iron_iface_sig_dispatchable(sig)) continue;
-
-                const char *ret_type_c = "void";
-                bool has_return = false;
-                /* `-> Self`: each implementor returns itself; the dispatcher
-                 * returns the interface, boxing the concrete result. */
-                bool returns_self = sig->return_type &&
-                    sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION &&
-                    (((Iron_TypeAnnotation *)sig->return_type)->is_self_type ||
-                     (((Iron_TypeAnnotation *)sig->return_type)->name &&
-                      strcmp(((Iron_TypeAnnotation *)sig->return_type)->name, "Self") == 0));
-                if (returns_self) {
-                    ret_type_c = iface_mangled;
-                    has_return = true;
-                } else if (sig->resolved_return_type) {
-                    ret_type_c = emit_type_to_c(sig->resolved_return_type, &ctx);
-                    has_return = (sig->resolved_return_type->kind != IRON_TYPE_VOID);
-                } else if (sig->return_type) {
-                    /* Fall back to type annotation for interface method signatures
-                     * where resolved_return_type may not be set */
-                    if (sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
-                        Iron_TypeAnnotation *rta = (Iron_TypeAnnotation *)sig->return_type;
-                        ret_type_c = emit_annotation_to_c(rta->name, &ctx);
-                        has_return = (strcmp(ret_type_c, "void") != 0);
-                    }
-                }
-
-                /* Build parameter list: self + extra params.
-                 * Mutating interface methods (not readonly/pure) take the
-                 * union by POINTER so the implementor mutates the caller's
-                 * storage in place; readonly/pure keep the by-value form so
-                 * rvalues and val bindings dispatch unchanged. Call sites
-                 * pass `&slot` via self_by_addr (hir_to_lir.c). */
-                bool sig_is_mut = !(sig->is_readonly || sig->is_pure);
-                Iron_StrBuf param_buf = iron_strbuf_create(128);
-                iron_strbuf_appendf(&param_buf, "%s %sself", iface_mangled,
-                                    sig_is_mut ? "*" : "");
-                for (int pi = 0; pi < sig->param_count; pi++) {
-                    Iron_Param *p = (Iron_Param *)sig->params[pi];
-                    const char *pt = "void*";
-                    /* The resolved type spells `String?` and `[Int]`; the
-                     * annotation's bare name gave Iron_String for a String?
-                     * parameter, which the implementor takes as an
-                     * Iron_Optional_Iron_String. */
-                    if (p->resolved_type) {
-                        pt = emit_type_to_c(p->resolved_type, &ctx);
-                    } else if (p->type_ann) {
-                        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)p->type_ann;
-                        pt = emit_annotation_to_c(ta->name, &ctx);
-                    }
-                    iron_strbuf_appendf(&param_buf, ", %s %s", pt,
-                                        emit_c_user_identifier(p->name, ctx.arena));
-                }
-                const char *params = iron_arena_strdup(ctx.arena,
-                    iron_strbuf_get(&param_buf), param_buf.len);
-                if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
-                iron_strbuf_free(&param_buf);
-
-                /* Prototype — use lowercased name to match call site mangling */
-                iron_strbuf_appendf(&ctx.prototypes,
-                    "static inline %s %s_%s(%s);\n",
-                    ret_type_c, iface_lower, sig->name, params);
-
-                /* Build argument forwarding string (extra params only) */
-                Iron_StrBuf fwd_buf = iron_strbuf_create(64);
-                for (int pi = 0; pi < sig->param_count; pi++) {
-                    Iron_Param *p = (Iron_Param *)sig->params[pi];
-                    iron_strbuf_appendf(&fwd_buf, ", %s",
-                                        emit_c_user_identifier(p->name, ctx.arena));
-                }
-                const char *fwd_args = iron_arena_strdup(ctx.arena,
-                    iron_strbuf_get(&fwd_buf), fwd_buf.len);
-                if (!fwd_args) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_fwd_args");
-                iron_strbuf_free(&fwd_buf);
-
-                /* Implementation — use lowercased name */
-                iron_strbuf_appendf(&ctx.lifted_funcs,
-                    "static inline %s %s_%s(%s) {\n"
-                    "    switch(self%stag) {\n",
-                    ret_type_c, iface_lower, sig->name, params,
-                    sig_is_mut ? "->" : ".");
-
-                for (int ji = 0; ji < entry->impl_count; ji++) {
-                    Iron_IfaceImpl *impl = &entry->impls[ji];
-                    if (!impl->is_alive) continue;
-                    const char *impl_c = emit_c_user_identifier(
-                        impl->type_name, ctx.arena);
-                    /* Build lowercased concrete method name: Iron_circle_area */
-                    size_t tnl = strlen(impl->type_name);
-                    char *impl_lower = (char *)iron_arena_alloc(ctx.arena, 5 + tnl + 1, 1);
-                    if (!impl_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_impl_lower");
-                    memcpy(impl_lower, "Iron_", 5);
-                    for (size_t ci = 0; ci < tnl; ci++) {
-                        char ch = impl->type_name[ci];
-                        impl_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
-                            ? (char)(ch + ('a' - 'A')) : ch;
-                    }
-                    impl_lower[5 + tnl] = '\0';
-                    /* Phase 48-03: dereference pointer for indirect (large) variants */
-                    char ikey[512];
-                    snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
-                    bool is_indirect = (ctx.indirect_variants &&
-                                        shgeti(ctx.indirect_variants, ikey) >= 0);
-
-                    /* The receiver ABI is the callee's to decide: Phase 82
-                     * default-mutating methods take a pointer receiver, while
-                     * readonly/pure take the value (MUTTIER-05). Read it off the
-                     * concrete method's LIR signature — the same source this
-                     * emitter uses for its prototype — rather than assuming a
-                     * value receiver, which passed a struct where a pointer was
-                     * expected and failed to compile for every mutating impl. */
-                    bool recv_is_ptr = false;
-                    const char *callee = NULL;
-                    bool wants_self_gen = false;
-                    {
-                        char want[512];
-                        snprintf(want, sizeof(want), "%s_%s", impl_lower, sig->name);
-                        char ir_want[512];
-                        snprintf(ir_want, sizeof(ir_want), "%s_%s",
-                                 impl->type_name, sig->name);
-                        for (int fi = 0; fi < ctx.module->func_count; fi++) {
-                            IronLIR_Func *f = ctx.module->funcs[fi];
-                            if (!f || !f->name) continue;
-                            const char *cname = emit_mangle_func_name(f->name, ctx.arena);
-                            /* The method of a generic instance keeps the case
-                             * of its type arguments (Iron_gh__Gp__Int_show for
-                             * GH[Gp[Int]]), and the method of a type whose
-                             * name collides with a C keyword is encoded whole
-                             * (`_Alignas.h`): call it by its own name. */
-                            if (cname && (strcmp(f->name, ir_want) == 0 ||
-                                          emit_ascii_caseeq(cname, want))) {
-                                callee = cname;
-                                /* Same predicate emit_func_signature uses to
-                                 * decide `T *_v1` for the receiver slot. */
-                                recv_is_ptr = f->is_mut_receiver_method &&
-                                              f->param_count > 0;
-                                wants_self_gen = f->needs_self_gen;
-                                break;
-                            }
-                        }
-                    }
-                    if (!callee) {
-                        size_t cl = strlen(impl_lower) + 1 + strlen(sig->name) + 1;
-                        char *fallback = (char *)iron_arena_alloc(ctx.arena, cl, 1);
-                        if (!fallback) iron_oom_abort("emit_c.c:iface dispatch impl name");
-                        snprintf(fallback, cl, "%s_%s", impl_lower, sig->name);
-                        callee = fallback;
-                    }
-                    /* The receiver's generation a caller handed over (#542)
-                     * goes to an implementor that reads it; for any other
-                     * it is cleared, so no later method reads it. */
-                    const char *gen_reset = (sig_is_mut && !wants_self_gen) ? "iron_self_gen = 0; " : "";
-                    /* The union holds the payload by value (direct) or by
-                     * pointer (indirect); adjust to whatever the callee wants. */
-                    const char *recv_prefix = recv_is_ptr
-                        ? (is_indirect ? ""  : "&")
-                        : (is_indirect ? "*" : "");
-                    if (returns_self) {
-                        iron_strbuf_appendf(&ctx.lifted_funcs,
-                            "        case %s_TAG_%s: %sreturn %s_from_%s(%s(%sself%sdata.%s%s));\n",
-                            iface_mangled, impl_c, gen_reset,
-                            iface_mangled, impl_c,
-                            callee,
-                            recv_prefix,
-                            sig_is_mut ? "->" : ".",
-                            impl_c,
-                            fwd_args);
-                    } else {
-                        iron_strbuf_appendf(&ctx.lifted_funcs,
-                            "        case %s_TAG_%s: %s%s%s(%sself%sdata.%s%s); break;\n",
-                            iface_mangled, impl_c, gen_reset,
-                            has_return ? "return " : "",
-                            callee,
-                            recv_prefix,
-                            sig_is_mut ? "->" : ".",
-                            impl_c,
-                            fwd_args);
-                    }
-                }
-
-                {
-                    const char *default_ret = "break;";
-                    if (has_return && !returns_self) {
-                        if (strcmp(ret_type_c, "Iron_String") == 0) {
-                            default_ret = "return iron_string_from_literal(\"\", 0);";
-                        } else if (strcmp(ret_type_c, "bool") == 0) {
-                            default_ret = "return false;";
-                        } else if (strcmp(ret_type_c, "double") == 0 ||
-                                   strcmp(ret_type_c, "float") == 0) {
-                            default_ret = "return 0.0;";
-                        } else {
-                            /* Unreachable, but it must type-check: a zeroed
-                             * value of the return type (an enum, object or
-                             * list returned through the interface is a
-                             * struct, where `return 0` does not compile). */
-                            size_t dl = strlen(ret_type_c) * 2 + 64;
-                            char *z = (char *)iron_arena_alloc(ctx.arena, dl, 1);
-                            if (!z) iron_oom_abort("emit_c.c:iface dispatch default return");
-                            snprintf(z, dl, "{ %s zero; iron_mem_set(&zero, 0, sizeof zero); return zero; }",
-                                     ret_type_c);
-                            default_ret = z;
-                        }
-                    }
-                    if (returns_self) {
-                        iron_strbuf_appendf(&ctx.lifted_funcs,
-                            "        default: { %s zero; iron_mem_set(&zero, 0, sizeof zero); return zero; }\n"
-                            "    }\n"
-                            "}\n\n",
-                            iface_mangled);
-                    } else {
-                        iron_strbuf_appendf(&ctx.lifted_funcs,
-                            "        default: %s\n"
-                            "    }\n"
-                            "}\n\n",
-                            default_ret);
-                    }
-                }
-            }
-        }
-    }
+    emit_interface_dispatchers(&ctx);
 
     /* ── Phase 3.9 (2026-07 remediation): module-global statics ───────────
      * One zero-initialized file-scope static per referenced top-level
@@ -15264,64 +15346,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
 
     /* ── Phase 5: main() wrapper ──────────────────────────────────────────── */
     if (has_main && !module->test_mode) {
-        /* Module-global lifecycle (2026-07 remediation):
-         *   __iron_module_init   — runs every referenced top-level binding's
-         *                          initializer in DECLARATION order, after
-         *                          iron_runtime_init and BEFORE Iron_main,
-         *                          so init side effects precede main's first
-         *                          statement and run exactly once.
-         *   __iron_module_deinit — synthesized only when some global owns a
-         *                          droppable/rc resource; releases in REVERSE
-         *                          declaration order after Iron_main returns
-         *                          (module-scope DROP-02 mirror), before
-         *                          runtime shutdown and before any atexit
-         *                          handler (e.g. the debug rc leak dump).
-         *                          Not reached on panic/abort paths — no
-         *                          drop guarantees exist on panic. */
-        bool has_module_deinit = false;
-        for (int di = 0; di < module->func_count; di++) {
-            if (module->funcs[di] && module->funcs[di]->name &&
-                strcmp(module->funcs[di]->name, "__iron_module_deinit") == 0) {
-                has_module_deinit = true;
-                break;
-            }
-        }
-        iron_strbuf_appendf(&ctx.main_wrapper,
-                             "int main(int argc, char** argv) {\n");
-        iron_strbuf_appendf(&ctx.main_wrapper,
-                             "    iron_runtime_init(argc, argv);\n");
-        if (module->global_count > 0) {
-            iron_strbuf_appendf(&ctx.main_wrapper,
-                                 "    __iron_module_init();\n");
-        }
-        /* `func main(args: [String])` receives the command-line arguments
-         * after the program name; main borrows the list, freed here. */
-        bool main_takes_args = false;
-        for (int di = 0; di < module->func_count; di++) {
-            if (module->funcs[di] && module->funcs[di]->name &&
-                strcmp(module->funcs[di]->name, "main") == 0) {
-                main_takes_args = module->funcs[di]->param_count == 1;
-                break;
-            }
-        }
-        if (main_takes_args) {
-            iron_strbuf_appendf(&ctx.main_wrapper,
-                                 "    Iron_List_Iron_String iron_main_args = iron_runtime_args();\n"
-                                 "    Iron_main(iron_main_args);\n"
-                                 "    Iron_List_Iron_String_free(&iron_main_args);\n");
-        } else {
-            iron_strbuf_appendf(&ctx.main_wrapper,
-                                 "    Iron_main();\n");
-        }
-        if (has_module_deinit) {
-            iron_strbuf_appendf(&ctx.main_wrapper,
-                                 "    __iron_module_deinit();\n");
-        }
-        iron_strbuf_appendf(&ctx.main_wrapper,
-                             "    iron_runtime_shutdown();\n");
-        iron_strbuf_appendf(&ctx.main_wrapper,
-                             "    return 0;\n");
-        iron_strbuf_appendf(&ctx.main_wrapper, "}\n");
+        emit_program_main(&ctx);
     }
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */

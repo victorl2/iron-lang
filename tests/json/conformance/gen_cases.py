@@ -231,6 +231,10 @@ def gen_numbers():
         ("100000000000000000000", "10^20"), ("1000000000000000000000", "10^21 (exponent form)"),
         ("123456789012345678901234567890", "30 digit integer"), ("1" + "0" * 308, "10^308 as an integer literal"),
         ("1" + "0" * 309, "10^309 as an integer literal (overflow)"),
+        ("9" * 209 + "e99", "209 integer digits with largest two-digit exponent"),
+        ("1" + "0" * 209 + "e99", "210 integer digits scaled to 10^308"),
+        ("9" * 210 + "e99", "210 integer digits overflow with a two-digit exponent"),
+        ("9" * 308 + "e-1", "308 integer digits with a negative exponent"),
         (str(2 ** 1024), "2^1024 as an integer literal (overflow)"), (str(2 ** 1024 - 2 ** 970), "the overflow threshold exactly (rounds to infinity)"),
         (str(2 ** 1024 - 2 ** 970 - 1), "one below the overflow threshold: largest double"),
         ("0." + "0" * 400 + "1e401", "400 leading fraction zeros scaled back to 1"),
@@ -487,6 +491,14 @@ def gen_utf8_sweep():
             for c in (0x7F, 0x80, 0xBF, 0xC0):
                 for d in (0x41, 0x80, 0xBF, 0xC0):
                     case(bytes([a, b, c, d]), "bytes %02X %02X %02X %02X" % (a, b, c, d))
+    # Start the block with a multibyte character to exercise UTF-8 lane masks.
+    # Walk scalars and invalid sequences across the last lanes of successive blocks.
+    sequences = ("c280", "e0a080", "ed9fbf", "f0908080", "f48fbfbf",
+                 "80", "c1bf", "e09f9f", "eda080", "f08fbfbf", "f4908080", "f5808080", "e282")
+    for offset in (2, 7, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31, 32):
+        prefix = bytes.fromhex("c2a2") + b"a" * (offset - 2)
+        for sequence in sequences:
+            case(prefix + bytes.fromhex(sequence) + b"z" * 20, f"UTF-8 at byte {offset}: {sequence}")
     return m
 
 

@@ -232,7 +232,7 @@ struct IronLIR_Instr {
         /* IRON_LIR_CONST_STRING */
         struct { const char *value; size_t len; } const_str;   /* len 0: strlen(value) */
         /* IRON_LIR_CONST_NULL */
-        struct { int _pad; } const_null;
+        struct { bool synthetic_receiver; } const_null;
 
         /* IRON_LIR_ADD, IRON_LIR_SUB, IRON_LIR_MUL, IRON_LIR_DIV, IRON_LIR_MOD */
         /* IRON_LIR_EQ, IRON_LIR_NEQ, IRON_LIR_LT, IRON_LIR_LTE, IRON_LIR_GT, IRON_LIR_GTE */

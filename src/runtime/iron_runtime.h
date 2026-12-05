@@ -75,6 +75,15 @@
 #else
 #define IRON_CHECK_FN static inline
 #endif
+/* An implicit constructor receiver is initialized on the user's call line.
+ * In an unoptimized Windows build Clang can turn even an eight-byte {0}
+ * into a CRT call. Keep that setup inline so Step In reaches the constructor. */
+#if defined(IRON_DEBUG_TRAPS_ON) && defined(_WIN32)
+#define IRON_DEBUG_ZERO_RECEIVER(v) __builtin_memset_inline(&(v), 0, sizeof(v))
+#else
+#define IRON_DEBUG_ZERO_RECEIVER(v) ((v) = (__typeof__(v)){0})
+#endif
+
 /* True when a debugger is attached and the panic at site_file:site_line
  * (site_file NULL: no site) should stop there; the message, formatted from
  * fmt, is then printed and kept in iron_debug_panic_message. False for a
@@ -1203,7 +1212,7 @@ void iron_rwlock_destroy(iron_rwlock_t *l);
 #define IRON_RWLOCK_DESTROY(l)         iron_rwlock_destroy(&(l))
 
 /* ── Iron_String ────────────────────────────────────────────────────────────
- * 24-byte string type with Small String Optimisation (SSO).
+ * String type with Small String Optimisation (SSO).
  * Strings <= IRON_STRING_SSO_MAX bytes are stored inline without heap
  * allocation. Longer strings are heap-allocated. The intern table
  * deduplicates identical string content for literal strings.
@@ -1216,9 +1225,13 @@ struct iron_string_heap_storage {
     char    *data;
     uint32_t byte_length;
     uint32_t codepoint_count;
-    uint8_t  _padding[7];
+    /* SSO always leaves byte 23 zero, even when its payload is full. */
+    uint8_t  _padding[IRON_STRING_SSO_MAX - sizeof(char *) - 2 * sizeof(uint32_t)];
     uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned */
 };
+
+_Static_assert(offsetof(struct iron_string_heap_storage, flags) == IRON_STRING_SSO_MAX,
+               "heap flags must overlap the last SSO terminator on every pointer width");
 
 struct iron_string_sso_storage {
     /* data[len] holds the terminator, including for a 23-byte string. */

@@ -87,6 +87,8 @@ def parse_canon(s):
                 pos += 1
                 if t == "]":
                     return ("arr", items)
+                if t != ",":
+                    raise ValueError("expected ',' in canonical array")
         if t == "{":
             members = []
             if toks[pos] == "}":
@@ -94,12 +96,17 @@ def parse_canon(s):
                 return ("obj", members)
             while True:
                 k = toks[pos]
+                if not k.startswith("s:") or toks[pos + 1] != ":":
+                    raise ValueError("invalid canonical object member")
+                bytes.fromhex(k[2:])
                 pos += 2            # key, ':'
                 members.append((k, value()))
                 t = toks[pos]
                 pos += 1
                 if t == "}":
                     return ("obj", members)
+                if t != ",":
+                    raise ValueError("expected ',' in canonical object")
         if t in ("null", "true", "false"):
             return (t,)
         if t == "bigint":
@@ -109,6 +116,7 @@ def parse_canon(s):
         if t.startswith("f:"):
             return ("float", float(t[2:]))
         if t.startswith("s:"):
+            bytes.fromhex(t[2:])
             return ("str", t[2:])
         raise ValueError("bad canonical token %r" % t)
 
@@ -189,19 +197,21 @@ def diff(a, b, path="$"):
 
 def interpret(line, policy, doc=""):
     """('reject', why) | ('accept', tree) | ('skip', why)."""
-    if policy and doc.startswith("efbbbf") and line.startswith("OK"):
-        return ("reject", "leading byte order mark (Iron policy)")
-    if line.startswith("ERR"):
-        if "BIGINT" in line.upper() or "big integer" in line.lower():
+    if line.startswith("ERR ") and line[4:].strip():
+        if policy and ("BIGINT" in line.upper() or "big integer" in line.lower()):
             return ("skip", "reference cannot hold a big integer")
         return ("reject", line[4:])
     if not line.startswith("OK "):
-        return ("reject", "unexpected output %r" % line[:60])
+        raise ValueError("unexpected output %r" % line[:60])
     try:
         tree = parse_canon(line[3:])
     except Skip as e:
+        if not policy:
+            raise ValueError("subject returned an unsupported value") from e
         return ("skip", str(e))
     if policy:
+        if doc.startswith("efbbbf"):
+            return ("reject", "leading byte order mark (Iron policy)")
         if depth(tree) > MAX_DEPTH:
             return ("reject", "deeper than %d (Iron policy)" % MAX_DEPTH)
         if bad_numbers(tree):
@@ -227,6 +237,8 @@ def main():
     ap.add_argument("--max-report", type=int, default=20)
     a = ap.parse_args()
     impls = [s.split("=", 1) for s in a.impl]
+    if len(impls) < 2 or len({name for name, _ in impls}) != len(impls):
+        ap.error("specify a subject and at least one reference with distinct names")
     tmp = tempfile.mkdtemp(prefix="difffuzz_")
     batch = a.batch
     if not batch:
@@ -237,7 +249,7 @@ def main():
     results = {}
     for name, cmd in impls:
         lines, rc, err = run_impl(cmd, batch)
-        if len(lines) != len(docs):
+        if rc != 0 or len(lines) != len(docs):
             print("%s: %d results for %d documents (exit %d)\n%s" % (name, len(lines), len(docs), rc, err[-2000:]))
             sys.exit(2)
         results[name] = lines
@@ -248,8 +260,11 @@ def main():
     for name, _ in impls[1:]:
         agree = bad = skipped = acc = 0
         for i, doc in enumerate(docs):
-            s = interpret(results[subject][i], policy=False)
-            r = interpret(results[name][i], policy=True, doc=doc)
+            try:
+                s = interpret(results[subject][i], policy=False)
+                r = interpret(results[name][i], policy=True, doc=doc)
+            except (ValueError, IndexError) as e:
+                sys.exit("%s vs %s: invalid result for document %d: %s" % (subject, name, i, e))
             if r[0] == "skip" or s[0] == "skip":
                 skipped += 1
                 continue

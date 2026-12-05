@@ -116,13 +116,22 @@ Both scanners use the bundled Iron Eisel-Lemire conversion for wider
 decimal significands. The tree and streaming writers share the bundled
 Iron Ryu conversion for shortest-roundtrip float digits.
 
+On the web target the default build uses WebAssembly SIMD128. Compile
+with `--target=web --simd=off` to use scalar operations with the same API.
+
 `JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
 before reading. On failure, `error_message()`, `line()`, `column()` and
 `offset()` provide the same details as `Json.parse_with`.
 
 ```iron
+import json
+
 func main() {
-    val doc = JsonDoc("""\{"name":"Ada","notes":["first","last"]}""")
+    val doc = JsonDoc.vector("""\{"name":"Ada","notes":["first","last"]}""")
+    if doc.error() != 0 {
+        println(doc.error_message())
+        return
+    }
     val name = doc.get("name")
     if name != null { println("{name.string()}") }
 }

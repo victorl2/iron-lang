@@ -196,7 +196,7 @@ IronLIR_Instr *iron_lir_const_string(IronLIR_Func *fn, IronLIR_Block *block,
 IronLIR_Instr *iron_lir_const_null(IronLIR_Func *fn, IronLIR_Block *block,
                                   Iron_Type *type, Iron_Span span) {
     IronLIR_Instr *i = alloc_instr(fn, block, IRON_LIR_CONST_NULL, type, span, true);
-    i->const_null._pad = 0;
+    i->const_null.synthetic_receiver = false;
     return i;
 }
 
