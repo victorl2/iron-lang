@@ -58,10 +58,11 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
                                       uint64_t *string_mask, uint64_t *atom,
                                       uint64_t *special, uint64_t *special_quotes);
 
-/* Copy and classify string bytes, or classify an already decoded string. */
+/* Copy a borrowed byte span (optionally checking for plain ASCII), or
+ * decode one complete quoted JSON token using the strict string scanner. */
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes);
 Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes);
-Iron_String Iron_jsonnative_classified_string(Iron_String s);
+Iron_String Iron_jsonnative_decoded_string(Iron_View_uint8_t bytes, bool *ok);
 
 /* Correctly rounded binary64 bits for an exact, nonzero significand of
  * at most 19 digits. Zero requests the general decimal conversion path. */

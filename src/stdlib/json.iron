@@ -131,7 +131,7 @@ func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.ascii_string(bytes: Bytes) -> String {}
 func JsonNative.copy_string(bytes: Bytes) -> String {}
-func JsonNative.classified_string(s: String) -> String {}
+func JsonNative.decoded_string(bytes: Bytes, var ok: Bool) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
 func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
@@ -464,11 +464,6 @@ func Json.escape_codepoint(text: String, slash: Int, limit: Int) -> (Int, Int) {
 // Validate and decode each byte once. Unescaped strings only need a
 // slice, including those containing well-formed, unescaped UTF-8.
 func Json.append_string(text: String, data: Bytes, quote: Int, close: Int, var strings: [String]) -> Bool {
-    return Json.append_decoded_string(text, data, quote, close, strings, false)
-}
-
-func Json.append_decoded_string(text: String, data: Bytes, quote: Int, close: Int,
-                                var strings: [String], for_tree: Bool) -> Bool {
     var out = StringBuilder()
     var p = quote + 1
     var run = p
@@ -504,14 +499,10 @@ func Json.append_decoded_string(text: String, data: Bytes, quote: Int, close: In
         p = next
         run = p
     }
-    if run == quote + 1 {
-        val bytes = data.slice(run, close)
-        if for_tree { strings.push(JsonNative.ascii_string(bytes)) }
-        else { strings.push(JsonNative.copy_string(bytes)) }
-    } else {
+    if run == quote + 1 { strings.push(JsonNative.copy_string(data.slice(run, close))) }
+    else {
         out.push_bytes(data.slice(run, close))
-        if for_tree { strings.push(JsonNative.classified_string(out.finish())) }
-        else { strings.push(out.finish()) }
+        strings.push(out.finish())
     }
     return true
 }
@@ -962,17 +953,15 @@ object JsonTreeReader {
     var cursor: JsonStructuralCursor
     var pos: Int
     var ok: Bool
-    var decoded: [String]
 
     init() {
         self.cursor = JsonStructuralCursor()
         self.pos = 0
         self.ok = true
-        self.decoded = []
     }
 
     //iron:inline
-    func string(text: String, bytes: Bytes) -> String {
+    func string(bytes: Bytes) -> String {
         val p = self.pos
         val close = self.cursor.next(bytes)
         if close == bytes.len() or bytes[close] != 34 {
@@ -983,11 +972,7 @@ object JsonTreeReader {
         val special = (self.cursor.special_quotes & bit) != 0
         self.pos = self.cursor.next(bytes)
         if not special { return JsonNative.ascii_string(bytes.slice(p + 1, close)) }
-        if not Json.append_decoded_string(text, bytes, p, close, self.decoded, true) {
-            self.ok = false
-            return ""
-        }
-        return self.decoded.pop()
+        return JsonNative.decoded_string(bytes.slice(p, close + 1), self.ok)
     }
 
     //iron:inline
@@ -998,7 +983,7 @@ object JsonTreeReader {
             return Json.null()
         }
         val c = bytes[p]
-        if c == 34 { return Json.str(self.string(text, bytes)) }
+        if c == 34 { return Json.str(self.string(bytes)) }
         self.pos = self.cursor.next(bytes)
         if c == 123 or c == 91 {
             if remaining == 0 {
@@ -1123,7 +1108,7 @@ object JsonTreeReader {
                     self.ok = false
                     return Json.null()
                 }
-                keys.push(self.string(text, bytes))
+                keys.push(self.string(bytes))
                 if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
                     self.ok = false
                     return Json.null()

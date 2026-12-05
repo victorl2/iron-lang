@@ -104,13 +104,19 @@ func writer_boundaries(t: Tally) {
 
     -- The native constructors are also callable with arbitrary bytes.
     val checked_bytes = JsonNative.ascii_string(input.bytes())
-    val checked_copy = JsonNative.classified_string(input)
-    ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"" and
-       Json.str(checked_copy).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")
+    ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")
     val nonascii = "😀é".repeat(16)
     val checked_utf8 = JsonNative.ascii_string(nonascii.bytes())
     ok(t, "classified Unicode count", checked_utf8.len() == 32 and
        Json.str(checked_utf8).to_string() == "\"" + nonascii + "\"", nonascii)
+
+    var valid = true
+    val invalid_token = "\"" + bad + "\""
+    val rejected = JsonNative.decoded_string(invalid_token.bytes(), valid)
+    ok(t, "decoded invalid token", not valid and rejected == "", "malformed UTF-8")
+    val extra = "\"a\"ignored\""
+    val rejected_extra = JsonNative.decoded_string(extra.bytes(), valid)
+    ok(t, "decoded trailing bytes", not valid and rejected_extra == "", "quoted token must consume its span")
 
     -- Every escape lane, including the boundary between full SIMD blocks.
     val unicode = "é中😀"

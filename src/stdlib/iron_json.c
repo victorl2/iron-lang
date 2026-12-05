@@ -119,6 +119,7 @@ typedef struct {
     Iron_String *strs; size_t nstrs, capstrs;
     unsigned char *stack; size_t depth, capstack;
     char *scratch;  size_t capscratch;
+    Iron_String *decoded; /* direct destination when decoding one bounded token */
 
     int64_t err;
     size_t err_pos;
@@ -142,7 +143,11 @@ static inline void js_str(JsonScan *j, int64_t op, const char *s, size_t n, bool
     js_op(j, op);
     if (j->nstrs == j->capstrs)
         j->strs = (Iron_String *)json_grow(j->strs, &j->capstrs, j->nstrs + 1, sizeof(Iron_String), "json strings");
-    Iron_String value = iron_string_from_cstr(s, n);
+    Iron_String value;
+    char *dst;
+    iron_string_alloc_bytes(&value, n, &dst);
+    if (n) memcpy(dst, s, n);
+    if (n > IRON_STRING_SSO_MAX) value.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
     if (n != IRON_STRING_SSO_MAX) value.heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
     j->strs[j->nstrs++] = value;
 }
@@ -245,8 +250,13 @@ static int js_string(JsonScan *j, int64_t op) {
     /* Slow path: escapes. The decoded text is never longer than the
      * remaining raw text, so the scratch buffer is sized once. */
     size_t need = len - start + 1;
-    j->scratch = (char *)json_grow(j->scratch, &j->capscratch, need, 1, "json string");
-    char *o = j->scratch;
+    char *o;
+    if (j->decoded) {
+        iron_string_alloc_bytes(j->decoded, len - start - 1, &o);
+    } else {
+        j->scratch = (char *)json_grow(j->scratch, &j->capscratch, need, 1, "json string");
+        o = j->scratch;
+    }
     bool plain = true; /* decoded characters can still be JSON-plain */
     size_t on = i - start;
     memcpy(o, p + start, on);
@@ -315,6 +325,11 @@ static int js_string(JsonScan *j, int64_t op) {
         /* Copy a run of plain bytes. */
         size_t r = i + 1;
         while (r < len) {
+            if (len - r >= 8) {
+                uint64_t block;
+                memcpy(&block, p + r, 8);
+                if (!json_special8(block)) { r += 8; continue; }
+            }
             unsigned char d = p[r];
             if (d == '"' || d == '\\' || d < 0x20 || d >= 0x80) break;
             r++;
@@ -323,52 +338,26 @@ static int js_string(JsonScan *j, int64_t op) {
         on += r - i;
         i = r;
     }
-    js_str(j, op, o, on, plain);
+    if (j->decoded) {
+        /* A string containing mostly escapes can shrink substantially. */
+        if (len - start - 1 - on > 4096 && len - start - 1 - on > on / 4) {
+            Iron_String exact = iron_string_from_cstr(o, on);
+            iron_string_release(j->decoded);
+            *j->decoded = exact;
+        } else {
+            iron_string_seal_bytes(j->decoded, on);
+        }
+        if (on != IRON_STRING_SSO_MAX)
+            j->decoded->heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
+    } else {
+        js_str(j, op, o, on, plain);
+    }
     j->pos = i + 1;
     return 1;
 }
 
 static uint64_t Iron_json_kernel_decimal_bits(uint64_t significand, int64_t exponent, bool negative,
                                                uint64_t scale_hi, uint64_t scale_lo);
-
-/* Strings may be constructed from arbitrary bytes, including by direct
- * callers of JsonNative. Only classify the actual copied/decoded bytes. */
-static uint8_t json_string_properties(const unsigned char *p, size_t n, uint32_t *characters) {
-    size_t i = 0, count = n;
-    bool plain = true;
-    while (i < n) {
-        while (n - i >= 8) {
-            uint64_t block;
-            memcpy(&block, p + i, sizeof block);
-            if (json_special8(block)) break;
-            i += sizeof block;
-        }
-        if (i == n) break;
-        unsigned char c = p[i++];
-        if (c >= 0x80) {
-            size_t width = json_utf8_len(p, i - 1, n);
-            if (!width) {
-                *characters = IRON_STRING_COUNT_UNKNOWN;
-                return 0;
-            }
-            count -= width - 1;
-            i += width - 1;
-        } else if (c < 0x20 || c == '"' || c == 92) {
-            plain = false;
-        }
-    }
-    *characters = (uint32_t)count;
-    return plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
-}
-
-static void json_classify_string(Iron_String *s) {
-    size_t n = (size_t)iron_string_byte_len_p(s);
-    if (n == IRON_STRING_SSO_MAX) return;
-    uint32_t characters;
-    uint8_t properties = json_string_properties((const unsigned char *)iron_string_data_p(s), n, &characters);
-    s->heap.flags = (uint8_t)((s->heap.flags & ~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8)) | properties);
-    if (n > IRON_STRING_SSO_MAX) s->heap.codepoint_count = characters;
-}
 
 Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes) {
     size_t len = (size_t)bytes.len;
@@ -380,16 +369,69 @@ Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes) {
     return out;
 }
 
+/* Copy each group while checking plain ASCII. For a short slice use
+ * overlapping bounded loads; no padding is required on the input. */
+static inline uint64_t json_copy_ascii8(char *dst, const uint8_t *src) {
+    uint64_t block;
+    memcpy(&block, src, 8);
+    memcpy(dst, &block, 8);
+    return json_special8(block);
+}
+
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
-    Iron_String out = Iron_jsonnative_copy_string(bytes);
-    json_classify_string(&out);
+    size_t n = (size_t)bytes.len;
+    Iron_String out = {0};
+    char *dst;
+    if (n <= IRON_STRING_SSO_MAX) {
+        out.sso.len = (uint8_t)n;
+        dst = out.sso.data;
+    } else {
+        iron_string_alloc_bytes(&out, n, &dst);
+    }
+    uint64_t special = 0;
+    if (n >= 8) {
+        for (size_t i = 0; i < n - 8; i += 8)
+            special |= json_copy_ascii8(dst + i, bytes.ptr + i);
+        special |= json_copy_ascii8(dst + n - 8, bytes.ptr + n - 8);
+    } else if (n) {
+        if (n >= 4) {
+            memcpy(dst, bytes.ptr, 4);
+            memcpy(dst + n - 4, bytes.ptr + n - 4, 4);
+        } else if (n >= 2) {
+            memcpy(dst, bytes.ptr, 2);
+            memcpy(dst + n - 2, bytes.ptr + n - 2, 2);
+        } else {
+            dst[0] = (char)bytes.ptr[0];
+        }
+        uint64_t short_bytes;
+        memcpy(&short_bytes, dst, 8);
+        uint64_t live = UINT64_MAX >> (64 - 8 * n);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        live = __builtin_bswap64(live);
+#endif
+        special = json_special8(short_bytes) & live;
+    }
+    if (!special && n != IRON_STRING_SSO_MAX) out.heap.flags |= IRON_STRING_JSON_PLAIN;
+    if (n > IRON_STRING_SSO_MAX)
+        out.heap.codepoint_count = special ? IRON_STRING_COUNT_UNKNOWN : (uint32_t)n;
     return out;
 }
 
-Iron_String Iron_jsonnative_classified_string(Iron_String s) {
-    iron_string_retain(&s);
-    json_classify_string(&s);
-    return s;
+/* Decode one quoted token with the same strict scanner as the native
+ * tape. Its caller borrows the current token and owns the resulting String. */
+Iron_String Iron_jsonnative_decoded_string(Iron_View_uint8_t bytes, bool *ok) {
+    Iron_String out = {0};
+    *ok = false;
+    if (bytes.len < 2 || bytes.ptr[0] != '"' || bytes.ptr[bytes.len - 1] != '"') return out;
+    int64_t op;
+    JsonScan j = {.p = bytes.ptr, .len = (size_t)bytes.len, .ops = &op, .capops = 1,
+                  .strs = &out, .capstrs = 1, .decoded = &out};
+    *ok = js_string(&j, IRON_JSON_OP_STR) && j.pos == j.len;
+    if (!*ok) {
+        iron_string_release(&out);
+        return (Iron_String){0};
+    }
+    return out;
 }
 
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
