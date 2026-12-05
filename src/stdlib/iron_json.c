@@ -138,11 +138,13 @@ static inline void js_op(JsonScan *j, int64_t op) {
     j->ops[j->nops++] = op;
 }
 
-static inline void js_str(JsonScan *j, int64_t op, const char *s, size_t n) {
+static inline void js_str(JsonScan *j, int64_t op, const char *s, size_t n, bool plain) {
     js_op(j, op);
     if (j->nstrs == j->capstrs)
         j->strs = (Iron_String *)json_grow(j->strs, &j->capstrs, j->nstrs + 1, sizeof(Iron_String), "json strings");
-    j->strs[j->nstrs++] = iron_string_from_cstr(s, n);
+    Iron_String value = iron_string_from_cstr(s, n);
+    if (n != IRON_STRING_SSO_MAX) value.heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
+    j->strs[j->nstrs++] = value;
 }
 
 static inline void js_ws(JsonScan *j) {
@@ -222,7 +224,7 @@ static int js_string(JsonScan *j, int64_t op) {
         if (i >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
         unsigned char c = p[i];
         if (c == '"') {
-            js_str(j, op, (const char *)p + start, i - start);
+            js_str(j, op, (const char *)p + start, i - start, true);
             j->pos = i + 1;
             return 1;
         }
@@ -245,6 +247,7 @@ static int js_string(JsonScan *j, int64_t op) {
     size_t need = len - start + 1;
     j->scratch = (char *)json_grow(j->scratch, &j->capscratch, need, 1, "json string");
     char *o = j->scratch;
+    bool plain = true; /* decoded characters can still be JSON-plain */
     size_t on = i - start;
     memcpy(o, p + start, on);
     for (;;) {
@@ -255,14 +258,14 @@ static int js_string(JsonScan *j, int64_t op) {
             if (i + 1 >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
             unsigned char e = p[i + 1];
             switch (e) {
-                case '"': o[on++] = '"'; i += 2; continue;
-                case '\\': o[on++] = '\\'; i += 2; continue;
+                case '"': plain = false; o[on++] = '"'; i += 2; continue;
+                case '\\': plain = false; o[on++] = '\\'; i += 2; continue;
                 case '/': o[on++] = '/'; i += 2; continue;
-                case 'b': o[on++] = '\b'; i += 2; continue;
-                case 'f': o[on++] = '\f'; i += 2; continue;
-                case 'n': o[on++] = '\n'; i += 2; continue;
-                case 'r': o[on++] = '\r'; i += 2; continue;
-                case 't': o[on++] = '\t'; i += 2; continue;
+                case 'b': plain = false; o[on++] = '\b'; i += 2; continue;
+                case 'f': plain = false; o[on++] = '\f'; i += 2; continue;
+                case 'n': plain = false; o[on++] = '\n'; i += 2; continue;
+                case 'r': plain = false; o[on++] = '\r'; i += 2; continue;
+                case 't': plain = false; o[on++] = '\t'; i += 2; continue;
                 case 'u': {
                     unsigned cp;
                     if (!js_hex4(p, i + 2, len, &cp)) {
@@ -288,6 +291,7 @@ static int js_string(JsonScan *j, int64_t op) {
                     }
                     /* \uXXXX decodes to at most 3 bytes for 6 input bytes and
                      * a pair to 4 for 12, so the buffer bound holds. */
+                    if (cp < 0x20 || cp == 34 || cp == 92) plain = false;
                     on += js_put_utf8(o + on, cp);
                     continue;
                 }
@@ -319,7 +323,7 @@ static int js_string(JsonScan *j, int64_t op) {
         on += r - i;
         i = r;
     }
-    js_str(j, op, o, on);
+    js_str(j, op, o, on, plain);
     j->pos = i + 1;
     return 1;
 }
@@ -896,10 +900,33 @@ static void jw_newline(JsonWriter *w, size_t depth) {
 
 static const char json_hex[] = "0123456789abcdef";
 
+static size_t json_escape_byte(unsigned c, char *esc) {
+    size_t n = 2;
+    esc[0] = '\\';
+    switch (c) {
+        case '"':  esc[1] = '"';  break;
+        case '\\': esc[1] = '\\'; break;
+        case '\n': esc[1] = 'n';  break;
+        case '\r': esc[1] = 'r';  break;
+        case '\t': esc[1] = 't';  break;
+        case '\b': esc[1] = 'b';  break;
+        case '\f': esc[1] = 'f';  break;
+        default:
+            if (c >= 0x80) {
+                memcpy(esc, "\xEF\xBF\xBD", 3); /* malformed UTF-8 */
+                n = 3;
+            } else {
+                memcpy(esc + 1, "u00", 3);
+                esc[4] = json_hex[c >> 4]; esc[5] = json_hex[c & 15];
+                n = 6;
+            }
+    }
+    return n;
+}
+
 /* Append a quoted string. Reserve for unescaped input once; only escapes
  * can expand the output, so only they can invalidate the destination. */
-static void jw_quote(JsonWriter *w, const unsigned char *p, size_t len) {
-    Iron_SBRT *sb = &w->output;
+static void jw_quote(Iron_SBRT *sb, const unsigned char *p, size_t len) {
     iron_sb_reserve(sb, (int64_t)len + 2);
     char *dst = (char *)(uintptr_t)sb->data + sb->length;
     *dst++ = '"';
@@ -929,26 +956,7 @@ static void jw_quote(JsonWriter *w, const unsigned char *p, size_t len) {
             }
         }
         char esc[6];
-        size_t n = 2;
-        esc[0] = '\\';
-        switch (c) {
-            case '"':  esc[1] = '"';  break;
-            case '\\': esc[1] = '\\'; break;
-            case '\n': esc[1] = 'n';  break;
-            case '\r': esc[1] = 'r';  break;
-            case '\t': esc[1] = 't';  break;
-            case '\b': esc[1] = 'b';  break;
-            case '\f': esc[1] = 'f';  break;
-            default:
-                if (c >= 0x80) {
-                    memcpy(esc, "\xEF\xBF\xBD", 3); /* malformed UTF-8 */
-                    n = 3;
-                } else {
-                    memcpy(esc + 1, "u00", 3);
-                    esc[4] = json_hex[c >> 4]; esc[5] = json_hex[c & 15];
-                    n = 6;
-                }
-        }
+        size_t n = json_escape_byte(c, esc);
         sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
         iron_sb_reserve(sb, (int64_t)(len - i) + (int64_t)n + 1);
         dst = (char *)(uintptr_t)sb->data + sb->length;
@@ -957,6 +965,252 @@ static void jw_quote(JsonWriter *w, const unsigned char *p, size_t len) {
     }
     *dst++ = '"';
     sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
+}
+
+static uint64_t Iron_json_quote_escape_mask(Iron_View_uint8_t data);
+
+/* A whole tree determines its own separators. Borrow its current node
+ * ranges while the root is live, including mutable containers shared with
+ * other Json handles. No generated ownership operations are needed here.
+ * The compiler supplies the DOM declarations in iron_json_dom.generated.h. */
+typedef struct {
+    Iron_SBRT sb;
+    char *end;
+} Compact;
+
+static char *compact_grow(Compact *writer, char *dst, int64_t need) {
+    writer->sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)writer->sb.data);
+    /* A fixed-size speculative store must not reject an otherwise valid
+     * result near the maximum String size. Retry with the exact writer. */
+    if (need > (int64_t)UINT32_MAX - 1 - writer->sb.length) return NULL;
+    iron_sb_reserve(&writer->sb, need);
+    char *base = (char *)(uintptr_t)writer->sb.data;
+    writer->end = base + writer->sb.capacity;
+    return base + writer->sb.length;
+}
+static inline char *compact_ensure(Compact *w, char *dst, int64_t bytes) {
+    return (uintptr_t)w->end - (uintptr_t)dst < (uint64_t)bytes ? compact_grow(w, dst, bytes) : dst;
+}
+
+static __attribute__((noinline)) char *compact_slow_string(Compact *w, char *dst, const Iron_String *s) {
+    w->sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w->sb.data);
+    jw_quote(&w->sb, (const unsigned char *)iron_string_data_p(s), (size_t)iron_string_byte_len_p(s));
+    char *base = (char *)(uintptr_t)w->sb.data;
+    w->end = base + w->sb.capacity;
+    return compact_ensure(w, base + w->sb.length, 2);
+}
+static __attribute__((noinline)) char *compact_valid_string(Compact *w, char *dst, const Iron_String *s) {
+    const unsigned char *p = (const unsigned char *)iron_string_data_p(s);
+    size_t n = (size_t)iron_string_byte_len_p(s);
+    dst = compact_ensure(w, dst, (int64_t)n + 4);
+    if (!dst) return NULL;
+    *dst++ = '"';
+    size_t i = 0;
+    while (i < n) {
+        while (n - i >= 16) {
+            Iron_View_uint8_t block = {(uint8_t *)p + i, 16};
+            uint64_t special = Iron_json_quote_escape_mask(block);
+            if (special) {
+                memcpy(dst, p + i, 16);
+                unsigned plain = (unsigned)__builtin_ctzll(special);
+                dst += plain;
+                i += plain;
+                break;
+            }
+            memcpy(dst, p + i, 16);
+            dst += 16;
+            i += 16;
+        }
+        if (i == n) break;
+        unsigned c = p[i++];
+        if (c >= 32 && c != 34 && c != 92) {
+            *dst++ = (char)c;
+        } else {
+            dst = compact_ensure(w, dst, (int64_t)(n - i) + 10);
+            if (!dst) return NULL;
+            dst += json_escape_byte(c, dst);
+        }
+    }
+    *dst++ = '"';
+    return dst;
+}
+static inline __attribute__((always_inline)) char *compact_string(Compact *w, char *dst,
+                                                                  const Iron_String *s) {
+    /* The caller reserves enough room for a full inline payload. Copy its
+     * fixed backing array, then advance only past the live bytes. */
+    unsigned flags = s->heap.flags;
+    if (!(flags & IRON_STRING_JSON_PLAIN)) {
+        if (flags & IRON_STRING_JSON_UTF8) return compact_valid_string(w, dst, s);
+        return compact_slow_string(w, dst, s);
+    }
+    if (flags & 1) {
+        size_t n = s->heap.byte_length;
+        dst = compact_ensure(w, dst, (int64_t)n + 4);
+        if (!dst) return NULL;
+        *dst++ = '"';
+        memcpy(dst, s->heap.data, n);
+        dst += n;
+    } else {
+        *dst++ = '"';
+        memcpy(dst, s->sso.data, sizeof s->sso.data);
+        dst += s->sso.len;
+    }
+    *dst++ = '"';
+    return dst;
+}
+
+static inline void compact_uint4(char *dst, uint32_t n) {
+    memcpy(dst, json_digits2 + 2 * (n / 100), 2);
+    memcpy(dst + 2, json_digits2 + 2 * (n % 100), 2);
+}
+static inline char *compact_uint8(char *dst, uint32_t n) {
+    uint32_t first = n;
+    if (n >= 10000) first /= 10000;
+    if (first >= 100) {
+        uint32_t high = first / 100;
+        if (high >= 10) {
+            memcpy(dst, json_digits2 + 2 * high, 2);
+            dst += 2;
+        } else
+            *dst++ = (char)('0' + high);
+        memcpy(dst, json_digits2 + 2 * (first % 100), 2);
+        dst += 2;
+    } else if (first >= 10) {
+        memcpy(dst, json_digits2 + 2 * first, 2);
+        dst += 2;
+    } else
+        *dst++ = (char)('0' + first);
+    if (n >= 10000) {
+        compact_uint4(dst, n % 10000);
+        dst += 4;
+    }
+    return dst;
+}
+static inline char *compact_integer(char *dst, int64_t v) {
+    uint64_t n = (uint64_t)v;
+    if (v < 0) {
+        *dst++ = '-';
+        n = 0 - n;
+    }
+    if (n < 100000000) return compact_uint8(dst, (uint32_t)n);
+    uint64_t high = n / 100000000;
+    if (high >= 100000000) {
+        dst = compact_uint8(dst, (uint32_t)(high / 100000000));
+        uint32_t part = (uint32_t)(high % 100000000);
+        compact_uint4(dst, part / 10000);
+        compact_uint4(dst + 4, part % 10000);
+        dst += 8;
+    } else
+        dst = compact_uint8(dst, (uint32_t)high);
+    uint32_t low = (uint32_t)(n % 100000000);
+    compact_uint4(dst, low / 10000);
+    compact_uint4(dst + 4, low % 10000);
+    return dst + 8;
+}
+
+typedef struct {
+    const Iron_Json *next, *end;
+    const Iron_String *keys;
+    char close;
+} CompactFrame;
+
+Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
+    Compact w = {0};
+    char *dst = compact_grow(&w, NULL, 64);
+    /* Every value appends a comma. Closing a container replaces its last
+     * comma with the delimiter. The final root comma is dropped at finish. */
+    CompactFrame frames[32], *top = frames;
+    CompactFrame active = {&tree, &tree + 1, NULL, 0};
+    bool ok = false;
+    for (;;) {
+        dst = compact_ensure(&w, dst, 64);
+        if (!dst) goto done;
+        if (active.next == active.end) {
+            if (top == frames) {
+                ok = true;
+                break;
+            }
+            dst[-1] = active.close;
+            *dst++ = ',';
+            active = *--top;
+            continue;
+        }
+        if (active.keys) {
+            dst = compact_string(&w, dst, active.keys++);
+            if (!dst) goto done;
+            *dst++ = ':';
+            dst = compact_ensure(&w, dst, 40);
+            if (!dst) goto done;
+        }
+        const Iron_JsonNode *node = &active.next++->node;
+        switch (node->tag) {
+        case Iron_JsonNode_TAG_Null:
+            memcpy(dst, "null,", 5);
+            dst += 5;
+            break;
+        case Iron_JsonNode_TAG_Bool:
+            if (node->data.Bool._0) {
+                memcpy(dst, "true,", 5);
+                dst += 5;
+            } else {
+                memcpy(dst, "false,", 6);
+                dst += 6;
+            }
+            break;
+        case Iron_JsonNode_TAG_Int:
+            dst = compact_integer(dst, node->data.Int._0);
+            *dst++ = ',';
+            break;
+        case Iron_JsonNode_TAG_Float:
+            dst += json_fmt_float(node->data.Float._0, dst);
+            *dst++ = ',';
+            break;
+        case Iron_JsonNode_TAG_Str:
+            dst = compact_string(&w, dst, &node->data.Str._0);
+            if (!dst) goto done;
+            *dst++ = ',';
+            break;
+        case Iron_JsonNode_TAG_Arr:
+        case Iron_JsonNode_TAG_Obj: {
+            const Iron_List_Iron_Json *list;
+            const Iron_String *keys = NULL;
+            int64_t n;
+            char close;
+            if (node->tag == Iron_JsonNode_TAG_Arr) {
+                *dst++ = '[';
+                close = ']';
+                list = &node->data.Arr._0->items;
+                n = list->count;
+            } else {
+                *dst++ = '{';
+                close = '}';
+                const Iron_JsonObject *obj = node->data.Obj._0;
+                keys = obj->keys.items;
+                list = &obj->values;
+                n = obj->keys.count;
+                if (n > list->count) goto done;
+            }
+            if (!n) {
+                *dst++ = close;
+                *dst++ = ',';
+                break;
+            }
+            if (top == frames + sizeof frames / sizeof *frames) goto done;
+            *top++ = active;
+            active = (CompactFrame){list->items, list->items + n, keys, close};
+            break;
+        }
+        default:
+            goto done;
+        }
+    }
+done:
+    if (!ok) {
+        Iron_stringbuilder__release(w.sb.data);
+        return (Iron_String){0};
+    }
+    w.sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w.sb.data) - 1;
+    return iron_sb_finish(&w.sb);
 }
 
 /* Separator and indentation before a value; panics on misuse. */
@@ -1031,7 +1285,7 @@ void Iron_jsonnative_w_key(int64_t h, Iron_String key) {
     if (*top & JW_HAS_ITEMS) jw_ch(w, ',');
     *top |= JW_HAS_ITEMS | JW_WANT_VALUE;
     if (w->indent > 0) jw_newline(w, w->depth);
-    jw_quote(w, (const unsigned char *)iron_string_cstr(&key), iron_string_byte_len(&key));
+    jw_quote(&w->output, (const unsigned char *)iron_string_cstr(&key), iron_string_byte_len(&key));
     if (w->indent > 0) jw_put(w, ": ", 2);
     else jw_ch(w, ':');
 }
@@ -1039,7 +1293,7 @@ void Iron_jsonnative_w_key(int64_t h, Iron_String key) {
 void Iron_jsonnative_w_string(int64_t h, Iron_String s) {
     JsonWriter *w = jw(h);
     jw_before_value(w);
-    jw_quote(w, (const unsigned char *)iron_string_cstr(&s), iron_string_byte_len(&s));
+    jw_quote(&w->output, (const unsigned char *)iron_string_cstr(&s), iron_string_byte_len(&s));
     jw_after_value(w);
 }
 
@@ -1140,7 +1394,7 @@ Iron_String Iron_jsonnative_w_finish(int64_t h) {
 Iron_String Iron_jsonnative_quote(Iron_String s) {
     JsonWriter w;
     memset(&w, 0, sizeof(w));
-    jw_quote(&w, (const unsigned char *)iron_string_cstr(&s), iron_string_byte_len(&s));
+    jw_quote(&w.output, (const unsigned char *)iron_string_cstr(&s), iron_string_byte_len(&s));
     return iron_sb_finish(&w.output);
 }
 

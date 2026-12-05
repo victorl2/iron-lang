@@ -133,6 +133,7 @@ func JsonNative.ascii_string(bytes: Bytes) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
 func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
+func JsonNative.compact_tree(v: Json) -> String {}
 func JsonNative.w_new(indent: Int) -> Int {}
 func JsonNative.w_free(h: Int) {}
 func JsonNative.w_begin_object(h: Int) {}
@@ -1844,6 +1845,9 @@ patch object Json {
 
     /// Compact JSON text (also what `"{value}"` interpolates).
     readonly func to_string() -> String {
+        val text = JsonNative.compact_tree(self)
+        if text.byte_len() != 0 { return text }
+        -- The bounded native cursor delegates unusually deep trees here.
         val w = JsonWriter.compact()
         w.value(self)
         return w.finish()
@@ -1859,6 +1863,7 @@ patch object Json {
     /// JSON text with `indent` spaces per level (0: compact), with object
     /// keys sorted when `sort_keys` is true (insertion order otherwise).
     readonly func format(indent: Int, sort_keys: Bool) -> String {
+        if indent == 0 and not sort_keys { return self.to_string() }
         val w = JsonWriter.pretty(indent)
         Json.write_value(w.buf.handle, self, sort_keys)
         return w.finish()

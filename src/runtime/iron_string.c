@@ -139,6 +139,7 @@ void iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes) {
  * allocated) and counts its characters. A heap string that shrank to the
  * inline size moves inline, the form every short string has. */
 void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
+    s->heap.flags &= (uint8_t)~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8);
     if (s->heap.flags & 0x01) {
         if (byte_len > s->heap.byte_length) byte_len = s->heap.byte_length;
         if (byte_len <= IRON_STRING_SSO_MAX) {
@@ -322,6 +323,7 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
             a->heap.data[total] = '\0';
             atomic_fetch_add_explicit(&h->rc, 1, memory_order_relaxed);
             s = *a;
+            s.heap.flags &= (uint8_t)~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8);
             s.heap.byte_length     = (uint32_t)total;
             s.heap.codepoint_count = (uint32_t)count;
             s.heap._padding[0]     = (uint8_t)(0x80 | over2);

@@ -96,6 +96,25 @@ func writer_boundaries(t: Tally) {
     val escaped = prefix + "\\\"\\\\\\n\\u0001é中😀���"
     val want = "\"" + escaped.repeat(3) + "\""
     ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
+
+    -- Every escape lane, including the boundary between full SIMD blocks.
+    val unicode = "é中😀"
+    for i in range(33) {
+        val text = "\"" + "x".repeat(i) + "\\n" + unicode + "\\t" + "y".repeat(35) + "\""
+        ok(t, "parsed escape lane {i}", parsed(text).to_string() == text, text)
+    }
+    for offset in range(3) {
+        val n = 22 + offset
+        val key = "k".repeat(n)
+        val source = parsed("\"" + key + "\"").string_or("")
+        var modified = source
+        modified += "\""
+        modified += String.from_byte(255)
+        val edited = Json.obj()
+        edited.set(source, Json.str(modified))
+        val expected = "\{\"" + key + "\":\"" + key + "\\\"�\"}"
+        ok(t, "copied parsed string {n}", edited.to_string() == expected, expected)
+    }
 }
 
 func vector_stage_two(t: Tally) {

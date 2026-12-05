@@ -1225,9 +1225,9 @@ struct iron_string_heap_storage {
     char    *data;
     uint32_t byte_length;
     uint32_t codepoint_count;
-    /* SSO always leaves byte 23 zero, even when its payload is full. */
+    /* Byte 23 is shared with the terminator of a full SSO payload. */
     uint8_t  _padding[IRON_STRING_SSO_MAX - sizeof(char *) - 2 * sizeof(uint32_t)];
-    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned */
+    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties */
 };
 
 _Static_assert(offsetof(struct iron_string_heap_storage, flags) == IRON_STRING_SSO_MAX,
@@ -1245,6 +1245,12 @@ typedef struct {
         struct iron_string_sso_storage sso;
     };
 } Iron_String;
+
+/* Only the parser records these immutable character properties. PLAIN
+ * additionally means that no byte needs a JSON escape. A fully occupied
+ * SSO string uses this byte as its NUL and therefore stays unmarked. */
+#define IRON_STRING_JSON_PLAIN 4u
+#define IRON_STRING_JSON_UTF8 8u
 
 /* Iron_String API */
 Iron_String  iron_string_from_cstr(const char *cstr, size_t byte_len);

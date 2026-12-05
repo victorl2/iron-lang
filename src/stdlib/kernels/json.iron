@@ -222,3 +222,12 @@ pub func json_kernel_interval_digits(mantissa: UInt64, h: Int,
     if shorter { rounded = increment }
     return integer - last + rounded
 }
+
+// Each set bit identifies one byte that needs escaping in valid UTF-8.
+// Non-ASCII bytes can pass through unchanged.
+pub func json_quote_escape_mask(data: Bytes) -> UInt64 {
+    val block = U8x16.load(data, 0)
+    val special = (block < 32) | (block == 34) | (block == 92)
+    if special.any() { return special.bits() }
+    return 0
+}

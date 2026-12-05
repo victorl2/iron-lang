@@ -5,13 +5,13 @@
  *
  * The parser validates the text and lowers it to a flat tape that the Iron
  * side turns into a Json tree; the writer appends encoded JSON to a growable
- * byte buffer behind an opaque handle. Neither touches compiler-generated
- * types: the tape only uses the runtime-owned list types ([Int], [Float],
- * [String]) and the writer is addressed by an Int handle. */
+ * byte buffer behind an opaque handle. The compact whole-tree writer
+ * borrows nodes of the compiler-generated DOM types. */
 
 #include <stdint.h>
 #include <stdbool.h>
 #include "runtime/iron_runtime.h"
+#include "iron_json_dom.generated.h"
 
 /* Tape opcodes. An OP_INT word is followed by the value word; OP_FLOAT,
  * OP_STR and OP_KEY take the next element of `floats` / `strs`. */
@@ -76,6 +76,8 @@ Iron_String Iron_jsonnative_quote(Iron_String s);
 Iron_String Iron_jsonnative_format_float(double f);
 
 /* ── Writer ───────────────────────────────────────────────────────────── */
+/* A valid compact string, or an empty sentinel to use the Iron traversal. */
+Iron_String Iron_jsonnative_compact_tree(Iron_Json tree);
 int64_t     Iron_jsonnative_w_new(int64_t indent);
 void        Iron_jsonnative_w_free(int64_t h);
 void        Iron_jsonnative_w_begin_object(int64_t h);
