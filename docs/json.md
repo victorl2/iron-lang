@@ -115,7 +115,8 @@ diagnostic path so offsets, messages and error precedence match the default.
 Both scanners use the bundled Iron Eisel-Lemire conversion for wider
 decimal significands. The tree and streaming writers share the bundled Iron float formatter. It
 selects the shortest decimal in the binary64 rounding interval and uses Ryu
-for ambiguous boundaries.
+for ambiguous boundaries. The formatter writes long significands in groups
+of four digits using a shared 40,000-byte read-only table.
 
 On the web target the default build uses WebAssembly SIMD128. Compile
 with `--target=web --simd=off` to use scalar operations with the same API.

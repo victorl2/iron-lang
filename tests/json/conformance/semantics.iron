@@ -102,6 +102,22 @@ func writer_boundaries(t: Tally) {
     val want = "\"" + escaped.repeat(3) + "\""
     ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
 
+    for count in [2, 4, 7, 8, 15, 16, 17, 31, 32, 33] {
+        val tree = Json.array()
+        val stream = JsonWriter.compact()
+        stream.begin_array()
+        for i in range(count) {
+            val number = Float(i) + 0.25
+            tree.push(Json.float(number))
+            stream.float(number)
+        }
+        tree.push(Json.int(7))
+        stream.int(7)
+        tree.push(Json.float(-0.0))
+        stream.float(-0.0)
+        stream.end_array()
+        ok(t, "float run length {count}", tree.to_string() == stream.finish(), "resume at mixed tail")
+    }
     -- The native constructors are also callable with arbitrary bytes.
     val checked_bytes = JsonNative.ascii_string(input.bytes())
     ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")

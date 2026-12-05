@@ -935,21 +935,22 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
     return out;
 }
 
-static void json_eight_digits(uint32_t n, char *dst) {
-    uint32_t a = n / 10000, b = n % 10000;
-    memcpy(dst, json_digits2 + 2 * (a / 100), 2);
-    memcpy(dst + 2, json_digits2 + 2 * (a % 100), 2);
-    memcpy(dst + 4, json_digits2 + 2 * (b / 100), 2);
-    memcpy(dst + 6, json_digits2 + 2 * (b % 100), 2);
+/* Copy four digits together and return their bytes as a little-endian word
+ * so trailing-zero detection works the same way on every host. */
+static inline uint32_t json_write_four_digits(char *dst, uint32_t group) {
+    uint32_t word = json_digits4[group];
+    uint32_t native = word;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    native = __builtin_bswap32(word);
+#endif
+    memcpy(dst, &native, sizeof native);
+    return word;
 }
 
-/* The argument is a nonzero group of eight decimal digits, including
- * any leading zeros. Constant divisors compile to multiplies and shifts. */
-static unsigned json_eight_trailing(uint32_t n) {
-    unsigned zeros = 0;
-    if (n % 10000 == 0) { n /= 10000; zeros += 4; }
-    if (n % 100 == 0) { n /= 100; zeros += 2; }
-    return zeros + (n % 10 == 0);
+/* At least one digit differs from '0'. Count complete zero bytes at the
+ * most significant end; only the low nibble of an ASCII digit varies. */
+static inline unsigned json_group_trailing(uint32_t word) {
+    return (unsigned)__builtin_clz(word ^ UINT32_C(0x30303030)) >> 3;
 }
 
 static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool negative) {
@@ -976,10 +977,17 @@ static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool 
             *digits = (char)('0' + hi / 100000000);
             hi %= 100000000;
         }
-        json_eight_digits(hi, digits + n - 16);
         uint32_t lo = (uint32_t)(sig % 100000000);
-        json_eight_digits(lo, digits + n - 8);
-        n -= lo ? json_eight_trailing(lo) : hi ? 8 + json_eight_trailing(hi) : 16;
+        uint32_t first = json_write_four_digits(digits + n - 16, hi / 10000);
+        uint32_t second = json_write_four_digits(digits + n - 12, hi % 10000);
+        uint32_t third = json_write_four_digits(digits + n - 8, lo / 10000);
+        uint32_t fourth = json_write_four_digits(digits + n - 4, lo % 10000);
+        const uint32_t zero_group = UINT32_C(0x30303030);
+        if (fourth != zero_group) n -= json_group_trailing(fourth);
+        else if (third != zero_group) n -= 4 + json_group_trailing(third);
+        else if (second != zero_group) n -= 8 + json_group_trailing(second);
+        else if (first != zero_group) n -= 12 + json_group_trailing(first);
+        else n -= 16;
     } else {
         memcpy(digits, short_digits, (size_t)n);
         while (n > 1 && digits[n - 1] == '0') n--;
@@ -1321,6 +1329,32 @@ static inline __attribute__((always_inline)) char *compact_float_run(char *dst,
     return dst;
 }
 
+/* Called after checking the first four tags. A bounded reservation covers
+ * each group of up to sixteen adjacent numeric nodes. */
+static __attribute__((noinline)) char *compact_long_floats(Compact *w, char *dst,
+                                                            const Iron_Json *p, const Iron_Json *end,
+                                                            const Iron_Json **resume) {
+    for (;;) {
+        size_t count = (size_t)(end - p);
+        if (count > 16) count = 16;
+        dst = compact_ensure(w, dst, (int64_t)count * 40 + 2);
+        if (!dst) return NULL;
+        size_t left = count;
+        for (;;) {
+            dst = compact_float_run(dst, p, 4);
+            p += 4;
+            if (end - p < 4 || p[0].node.tag != Iron_JsonNode_TAG_Float ||
+                p[1].node.tag != Iron_JsonNode_TAG_Float || p[2].node.tag != Iron_JsonNode_TAG_Float ||
+                p[3].node.tag != Iron_JsonNode_TAG_Float) {
+                *resume = p;
+                return dst;
+            }
+            left -= 4;
+            if (left < 4) break;
+        }
+    }
+}
+
 typedef struct {
     const Iron_Json *next, *end;
     const Iron_String *keys;
@@ -1379,6 +1413,13 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
                 const Iron_Json *first = active.next - 1;
                 if (active.end - first >= 4 && first[2].node.tag == Iron_JsonNode_TAG_Float &&
                     first[3].node.tag == Iron_JsonNode_TAG_Float) {
+                    if (active.end - first >= 8) {
+                        const Iron_Json *resume;
+                        dst = compact_long_floats(&w, dst, first, active.end, &resume);
+                        if (!dst) goto done;
+                        active.next = resume;
+                        break;
+                    }
                     dst = compact_ensure(&w, dst, 160);
                     if (!dst) goto done;
                     dst = compact_float_run(dst, first, 4);
@@ -1410,6 +1451,16 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
                 close = ']';
                 list = &node->data.Arr._0->items;
                 n = list->count;
+                /* Emit a complete pair without saving a traversal frame. */
+                if (n == 2 && list->items[0].node.tag == Iron_JsonNode_TAG_Float &&
+                    list->items[1].node.tag == Iron_JsonNode_TAG_Float) {
+                    dst = compact_ensure(&w, dst, 82);
+                    if (!dst) goto done;
+                    dst = compact_float_run(dst, list->items, 2);
+                    dst[-1] = ']';
+                    *dst++ = ',';
+                    break;
+                }
             } else {
                 *dst++ = '{';
                 close = '}';

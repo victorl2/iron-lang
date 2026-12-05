@@ -70,3 +70,11 @@ print("static const uint16_t json_writer_scale[2048] = {")
 for start in range(0, len(writer_scale), 16):
     print("    " + ", ".join(map(str, writer_scale[start:start+16])) + ",")
 print("};")
+
+# Each word packs the ASCII digits of a four-digit group, most significant
+# digit in the low byte. The writer byte-swaps before storing on big endian.
+digits4 = [int.from_bytes(f"{group:04d}".encode("ascii"), "little") for group in range(10000)]
+print("static const uint32_t json_digits4[10000] = {")
+for start in range(0, len(digits4), 8):
+    print("    " + ", ".join(f"0x{word:08x}" for word in digits4[start:start+8]) + ",")
+print("};")
