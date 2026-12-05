@@ -2126,7 +2126,7 @@ object JsonDoc {
 /// Typed reads consume the next value; when it has another type they skip
 /// it and return null, so a decoder can ignore what it does not expect.
 ///
-///     var r = JsonReader.from(text)
+///     var r = JsonReader(text)
 ///     if r.error != 0 { ... r.error_message ... }
 ///     if r.begin_object() {
 ///         var key = r.next_key()

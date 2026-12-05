@@ -257,7 +257,7 @@ func main() {
     for depth in [31, 32, 33, 65] {
         val nested = "[".repeat(depth) + "[\"nested\",1.5]" + "]".repeat(depth)
         val text = "[\"first\",0.5," + nested + ",\"last\",2.5]"
-        var r = JsonReader.from(text)
+        var r = JsonReader(text)
         val opened = r.begin_array()
         val first = r.value().string_or("")
         val first_float = r.value().float_or(0.0)
