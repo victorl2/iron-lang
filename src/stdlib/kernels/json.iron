@@ -178,3 +178,15 @@ pub func json_kernel_marks(data: Bytes, base: Int, var prev_escape: UInt64,
     prev_atom = atom >> 63
     return quotes | (op & ~inside) | starts
 }
+
+
+// Whole, nonzero binary64 values below 2^53 have unique exact integer digits.
+// Return that integer, or zero when the full Ryu interval is needed.
+pub func json_kernel_small_integer(mantissa: UInt64, exponent: Int) -> UInt64 {
+    if exponent < 1023 or exponent > 1075 { return 0 }
+    val m = mantissa | (UInt64(1) << 52)
+    val fraction = 1075 - exponent
+    val whole = m >> fraction
+    if (whole << fraction) != m { return 0 }
+    return whole
+}

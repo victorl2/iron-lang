@@ -83,6 +83,8 @@ func numbers(t: Tally) {
 func writer_boundaries(t: Tally) {
     val floats = "[0.0000001,1e-8,1e-10,-1e-100,1e+21,1e+100,5e-324,1.7976931348623157e+308,9007199254740991.0]"
     ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
+    val whole = "[-1.0,1.5,10.0,9007199254740991.0,9007199254740992.0,9007199254740994.0]"
+    ok(t, "float whole number cutoff", parsed(whole).to_string() == whole, whole)
     val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
     ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
 

@@ -673,6 +673,7 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
 
 /* Implementations from kernels/json.iron, compiled into the same
  * translation unit so the optimizer can inline the wide arithmetic. */
+static uint64_t Iron_json_kernel_small_integer(uint64_t mantissa, int64_t exponent);
 static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
 static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
 static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
@@ -719,10 +720,13 @@ static char *json_shortest(double v, char *end, int *count, int *exp, int *neg) 
     *neg = (int)(bits >> 63);
     int64_t e10 = 0, shift = 0;
     int64_t exponent = (bits >> 52) & 0x7ff;
-    int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
-    const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
-    uint64_t out = Iron_json_kernel_ryu_digits(bits & ((1ULL << 52) - 1),
-                                               exponent, scale[0], scale[1], shift, &e10);
+    uint64_t mantissa = bits & ((1ULL << 52) - 1);
+    uint64_t out = Iron_json_kernel_small_integer(mantissa, exponent);
+    if (out == 0) {
+        int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
+        const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
+        out = Iron_json_kernel_ryu_digits(mantissa, exponent, scale[0], scale[1], shift, &e10);
+    }
     char *start = json_uint_digits(out, end);
     *exp = (int)e10 + (int)(end - start) - 1;
     while (end > start + 1 && end[-1] == '0') end--;
