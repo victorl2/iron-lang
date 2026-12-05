@@ -85,6 +85,11 @@ func writer_boundaries(t: Tally) {
     ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
     val whole = "[-1.0,1.5,10.0,9007199254740991.0,9007199254740992.0,9007199254740994.0]"
     ok(t, "float whole number cutoff", parsed(whole).to_string() == whole, whole)
+    val mixed = Json.array()
+    val boundary_values = [-0.0, 0.0, 1.0 / 0.0, 0.0 / 0.0, Float.from_bits(UInt64(1)), -1000000000000000000000.0]
+    for f in boundary_values { mixed.push(Json.float(f)) }
+    mixed.push(Json.int(7))
+    ok(t, "paired and grouped float emission", mixed.to_string() == "[-0.0,0.0,null,null,5e-324,-1e+21,7]", mixed.to_string())
     val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
     ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
 

@@ -2,8 +2,8 @@
  *
  * Scanner: one pass over the input that validates the grammar, UTF-8 and
  * escapes, decodes strings and numbers, and records the document as a
- * tape (see iron_json.h). The Iron side of the module builds its Json tree
- * from the tape, so this file never depends on a compiler-generated layout.
+ * tape (see iron_json.h). The compact writer borrows the compiler-generated
+ * DOM layout to read mutable trees directly.
  * Hot paths: strings are scanned eight bytes at a time and copied once;
  * integers are accumulated directly and floats take an exact fast path
  * (Clinger) before falling back to strtod.
@@ -780,16 +780,15 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
     uint64_t mantissa = bits & ((1ULL << 52) - 1);
     uint64_t out = Iron_json_kernel_small_integer(mantissa, exponent);
     if (!out && mantissa && exponent) {
-        int e2 = (int)exponent - 1075;
-        int k = (e2 * 315653) >> 20; /* floor(log10(2^e2)) */
-        int q = -k;
-        if (q <= 308) {
-            const uint64_t *power = json_pow5_128[q + 342];
-            /* The parser's short reciprocal powers are rounded up by one. */
-            uint64_t low = power[1] - (q >= -27 && q < 0);
-            out = Iron_json_kernel_interval_digits(mantissa, e2 + ((q * 217707) >> 16),
-                                                   power[0], low);
-            e10 = k;
+        unsigned entry = json_writer_scale[exponent];
+        if (entry) {
+            unsigned index = entry >> 2;
+            const uint64_t *power = json_pow5_128[index];
+            /* Short reciprocal powers in the parser table are rounded up.
+             * The writer interval uses a lower bound on the exact power. */
+            uint64_t low = power[1] - (index >= 342 - 27 && index < 342);
+            out = Iron_json_kernel_interval_digits(mantissa, entry & 3, power[0], low);
+            e10 = 342 - (int)index;
         }
     }
     if (out == 0) {
@@ -818,23 +817,9 @@ static unsigned json_eight_trailing(uint32_t n) {
     return zeros + (n % 10 == 0);
 }
 
-/* JSON text for a float into out (>= 40 bytes); returns the length.
- * A whole value keeps a ".0" so it reads back as a float, exponents
- * outside -7..20 use scientific notation, and NaN/Infinity, which JSON
- * cannot represent, are written as null. */
-static size_t json_fmt_float(double v, char *out) {
-    if (!isfinite(v)) { memcpy(out, "null", 4); return 4; }
-    if (v == 0.0) {
-        if (signbit(v)) { memcpy(out, "-0.0", 4); return 4; }
-        memcpy(out, "0.0", 3);
-        return 3;
-    }
-    uint64_t bits;
-    memcpy(&bits, &v, sizeof bits);
+static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool negative) {
     char *o = out;
-    if (bits >> 63) *o++ = '-';
-    int decimal;
-    uint64_t sig = json_shortest(bits, &decimal);
+    if (negative) *o++ = '-';
     uint64_t high = sig / UINT64_C(100000000);
     bool grouped = sig >= UINT64_C(1000000000000000) && sig < UINT64_C(100000000000000000);
     char scratch[20];
@@ -898,6 +883,25 @@ static size_t json_fmt_float(double v, char *out) {
     }
     return (size_t)(o - out);
 }
+
+/* JSON text for a float into out (>= 40 bytes); returns the length.
+ * A whole value keeps a ".0" so it reads back as a float, exponents
+ * outside -7..20 use scientific notation, and NaN/Infinity, which JSON
+ * cannot represent, are written as null. */
+static size_t json_fmt_float(double v, char *out) {
+    if (!isfinite(v)) { memcpy(out, "null", 4); return 4; }
+    if (v == 0.0) {
+        if (signbit(v)) { memcpy(out, "-0.0", 4); return 4; }
+        memcpy(out, "0.0", 3);
+        return 3;
+    }
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    int decimal;
+    uint64_t sig = json_shortest(bits, &decimal);
+    return json_write_significand(out, sig, decimal, bits >> 63);
+}
+
 
 Iron_String Iron_jsonnative_format_float(double f) {
     char buf[48];
@@ -1153,6 +1157,29 @@ static inline char *compact_integer(char *dst, int64_t v) {
     return dst + 8;
 }
 
+/* Decompose a short run of floats before writing. The calculations for
+ * each significand are independent of the variable-length output cursor. */
+static inline __attribute__((always_inline)) char *compact_float_run(char *dst,
+                                                                      const Iron_Json *nodes,
+                                                                      unsigned count) {
+    struct { uint64_t sig, bits; int decimal; } fields[4];
+    for (unsigned i = 0; i < count; i++) {
+        double v = nodes[i].node.data.Float._0;
+        memcpy(&fields[i].bits, &v, 8);
+        fields[i].sig = isfinite(v) && v != 0.0
+            ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
+    }
+    for (unsigned i = 0; i < count; i++) {
+        if (fields[i].sig) {
+            dst += json_write_significand(dst, fields[i].sig, fields[i].decimal, fields[i].bits >> 63);
+        } else {
+            dst += json_fmt_float(nodes[i].node.data.Float._0, dst);
+        }
+        *dst++ = ',';
+    }
+    return dst;
+}
+
 typedef struct {
     const Iron_Json *next, *end;
     const Iron_String *keys;
@@ -1207,8 +1234,24 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
             *dst++ = ',';
             break;
         case Iron_JsonNode_TAG_Float:
-            dst += json_fmt_float(node->data.Float._0, dst);
-            *dst++ = ',';
+            if (!active.keys && active.next != active.end && active.next->node.tag == Iron_JsonNode_TAG_Float) {
+                const Iron_Json *first = active.next - 1;
+                if (active.end - first >= 4 && first[2].node.tag == Iron_JsonNode_TAG_Float &&
+                    first[3].node.tag == Iron_JsonNode_TAG_Float) {
+                    dst = compact_ensure(&w, dst, 160);
+                    if (!dst) goto done;
+                    dst = compact_float_run(dst, first, 4);
+                    active.next = first + 4;
+                } else {
+                    dst = compact_ensure(&w, dst, 80);
+                    if (!dst) goto done;
+                    dst = compact_float_run(dst, first, 2);
+                    active.next = first + 2;
+                }
+            } else {
+                dst += json_fmt_float(node->data.Float._0, dst);
+                *dst++ = ',';
+            }
             break;
         case Iron_JsonNode_TAG_Str:
             dst = compact_string(&w, dst, &node->data.Str._0);

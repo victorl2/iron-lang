@@ -56,3 +56,17 @@ for c in pow5_128:
     lines.append("    { 0x%016xULL, 0x%016xULL }," % (c >> 64, c & ((1 << 64) - 1)))
 lines.append("};")
 print("\n".join(lines))
+
+# The normalized binary64 significand has exponent raw - 1075. Store the
+# power table index and the residual shift together for the interval writer.
+writer_scale = []
+for raw in range(2048):
+    e = raw - 1075
+    q = -((e * 315653) >> 20)
+    h = e + ((q * 217707) >> 16)
+    assert 0 <= h <= 3
+    writer_scale.append(((q + 342) << 2 | h) if q <= 308 else 0)
+print("static const uint16_t json_writer_scale[2048] = {")
+for start in range(0, len(writer_scale), 16):
+    print("    " + ", ".join(map(str, writer_scale[start:start+16])) + ",")
+print("};")
