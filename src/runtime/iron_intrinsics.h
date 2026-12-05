@@ -425,6 +425,9 @@ typedef struct {
     int64_t capacity;
 } Iron_SBRT;
 
+/* For native writers that bound their own spare capacity. */
+void        iron_sb_grow_to(Iron_SBRT *sb, int64_t capacity);
+Iron_String iron_sb_finish_with_slack(Iron_SBRT *sb, int64_t allowed_slack);
 void        iron_sb_grow(Iron_SBRT *sb, int64_t extra);      /* iron_string.c */
 Iron_String iron_sb_finish(Iron_SBRT *sb);                   /* iron_string.c */
 void        iron_sb_push_int(void *sb, int64_t n);           /* iron_string.c */

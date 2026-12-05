@@ -1237,6 +1237,18 @@ Iron_String iron_bytes_to_string(Iron_View_uint8_t b) {
 
 /* StringBuilder storage is a heap string block (IronStrHdr, bytes, one
  * spare byte for the NUL) so finish() can hand it to a String as is. */
+void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
+    if (cap < sb->length || cap > (int64_t)UINT32_MAX - 1 ||
+        (uint64_t)cap > SIZE_MAX - sizeof(IronStrHdr) - 1)
+        iron_oom_abort("StringBuilder: a string is at most 4 GiB");
+    IronStrHdr *old = sb->data ? ((IronStrHdr *)(uintptr_t)sb->data) - 1 : NULL;
+    IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
+    if (!h) iron_oom_abort("StringBuilder");
+    if (!old) { atomic_init(&h->rc, 1); h->_pad = 0; }
+    sb->data = (int64_t)(uintptr_t)(h + 1);
+    sb->capacity = cap;
+}
+
 void iron_sb_grow(Iron_SBRT *sb, int64_t extra) {
     if (sb->capacity < 0) sb->capacity = sb->length;
     if (extra < 0) extra = 0;
@@ -1246,15 +1258,10 @@ void iron_sb_grow(Iron_SBRT *sb, int64_t extra) {
     int64_t cap = sb->capacity ? sb->capacity * 2 : 32;
     if (cap < need) cap = need;
     if (cap > (int64_t)UINT32_MAX - 1) cap = (int64_t)UINT32_MAX - 1;
-    IronStrHdr *old = sb->data ? ((IronStrHdr *)(uintptr_t)sb->data) - 1 : NULL;
-    IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
-    if (!h) iron_oom_abort("StringBuilder");
-    if (!old) { atomic_init(&h->rc, 1); h->_pad = 0; }
-    sb->data = (int64_t)(uintptr_t)(h + 1);
-    sb->capacity = cap;
+    iron_sb_grow_to(sb, cap);
 }
 
-Iron_String iron_sb_finish(Iron_SBRT *sb) {
+Iron_String iron_sb_finish_with_slack(Iron_SBRT *sb, int64_t allowed_slack) {
     if (sb->capacity < 0) sb->capacity = sb->length;
     Iron_String s;
     memset(&s, 0, sizeof s);
@@ -1266,7 +1273,7 @@ Iron_String iron_sb_finish(Iron_SBRT *sb) {
     } else {
         IronStrHdr *h = ((IronStrHdr *)data) - 1;
         /* Give back a large unused tail. */
-        if ((int64_t)len + 4096 < sb->capacity) {
+        if (sb->capacity - (int64_t)len > allowed_slack) {
             IronStrHdr *nh = (IronStrHdr *)realloc(h, sizeof(IronStrHdr) + len + 1);
             if (nh) { h = nh; data = (char *)(h + 1); }
         }
@@ -1280,6 +1287,10 @@ Iron_String iron_sb_finish(Iron_SBRT *sb) {
     sb->length = 0;
     sb->capacity = 0;
     return s;
+}
+
+Iron_String iron_sb_finish(Iron_SBRT *sb) {
+    return iron_sb_finish_with_slack(sb, 4096);
 }
 
 void Iron_stringbuilder__release(int64_t data) {

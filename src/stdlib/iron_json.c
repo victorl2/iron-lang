@@ -1167,7 +1167,13 @@ static char *compact_grow(Compact *writer, char *dst, int64_t need) {
     /* A fixed-size speculative store must not reject an otherwise valid
      * result near the maximum String size. Retry with the exact writer. */
     if (need > (int64_t)UINT32_MAX - 1 - writer->sb.length) return NULL;
-    iron_sb_reserve(&writer->sb, need);
+    int64_t capacity = writer->sb.capacity;
+    /* For large strings limit the tail without a final realloc. */
+    int64_t extra = capacity < 2 * 1024 * 1024 ? capacity : capacity / 4;
+    int64_t target = capacity + extra;
+    if (target < writer->sb.length + need) target = writer->sb.length + need;
+    if (target > (int64_t)UINT32_MAX - 1) target = (int64_t)UINT32_MAX - 1;
+    iron_sb_grow_to(&writer->sb, target);
     char *base = (char *)(uintptr_t)writer->sb.data;
     writer->end = base + writer->sb.capacity;
     return base + writer->sb.length;
@@ -1433,7 +1439,10 @@ done:
         return (Iron_String){0};
     }
     w.sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w.sb.data) - 1;
-    return iron_sb_finish(&w.sb);
+    /* With a bounded tail the builder can transfer its allocation. Keep
+     * the normal 4 KiB allowance on small strings. */
+    int64_t slack = w.sb.length / 4;
+    return iron_sb_finish_with_slack(&w.sb, slack > 4096 ? slack : 4096);
 }
 
 /* Separator and indentation before a value; panics on misuse. */
