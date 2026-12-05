@@ -30,6 +30,13 @@ samples). `fetch.sh` downloads everything into `$JSON_BENCH_DIR` (default
 The corpora come from simdjson-data at a pinned commit; `gen_small.py`
 generates small.ndjson deterministically.
 
+The final table compares the release Iron binary with each reference on the
+same input. For issue #658 the proposed targets are 90% of simdjson stage one
+for validation on Twitter, CITM and GSOC, at least 100% of yyjson and 75% of
+simdjson DOM for tree construction, and at least 100% of yyjson for writing.
+Iron validation also checks the JSON grammar and numeric range. The simdjson
+stage-one measurement covers structural indexing and UTF-8.
+
 ## Modes
 
 | Mode | Iron | simdjson DOM | simdjson On-Demand | yyjson | RapidJSON |
