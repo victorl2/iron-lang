@@ -643,6 +643,36 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UI
     return (4, f.to_bits())
 }
 
+// Numeric arrays commonly mix small integers and plain fixed-point values.
+// At most 15 decimal digits make the significand exact in binary64, so
+// division by an exactly representable power of ten rounds only once.
+//iron:inline
+func Json.array_number(text: String, data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
+    val negative = data[start] == 45
+    val i = start + Int(negative)
+    val fraction = end - i - 2
+    if fraction >= 1 and fraction <= 14 and data[i + 1] == 46 {
+        val digit = Int(data[i]) - 48
+        if UInt64(digit) <= 9 {
+            var mantissa = UInt64(digit)
+            if Json.append_fraction(data, i + 2, fraction, mantissa) {
+                var f = Float(mantissa) / JSON_POW10[fraction]
+                if negative { f = -f }
+                return (4, f.to_bits())
+            }
+        }
+    }
+    val length = end - i
+    if length >= 1 and length <= 8 and (data[i] != 48 or length == 1) {
+        val magnitude = Json.digits8(data.load_u64_le_or(i, 0), length)
+        if magnitude >= 0 {
+            if negative { return (3, UInt64(0) - UInt64(magnitude)) }
+            return (3, UInt64(magnitude))
+        }
+    }
+    return Json.number_op(text, data, start, end)
+}
+
 // Tape opcodes for the exact little-endian spellings of null, false and true.
 //iron:inline
 func Json.literal_op(bytes: Bytes, start: Int, end: Int) -> Int {
@@ -1040,7 +1070,7 @@ object JsonTreeReader {
             }
             var end = at
             while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
-            val (kind, bits) = Json.number_op(text, bytes, p, end)
+            val (kind, bits) = Json.array_number(text, bytes, p, end)
             if kind == 4 { values.push(Json(JsonNode.Float(Float.from_bits(bits)))) }
             elif kind == 3 { values.push(Json(JsonNode.Int(Int(bits)))) }
             else {
