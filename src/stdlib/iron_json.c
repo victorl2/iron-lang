@@ -1568,6 +1568,13 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
             } else {
                 *dst++ = '{';
                 close = '}';
+                /* The next sibling's object header can straddle two cache
+                 * lines. Bring in both lists while writing this object. */
+                if (active.next != active.end && active.next->node.tag == Iron_JsonNode_TAG_Obj) {
+                    const Iron_JsonObject *sibling = active.next->node.data.Obj._0;
+                    __builtin_prefetch(&sibling->keys);
+                    __builtin_prefetch(&sibling->values.count);
+                }
                 const Iron_JsonObject *obj = node->data.Obj._0;
                 keys = obj->keys.items;
                 list = &obj->values;
