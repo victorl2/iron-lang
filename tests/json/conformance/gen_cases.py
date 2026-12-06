@@ -659,6 +659,34 @@ def gen_structure():
     for number, verdict in ((b"9" * 309, "reject"), (b"9" * 300, "accept"),
                             (b"1" + b"0" * 400 + b"e-400", "accept"), (b"1e10000", "reject")):
         m.add(verdict, b" " * 63 + b"[" + number + b"]", "number spanning validation blocks")
+    # Split integer and fraction prefixes, leading zeros, literals and the
+    # overflow boundary at different lanes. A later exponent may rescue
+    # a long integer prefix; a true overflow must still be rejected.
+    for offset in (0, 1, 31, 61, 62, 63):
+        prefix = b" " * offset + b"["
+        for token, verdict in (
+                (b"0" + b"1" * 128, "reject"), (b"-0" + b"2" * 128, "reject"),
+                (b"1." + b"9" * 320, "accept"), (b"1." + b"9" * 130 + b".5", "reject"),
+                (b"1" + b"0" * 308, "accept"), (b"2" + b"0" * 308, "reject"),
+                (b"9" * 310 + b"e-2", "accept"), (b"9" * 311 + b"e-2", "reject"),
+                (b"1" * 130 + b"e+", "reject"), (b"true,false,null", "accept"),
+                (b"falseX", "reject"), (b"truf", "reject")):
+            m.add(verdict, prefix + token + b"]", f"split token {token[:8]!r}, offset={offset}")
+    for offset in (128, 159, 189, 190, 191, 192):
+        head = b'"' + b'x' * (offset - 1)
+        for suffix, verdict in (
+                (br'\n\r\t\b\f\/\\\"' + b'"', "accept"),
+                (br'\n\uD83D\uDE00' + b'"', "accept"),
+                (br'\n\q' + b'"', "reject"),
+                (br'\r\x20' + b'"', "reject"), (b'\x1f"', "reject"),
+                (b'\xf0\x90\x80\x80"', "accept"), (b'\xed\xa0\x80"', "reject")):
+            # Keep a full block available to the lookahead at every offset.
+            m.add(verdict, head + suffix + b" " * 128,
+                  f"long string event at byte {offset}: {suffix.hex()}")
+    for spaces in (31, 32, 33, 64, 127):
+        prefix = b"[1," + b" " * (61 + spaces)
+        m.add("accept", prefix + b"\t\r\n2]", f"split indentation, {spaces} spaces")
+        m.add("reject", prefix + b"\v2]", f"invalid whitespace after {spaces} spaces")
     return m
 
 # ── vendored suites ────────────────────────────────────────────────────────

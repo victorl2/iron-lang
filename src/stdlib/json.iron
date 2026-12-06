@@ -320,28 +320,32 @@ func Json.next_token_mask(tokens: UInt64, generates: UInt64, carry: UInt64) -> U
     return ((~tokens) + ((generates << 1) | carry)) & tokens
 }
 
-// Literals, exponents and numbers crossing a block use the scalar token grammar.
+// Verify the complete spelling and delimiter of an exceptional atom.
+//iron:inline
 func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
-    val c = data[p]
-    var end = p
-    if c == 116 or c == 110 or c == 102 {
-        end += 4 + Int(c == 102)
-        if end > data.len() or Json.literal_op(data, p, end) < 0 { return false }
+    // The space fill also supplies the delimiter at the end of the document.
+    val word = data.load_u64_le_or(p, UInt8(32))
+    val c = word & 255
+    var delimiter: UInt64 = 0
+    if c == 102 or c == 110 or c == 116 {
+        val length = 4 + Int(c == 102)
+        if Json.literal_word_op(word, length) < 0 { return false }
+        delimiter = (word >> (length * 8)) & 255
     } elif c == 45 or (c >= 48 and c <= 57) {
-        end = Json.number_end(text, p)
+        val end = Json.number_end(text, p)
         if end < 0 { return false }
+        if end == data.len() { return true }
+        delimiter = UInt64(data[end])
     } else { return false }
-    if end == data.len() { return true }
-    val delimiter = Int(data[end])
-    return delimiter == 44 or delimiter == 93 or delimiter == 125 or Json.is_space(delimiter)
+    return delimiter == 44 or delimiter == 93 or delimiter == 125 or Json.is_space(Int(delimiter))
 }
 
 // A block with escapes or multibyte characters carries at most three UTF-8
 // continuation bytes and one odd backslash into its successor.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func json_validate_string_bytes(text: String, base: Int, var escape_carry: UInt64,
-                                var utf8_carry: UInt64, var paired_low: Int, var escaped: UInt64) -> Bool {
-    val data = text.bytes()
+func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: UInt64, base: Int,
+                                var escape_carry: UInt64, var utf8_carry: UInt64, var paired_low: Int,
+                                var escaped: UInt64) -> Bool {
     val n = data.len()
     val block = U8x64.load_or(data, base, UInt8(32))
     val slashes = (block == 92).bits()
@@ -372,7 +376,7 @@ func json_validate_string_bytes(text: String, base: Int, var escape_carry: UInt6
         }
     }
 
-    val high = (block >= 128).bits()
+    val high = non_ascii_or_slash & ~slashes
     if (high | utf8_carry) != 0 {
         val lead = (block >= 192).bits()
         val three = (block >= 224).bits()
@@ -398,31 +402,30 @@ func json_validate_string_bytes(text: String, base: Int, var escape_carry: UInt6
 }
 
 // Continue through a long ASCII string after one complete ordinary block.
-// Simple escapes can be checked in parallel. Leave a more complicated block
-// at its original offset for the full string and UTF-8 validation.
+// Visit only escapes, quotes and non-printable bytes. The next-byte load
+// recognizes escaped newlines, which can span two adjacent blocks.
 //iron:inline
 func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) -> Int {
     val n = data.len()
     var base = start
-    while n - base >= 64 {
+    while n - base > 64 {
         val chunk = U8x64.load(data, base)
-        val quotes = (chunk == 34).bits()
-        val slashes = (chunk == 92).bits()
-        if (slashes & (slashes << 1)) != 0 or (slashes >> 63) != 0 { break }
-        val escaped = slashes << 1
-        val closes = quotes & ~escaped
-        val close = closes & (UInt64(0) - closes)
-        val body = close - 1
-        if ((chunk - 32 >= 96).bits() & body) != 0 { break }
-        if (escaped & body) != 0 {
-            val simple = ((chunk == 34) | (chunk == 47) | (chunk == 98) | (chunk == 102) |
-                          (chunk == 110) | (chunk == 114) | (chunk == 116)).bits()
-            if (escaped & body & ~simple) != 0 { break }
-        }
-        if close != 0 {
-            base += close.trailing_zeros() + 1
-            string_carry = 0
-            break
+        val following = U8x64.load(data, base + 1)
+        val slow_slash = (chunk == 92) & (following != 110)
+        var stops = ((chunk - 32 >= 96) | slow_slash | (chunk == 34)).bits()
+        while stops != 0 {
+            val lane = stops.trailing_zeros() & 63
+            val c = chunk[lane]
+            if c == 34 {
+                string_carry = 0
+                return base + lane + 1
+            }
+            if c != 92 or lane == 63 { return base }
+            val next = chunk[(lane + 1) & 63]
+            if next != 34 and next != 47 and next != 92 and next != 98 and next != 102 and
+               next != 110 and next != 114 and next != 116 { return base }
+            val slash = stops & (UInt64(0) - stops)
+            stops &= ~(slash | (slash << 1))
         }
         base += 64
     }
@@ -440,6 +443,10 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
     var string_carry: UInt64 = 0
     var escape_carry: UInt64 = 0
     var atom_carry: UInt64 = 0
+    // Only an atom still open at the last byte can continue in the next block.
+    var open_atom_start = -1
+    var checked_atom_start = -1
+    var prior_zero: UInt64 = 0
     var utf8_carry: UInt64 = 0
     var want_value: UInt64 = 1
     var want_key: UInt64 = 0
@@ -449,20 +456,23 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
     var base = 0
     while base < n {
         val block = U8x64.load_or(data, base, UInt8(32))
-        if string_carry != 0 and (escape_carry | utf8_carry) == 0 and
-           ((block < 32) | (block >= 128) | (block == 34) | (block == 92)).none() {
+        val raw_quotes = (block == 34).bits()
+        val control = (block < 32).bits()
+        val non_ascii_or_slash = ((block >= 128) | (block == 92)).bits()
+        val pending = escape_carry | utf8_carry
+        if string_carry != 0 and (pending | raw_quotes | control | non_ascii_or_slash) == 0 {
             base = Json.simple_string_tail(data, base + 64, string_carry)
             continue
         }
         var escaped: UInt64 = 0
-        if (escape_carry | utf8_carry) != 0 or ((block == 92) | (block >= 128)).any() {
-            if not json_validate_string_bytes(text, base, escape_carry, utf8_carry, paired_low, escaped) { return false }
+        if (pending | non_ascii_or_slash) != 0 {
+            if not json_validate_string_bytes(text, data, non_ascii_or_slash, base, escape_carry, utf8_carry, paired_low, escaped) { return false }
         }
 
-        val quotes = (block == 34).bits() & ~escaped
+        val quotes = raw_quotes & ~escaped
         val inside = quotes.prefix_xor() ^ string_carry
         string_carry = UInt64(0) - (inside >> 63)
-        if ((block < 32).bits() & inside) != 0 { return false }
+        if (control & inside) != 0 { return false }
         if inside == 0xffffffffffffffff and quotes == 0 {
             base += 64
             continue
@@ -475,17 +485,32 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
         val low = U8x16(33, 32, 32, 32, 32, 32, 32, 32, 32, 34, 6, 200, 16, 138, 0, 0)
         val high_kind = U8x16(2, 0, 17, 36, 0, 72, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0)
         val kind = low.lookup(block) & high_kind.lookup(block >> 4)
+        // Three bit planes distinguish all six punctuation marks.
         val brackets_mask = ((kind & 8) != 0).bits() & outside
-        val opens = ((kind & 64) != 0).bits() & outside
-        val closes = brackets_mask ^ opens
-        val objects = (kind >= 128).bits() & outside
-        val commas = (kind == 16).bits() & outside
-        val colons = (kind == 4).bits() & outside
+        val opens_or_commas = ((kind & 80) != 0).bits() & outside
+        val objects_or_colons = ((kind & 132) != 0).bits() & outside
+        val opens = brackets_mask & opens_or_commas
+        val closes = brackets_mask & ~opens_or_commas
+        val objects = brackets_mask & objects_or_colons
+        val commas = opens_or_commas & ~brackets_mask
+        val colons = objects_or_colons & ~brackets_mask
         val atoms = ((kind & 31) == 0).bits() & outside
         val starts = atoms & ~((atoms << 1) | atom_carry)
+        // The low run of set bits continues the preceding block's last atom.
+        val continuation = (atoms & ~(atoms + 1)) & (UInt64(0) - atom_carry)
         atom_carry = atoms >> 63
-        if starts != 0 {
+        if (starts | continuation) != 0 {
             val digits = (kind == 32).bits()
+            if continuation != 0 and open_atom_start != checked_atom_start {
+                if (prior_zero & digits) != 0 { return false }
+                // An integer with up to 308 digits is always finite. Recheck the
+                // full token if this block could exceed that bound or adds
+                // a sign, point, exponent or other non-digit to the prefix.
+                if (continuation & ~digits) != 0 or base - open_atom_start > 308 - 64 {
+                    if not Json.validate_atom(text, data, open_atom_start) { return false }
+                    checked_atom_start = open_atom_start
+                }
+            }
             var simple = digits
             var leading = starts
             if (atoms & ~digits) != 0 {
@@ -498,16 +523,21 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
                 val decimal = dots & (digits << 1) & (digits >> 1) & ~repeated
                 simple |= (minus & (digits >> 1)) | decimal
             }
-            if (((leading & (block == 48).bits()) << 1) & digits) != 0 { return false }
-            // Everything left, including an atom still open in lane 63,
-            // needs its full extent and numeric range checked. Visit each
-            // affected token once, even if it has several unusual bytes.
-            var unusual = atoms & (~simple | 0x8000000000000000)
+            val zeros = leading & (block == 48).bits()
+            if ((zeros << 1) & digits) != 0 { return false }
+            prior_zero = zeros >> 63
+            if starts != 0 and atom_carry != 0 { open_atom_start = base + 63 - starts.leading_zeros() }
+            // A continued atom was handled above. Visit each remaining
+            // exceptional token once even if several of its bytes are unusual.
+            var unusual = atoms & ~simple & ~continuation
             while unusual != 0 {
                 val first = unusual & (UInt64(0) - unusual)
                 val through_first = (first - 1) | first
                 val before = starts & through_first
-                if before != 0 and not Json.validate_atom(text, data, base + 63 - before.leading_zeros()) { return false }
+                if before != 0 {
+                    checked_atom_start = base + 63 - before.leading_zeros()
+                    if not Json.validate_atom(text, data, checked_atom_start) { return false }
+                }
                 val after = starts & ~through_first
                 if after == 0 { break }
                 unusual &= ~((after & (UInt64(0) - after)) - 1)
@@ -541,10 +571,19 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
         val strings = inside & quotes
         val values = strings | starts | opens
         val tokens = values | closes | colons | commas
-        if tokens == 0 {
-            base += 64
-            continue
+        base += 64
+        if string_carry == 0 and block[63] == 32 and base < n {
+            if Target.has(CpuFeature.Avx2) {
+                // One AVX2 comparison skips an indentation run. The sentinel
+                // caps the advance at 32 even when every lane is a space.
+                val padding = U8x32.load_or(data, base, UInt8(0))
+                val non_space = (padding != 32).bits() | (UInt64(1) << 32)
+                base += non_space.trailing_zeros()
+            } else {
+                base = Json.skip_space(data, base)
+            }
         }
+        if tokens == 0 { continue }
         val values_next = opens | commas | colons
         val keys_next = (opens & objects) | object_commas
         val expected = Json.next_token_mask(tokens, values_next, want_value)
@@ -561,7 +600,6 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
         val empty = expected ^ values
         if empty != 0 and (empty & ~(closes & Json.next_token_mask(tokens, opens, allow_empty))) != 0 { return false }
         allow_empty = (opens >> last) & 1
-        base += 64
     }
     return stack.depth == 0 and (want_value | want_colon | string_carry | utf8_carry) == 0
 }
@@ -940,8 +978,11 @@ func Json.array_number(text: String, data: Bytes, start: Int, end: Int) -> (Int,
 // Tape opcodes for the exact little-endian spellings of null, false and true.
 //iron:inline
 func Json.literal_op(bytes: Bytes, start: Int, end: Int) -> Int {
-    val word = bytes.load_u64_le_or(start, 0)
-    val length = end - start
+    return Json.literal_word_op(bytes.load_u64_le_or(start, 0), end - start)
+}
+
+//iron:inline
+func Json.literal_word_op(word: UInt64, length: Int) -> Int {
     if length == 4 and (word & 0xffffffff) == 0x6c6c756e { return 0 }
     if length == 5 and (word & 0xffffffffff) == 0x65736c6166 { return 1 }
     if length == 4 and (word & 0xffffffff) == 0x65757274 { return 2 }
