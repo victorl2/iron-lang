@@ -639,6 +639,26 @@ def gen_structure():
     m.add("reject:4002", "[1,2]", "one byte over the size limit", opts="depth=512,bytes=4")
     m.add("reject:4000", "", "empty input with a zero size limit", opts="depth=512,bytes=0")
     m.add("accept", "1", "unlimited size", opts="depth=512,bytes=-1")
+
+    # Place each grammar transition at either side of a 64-byte block boundary.
+    for offset in (56, 59, 60, 61, 62, 63, 64, 65, 126, 127, 128):
+        pad = b" " * offset
+        for doc in (b'{"k":[{},17,-0.25,true,false,null]}', b'[0,12.3,4.5e-2]', b'{"k":""}'):
+            m.add("accept", pad + doc, f"valid grammar after {offset} spaces")
+        for doc in (b'[01]', b'[-01]', b'[1.2.3]', b'[-.1]', b'[1.]', b'[1e+]',
+                    b'[truefalse]', b'[1x]', b'{"k" 1}', b'{"k":}', b'{"k":1,}',
+                    b'{"k","v"}', b'["k":1]', b'[1 2]', b'[1,]', b'{}[]', b'[}'):
+            m.add("reject", pad + doc, f"invalid grammar after {offset} spaces")
+        for suffix, verdict in ((b'\\uD83D\\uDE00"', "accept"), (b'\\uD83D\\u0041"', "reject"),
+                                (b'\\uDE00"', "reject"), (b'\\\\\\"x"', "accept"),
+                                (b'\\q"', "reject"), (b'\xf0\x90\x80\x80"', "accept"),
+                                (b'\xed\xa0\x80"', "reject"), (b'\xf4\x90\x80\x80"', "reject"),
+                                (b'\xe0\x9f\x80"', "reject"), (b'\xe2\x82', "reject")):
+            m.add(verdict, b'"' + b'a' * (offset - 1) + suffix,
+                  f"string event at byte {offset}: {suffix.hex()}")
+    for number, verdict in ((b"9" * 309, "reject"), (b"9" * 300, "accept"),
+                            (b"1" + b"0" * 400 + b"e-400", "accept"), (b"1e10000", "reject")):
+        m.add(verdict, b" " * 63 + b"[" + number + b"]", "number spanning validation blocks")
     return m
 
 # ── vendored suites ────────────────────────────────────────────────────────

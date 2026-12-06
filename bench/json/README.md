@@ -108,3 +108,11 @@ To isolate filling loads from JSON tape building, compile
 path to the resulting binary. Each of 50 samples times 32 complete scans,
 after five warmups. Divide 32 times the input length by the median
 nanoseconds to get GB/s. The final checksum must match between builds.
+
+To measure structural classification in isolation, compile `bench/json/bench_iron.iron`
+with `ironc build --release` and run `./bench_iron structurals twitter.json 5 50`.
+The timed operation counts both string quotes, punctuation outside strings and
+the start of each number or literal. The harness validates the corpus once
+before timing. Use the `validate` mode for the public strict validator, which
+also checks nesting, literal and number syntax, numeric range, string escapes
+and UTF-8.

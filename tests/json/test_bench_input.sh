@@ -10,7 +10,7 @@ cd "$work"
 IRON_CC_FLAGS=-Werror=uninitialized "$ironc" build --release "$root/bench/json/bench_iron.iron" -o bench
 printf '%s\n' '{"k": [1, 2, null]}' > valid.json
 printf '%s\n' '{"k":' > invalid.json
-for mode in parse tape tape_vector parse_vector validate serialize traverse small_parse small_validate small_select small_serialize; do
+for mode in parse tape tape_vector parse_vector structurals validate serialize traverse small_parse small_validate small_select small_serialize; do
     ./bench "$mode" valid.json 1 2 > result
     grep -q "^RESULT iron $mode valid.json " result
     if ./bench "$mode" invalid.json 1 2 > result; then

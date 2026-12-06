@@ -7,6 +7,12 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_json_suite PROPERTIES LABELS "stdlib")
+    add_test(
+        NAME test_json_scan_bounds
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/json/test_scan_bounds.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_json_scan_bounds PROPERTIES LABELS "stdlib")
 endif()
 
 # The float formatter (Ryu) against a brute-force shortest search.
