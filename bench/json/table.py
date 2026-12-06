@@ -26,7 +26,7 @@ MODES = [("parse", "Parse to a tree"), ("validate", "Validation only"), ("serial
          ("small_select", "Many small documents: parse, read 3 fields"),
          ("small_serialize", "Many small documents: serialize each")]
 CORPORA = ["twitter.json", "citm_catalog.json", "canada.json", "gsoc-2018.json", "mesh.json", "numbers.json",
-           "small.ndjson"]
+           "github_events.json", "api.json", "small.ndjson", "small-repeat.ndjson"]
 
 
 def mad(xs):
