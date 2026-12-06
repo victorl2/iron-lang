@@ -122,6 +122,7 @@ object JsonWriter {
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
 func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
+func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.own_array(var values: [Json]) -> Json {}
 func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
@@ -1292,16 +1293,17 @@ object JsonTreeReader {
     var cursor: JsonStructuralCursor
     var pos: Int
     var ok: Bool
-    // Each bit remembers whether the last object at that depth had at most
-    // two fields. Repeated small objects can keep their keys and values in
-    // the same allocation without staging every larger object on the stack.
-    var small_objects: UInt64
+    // Open objects share construction buffers. Closing a nested object takes
+    // only its trailing entries, leaving its parent's pending key in place.
+    var keys: [String]
+    var members: [Json]
 
     init() {
         self.cursor = JsonStructuralCursor()
         self.pos = 0
         self.ok = true
-        self.small_objects = 0
+        self.keys = []
+        self.members = []
     }
 
     //iron:inline
@@ -1468,18 +1470,29 @@ object JsonTreeReader {
     }
 
     //iron:inline
-    func member(text: String, bytes: Bytes, remaining: Int, var key: String) -> Json {
+    func key(bytes: Bytes) -> String {
         if self.pos >= bytes.len() or bytes[self.pos] != 34 {
             self.ok = false
-            return Json.null()
+            return ""
         }
-        key = self.string(bytes)
+        val key = self.string(bytes)
         if not self.ok or self.pos >= bytes.len() or bytes[self.pos] != 58 {
             self.ok = false
-            return Json.null()
+            return ""
         }
         self.pos = self.cursor.next(bytes)
-        return self.value(text, bytes, remaining)
+        return key
+    }
+
+    func wide_members(text: String, bytes: Bytes, remaining: Int, obj: rc JsonObject) -> Json {
+        while true {
+            obj.keys.push(self.key(bytes))
+            if not self.ok { return Json.null() }
+            obj.values.push(self.value(text, bytes, remaining))
+            if not self.separator(bytes, 125) { break }
+        }
+        if not self.ok { return Json.null() }
+        return Json(JsonNode.Obj(obj))
     }
 
     func object_members(text: String, bytes: Bytes, remaining: Int) -> Json {
@@ -1487,47 +1500,22 @@ object JsonTreeReader {
             self.pos = self.cursor.next(bytes)
             return Json.obj()
         }
-        var values: [Json] = []
-        var keys: [String] = []
-        val bit = UInt64(1) << remaining
-        if (self.small_objects & bit) != 0 {
-            var first_key = ""
-            var second_key = ""
-            var first = self.member(text, bytes, remaining, first_key)
-            var second = Json.null()
-            if not self.separator(bytes, 125) {
-                if not self.ok { return Json.null() }
-                return JsonNative.small_object(false, first_key, first, second_key, second)
-            }
-            second = self.member(text, bytes, remaining, second_key)
-            if not self.separator(bytes, 125) {
-                if not self.ok { return Json.null() }
-                return JsonNative.small_object(true, first_key, first, second_key, second)
-            }
-            keys.push(first_key)
-            values.push(first)
-            keys.push(second_key)
-            values.push(second)
-            self.small_objects &= ~bit
-        }
-        val n = bytes.len()
+        val base = self.members.len()
         while true {
-            if self.pos >= n or bytes[self.pos] != 34 {
-                self.ok = false
-                return Json.null()
-            }
-            keys.push(self.string(bytes))
-            if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
-                self.ok = false
-                return Json.null()
-            }
-            self.pos = self.cursor.next(bytes)
-            values.push(self.value(text, bytes, remaining))
+            self.keys.push(self.key(bytes))
+            if not self.ok { return Json.null() }
+            self.members.push(self.value(text, bytes, remaining))
             if not self.separator(bytes, 125) { break }
+            // A wide member list grows in its own allocation. Even a large
+            // subtree then needs at most 128 staging slots per open object.
+            if self.members.len() - base == 128 {
+                val obj = JsonNative.take_object(self.keys, self.members, 128, true)
+                return self.wide_members(text, bytes, remaining, obj)
+            }
         }
         if not self.ok { return Json.null() }
-        if keys.len() <= 2 { self.small_objects |= bit }
-        return JsonNative.own_object(keys, values)
+        val obj = JsonNative.take_object(self.keys, self.members, self.members.len() - base, false)
+        return Json(JsonNode.Obj(obj))
     }
 }
 

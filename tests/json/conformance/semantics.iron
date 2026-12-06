@@ -103,6 +103,19 @@ func parsed_container_ownership(t: Tally) {
     }
     ok(t, "direct parsed fields", root.at(1).to_string() == "\{\"changed\":-0.0,\"x\":2,\"new\":3}",
        "field edits are visible through the original root")
+
+    for count in [127, 128, 129, 257] {
+        val text = "\{" + "\"dup\":1,".repeat(count - 1) + "\"last\":[2,3]}"
+        val nested = parsed("\{\"before\":7,\"child\":" + text + ",\"after\":8}")
+        val child = nested.get("child")
+        val alias = child.get("last")
+        alias.push(Json.int(4))
+        ok(t, "nested object with {count} members", nested.get("before").int_or(0) == 7 and
+           nested.get("after").int_or(0) == 8 and child.len() == count and
+           child.key_at(0) == "dup" and child.key_at(count - 1) == "last" and
+           nested.get("child").get("last").to_string() == "[2,3,4]", "parent and child slots preserve order and identity")
+        ok(t, "root object with {count} members", parsed(text).to_string() == text, "all duplicate keys are preserved")
+    }
 }
 
 func numbers(t: Tally) {
