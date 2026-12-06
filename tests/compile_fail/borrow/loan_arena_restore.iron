@@ -1,0 +1,15 @@
+-- B1: an arena value allocated after a save point, read after the restore.
+object Pt {
+    val x: Int
+    val y: Int
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val kept = heap(in: a) Pt(1, 2)
+    val mark = a.save()
+    val late = heap(in: a) Pt(3, 4)
+    a.restore(mark)
+    println("{kept.x} {late.y}")
+}

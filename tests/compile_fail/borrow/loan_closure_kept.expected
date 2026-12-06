@@ -1,0 +1,1 @@
+error[E0376]: `read` is used after `x`, which it borrows from, went out of scope

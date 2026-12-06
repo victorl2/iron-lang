@@ -148,6 +148,7 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
         if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) continue;
         iron_borrow_rule_raw(fn, arena, diags);
         iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
+        iron_borrow_rule_loans(fn, program, arena, diags, cancel_flag);
     }
     return result;
 }

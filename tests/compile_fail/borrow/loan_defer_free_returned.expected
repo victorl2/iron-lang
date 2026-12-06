@@ -1,0 +1,1 @@
+error[E0376]: the returned value borrows from `h`, which is freed before the function returns

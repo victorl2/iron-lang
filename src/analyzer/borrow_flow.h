@@ -155,6 +155,10 @@ bool iron_flow_final(const Iron_Flow *f);
  * scope_exit); NULL at any other time. */
 const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f);
 
+/* While the deferred statements of a scope run, how that scope is being
+ * left; IRON_FLOW_EXIT_FALL at any other time. */
+Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f);
+
 /* Analyze one body: a function, a method, a lambda, a spawn, a parallel
  * `for`, or a top-level `val` / `var`. Returns false when the analysis was
  * cancelled or a loop did not reach a fixed point within the engine's

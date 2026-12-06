@@ -574,6 +574,12 @@ target_link_libraries(test_borrow_consume iron_compiler unity)
 add_test(NAME test_borrow_consume COMMAND test_borrow_consume)
 set_tests_properties(test_borrow_consume PROPERTIES LABELS "unit")
 
+# Borrow check: loans and B1 (#961)
+add_executable(test_borrow_loans test_borrow_loans.c)
+target_link_libraries(test_borrow_loans iron_compiler unity)
+add_test(NAME test_borrow_loans COMMAND test_borrow_loans)
+set_tests_properties(test_borrow_loans PROPERTIES LABELS "unit")
+
 # Borrow check: summaries (#964)
 add_executable(test_borrow_summary test_borrow_summary.c)
 target_link_libraries(test_borrow_summary iron_compiler unity)

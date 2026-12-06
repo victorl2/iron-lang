@@ -1,0 +1,19 @@
+-- B1: the returned pointer is into a heap value a deferred `free` releases.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func leak_field() -> *var Int {
+    var h = heap P(7)
+    defer free h
+    val field = &h.hp
+    return field
+}
+
+func main() {
+    println("{leak_field()}")
+}

@@ -1,0 +1,20 @@
+-- B1: pointers to locals returned in a list.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func mk() -> [*P] {
+    val x = P(5)
+    var out: [*P] = []
+    out.push(&x)
+    return out
+}
+
+func main() {
+    val ps = mk()
+    println("{ps.len()}")
+}
