@@ -95,8 +95,15 @@ func main() {
 ## Validation and tape-backed access
 
 `Json.validate(text)` returns a Boolean. `Json.validate_with(text, limits)`
-accepts the same limits as `Json.parse_with`. Use `Json.parse` or `JsonDoc`
-when you also need a diagnostic.
+accepts the same limits as `Json.parse_with`. For example,
+`Json.validate_with(body, JsonLimits(32, 1048576))` accepts a complete
+document up to 32 levels deep and one MiB in size. It checks grammar,
+UTF-8, escape sequences and numeric range without building a tree or tape.
+Use `Json.parse` or `JsonDoc` when you also need a diagnostic.
+
+Both validation calls select the SIMD scanner automatically on x86 with
+SSE2, Arm with NEON and WebAssembly with SIMD128 for inputs of at least
+64 bytes. Shorter documents and `--simd=off` builds use the scalar scanner.
 
 `JsonDoc(text)` keeps the scanner's tape. Its `get(key)` and `at(index)`
 methods scan the current container and return an optional child that shares
