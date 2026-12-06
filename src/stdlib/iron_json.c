@@ -956,13 +956,12 @@ static inline unsigned json_group_trailing(uint32_t word) {
 static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool negative) {
     char *o = out;
     if (negative) *o++ = '-';
-    uint64_t high = sig / UINT64_C(100000000);
     bool grouped = sig >= UINT64_C(1000000000000000) && sig < UINT64_C(100000000000000000);
     char scratch[20];
     char *short_digits = NULL;
     int n;
     if (grouped) {
-        n = 16 + (high >= 100000000);
+        n = 16 + (sig >= UINT64_C(10000000000000000));
     } else {
         short_digits = json_uint_digits(sig, scratch + sizeof scratch);
         n = (int)(scratch + sizeof scratch - short_digits);
@@ -972,16 +971,17 @@ static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool 
     char *digits = o + (fixed ? (e < 0 ? 1 - e : 0) : 1);
     if (fixed) memset(o, '0', 32);
     if (grouped) {
-        uint32_t hi = (uint32_t)high;
-        if (n == 17) {
-            *digits = (char)('0' + hi / 100000000);
-            hi %= 100000000;
-        }
-        uint32_t lo = (uint32_t)(sig % 100000000);
-        uint32_t first = json_write_four_digits(digits + n - 16, hi / 10000);
-        uint32_t second = json_write_four_digits(digits + n - 12, hi % 10000);
-        uint32_t third = json_write_four_digits(digits + n - 8, lo / 10000);
-        uint32_t fourth = json_write_four_digits(digits + n - 4, lo % 10000);
+        /* Compute the three quotients independently. Each difference below
+         * is 0..9999, so subtraction modulo 2^32 retains every digit even
+         * when the truncated full quotient exceeds UINT32_MAX. */
+        uint32_t trillions = (uint32_t)(sig / UINT64_C(1000000000000));
+        uint32_t hundred_millions = (uint32_t)(sig / UINT64_C(100000000));
+        uint32_t ten_thousands = (uint32_t)(sig / UINT64_C(10000));
+        *digits = (char)('0' + trillions / 10000);
+        uint32_t first = json_write_four_digits(digits + n - 16, trillions % 10000);
+        uint32_t second = json_write_four_digits(digits + n - 12, hundred_millions - trillions * 10000u);
+        uint32_t third = json_write_four_digits(digits + n - 8, ten_thousands - hundred_millions * 10000u);
+        uint32_t fourth = json_write_four_digits(digits + n - 4, (uint32_t)sig - ten_thousands * 10000u);
         const uint32_t zero_group = UINT32_C(0x30303030);
         if (fourth != zero_group) n -= json_group_trailing(fourth);
         else if (third != zero_group) n -= 4 + json_group_trailing(third);
@@ -1191,6 +1191,23 @@ static inline char *compact_ensure(Compact *w, char *dst, int64_t bytes) {
 }
 
 static __attribute__((noinline)) char *compact_slow_string(Compact *w, char *dst, const Iron_String *s) {
+    /* Three overlapping words cover the complete 16..23-byte payload.
+     * Full inline strings cannot carry the parser's plain-text flag
+     * because that byte holds their NUL terminator. */
+    if (!(s->heap.flags & 1) && s->sso.len >= 16) {
+        size_t n = s->sso.len;
+        uint64_t first, middle, last;
+        memcpy(&first, s->sso.data, 8);
+        memcpy(&middle, s->sso.data + 8, 8);
+        memcpy(&last, s->sso.data + n - 8, 8);
+        if (!(json_special8(first) | json_special8(middle) | json_special8(last))) {
+            *dst++ = '"';
+            memcpy(dst, s->sso.data, sizeof s->sso.data);
+            dst += n;
+            *dst++ = '"';
+            return dst;
+        }
+    }
     w->sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w->sb.data);
     jw_quote(&w->sb, (const unsigned char *)iron_string_data_p(s), (size_t)iron_string_byte_len_p(s));
     char *base = (char *)(uintptr_t)w->sb.data;

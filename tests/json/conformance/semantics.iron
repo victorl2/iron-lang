@@ -118,6 +118,18 @@ func writer_boundaries(t: Tally) {
         stream.end_array()
         ok(t, "float run length {count}", tree.to_string() == stream.finish(), "resume at mixed tail")
     }
+    for n in [16, 17, 22, 23] {
+        for offset in range(n) {
+            val prefix = "a".repeat(offset)
+            val suffix = "z".repeat(n - offset - 1)
+            for byte in [1, 34, 92, 255] {
+                val raw = prefix + String.from_byte(byte) + suffix
+                val stream = JsonWriter.compact()
+                stream.string(raw)
+                ok(t, "inline byte {byte} at {offset} of {n}", Json.str(raw).to_string() == stream.finish(), "escape spelling")
+            }
+        }
+    }
     -- The native constructors are also callable with arbitrary bytes.
     val checked_bytes = JsonNative.ascii_string(input.bytes())
     ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")
