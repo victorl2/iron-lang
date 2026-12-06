@@ -1,0 +1,9 @@
+// A summary is declared only where there is no Iron body to infer it from.
+//iron:summary a>result
+func keep(a: Int) -> Int {
+    return a
+}
+
+func main() {
+    println("{keep(1)}")
+}

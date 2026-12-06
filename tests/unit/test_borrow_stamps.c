@@ -303,7 +303,8 @@ void test_json_report_is_stable(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"version\": 1"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "{\"group\": \"package\", \"file\": \"src/main.iron\", \"line\": 1, \"name\": \"c_abs\", "
-        "\"stamp\": \"foreign\", \"enforcement\": \"off\", \"violations\": 0, \"reason\": null}"), a);
+        "\"stamp\": \"foreign\", \"enforcement\": \"off\", \"summary\": \"none\", "
+        "\"violations\": 0, \"reason\": null}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "\"reason\": {\"code\": \"E0375\", \"line\": 23, \"message\": \"a \\\"quoted\\\" reason\"}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"name\": \"test \\\"adds\\\"\""), a);
@@ -313,6 +314,31 @@ void test_json_report_is_stable(void) {
         "\"stdlib\": {\"verified\": 0, \"vouched\": 0, \"unverified\": 0, \"foreign\": 0}"), a);
     free(a);
     free(b);
+}
+
+void test_report_shows_summaries(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary a>result, globals(r)\n"
+        "extern func c_keep(a: Int) -> Int\n"
+        "extern func c_plain(a: Int) -> Int\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    char *json = render(res, true);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
+        "\"name\": \"c_keep\", \"stamp\": \"foreign\", \"enforcement\": \"off\", "
+        "\"summary\": \"a>result, globals(r)\""), json);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
+        "\"name\": \"c_plain\", \"stamp\": \"foreign\", \"enforcement\": \"off\", "
+        "\"summary\": \"none\""), json);
+    free(json);
+    /* The text form shows a summary only where one is declared. */
+    char *text = render(res, false);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "            summary: a>result, globals(r)\n"), text);
+    const char *first = strstr(text, "summary:");
+    TEST_ASSERT_NULL_MESSAGE(strstr(first + 1, "summary:"), text);
+    TEST_ASSERT_TRUE(strstr(text, "c_keep") < first && first < strstr(text, "c_plain"));
+    free(text);
 }
 
 void test_empty_program(void) {
@@ -353,6 +379,7 @@ int main(void) {
     RUN_TEST(test_use_after_free_enforced_points_at_the_free);
     RUN_TEST(test_text_report);
     RUN_TEST(test_json_report_is_stable);
+    RUN_TEST(test_report_shows_summaries);
     RUN_TEST(test_empty_program);
     RUN_TEST(test_cancelled_analysis_has_no_result);
     RUN_TEST(test_lsp_mode_stamps_and_reports_nothing);

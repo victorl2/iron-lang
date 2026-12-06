@@ -154,6 +154,26 @@ grep -qE '^vouched +raw ' <<< "${out}" || { echo "${out}"; fail "report: vouched
 grep -qE '^vouched +Cell.get ' <<< "${out}" || { echo "${out}"; fail "report: method of a vouched object"; }
 grep -qE '^verified +checked +ok.iron:2 +\[on\]$' <<< "${out}" || { echo "${out}"; fail "report: hinted function"; }
 [ -z "$("${IRONC}" check ok.iron)" ] || fail "check without --report-borrow prints"
+# Summaries (#964): the JSON form gives one for every function, the text
+# form only a declared one.
+cat > summary.iron <<'IRON'
+//iron:summary text>result, globals(r)
+extern func getenv(text: String) -> String
+
+extern func getpid() -> Int32
+
+func main() {}
+IRON
+out="$("${IRONC}" check summary.iron --report-borrow 2>&1)" || { echo "${out}"; fail "ironc check summary.iron"; }
+grep -qE '^ +summary: text>result, globals\(r\)$' <<< "${out}" || { echo "${out}"; fail "report: declared summary"; }
+[ "$(grep -c 'summary:' <<< "${out}")" = 1 ] || { echo "${out}"; fail "report: a default summary is listed"; }
+out="$("${IRONC}" check summary.iron --report-borrow=json 2>&1)" || fail "ironc check summary.iron json"
+grep -q '"name": "getenv", .*"summary": "text>result, globals(r)"' <<< "${out}" || { echo "${out}"; fail "json: declared summary"; }
+grep -q '"name": "getpid", .*"summary": "none"' <<< "${out}" || { echo "${out}"; fail "json: default summary"; }
+grep -q '"name": "main", .*"summary": "none"' <<< "${out}" || { echo "${out}"; fail "json: summary of a function with a body"; }
+sed 's/text>result/txt>result/' summary.iron > bad_summary.iron
+expect_fail 'E0382.*`txt`, which is not a parameter of `getenv`' "${IRONC}" check bad_summary.iron
+expect_fail 'E0382' "${IRONC}" check bad_summary.iron --no-borrow-check
 expect_fail 'belongs to the check command' "${IRONC}" build ok.iron --report-borrow
 expect_fail 'takes text or json' "${IRONC}" check ok.iron --report-borrow=xml
 cd pkg

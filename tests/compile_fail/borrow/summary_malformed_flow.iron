@@ -1,0 +1,5 @@
+// A flow with no target.
+//iron:summary name>
+extern func getenv(name: String) -> String
+
+func main() {}

@@ -128,6 +128,7 @@ is language syntax instead. The hints are:
 | `//iron:fusible` | a function or method, on the line above `func` | the function can run inside a fused list loop: no effects, no panics (sections 5.2 and 9.3.2) |
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 10.2) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
+| `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 10.2) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -4268,6 +4269,37 @@ only `b.unwrap()` after the `free()` is `E0375`, whether the `Box` is a
 local, a global or a field. `take()` on a list, a map or a set leaves it
 empty and usable and consumes nothing.
 
+A function with no Iron body (an `extern func`, a function of the runtime, a
+declaration of a library stub) cannot be analyzed, so the checker assumes
+the default about it: it uses its arguments during the call and keeps
+nothing. `//iron:summary` above the declaration states anything else, as
+items separated by commas, with parameters referred to by name (`self` for
+the receiver, `result` for the returned value):
+
+| Item | Meaning |
+|------|---------|
+| `a>result`, `a>self`, `a>b` | a pointer carried by `a` may end up in the result, in the receiver, in parameter `b` |
+| `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
+| `restructures(a)` | a list reached from `a` may gain, lose or move elements |
+| `resets(a)` | an arena reached from `a` may be reset or restored |
+| `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
+| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals |
+| `detaches` | it starts a task it does not await |
+| `none` | the default, stated explicitly; it stands alone |
+
+```iron
+//iron:summary name>result, globals(r)
+extern func getenv(name: String) -> String
+```
+
+Several `//iron:summary` lines above one declaration add up. The summary is
+trusted, not checked against the foreign code. A malformed item, a name
+that is not a parameter, `self` on a function with no receiver, `result` on
+a function that returns nothing, and the hint above anything that is not a
+function without an Iron body (a function with a body has its summary
+inferred; an interface method takes those of its implementors) are errors
+(`E0382`), whatever the borrow-check setting.
+
 #### 10.2.1 Test blocks
 
 A `test "name" { ... }` declaration, at the top level of any file, is a
@@ -4333,8 +4365,10 @@ code and the part of the standard library the program uses. A stamp is
 under `//iron:noborrow`), `unverified` (it fails a rule and is not
 enforced; the first failure follows on the next line) or `foreign` (it has
 no Iron body: an `extern func` or a function of the runtime, about which
-nothing is claimed). `--report-borrow=json` prints every function, the
-standard library's included, as JSON in a stable order. `--no-strict-v3` accepts a few removed syntax forms for
+nothing is claimed). A function that declares a summary has it on the next
+line. `--report-borrow=json` prints every function, the standard library's
+included, as JSON in a stable order, each with its `summary` in the syntax
+of the hint (`none` for the default). `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
 with. On Linux and macOS the environment variable `IRON_CFLAGS` adds C
@@ -4510,6 +4544,7 @@ codes cited in this manual:
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
+| E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

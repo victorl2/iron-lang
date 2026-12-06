@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdlib.h>
@@ -38,7 +39,7 @@ static bool is_stub_file(const char *filename) {
 /* No Iron body to analyze: an `extern func`, a runtime stub of the standard
  * library, a declaration read from a library's `.iron-stub`. The test for a
  * runtime stub is the one lowering uses (hir_lower.c). */
-static bool decl_is_foreign(const Iron_Node *d) {
+bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_extern || !fd->body) return true;
@@ -114,9 +115,11 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
     Iron_BorrowResult *result = ARENA_ALLOC(arena, Iron_BorrowResult);
     result->funcs = NULL;
     result->count = 0;
+    result->summaries = NULL;
     if (!program || cancel_requested(cancel_flag)) return result;
 
     int total = program->decl_count + program->prelude_decl_count;
+    result->summaries = iron_borrow_summaries_build(program, arena, diags);
     int units = 0;
     for (int i = 0; i < total; i++)
         if (decl_is_unit(program->decls[i])) units++;
@@ -136,9 +139,12 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
         fn->line = d->span.line;
         fn->group = unit_group(d->span.filename);
         fn->enforcement = iron_borrow_enforcement(program, d);
-        fn->stamp = decl_is_foreign(d)       ? IRON_BORROW_STAMP_FOREIGN
+        fn->stamp = iron_borrow_decl_is_foreign(d)       ? IRON_BORROW_STAMP_FOREIGN
                   : fn->enforcement.vouched  ? IRON_BORROW_STAMP_VOUCHED
                                              : IRON_BORROW_STAMP_VERIFIED;
+        const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, d);
+        fn->summary = iron_borrow_summary_text(summary, arena);
+        fn->summary_declared = summary && summary->declared;
         if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) continue;
         iron_borrow_rule_raw(fn, arena, diags);
         iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
@@ -218,6 +224,8 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             fputs(", \"stamp\": ", out);      json_string(out, iron_borrow_stamp_name(f->stamp));
             fputs(", \"enforcement\": ", out);
             json_string(out, iron_borrow_mode_name(f->enforcement.mode));
+            fputs(", \"summary\": ", out);
+            json_string(out, f->summary ? f->summary : "none");
             fprintf(out, ", \"violations\": %d, \"reason\": ", f->violations);
             if (f->reason_code) {
                 fprintf(out, "{\"code\": \"E%04d\", \"line\": %u, \"message\": ",
@@ -261,6 +269,8 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         if (f->enforcement.mode != IRON_BORROW_OFF)
             fprintf(out, "  [%s]", iron_borrow_mode_name(f->enforcement.mode));
         fputc('\n', out);
+        if (f->summary_declared)
+            fprintf(out, "            summary: %s\n", f->summary ? f->summary : "none");
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");

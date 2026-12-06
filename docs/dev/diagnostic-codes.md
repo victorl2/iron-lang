@@ -187,7 +187,7 @@ the invalid internal state being reported.
 | E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures a value that cannot cross threads. | No current trigger. | reserved |
 | E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task reaches a mutable global without a lock. | No current trigger. | reserved |
 | E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A strict function calls code that is not verified. | No current trigger. | reserved |
-| E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary is malformed or misplaced. | No current trigger. | reserved |
+| E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary is malformed or misplaced. | `//iron:summary value>result` above an `extern func` with no parameter `value`; `//iron:summary` above a function with a body. | emitted |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
 | E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Reserved lowering check for invalid assignment targets. | No current trigger. | reserved |

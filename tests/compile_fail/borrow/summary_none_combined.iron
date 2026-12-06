@@ -1,0 +1,5 @@
+// `none` is the default, stated: it stands alone.
+//iron:summary none, name>result
+extern func getenv(name: String) -> String
+
+func main() {}
