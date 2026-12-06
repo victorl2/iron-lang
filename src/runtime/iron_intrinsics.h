@@ -295,20 +295,33 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
 static inline size_t iron_list_alignment(size_t natural, size_t requested) {
     return natural > requested ? natural : requested;
 }
+#define IRON_LIST_PACKED UINT16_MAX
+/* A packed list owns a weak reference to the allocation containing its
+ * initial bytes. Clones and growing lists receive ordinary owned storage.
+ * Legal element alignments are powers of two, so this value is reserved. */
+static inline uint16_t iron_list_copy_alignment(uint16_t stored) {
+    return stored == IRON_LIST_PACKED ? 0 : stored;
+}
+void *iron_list_aligned_grow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored);
+void iron_list_aligned_free(void *p, size_t align);
 static inline void *iron_list_alloc_bytes(size_t bytes, size_t align) {
     return align > 16 ? iron_mem_alloc_aligned(bytes, align) : iron_mem_alloc(bytes);
 }
 static inline void *iron_list_grow_bytes(void *p, size_t old_bytes, size_t bytes, size_t align) {
     return align > 16 ? iron_mem_realloc_aligned(p, old_bytes, bytes, align) : iron_mem_realloc(p, bytes);
 }
+static inline void *iron_list_grow_storage(void *p, size_t old_bytes, size_t bytes, size_t natural, uint16_t *stored) {
+    size_t align = iron_list_alignment(natural, *stored);
+    return align > 16 ? iron_list_aligned_grow(p, old_bytes, bytes, align, stored) : iron_mem_realloc(p, bytes);
+}
 static inline void iron_list_free_bytes(void *p, size_t align) {
-    if (align > 16) iron_mem_free_aligned(p);
+    if (align > 16) iron_list_aligned_free(p, align);
     else iron_mem_free(p);
 }
 #define IRON_LIST_ALLOC(T, align, bytes) \
     iron_list_alloc_bytes((bytes), iron_list_alignment(_Alignof(T), (align)))
 #define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
-    iron_list_grow_bytes((p), (old_bytes), (new_bytes), iron_list_alignment(_Alignof(T), (align)))
+    iron_list_grow_storage((p), (old_bytes), (new_bytes), _Alignof(T), &(align))
 #define IRON_LIST_FREE(T, align, p) \
     iron_list_free_bytes((p), iron_list_alignment(_Alignof(T), (align)))
 
@@ -317,7 +330,7 @@ static inline void iron_list_free_bytes(void *p, size_t align) {
  * glue. Same-alignment operations and empty lists need no allocation. */
 #define iron_list_realign(lp, requested, stride) do {                             \
     __typeof__(lp) _list = (lp);                                                 \
-    uint16_t _requested = (requested);                                           \
+    uint16_t _requested = iron_list_copy_alignment(requested);                                           \
     if (_requested && _list->storage_align != _requested) {                      \
         if (_list->items) {                                                      \
             size_t _slots = _list->capacity < 0 ? (size_t)(-(_list->capacity + 1)) : (size_t)_list->capacity; \

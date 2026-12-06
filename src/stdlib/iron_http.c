@@ -9,6 +9,10 @@
  * server keep-alive responses support bounded persistent HTTP/1.1 sessions.
  */
 
+/* The bundled archive's private helpers share this translation unit. */
+#ifndef IRON_BUILDING_ARCHIVE
+#define IRON_BUILDING_ARCHIVE
+#endif
 #include "iron_http.h"
 #include "iron_http_bench.h"
 #include "iron_net.h"
@@ -287,6 +291,7 @@ static int http_is_hex(unsigned char c) {
  * same translation unit as the transport so the C optimizer can inline them. */
 static int64_t Iron_http_kernel_head_end(Iron_View_uint8_t data);
 static int64_t Iron_http_kernel_line_end(Iron_View_uint8_t data, int64_t start);
+static int64_t Iron_http_kernel_find_byte(Iron_View_uint8_t data, int64_t start, uint8_t needle);
 
 static size_t find_header_end(const uint8_t *buf, size_t len) {
     Iron_View_uint8_t data = {(uint8_t *)buf, (int64_t)len};
@@ -298,14 +303,18 @@ static size_t find_crlf(const char *buf, size_t start, size_t len) {
     return (size_t)Iron_http_kernel_line_end(data, (int64_t)start);
 }
 
+static size_t find_colon(const char *headers, size_t start, size_t line_end) {
+    Iron_View_uint8_t line = {(uint8_t *)headers, (int64_t)line_end};
+    return (size_t)Iron_http_kernel_find_byte(line, (int64_t)start, ':');
+}
+
 static int header_value_span(const char *headers, size_t len, const char *name,
                              size_t name_len, const char **value_out, size_t *value_len_out) {
     size_t pos = 0;
     while (pos < len) {
         size_t end = find_crlf(headers, pos, len);
         if (end == SIZE_MAX) end = len;
-        size_t colon = pos;
-        while (colon < end && headers[colon] != ':') colon++;
+        size_t colon = find_colon(headers, pos, end);
         if (colon < end && ascii_ieq_n(headers + pos, colon - pos, name, name_len)) {
             size_t vstart = colon + 1;
             while (vstart < end && (headers[vstart] == ' ' || headers[vstart] == '\t')) vstart++;
@@ -328,8 +337,7 @@ static int header_has_token(const char *headers, size_t len, const char *name,
     while (pos < len) {
         size_t line_end = find_crlf(headers, pos, len);
         if (line_end == SIZE_MAX) line_end = len;
-        size_t colon = pos;
-        while (colon < line_end && headers[colon] != ':') colon++;
+        size_t colon = find_colon(headers, pos, line_end);
         if (colon < line_end &&
             ascii_ieq_n(headers + pos, colon - pos, name, name_len)) {
             size_t item = colon + 1;
@@ -361,8 +369,7 @@ static int parse_content_length(const char *headers, size_t len,
     while (pos < len) {
         size_t line_end = find_crlf(headers, pos, len);
         if (line_end == SIZE_MAX) line_end = len;
-        size_t colon = pos;
-        while (colon < line_end && headers[colon] != ':') colon++;
+        size_t colon = find_colon(headers, pos, line_end);
         if (colon < line_end &&
             ascii_ieq_n(headers + pos, colon - pos,
                         "Content-Length", strlen("Content-Length"))) {
@@ -423,8 +430,7 @@ static int header_count(const char *headers, size_t len, const char *name) {
     while (pos < len) {
         size_t end = find_crlf(headers, pos, len);
         if (end == SIZE_MAX) end = len;
-        size_t colon = pos;
-        while (colon < end && headers[colon] != ':') colon++;
+        size_t colon = find_colon(headers, pos, end);
         if (colon < end && ascii_ieq_n(headers + pos, colon - pos, name, name_len)) count++;
         pos = end == len ? len : end + 2;
     }
@@ -442,8 +448,7 @@ static int parse_transfer_encoding(const char *headers, size_t len,
     while (pos < len) {
         size_t line_end = find_crlf(headers, pos, len);
         if (line_end == SIZE_MAX) line_end = len;
-        size_t colon = pos;
-        while (colon < line_end && headers[colon] != ':') colon++;
+        size_t colon = find_colon(headers, pos, line_end);
         if (colon < line_end &&
             ascii_ieq_n(headers + pos, colon - pos,
                         "Transfer-Encoding", strlen("Transfer-Encoding"))) {

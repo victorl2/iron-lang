@@ -1,6 +1,17 @@
 #ifndef IRON_SIMD_H
 #define IRON_SIMD_H
 
+/* GCC bootstrap builds use the portable lane implementation for every
+ * bundled kernel. Target-specific vector types use Clang extensions. */
+#if defined(__GNUC__) && !defined(__clang__)
+#ifndef IRON_SIMD_SCALAR
+#define IRON_SIMD_SCALAR
+#endif
+#ifndef IRON_SIMD_BASELINE
+#define IRON_SIMD_BASELINE
+#endif
+#endif
+
 #if defined(_WIN32) && defined(__x86_64__) && defined(__clang__) && !defined(IRON_SIMD_SCALAR)
 #define IRON_SIMD_VECTORCALL __attribute__((vectorcall))
 #else
@@ -268,8 +279,30 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_reduce_xor(a) IRON_SIMD_REDUCE(a, _x ^ _y)
 #define IRON_SIMD_SHL(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((uint64_t)(x) << (y)) : 0)
 #define IRON_SIMD_SHR(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((x) >> (y)) : ((x) < 0 ? -1 : 0))
+#ifdef IRON_SIMD_SCALAR
 #define iron_simd_shl_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHL(_x, _k)); })
 #define iron_simd_shr_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHR(_x, _k)); })
+#else
+/* Validate a uniform count once, then let the backend shift the entire
+ * vector. Unsigned left shifts preserve the low bits of signed lanes too. */
+#define iron_simd_shl_scalar(a, k) __extension__ ({ \
+    __auto_type _v = (a); uint64_t _count = (uint64_t)(k); \
+    typedef __typeof__(__builtin_choose_expr(sizeof(_v[0]) == 1, (uint8_t)0, \
+                       __builtin_choose_expr(sizeof(_v[0]) == 2, (uint16_t)0, \
+                       __builtin_choose_expr(sizeof(_v[0]) == 4, (uint32_t)0, (uint64_t)0)))) _Lane; \
+    typedef _Lane _Unsigned __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
+    _Unsigned _bits = __builtin_bit_cast(_Unsigned, _v); \
+    _bits = _count < 8 * sizeof(_Lane) ? _bits << (_Lane)_count : (_Unsigned)0; \
+    __builtin_bit_cast(__typeof__(_v), _bits); })
+#define iron_simd_shr_scalar(a, k) __extension__ ({ \
+    __auto_type _v = (a); uint64_t _count = (uint64_t)(k); \
+    typedef __typeof__(_v[0]) _Lane; \
+    __typeof__(_v) _out; \
+    if (_count < 8 * sizeof(_Lane)) _out = _v >> (_Lane)_count; \
+    else if (IRON_SIMD_IS_SIGNED(_v[0])) _out = _v >> (_Lane)(8 * sizeof(_Lane) - 1); \
+    else _out = (__typeof__(_v))0; \
+    _out; })
+#endif
 #define iron_simd_shl_vector(a, b) IRON_SIMD_ZIP(a, b, IRON_SIMD_SHL(_x, _y))
 #define iron_simd_shr_vector(a, b) IRON_SIMD_ZIP(a, b, IRON_SIMD_SHR(_x, _y))
 #define iron_t_simd_bitcast(T, a) __extension__ ({ __auto_type _src = (a); T _dst; __builtin_memcpy(&_dst, &_src, sizeof(_dst)); _dst; })

@@ -39,12 +39,12 @@ IRON_LIST_IMPL(bool,        bool)
 IRON_LIST_IMPL_CORE(Iron_String, Iron_String)
 Iron_List_Iron_String Iron_List_Iron_String_clone(const Iron_List_Iron_String *src) {
     Iron_List_Iron_String dst;
-    dst.storage_align = src->storage_align;
+    dst.storage_align = iron_list_copy_alignment(src->storage_align);
     dst.count = src->count;
     dst.capacity = src->count;
     dst.items = NULL;
     if (src->count > 0) {
-        dst.items = (Iron_String *)IRON_LIST_ALLOC(Iron_String, src->storage_align, (size_t)src->count * sizeof(Iron_String));
+        dst.items = (Iron_String *)IRON_LIST_ALLOC(Iron_String, dst.storage_align, (size_t)src->count * sizeof(Iron_String));
         if (!dst.items) iron_oom_abort("Iron_List_Iron_String_clone");
         memcpy(dst.items, src->items, (size_t)src->count * sizeof(Iron_String));
         for (int64_t i = 0; i < dst.count; i++) iron_string_retain(&dst.items[i]);
@@ -202,12 +202,12 @@ void iron_closure_release(Iron_Closure c) {
 IRON_LIST_IMPL_CORE(Iron_Closure, Iron_Closure)
 Iron_List_Iron_Closure Iron_List_Iron_Closure_clone(const Iron_List_Iron_Closure *src) {
     Iron_List_Iron_Closure dst;
-    dst.storage_align = src->storage_align;
+    dst.storage_align = iron_list_copy_alignment(src->storage_align);
     dst.count = src->count;
     dst.capacity = src->count;
     dst.items = NULL;
     if (src->count > 0) {
-        dst.items = (Iron_Closure *)IRON_LIST_ALLOC(Iron_Closure, src->storage_align, (size_t)src->count * sizeof(Iron_Closure));
+        dst.items = (Iron_Closure *)IRON_LIST_ALLOC(Iron_Closure, dst.storage_align, (size_t)src->count * sizeof(Iron_Closure));
         if (!dst.items) iron_oom_abort("Iron_List_Iron_Closure_clone");
         memcpy(dst.items, src->items, (size_t)src->count * sizeof(Iron_Closure));
         for (int64_t i = 0; i < dst.count; i++) iron_closure_retain(dst.items[i]);

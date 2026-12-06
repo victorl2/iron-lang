@@ -25,10 +25,16 @@ samples). `fetch.sh` downloads everything into `$JSON_BENCH_DIR` (default
 | gsoc-2018.json | 3.3 MB | long strings, few numbers |
 | mesh.json | 0.72 MB | arrays of floats and integers |
 | numbers.json | 0.15 MB | one array of floats |
+| github_events.json | 65 KB | 30 GitHub events with nested actors, repositories and payloads |
+| api.json | 1.12 MB | the original REST response with 2,600 user records |
+| small-repeat.ndjson | 1.78 MB | 4,096 independent calls on the original 434-byte small.json request |
 | small.ndjson | 13 MB | 40000 documents of 150 B to 2 KB, one per line: user records, orders and events, each parsed on its own as a service handles request bodies |
 
-The corpora come from simdjson-data at a pinned commit; `gen_small.py`
-generates small.ndjson deterministically.
+The downloaded corpora come from a pinned simdjson-data commit. `gen_small.py`
+generates the varied requests in small.ndjson. `gen_api.py` reproduces api.json
+and small.json byte for byte from the earlier benchmark at `4cf96357`.
+The repeated-request workload batches the same small.json input for each timing
+sample. Each document is still parsed in a separate call.
 
 The final table compares the release Iron binary with each reference on the
 same input. The eager-tree columns time `Json.parse`. The tape + tree
@@ -102,3 +108,11 @@ To isolate filling loads from JSON tape building, compile
 path to the resulting binary. Each of 50 samples times 32 complete scans,
 after five warmups. Divide 32 times the input length by the median
 nanoseconds to get GB/s. The final checksum must match between builds.
+
+To measure structural classification in isolation, compile `bench/json/bench_iron.iron`
+with `ironc build --release` and run `./bench_iron structurals twitter.json 5 50`.
+The timed operation counts both string quotes, punctuation outside strings and
+the start of each number or literal. The harness validates the corpus once
+before timing. Use the `validate` mode for the public strict validator, which
+also checks nesting, literal and number syntax, numeric range, string escapes
+and UTF-8.

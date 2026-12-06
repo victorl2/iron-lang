@@ -120,6 +120,40 @@ static void check_request_case(const RequestCase *test, size_t split) {
     Iron_httprequest_dispose(out);
 }
 
+static void test_header_vector_boundaries(void) {
+    for (int offset = 0; offset < 16; offset++) {
+        char wire[192];
+        int size = snprintf(wire, sizeof(wire),
+            "GET / HTTP/1.1\r\nHost: test\r\nX-%.*s!: %.*s\t\x80\r\n\r\n",
+            16 + offset, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef",
+            31, "abcdefghijklmnopqrstuvwxyzABCDEF");
+        Iron_HttpRequest out = parse_request(wire, (size_t)size, (size_t)size - 2, 512, 64);
+        CHECK(out.error == 0, "valid header at lane %d: %lld", offset, (long long)out.error);
+        Iron_httprequest_dispose(out);
+        char *punctuation = strchr(wire, '!');
+        *punctuation = '(';
+        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64);
+        CHECK(out.error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field name at lane %d", offset);
+        Iron_httprequest_dispose(out);
+        *punctuation = '!';
+        punctuation[3 + 16] = 127;
+        out = parse_request(wire, (size_t)size, SIZE_MAX, 512, 64);
+        CHECK(out.error == IRON_ERR_HTTP_MALFORMED_MESSAGE, "field value at lane %d", offset);
+        Iron_httprequest_dispose(out);
+    }
+    char wire[] = "GET / HTTP/1.1\r\nHost: x\r\nX-abcdefghijklmn?qrstuvwxyz012345: value\r\n\r\n";
+    char *slot = strchr(wire, '?');
+    for (int c = 0; c < 256; c++) {
+        *slot = (char)c;
+        int allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || (c && strchr("!#$%&'*+-.^_`|~", c));
+        // A colon here ends the name early and leaves a valid value.
+        Iron_HttpRequest out = parse_request(wire, sizeof(wire) - 1, SIZE_MAX, 512, 64);
+        CHECK((out.error == 0) == (allowed || c == ':'), "tchar byte %d", c);
+        Iron_httprequest_dispose(out);
+    }
+}
+
 static void test_request_lines_headers_and_framing(void) {
     static const RequestCase cases[] = {
         {"origin", "GET /a%20b?q=x%2Fy HTTP/1.1\r\nHost: example\r\n\r\n",
@@ -158,6 +192,7 @@ static void test_request_lines_headers_and_framing(void) {
         REJECT("empty-host", "GET / HTTP/1.1\r\nHost:\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
         REJECT("duplicate-host", "GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
         REJECT("bad-method", "GE(T / HTTP/1.1\r\nHost: x\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
+        REJECT("empty-start-line", "\r\nHost: x\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
         REJECT("lowercase-version", "GET / http/1.1\r\nHost: x\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
         REJECT("bare-lf", "GET / HTTP/1.1\nHost: x\n\n", IRON_ERR_HTTP_TRUNCATED_MESSAGE),
         REJECT("obs-fold", "GET / HTTP/1.1\r\nHost: x\r\nX-A: one\r\n two\r\n\r\n", IRON_ERR_HTTP_MALFORMED_MESSAGE),
@@ -499,6 +534,7 @@ static void test_response_lines_headers_and_framing(void) {
 int main(void) {
     iron_runtime_init(0, NULL);
     test_request_lines_headers_and_framing();
+    test_header_vector_boundaries();
     test_pipelined_requests();
     test_expect_continue();
     test_body_free_serialization();

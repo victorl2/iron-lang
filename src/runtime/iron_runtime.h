@@ -1310,6 +1310,8 @@ void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
  *
  * Phase 27 will add weak rc + upgrade; Iron_RcHeader will grow a
  * weak_count field but the refcount@0 + drop_fn@8 layout is ABI-frozen. */
+void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists, void (*drop)(void *), void **items);
+void iron_rc_finish_inline_lists(void *cell, unsigned lists);
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
 void          *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *));
 void           iron_rc_retain(void *user_ptr);
@@ -1944,10 +1946,10 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
 #define IRON_LIST_IMPL_TRIVIAL_LIFECYCLE(T, suffix) \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.storage_align = src->storage_align; dst.count = src->count; \
+        dst.storage_align = iron_list_copy_alignment(src->storage_align); dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, dst.storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \
@@ -1995,10 +1997,10 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     } \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.storage_align = src->storage_align; dst.count = src->count; \
+        dst.storage_align = iron_list_copy_alignment(src->storage_align); dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, dst.storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \

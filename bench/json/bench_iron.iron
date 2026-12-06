@@ -22,6 +22,21 @@ func require_valid(valid: Bool, path: String) {
     }
 }
 
+// Measure the tape parser's structural classifier separately from strict validation.
+// Consume the masks so every block contributes to the measured result.
+func count_structurals(data: Bytes) -> Int {
+    var escape: UInt64 = 0
+    var in_string: UInt64 = 0
+    var atom: UInt64 = 0
+    var count = 0
+    var offset = 0
+    while offset < data.len() {
+        count += JsonNative.marks(data, offset, escape, in_string, atom).count_ones()
+        offset += 64
+    }
+    return count
+}
+
 func traverse(v: Json) -> Int {
     var stack: [Json] = [v]
     var acc = 0
@@ -105,6 +120,7 @@ func main(args: [String]) {
             smalltrees.push(r.value)
         }
     }
+    if mode == "structurals" { require_valid(Json.validate(text), path) }
     var check = 0
     var times: [String] = []
     for it in range(warmup + samples) {
@@ -128,6 +144,8 @@ func main(args: [String]) {
             } else {
                 check += Int(doc.kind() != JsonKind.Null)
             }
+        } elif mode == "structurals" {
+            check += count_structurals(text.bytes())
         } elif mode == "validate" {
             require_valid(Json.validate_with(text, JsonLimits(512, -1)), path)
             check += 1
