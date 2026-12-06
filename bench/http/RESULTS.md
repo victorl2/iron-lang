@@ -1,5 +1,33 @@
 # HTTP benchmark baseline
 
+## SIMD header scanning
+
+On December 6, 2026 the production in-memory request parser was compared
+with `31a50387`. Both builds used the pinned clang 23.1.2 Release
+configuration. Each row is median input GB/s over 15 alternating runs after
+three warmups. The Linux i7-13700K process used CPU 4. The Apple M5 ran at
+default QoS. Both the port and the baseline include request construction
+and disposal.
+
+| Request | Linux main | Linux port | M5 main | M5 port |
+|---|---:|---:|---:|---:|
+| Small GET | 0.039 | 0.043 | 0.167 | 0.173 |
+| Browser headers | 0.084 | 0.185 | 0.304 | 0.599 |
+| 1 MiB chunked upload | 1.590 | 1.508 | 3.440 | 3.446 |
+| 128-request pipeline | 0.037 | 0.033 | 0.110 | 0.114 |
+
+Each browser sample decoded 24,000 requests. The Linux host was shared
+during measurement. Across paired runs, short and pipelined requests varied
+with host load. The browser workload consistently benefited on both machines.
+
+For correctness, 30,000 generated requests produced the same canonical
+results as picohttpparser in baseline, x86-64-v2, x86-64-v3 and scalar
+builds. The conformance suite also checks all 256 field-name bytes and
+delimiter splits across vector boundaries. The `http_header_scan` regression
+workload exercises public lookups of the first and last fields.
+
+## Original baseline
+
 Measured 2026-10-13 at commit `e37a5b42250508fb485943f5a47f1b29d3b318e1`.
 
 | Setting | Value |

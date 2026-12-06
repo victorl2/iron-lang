@@ -14,17 +14,10 @@
  * so encoding builds no intermediate tree or strings.
  */
 
-/* Bootstrap builds may use GCC. Its scalar lowering uses the same
- * generated Iron kernel. Clang builds dispatch the vector clones. */
-#if !defined(__clang__) && defined(__GNUC__)
-#ifndef IRON_SIMD_SCALAR
-#define IRON_SIMD_SCALAR
+/* The bundled archive's private helpers share this translation unit. */
+#ifndef IRON_BUILDING_ARCHIVE
+#define IRON_BUILDING_ARCHIVE
 #endif
-#ifndef IRON_SIMD_BASELINE
-#define IRON_SIMD_BASELINE
-#endif
-#endif
-
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
 #include "iron_json_ryu.h"

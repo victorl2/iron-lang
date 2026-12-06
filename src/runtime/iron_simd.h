@@ -1,6 +1,17 @@
 #ifndef IRON_SIMD_H
 #define IRON_SIMD_H
 
+/* GCC bootstrap builds use the portable lane implementation for every
+ * bundled kernel. Target-specific vector types use Clang extensions. */
+#if defined(__GNUC__) && !defined(__clang__)
+#ifndef IRON_SIMD_SCALAR
+#define IRON_SIMD_SCALAR
+#endif
+#ifndef IRON_SIMD_BASELINE
+#define IRON_SIMD_BASELINE
+#endif
+#endif
+
 #if defined(_WIN32) && defined(__x86_64__) && defined(__clang__) && !defined(IRON_SIMD_SCALAR)
 #define IRON_SIMD_VECTORCALL __attribute__((vectorcall))
 #else

@@ -1,0 +1,19 @@
+import http
+import os
+import time
+
+func main() {
+    val via = "X-Forwarded-For: 192.0.2.1, 198.51.100.8\r\n"
+    val headers = "Accept-Language: en\r\n" + via.repeat(8) + "Content-Type: application/json\r\n\r\n"
+    var total = 0
+    val start = Time.now_ns()
+    for i in range(8192) {
+        val language = Http.header(headers, "accept-language")
+        val content = Http.header(headers, "content-type")
+        if language != "en" or content != "application/json" { OS.exit(1) }
+        total += language.byte_len() + content.byte_len()
+    }
+    val elapsed = Time.now_ns() - start
+    println("Test 1: {total} (expected 147456)")
+    println("Total time: {elapsed} ns")
+}
