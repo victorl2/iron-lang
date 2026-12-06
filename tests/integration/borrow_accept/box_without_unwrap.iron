@@ -1,0 +1,8 @@
+// B5: creating, testing and freeing a Box needs no raw pointer.
+func main() {
+    val boxed = Box(41)
+    println("{boxed.is_null()}")
+    boxed.free()
+    val empty: Box[Int] = Box.null()
+    println("{empty.is_null()}")
+}

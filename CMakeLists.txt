@@ -316,6 +316,8 @@ add_library(iron_compiler STATIC
     src/analyzer/list_ownership.c
     src/analyzer/view_check.c
     src/analyzer/borrow_config.c
+    src/analyzer/borrow.c
+    src/analyzer/borrow_raw.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -1695,6 +1697,14 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_switches_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_corpus
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_corpus PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_corpus OK"
         TIMEOUT 300
     )
 endif()

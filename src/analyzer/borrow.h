@@ -1,0 +1,80 @@
+#ifndef IRON_BORROW_H
+#define IRON_BORROW_H
+
+#include "analyzer/borrow_config.h"
+#include "parser/ast.h"
+#include "diagnostics/diagnostics.h"
+#include "util/arena.h"
+
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+/* The borrow checker (docs/plans/2026-12-05-borrow-checker-design.md).
+ *
+ * Every function, method, test block and global initializer is analyzed on
+ * every build and gets a stamp. Enforcement (borrow_config.h) only decides
+ * whether a failure is reported as an error. Runs after iron_view_check,
+ * on the typed AST, so `ironc check` and the language server see it. */
+
+typedef enum {
+    IRON_BORROW_STAMP_VERIFIED = 0, /* the body passes every rule */
+    IRON_BORROW_STAMP_VOUCHED,      /* Iron code under `//iron:noborrow` */
+    IRON_BORROW_STAMP_UNVERIFIED,   /* Iron code, no hint, fails a rule */
+    IRON_BORROW_STAMP_FOREIGN       /* no Iron body: nothing is claimed */
+} Iron_BorrowStamp;
+
+typedef enum {
+    IRON_BORROW_GROUP_PACKAGE = 0,  /* the package's own code */
+    IRON_BORROW_GROUP_VENDOR,       /* under vendor/ in a packed source */
+    IRON_BORROW_GROUP_STDLIB        /* the prepended standard library */
+} Iron_BorrowGroup;
+
+typedef struct {
+    const Iron_Node       *decl;
+    const char            *name;      /* `f`, `T.m`, `test "n"`, `global x` */
+    const char            *file;
+    uint32_t               line;
+    Iron_BorrowStamp       stamp;
+    Iron_BorrowEnforcement enforcement;
+    Iron_BorrowGroup       group;
+    /* Rule violations found in the body, whatever the enforcement. The
+     * first one is kept: for a function that is not enforced it is the
+     * only place it is recorded. */
+    int                    violations;
+    int                    reason_code;     /* 0 when there is none */
+    Iron_Span              reason_span;
+    const char            *reason_message;
+} Iron_BorrowFunc;
+
+typedef struct Iron_BorrowResult {
+    Iron_BorrowFunc *funcs;   /* arena-owned, in declaration order */
+    int              count;
+} Iron_BorrowResult;
+
+/* Stamps every analyzable declaration of `program`. Returns an arena-owned
+ * result, never NULL. cancel_flag: NULL means never cancel. */
+Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
+                                     Iron_DiagList *diags,
+                                     const _Atomic bool *cancel_flag);
+
+/* A rule found a violation in `fn`. In an enforced function it is emitted
+ * as an error; in any other it is only recorded. The stamp becomes
+ * unverified unless the function is vouched. */
+void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                           int code, Iron_Span span, const char *message, const char *hint);
+
+/* ── Rules: each checks one function and reports through
+ *    iron_borrow_violation. ────────────────────────────────────────────── */
+
+/* B5: raw memory and direct `extern` calls (borrow_raw.c). */
+void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags);
+
+const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
+
+/* `--report-borrow`: one line per function of the package and of vendored
+ * code, then totals per group. `json` gives every function, the standard
+ * library included, in a stable order (group, file, line, name). */
+void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json);
+
+#endif /* IRON_BORROW_H */

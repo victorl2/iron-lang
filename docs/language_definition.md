@@ -4248,9 +4248,13 @@ the command line (section 10.4), `borrow_check`, off. Vendored code
 (section 10.3) does not take the package's default or the command line's:
 a vendored directory with its own `iron.toml` follows the `borrow_check`
 written there, other vendored code is off, and hints apply in both. The
-standard library is never affected. The borrow checker's rules are being
-added (issue #954); until they are, these settings are accepted and no
-program is rejected because of them.
+standard library is never affected. The rules are being added (issue #954). The one in
+force: a borrow-checked function may not obtain an unchecked pointer
+(a parameter, a result, a call such as `Box.unwrap()`, `RawPtr.of(x)` or
+`Ptr.cast[T](raw)`, a field or an element whose type holds `*unchecked T`
+or `RawPtr`) and may not call an `extern func` or use one as a value
+(`E0374`). Such code belongs in a function marked `//iron:noborrow`, which
+borrow-checked functions may call.
 
 #### 10.2.1 Test blocks
 
@@ -4308,7 +4312,17 @@ before the C compiler), `--dump-ir-passes`, `--report-compression`,
 compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
 `--borrow-check=strict` and `--no-borrow-check`, also accepted by `iron
 check` and `iron test`, replace the package's `borrow_check` for one
-invocation (section 10.2). `--no-strict-v3` accepts a few removed syntax forms for
+invocation (section 10.2). `iron check --report-borrow` prints, on standard
+output, one line for each function of the package and of its vendored code
+(its stamp, name and location, and `[on]` or `[strict]` when a failure in
+it would be an error) and then the totals for the package, the vendored
+code and the part of the standard library the program uses. A stamp is
+`verified` (the body passes every borrow-check rule), `vouched` (it is
+under `//iron:noborrow`), `unverified` (it fails a rule and is not
+enforced; the first failure follows on the next line) or `foreign` (it has
+no Iron body: an `extern func` or a function of the runtime, about which
+nothing is claimed). `--report-borrow=json` prints every function, the
+standard library's included, as JSON in a stable order. `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
 with. On Linux and macOS the environment variable `IRON_CFLAGS` adds C
@@ -4482,6 +4496,7 @@ codes cited in this manual:
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
+| E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

@@ -1,0 +1,15 @@
+// B5: `//iron:borrow` on an object enforces its methods.
+//iron:borrow
+object Holder {
+    val boxed: Box[Int]
+    init() {
+        self.boxed = Box(1)
+    }
+    func peek() -> Int {
+        val p = self.boxed.unwrap()
+        return 1
+    }
+}
+
+func main() {
+}

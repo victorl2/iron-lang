@@ -10,6 +10,7 @@
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
+#include "analyzer/borrow.h"
 #include "analyzer/effects.h"
 #include "analyzer/unused_var.h"
 #include "analyzer/escape.h"
@@ -319,6 +320,12 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     iron_view_check(program, arena, diags, cancel_flag);
     iron_hint_check(program, arena, diags);
     iron_align_check(program, arena, diags);
+
+    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+
+    /* Step 3.57: the borrow checker stamps every function; enforcement
+     * decides which failures are errors (analyzer/borrow.h). */
+    result.borrow = iron_borrow_check(program, arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 

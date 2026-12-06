@@ -116,4 +116,49 @@ expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" check
 expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" build
 expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" test
 
+# ── --report-borrow (#956) ────────────────────────────────────────────────
+vendored 'borrow_check = "on"'
+out="$("${IRON}" check --report-borrow 2>/dev/null)" || fail "iron check --report-borrow"
+grep -qE '^verified +main +src/main.iron:1 +\[on\]$' <<< "${out}" || { echo "${out}"; fail "report: main"; }
+grep -qE '^verified +own_one +vendor/own/src/lib.iron:1 +\[on\]$' <<< "${out}" || { echo "${out}"; fail "report: vendored with its own manifest"; }
+grep -qE '^verified +plain_one +vendor/plain/plain.iron:1$' <<< "${out}" || { echo "${out}"; fail "report: vendored without a manifest is not enforced"; }
+grep -qE '^package: 1 verified, 0 vouched, 0 unverified, 0 foreign$' <<< "${out}" || { echo "${out}"; fail "report: package totals"; }
+grep -qE '^vendored: 2 verified, 0 vouched, 0 unverified, 0 foreign$' <<< "${out}" || { echo "${out}"; fail "report: vendored totals"; }
+grep -qE '^standard library: [0-9]+ verified, [0-9]+ vouched, 0 unverified, [1-9][0-9]* foreign$' <<< "${out}" || { echo "${out}"; fail "report: standard library totals"; }
+grep -q 'println' <<< "${out}" && fail "the text report lists standard library functions"
+# The command line replaces the package default, not a vendored manifest.
+out="$("${IRON}" check --report-borrow --no-borrow-check 2>/dev/null)" || fail "iron check --report-borrow --no-borrow-check"
+grep -qE '^verified +main +src/main.iron:1$' <<< "${out}" || { echo "${out}"; fail "report: --no-borrow-check"; }
+grep -qE '^verified +own_one +vendor/own/src/lib.iron:1 +\[on\]$' <<< "${out}" || { echo "${out}"; fail "report: flag reached vendored code"; }
+if command -v python3 >/dev/null 2>&1; then
+    "${IRON}" check --report-borrow=json 2>/dev/null > report.json || fail "iron check --report-borrow=json"
+    python3 - report.json <<'PY' || fail "report.json"
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["version"] == 1
+names = {(f["group"], f["name"]): f for f in r["functions"]}
+assert names[("package", "main")]["stamp"] == "verified"
+assert names[("package", "main")]["enforcement"] == "on"
+assert names[("vendor", "plain_one")]["enforcement"] == "off"
+assert r["totals"]["stdlib"]["foreign"] > 0
+assert r["totals"]["stdlib"]["unverified"] == 0
+keys = [(["package", "vendor", "stdlib"].index(f["group"]), f["file"], f["line"], f["name"]) for f in r["functions"]]
+assert keys == sorted(keys)
+PY
+    "${IRON}" check --report-borrow=json 2>/dev/null > report2.json
+    cmp -s report.json report2.json || fail "the JSON report differs between two runs"
+fi
+cd "${WORK}"
+out="$("${IRONC}" check ok.iron --report-borrow 2>&1)" || fail "ironc check --report-borrow"
+grep -qE '^vouched +raw ' <<< "${out}" || { echo "${out}"; fail "report: vouched function"; }
+grep -qE '^vouched +Cell.get ' <<< "${out}" || { echo "${out}"; fail "report: method of a vouched object"; }
+grep -qE '^verified +checked +ok.iron:2 +\[on\]$' <<< "${out}" || { echo "${out}"; fail "report: hinted function"; }
+[ -z "$("${IRONC}" check ok.iron)" ] || fail "check without --report-borrow prints"
+expect_fail 'belongs to the check command' "${IRONC}" build ok.iron --report-borrow
+expect_fail 'takes text or json' "${IRONC}" check ok.iron --report-borrow=xml
+cd pkg
+expect_fail "unknown flag '--report-borrow'" "${IRON}" build --report-borrow
+expect_fail "unknown flag '--report-borrow'" "${IRON}" test --report-borrow
+cd "${WORK}"
+
 echo "borrow_switches_smoke OK"
