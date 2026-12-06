@@ -50,6 +50,61 @@ func duplicate_keys(t: Tally) {
     ok(t, "dup remove", w.remove("a") and w.to_string() == "\{\"b\":2}", "remove drops every member: {w}")
 }
 
+-- Return lists taken from their original object. Each may outlive the
+-- other list and the cell, and grow independently after the move.
+func take_parsed_fields(var keys: [String], var values: [Json]) {
+    val root = parsed("[\{\"warm\":0},\{\"dup\":[1,2],\"dup\":3}]")
+    val obj = root.at(1)
+    match obj.node {
+        JsonNode.Obj(o) -> {
+            keys = o.keys.take()
+            values = o.values.take()
+        }
+        else -> {}
+    }
+}
+
+func take_parsed_keys() -> [String] {
+    val root = parsed("[\{\"warm\":0},\{\"a long key that owns its string storage\":1}]")
+    match root.at(1).node {
+        JsonNode.Obj(o) -> { return o.keys.take() }
+        else -> { return [] }
+    }
+}
+
+func parsed_container_ownership(t: Tally) {
+    var keys: [String] = []
+    var values: [Json] = []
+    take_parsed_fields(keys, values)
+    var copied = values.copy()
+    val parent = Json.array()
+    parent.push(values[0])
+    keys.push("extra")
+    values.push(Json.int(7))
+    copied.push(Json.int(8))
+    values[0].push(Json.int(9))
+    ok(t, "moved parsed fields", keys.len() == 3 and keys[0] == "dup" and keys[1] == "dup" and
+       values[2].int_or(0) == 7 and copied[2].int_or(0) == 8, "independent storage after growth")
+    ok(t, "retained and reparented parsed child", parent.at(0).to_string() == "[1,2,9]" and
+       copied[0].at(2).int_or(0) == 9, "shallow child identity survives the owner")
+    val only_keys = take_parsed_keys()
+    ok(t, "last surviving parsed keys", only_keys[0] == "a long key that owns its string storage",
+       "key remains live after values and object release")
+    val root = parsed("[\{\"warm\":0},\{\"x\":1,\"x\":2}]")
+    val alias = root.at(1)
+    match alias.node {
+        JsonNode.Obj(o) -> {
+            o.keys[0] = "changed"
+            o.values[0] = Json.float(-0.0)
+            o.keys.push("new")
+            o.values.push(Json.int(3))
+        }
+        else -> {}
+    }
+    ok(t, "direct parsed fields", root.at(1).to_string() == "\{\"changed\":-0.0,\"x\":2,\"new\":3}",
+       "field edits are visible through the original root")
+}
+
 func numbers(t: Tally) {
     val z = parsed("-0")
     ok(t, "-0 is Int", z.is_int() and z.int_or(1) == 0, "-0 parses as the Int 0: {z.type_name()} {z}")
@@ -366,6 +421,7 @@ func main() {
            subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
     }
     duplicate_keys(t)
+    parsed_container_ownership(t)
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)

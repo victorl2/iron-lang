@@ -600,6 +600,14 @@ def gen_structure():
     m.add("reject", b"\xff\xfe[\x001\x00]\x00", "UTF-16 LE with BOM")
     m.add("reject", b"\x00[\x001\x00]", "UTF-16 BE without BOM")
     m.add("reject", b"\x00\x00\x00[", "UTF-32")
+    # A failed short-container probe must preserve the general parser's
+    # cursor and exact diagnostic position, even at different block edges.
+    for pad in (0, 47, 62, 63, 64):
+        prefix = " " * pad
+        for doc in ('[[1.5,-0.0],[3,4,5]]', '[{"x":0},{"x":[1,2],"x":9}]'):
+            m.add("accept", prefix + doc, f"short mutable containers at offset {pad}")
+        for doc in ('[[1.5,2e+]]', '[[1,2,]]', '[{"x":0},{"x":[1,2],"y" 3}]'):
+            m.add("reject", prefix + doc, f"invalid short container at offset {pad}")
     # Nesting against the default limit (512) and custom limits.
     for n in (1, 2, 100, 511, 512):
         # Compact already: the expected output is the input.

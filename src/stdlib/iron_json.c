@@ -90,6 +90,11 @@ static void json_drop_children(Iron_List_Iron_Json list) {
     json_dropping = &s;
     while (s.count) {
         Iron_List_Iron_Json *top = &s.lists[s.count - 1];
+        // A scalar run has nothing to release. Walk its tags locally
+        // before touching the stack again for a possible child callback.
+        int64_t n = top->count;
+        while (n && top->items[n - 1].node.tag < Iron_JsonNode_TAG_Str) --n;
+        top->count = n;
         if (top->count == 0) {
             IRON_LIST_FREE(Iron_Json, top->storage_align, top->items);
             s.count--;
@@ -126,6 +131,95 @@ Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values) {
     array->items = *values;
     *values = (Iron_List_Iron_Json){0};
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
+}
+
+static inline Iron_Json json_number_value(int64_t tag, uint64_t bits) {
+    if (tag == IRON_JSON_OP_INT)
+        return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Int, .data.Int._0 = (int64_t)bits}};
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Float, .data.Float._0 = value}};
+}
+
+static void json_drop_pair(void *p) {
+    Iron___RcList__Json *array = p;
+    Iron_List_Iron_Json *list = &array->items;
+    if (list->storage_align == IRON_LIST_PACKED && list->items && ((void **)list->items)[-1] == p) {
+        bool scalars = true;
+        for (int64_t i = 0; i < list->count; ++i)
+            if (list->items[i].node.tag >= Iron_JsonNode_TAG_Str) scalars = false;
+        if (scalars) {
+            iron_rc_finish_inline_lists(p, 1);
+            return;
+        }
+    }
+    json_drop_array(p);
+}
+
+Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
+    void *items;
+    Iron___RcList__Json *array = iron_rc_alloc_with_list(sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
+    array->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
+    array->items.items[0] = json_number_value(k1, a);
+    array->items.items[1] = json_number_value(k2, b);
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
+}
+
+/* The common case releases both fields in place. Bound direct callbacks:
+ * user mutation can create deeper graphs than the input parser accepted. */
+static _Thread_local unsigned json_small_drop_depth;
+
+static size_t json_small_values_offset(size_t n) {
+    return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;
+}
+
+static void json_drop_small_object(void *p) {
+    Iron_JsonObject *obj = p;
+    if (json_small_drop_depth < 16 && obj->keys.storage_align == IRON_LIST_PACKED &&
+        obj->values.storage_align == IRON_LIST_PACKED && obj->keys.items && obj->values.items &&
+        ((void **)obj->keys.items)[-1] == p && ((void **)obj->values.items)[-1] == p) {
+        ++json_small_drop_depth;
+        for (int64_t i = 0; i < obj->keys.count; i++) iron_string_release(&obj->keys.items[i]);
+        for (int64_t i = 0; i < obj->values.count; i++) {
+            Iron_JsonNode *node = &obj->values.items[i].node;
+            switch (node->tag) {
+            case Iron_JsonNode_TAG_Str: iron_string_release(&node->data.Str._0); break;
+            case Iron_JsonNode_TAG_Arr: iron_rc_release(node->data.Arr._0); break;
+            case Iron_JsonNode_TAG_Obj: iron_rc_release(node->data.Obj._0); break;
+            case Iron_JsonNode_TAG_Null:
+            case Iron_JsonNode_TAG_Bool:
+            case Iron_JsonNode_TAG_Int:
+            case Iron_JsonNode_TAG_Float: break;
+            }
+        }
+        --json_small_drop_depth;
+        iron_rc_finish_inline_lists(p, 2);
+    } else {
+        json_drop_object(p);
+    }
+}
+
+Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1, Iron_String *k2, Iron_Json *v2) {
+    const int64_t n = two ? 2 : 1;
+    const size_t offset = json_small_values_offset((size_t)n);
+    void *items;
+    Iron_JsonObject *obj = iron_rc_alloc_with_list(sizeof(*obj), offset + (size_t)n * sizeof(Iron_Json),
+                                                   2, json_drop_small_object, &items);
+    void *values = (char *)items + offset;
+    ((void **)values)[-1] = ((void **)items)[-1];
+    obj->keys = (Iron_List_Iron_String){.items = items, .count = n, .capacity = n, .storage_align = IRON_LIST_PACKED};
+    obj->values = (Iron_List_Iron_Json){.items = values, .count = n, .capacity = n, .storage_align = IRON_LIST_PACKED};
+    obj->keys.items[0] = *k1;
+    *k1 = (Iron_String){0};
+    obj->values.items[0] = *v1;
+    *v1 = (Iron_Json){0};
+    if (two) {
+        obj->keys.items[1] = *k2;
+        *k2 = (Iron_String){0};
+        obj->values.items[1] = *v2;
+        *v2 = (Iron_Json){0};
+    }
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Obj, .data.Obj._0 = obj}};
 }
 
 Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values) {

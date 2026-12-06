@@ -121,6 +121,8 @@ object JsonWriter {
 
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
+func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
+func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.own_array(var values: [Json]) -> Json {}
 func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
 
@@ -987,11 +989,16 @@ object JsonTreeReader {
     var cursor: JsonStructuralCursor
     var pos: Int
     var ok: Bool
+    // Each bit remembers whether the last object at that depth had at most
+    // two fields. Repeated small objects can keep their keys and values in
+    // the same allocation without staging every larger object on the stack.
+    var small_objects: UInt64
 
     init() {
         self.cursor = JsonStructuralCursor()
         self.pos = 0
         self.ok = true
+        self.small_objects = 0
     }
 
     //iron:inline
@@ -1109,9 +1116,36 @@ object JsonTreeReader {
         return separator == 44
     }
 
+    // Probe on a private cursor. Mixed arrays, wider rows, or invalid
+    // atoms continue through the ordinary grammar at the original position.
+    func number_pair(text: String, bytes: Bytes) -> Json {
+        val first = self.pos
+        var probe = self.cursor
+        val comma = probe.next(bytes)
+        if comma >= bytes.len() or bytes[comma] != 44 { return Json.null() }
+        val second = probe.next(bytes)
+        if second >= bytes.len() or (bytes[second] != 45 and (bytes[second] < 48 or bytes[second] > 57)) { return Json.null() }
+        val close = probe.next(bytes)
+        if close >= bytes.len() or bytes[close] != 93 { return Json.null() }
+        var end = comma
+        while end > first and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
+        val (ka, a) = Json.number_op(text, bytes, first, end)
+        end = close
+        while end > second and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
+        val (kb, b) = Json.number_op(text, bytes, second, end)
+        if ka < 0 or kb < 0 { return Json.null() }
+        self.cursor = probe
+        self.pos = self.cursor.next(bytes)
+        return JsonNative.number_pair(ka, a, kb, b)
+    }
+
     func array(text: String, bytes: Bytes, remaining: Int) -> Json {
         var values: [Json] = []
         val n = bytes.len()
+        if self.pos < n and (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
+            val pair = self.number_pair(text, bytes)
+            if not pair.is_null() { return pair }
+        }
         if self.pos < n and bytes[self.pos] == 93 {
             self.pos = self.cursor.next(bytes)
         } else {
@@ -1127,36 +1161,77 @@ object JsonTreeReader {
             }
         }
         if not self.ok { return Json.null() }
+        if values.len() != 0 {
+            match values[0].node {
+                JsonNode.Arr(_) -> { return JsonNative.own_array(values) }
+                JsonNode.Obj(_) -> { return JsonNative.own_array(values) }
+                else -> {}
+            }
+        }
         return Json(JsonNode.Arr(rc values.take()))
     }
 
+    //iron:inline
+    func member(text: String, bytes: Bytes, remaining: Int, var key: String) -> Json {
+        if self.pos >= bytes.len() or bytes[self.pos] != 34 {
+            self.ok = false
+            return Json.null()
+        }
+        key = self.string(bytes)
+        if not self.ok or self.pos >= bytes.len() or bytes[self.pos] != 58 {
+            self.ok = false
+            return Json.null()
+        }
+        self.pos = self.cursor.next(bytes)
+        return self.value(text, bytes, remaining)
+    }
+
     func object_members(text: String, bytes: Bytes, remaining: Int) -> Json {
+        if self.pos < bytes.len() and bytes[self.pos] == 125 {
+            self.pos = self.cursor.next(bytes)
+            return Json.obj()
+        }
         var values: [Json] = []
         var keys: [String] = []
-        val n = bytes.len()
-        if self.pos < n and bytes[self.pos] == 125 {
-            self.pos = self.cursor.next(bytes)
-        } else {
-            while true {
-                if self.pos >= n or bytes[self.pos] != 34 {
-                    self.ok = false
-                    return Json.null()
-                }
-                keys.push(self.string(bytes))
-                if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
-                    self.ok = false
-                    return Json.null()
-                }
-                self.pos = self.cursor.next(bytes)
-                values.push(self.value(text, bytes, remaining))
-                if not self.separator(bytes, 125) { break }
+        val bit = UInt64(1) << remaining
+        if (self.small_objects & bit) != 0 {
+            var first_key = ""
+            var second_key = ""
+            var first = self.member(text, bytes, remaining, first_key)
+            var second = Json.null()
+            if not self.separator(bytes, 125) {
+                if not self.ok { return Json.null() }
+                return JsonNative.small_object(false, first_key, first, second_key, second)
             }
+            second = self.member(text, bytes, remaining, second_key)
+            if not self.separator(bytes, 125) {
+                if not self.ok { return Json.null() }
+                return JsonNative.small_object(true, first_key, first, second_key, second)
+            }
+            keys.push(first_key)
+            values.push(first)
+            keys.push(second_key)
+            values.push(second)
+            self.small_objects &= ~bit
+        }
+        val n = bytes.len()
+        while true {
+            if self.pos >= n or bytes[self.pos] != 34 {
+                self.ok = false
+                return Json.null()
+            }
+            keys.push(self.string(bytes))
+            if not self.ok or self.pos >= n or bytes[self.pos] != 58 {
+                self.ok = false
+                return Json.null()
+            }
+            self.pos = self.cursor.next(bytes)
+            values.push(self.value(text, bytes, remaining))
+            if not self.separator(bytes, 125) { break }
         }
         if not self.ok { return Json.null() }
-        val obj = rc JsonObject()
-        obj.keys = keys.take()
-        obj.values = values.take()
-        return Json(JsonNode.Obj(obj))
+        if keys.len() <= 2 { self.small_objects |= bit }
+        return JsonNative.own_object(keys, values)
     }
 }
 
