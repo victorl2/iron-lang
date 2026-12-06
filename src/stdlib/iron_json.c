@@ -1255,6 +1255,7 @@ static uint64_t Iron_json_quote_escape_mask(Iron_View_uint8_t data);
 typedef struct {
     Iron_SBRT sb;
     char *end;
+    char *scratch;  /* Non-NULL while the builder uses the caller's stack buffer. */
 } Compact;
 
 static char *compact_grow(Compact *writer, char *dst, int64_t need) {
@@ -1268,8 +1269,14 @@ static char *compact_grow(Compact *writer, char *dst, int64_t need) {
     int64_t target = capacity + extra;
     if (target < writer->sb.length + need) target = writer->sb.length + need;
     if (target > (int64_t)UINT32_MAX - 1) target = (int64_t)UINT32_MAX - 1;
+    char *scratch = writer->scratch;
+    if (scratch) {
+        writer->sb.data = 0;
+        writer->scratch = NULL;
+    }
     iron_sb_grow_to(&writer->sb, target);
     char *base = (char *)(uintptr_t)writer->sb.data;
+    if (scratch) memcpy(base, scratch, (size_t)writer->sb.length);
     writer->end = base + writer->sb.capacity;
     return base + writer->sb.length;
 }
@@ -1295,8 +1302,15 @@ static __attribute__((noinline)) char *compact_slow_string(Compact *w, char *dst
             return dst;
         }
     }
+    int64_t size = iron_string_byte_len_p(s);
+    /* The general quoting routine may grow its builder. Promote first
+     * unless even a six-byte escape for every input byte fits locally. */
+    if (w->scratch && (int64_t)(w->end - dst) < 6 * size + 2) {
+        dst = compact_grow(w, dst, size + 2);
+        if (!dst) return NULL;
+    }
     w->sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w->sb.data);
-    jw_quote(&w->sb, (const unsigned char *)iron_string_data_p(s), (size_t)iron_string_byte_len_p(s));
+    jw_quote(&w->sb, (const unsigned char *)iron_string_data_p(s), (size_t)size);
     char *base = (char *)(uintptr_t)w->sb.data;
     w->end = base + w->sb.capacity;
     return compact_ensure(w, base + w->sb.length, 2);
@@ -1466,8 +1480,24 @@ typedef struct {
 } CompactFrame;
 
 Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
+    char local[512];
     Compact w = {0};
-    char *dst = compact_grow(&w, NULL, 64);
+    char *dst;
+    /* Large containers already need more space than the local buffer.
+     * Each array member needs at least a byte and a separator, and each
+     * object member also needs two quotes and a colon. */
+    if ((tree.node.tag == Iron_JsonNode_TAG_Arr &&
+         tree.node.data.Arr._0->items.count > (int64_t)(sizeof local - 64) / 2) ||
+        (tree.node.tag == Iron_JsonNode_TAG_Obj &&
+         tree.node.data.Obj._0->keys.count > (int64_t)(sizeof local - 64) / 5)) {
+        dst = compact_grow(&w, NULL, 64);
+    } else {
+        w.scratch = local;
+        w.sb.data = (int64_t)(uintptr_t)local;
+        w.sb.capacity = sizeof local;
+        w.end = local + sizeof local;
+        dst = local;
+    }
     /* Every value appends a comma. Closing a container replaces its last
      * comma with the delimiter. The final root comma is dropped at finish. */
     CompactFrame frames[32], *top = frames;
@@ -1597,10 +1627,15 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
     }
 done:
     if (!ok) {
-        Iron_stringbuilder__release(w.sb.data);
+        if (!w.scratch) Iron_stringbuilder__release(w.sb.data);
         return (Iron_String){0};
     }
     w.sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w.sb.data) - 1;
+    if (w.scratch) {
+        /* The result owns exactly its output bytes. Its Unicode length
+         * is computed on demand, as for strings returned by the builder. */
+        return Iron_jsonnative_copy_string((Iron_View_uint8_t){(uint8_t *)local, w.sb.length});
+    }
     /* With a bounded tail the builder can transfer its allocation. Keep
      * the normal 4 KiB allowance on small strings. */
     int64_t slack = w.sb.length / 4;

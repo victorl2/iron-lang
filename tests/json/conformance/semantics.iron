@@ -157,6 +157,18 @@ func writer_boundaries(t: Tally) {
     val want = "\"" + escaped.repeat(3) + "\""
     ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
 
+    for n in [0, 21, 22, 23, 441, 447, 448, 505, 511, 512, 513, 1024] {
+        val text = "x".repeat(n) + "é\n"
+        val tree = Json.array()
+        tree.push(Json.str(text))
+        tree.push(Json.str(String.from_byte(1)))
+        val expected = "[\"" + "x".repeat(n) + "é\\n\",\"\\u0001\"]"
+        val output = tree.to_string()
+        tree.clear()
+        ok(t, "compact output size {n}", output == expected and output.len() == expected.len(),
+           "escaped bytes and retained Unicode character count")
+    }
+
     for count in [2, 4, 7, 8, 15, 16, 17, 31, 32, 33] {
         val tree = Json.array()
         val stream = JsonWriter.compact()
