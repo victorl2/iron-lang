@@ -10,6 +10,7 @@
 #endif
 
 #include "cli/build.h"
+#include "analyzer/borrow_config.h"
 #include "cli/target.h"
 #include "cli/check.h"
 #include "cli/fmt.h"
@@ -303,6 +304,25 @@ static int ironc_main(int argc, char **argv) {
                 pkg_version_arg = argv[++i];
             } else {
                 fprintf(stderr, "%s: --pkg-version requires a value\n", IRON_BINARY_NAME);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--borrow-check") == 0) {
+            iron_borrow_config_set_default(IRON_BORROW_ON);
+        } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
+            iron_borrow_config_set_default(IRON_BORROW_OFF);
+        } else if (strncmp(argv[i], "--borrow-check=", 15) == 0) {
+            Iron_BorrowMode borrow_mode;
+            if (!iron_borrow_mode_parse(argv[i] + 15, &borrow_mode)) {
+                fprintf(stderr, "error: --borrow-check takes off, on or strict, not '%s'\n",
+                        argv[i] + 15);
+                return 1;
+            }
+            iron_borrow_config_set_default(borrow_mode);
+        } else if (strncmp(argv[i], "--borrow-check-path=", 20) == 0) {
+            /* Written by `iron` for vendored code: <path prefix>=<mode>. */
+            if (!iron_borrow_config_add_path_arg(argv[i] + 20)) {
+                fprintf(stderr, "error: --borrow-check-path takes <prefix>=<off|on|strict>, "
+                                "not '%s'\n", argv[i] + 20);
                 return 1;
             }
         } else if (strcmp(argv[i], "--strict-v3") == 0) {

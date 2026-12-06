@@ -26,9 +26,9 @@
  *   "run"     — flags accepted by `iron run`. Most build-time flags are mirrored
  *               from "build" so iron run --help shows the full surface; entries
  *               unique to run live here only.
- *   "check"   — `iron check` accepts no subcommand-specific flags.
+ *   "check"   — `iron check`: the borrow-check enforcement flags.
  *   "fmt"     — `iron fmt` (--check).
- *   "test"    — `iron test` accepts no subcommand-specific flags.
+ *   "test"    — `iron test`: the borrow-check enforcement flags.
  *   "init"    — `iron init` (--lib).
  *
  * Adding a new flag = one new row below. Ordering inside a subcommand block
@@ -42,6 +42,12 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "", "--version", "-v", NULL,  "Print version and exit" },
     { "", "--verbose", NULL, "off", "Verbose output (show generated C, link line, etc.)" },
 
+    /* ── iron check, iron test ──────────────────────────────────────────── */
+    { "check", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
+    { "check", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
+    { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
+    { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
+
     /* ── iron build ─────────────────────────────────────────────────────── */
     { "build", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
     { "build", "--simd=MODE", NULL, "dispatch", "SIMD implementation (dispatch, baseline, off)" },
@@ -54,6 +60,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "build", "--target",             NULL, "native", "Build target: native, web, or a cross target (linux-x86_64, linux-arm64)" },
     { "build", "--strict-v3",          NULL, "on",     "Reject legacy pre-v3 syntax (default ON)" },
     { "build", "--no-strict-v3",       NULL, "off",    "Accept legacy pre-v3 syntax (debug v2 code)" },
+    { "build", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
+    { "build", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "build", "--force-comptime",     NULL, "off",    "Skip comptime evaluation cache" },
     { "build", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "build", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },
@@ -80,6 +88,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "run", "--target",             NULL, "native", "Build target: native or web (a cross target cannot run here)" },
     { "run", "--strict-v3",          NULL, "on",     "Reject legacy pre-v3 syntax (default ON)" },
     { "run", "--no-strict-v3",       NULL, "off",    "Accept legacy pre-v3 syntax (debug v2 code)" },
+    { "run", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
+    { "run", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "run", "--force-comptime",     NULL, "off",    "Skip comptime evaluation cache" },
     { "run", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "run", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },

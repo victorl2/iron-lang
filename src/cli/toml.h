@@ -19,6 +19,10 @@ typedef struct {
      * the field is absent (no constraint = no check). Heap-owned; freed
      * in iron_toml_free. */
     char *iron_constraint;
+    /* [package].borrow_check: "off", "on" or "strict", forwarded to ironc as
+     * the package's borrow-check default. NULL when absent (off). A value
+     * that is none of the three sets `error`. */
+    char *borrow_check;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 

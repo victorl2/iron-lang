@@ -501,6 +501,35 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` it is for");
             continue;
         }
+        uint8_t bhint = (vl == 6 && memcmp(v, "borrow", 6) == 0) ? IRON_HINT_BORROW
+                      : (vl == 8 && memcmp(v, "noborrow", 8) == 0) ? IRON_HINT_NOBORROW : 0;
+        if (bhint) {
+            /* On a patch the hint would be ambiguous: its methods are
+             * flattened next to the target's, so each takes its own. */
+            uint8_t *hp = n->kind == IRON_NODE_FUNC_DECL ? &((Iron_FuncDecl *)n)->hints
+                        : n->kind == IRON_NODE_METHOD_DECL ? &((Iron_MethodDecl *)n)->hints
+                        : (n->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)n)->is_patch)
+                              ? &((Iron_ObjectDecl *)n)->hints
+                        : NULL;
+            if (hp && !dirs[i].trailing) {
+                bool had_both = (*hp & IRON_HINT_BORROW) && (*hp & IRON_HINT_NOBORROW);
+                *hp |= bhint;
+                if (!had_both && (*hp & IRON_HINT_BORROW) && (*hp & IRON_HINT_NOBORROW))
+                    iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
+                                   IRON_ERR_BORROW_CONFIG, sp,
+                                   "`//iron:borrow` and `//iron:noborrow` contradict each other",
+                                   "keep one of them");
+                continue;
+            }
+            if (p->quiet_hints) continue;
+            snprintf(msg, sizeof(msg),
+                     "`//iron:%.*s` applies to a function, a method or an object", (int)vl, v);
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
+                           IRON_WARN_UNKNOWN_IRON_HINT, sp,
+                           iron_arena_strdup(p->arena, msg, strlen(msg)),
+                           "move it directly above the `func` or `object` it is for");
+            continue;
+        }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {
             const char *av = v + 6;
             size_t al = vl - 6;
@@ -536,7 +565,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, align=N, target=LEVEL, multiversion=LEVEL,...");
+                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 

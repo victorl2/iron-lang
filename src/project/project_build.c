@@ -618,6 +618,81 @@ static bool manifest_usable(const IronProject *proj, bool colors) {
     return true;
 }
 
+/* ── Borrow-check enforcement ───────────────────────────────────────────── */
+
+static bool is_borrow_flag(const char *arg) {
+    return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
+           strncmp(arg, "--borrow-check=", 15) == 0;
+}
+
+/* The vendored packages (a directory with an iron.toml and a src/, as
+ * collect_vendor_dir reads them) that set borrow_check: one
+ * `--borrow-check-path=<dir>/=<mode>` per package. Returns false, with the
+ * error printed, when a vendored manifest gives an invalid value. */
+static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, PathList *args, bool colors) {
+    char probe[4096];
+    snprintf(probe, sizeof(probe), "%s/iron.toml", dir);
+    if (is_file(probe)) {
+        char src_dir[4096];
+        snprintf(src_dir, sizeof(src_dir), "%s/src", dir);
+        if (is_dir(src_dir)) {
+            IronProject *vp = iron_toml_parse(probe);
+            bool ok = true;
+            if (vp && vp->borrow_check) {
+                if (strcmp(vp->borrow_check, "off") != 0 && strcmp(vp->borrow_check, "on") != 0 &&
+                    strcmp(vp->borrow_check, "strict") != 0) {
+                    char msg[4400];
+                    snprintf(msg, sizeof(msg), "invalid %s: borrow_check must be \"off\", \"on\" "
+                             "or \"strict\" (E0373)", probe + proj_prefix);
+                    iron_print_error(colors, msg);
+                    ok = false;
+                } else {
+                    char rule[4400];
+                    snprintf(rule, sizeof(rule), "--borrow-check-path=%s/=%s",
+                             dir + proj_prefix, vp->borrow_check);
+                    path_list_add(args, rule);
+                }
+            }
+            if (vp) iron_toml_free(vp);
+            return ok;
+        }
+    }
+    PathList names = {0};
+    if (list_dir_sorted(dir, &names) != 0) return true;
+    bool ok = true;
+    for (int i = 0; i < names.count && ok; i++) {
+        char child[4096];
+        snprintf(child, sizeof(child), "%s/%s", dir, names.items[i]);
+        if (is_dir(child) && !vendor_skip_dir(names.items[i]))
+            ok = vendor_borrow_rules(child, proj_prefix, args, colors);
+    }
+    path_list_free(&names);
+    return ok;
+}
+
+/* The borrow-check arguments of an ironc invocation on a package. The
+ * package default is the manifest's borrow_check, replaced by a flag given
+ * on the command line (the last one wins, as in ironc). Vendored code never
+ * takes the package default: it is off unless its own manifest says
+ * otherwise. A hint on a declaration outranks all of this. */
+static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
+                            int argc, char **argv, bool forward_flags,
+                            PathList *args, bool colors) {
+    if (proj->borrow_check) {
+        char def[64];
+        snprintf(def, sizeof(def), "--borrow-check=%s", proj->borrow_check);
+        path_list_add(args, def);
+    }
+    /* cmd_build forwards its flags itself, after this default. */
+    for (int i = 2; forward_flags && i < argc && strcmp(argv[i], "--") != 0; i++)
+        if (is_borrow_flag(argv[i])) path_list_add(args, argv[i]);
+    char vendor_dir[4096];
+    snprintf(vendor_dir, sizeof(vendor_dir), "%s/vendor", proj_dir);
+    if (!is_dir(vendor_dir)) return true;
+    path_list_add(args, "--borrow-check-path=vendor/=off");
+    return vendor_borrow_rules(vendor_dir, strlen(proj_dir) + 1, args, colors);
+}
+
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
  * allowed[] (NULL-terminated), and more than max_positional arguments
  * that are not flags. Both used to be ignored silently. */
@@ -1223,12 +1298,14 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
-        "--report-bounds-checks", "--warn-fusion-break", NULL };
+        "--report-bounds-checks", "--warn-fusion-break",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
-        "--report-bounds-checks", "--warn-fusion-break", NULL };
+        "--report-bounds-checks", "--warn-fusion-break",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
                             g_debug_session ? allowed_debug : run_after ? allowed_run : allowed_build,
@@ -1520,6 +1597,11 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         path_list_add(&args, "--simd");
         path_list_add(&args, simd_mode);
     }
+    if (!add_borrow_args(proj, proj_dir, argc, argv, false, &args, colors)) {
+        path_list_free(&args);
+        free(ironc); free(proj_dir); free(toml_path); iron_toml_free(proj);
+        return 1;
+    }
     for (int i = 0; i < passthrough_count; i++) path_list_add(&args, passthrough[i]);
     if (target) {
         char tflag[160];
@@ -1608,7 +1690,8 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 /* ── cmd_check ──────────────────────────────────────────────────────────── */
 
 static int cmd_check(int argc, char **argv) {
-    static const char *const allowed[] = { NULL };
+    static const char *const allowed[] = {
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     bool colors = iron_color_init();
 
@@ -1667,9 +1750,22 @@ static int cmd_check(int argc, char **argv) {
     char *ironc = find_ironc();
     /* A packed source: its file markers are iron's, and are honored. */
     bool check_packed = strcmp(check_source, entry_path) != 0;
-    char *spawn_argv[] = { ironc, "check", check_source, "--package-root", proj_dir,
-                           check_packed ? "--packed-source" : NULL, NULL };
-    int ret = spawn_and_wait(ironc, spawn_argv);
+    PathList borrow_args = {0};
+    int ret = 1;
+    if (add_borrow_args(proj, proj_dir, argc, argv, true, &borrow_args, colors)) {
+        char *spawn_argv[8 + 80];
+        int n = 0;
+        spawn_argv[n++] = ironc;
+        spawn_argv[n++] = "check";
+        spawn_argv[n++] = check_source;
+        spawn_argv[n++] = "--package-root";
+        spawn_argv[n++] = proj_dir;
+        if (check_packed) spawn_argv[n++] = "--packed-source";
+        for (int i = 0; i < borrow_args.count && n < 8 + 79; i++) spawn_argv[n++] = borrow_args.items[i];
+        spawn_argv[n] = NULL;
+        ret = spawn_and_wait(ironc, spawn_argv);
+    }
+    path_list_free(&borrow_args);
     {
         char combined_final[4200];
         snprintf(combined_final, sizeof(combined_final), "%s/target/combined.iron", proj_dir);
@@ -1715,7 +1811,8 @@ static bool defines_main(const char *path) {
  * file with its own main is a standalone test program, run as before.
  */
 static int cmd_test(int argc, char **argv) {
-    static const char *const allowed[] = { NULL };
+    static const char *const allowed[] = {
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -1825,10 +1922,24 @@ static int cmd_test(int argc, char **argv) {
     }
     if (ret == 0) {
         char *ironc = find_ironc();
-        char *spawn_argv[] = { ironc, "test", combined_path, "--package-root", proj_dir,
-                               "--packed-source",
-                               filter ? "--" : NULL, (char *)filter, NULL };
-        ret = spawn_and_wait(ironc, spawn_argv);
+        PathList borrow_args = {0};
+        if (!add_borrow_args(proj, proj_dir, argc, argv, true, &borrow_args, colors)) {
+            ret = 1;
+        } else {
+            char *spawn_argv[10 + 80];
+            int n = 0;
+            spawn_argv[n++] = ironc;
+            spawn_argv[n++] = "test";
+            spawn_argv[n++] = combined_path;
+            spawn_argv[n++] = "--package-root";
+            spawn_argv[n++] = proj_dir;
+            spawn_argv[n++] = "--packed-source";
+            for (int i = 0; i < borrow_args.count && n < 10 + 76; i++) spawn_argv[n++] = borrow_args.items[i];
+            if (filter) { spawn_argv[n++] = "--"; spawn_argv[n++] = (char *)filter; }
+            spawn_argv[n] = NULL;
+            ret = spawn_and_wait(ironc, spawn_argv);
+        }
+        path_list_free(&borrow_args);
         if (has_standalone) {
             /* Standalone programs run whole; the filter does not apply. */
             char *legacy_argv[] = { ironc, "test", dir, NULL };
