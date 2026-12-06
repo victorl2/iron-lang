@@ -98,6 +98,12 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagL
 void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Arena *arena,
                             Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
+/* B3: a list is not added to, removed from or replaced while a `for` loop
+ * over it runs or a call holds a pointer to one of its elements
+ * (borrow_structural.c). */
+void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Arena *arena,
+                                 Iron_DiagList *diags);
+
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
 
 /* `--report-borrow`: one line per function of the package and of vendored

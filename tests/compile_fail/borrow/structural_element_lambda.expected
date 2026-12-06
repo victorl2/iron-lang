@@ -1,0 +1,1 @@
+error[E0377]: cannot add to list `xs` while a pointer to one of its elements is in use

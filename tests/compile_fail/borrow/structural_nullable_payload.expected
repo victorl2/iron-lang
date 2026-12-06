@@ -1,0 +1,1 @@
+error[E0377]: `p` is used after `opt`, which it points into, was set to a value that may be null

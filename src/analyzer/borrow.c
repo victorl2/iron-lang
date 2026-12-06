@@ -149,6 +149,7 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
         iron_borrow_rule_raw(fn, arena, diags);
         iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
         iron_borrow_rule_loans(fn, program, arena, diags, cancel_flag);
+        iron_borrow_rule_structural(fn, program, arena, diags);
     }
     return result;
 }

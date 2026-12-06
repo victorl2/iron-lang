@@ -76,6 +76,7 @@ typedef struct {
     int                 cols, col_words;
     int                *col_of;      /* per binding: its column, or -1 */
     int                *col_owner;   /* stb_ds: column -> binding */
+    int                *payload_col; /* per binding: the column of a nullable's payload, or -1 (B3) */
     uint8_t            *kind;        /* per binding: OriginKind */
     const Iron_Type   **type;        /* per binding, NULL when not known */
     uint64_t           *pinned;      /* per binding: a closure mentions it */
@@ -335,6 +336,8 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
     }
     int idx = binding_of(c, e);
     if (idx < 0) return;
+    /* A place inside a nullable binding also borrows its payload (B3). */
+    if (!through && e != place && c->payload_col[idx] >= 0) set(out, c->payload_col[idx]);
     if (through || c->kind[idx] == KIND_ARENA_VALUE) {
         or_into(c, out, row_loans(c, state, idx));
     } else if ((c->kind[idx] == KIND_STACK || c->kind[idx] == KIND_HEAP) && c->col_of[idx] >= 0) {
@@ -525,6 +528,18 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             snprintf(label, sizeof(label), "restored to `%s` here", o);
             snprintf(hint, sizeof(hint), "restore the arena after the last use of `%s`", name);
             break;
+        case IRON_LOAN_END_REPLACED:
+            /* B3: the storage is still there, what it held is not. */
+            snprintf(msg, sizeof(msg),
+                     "`%s` %s after `%s`, which it points into, was set to a value that may be "
+                     "null", name, verb, o);
+            snprintf(label, sizeof(label), "`%s` is assigned here", o);
+            snprintf(hint, sizeof(hint),
+                     "take the address again after the assignment, or keep a copy of the value "
+                     "instead of its address");
+            iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                          at, msg, NULL, d->where, label, hint);
+            return;
         case IRON_LOAN_END_SCOPE:
         default:
             if (by_drop) {
@@ -684,6 +699,12 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
             int idx = binding_of(c, a->target);
             uint64_t *loans = idx >= 0 ? scratch(c) : NULL;
             if (!loans) return;
+            /* B3: a nullable that may now be null has no payload to point into. */
+            if (c->payload_col[idx] >= 0 && a->value) {
+                const Iron_Type *vt = expr_type(a->value);
+                if (a->value->kind == IRON_NODE_NULL_LIT || (vt && vt->kind == IRON_TYPE_NULLABLE))
+                    end_origin(c, state, c->payload_col[idx], n->span, IRON_LOAN_END_REPLACED);
+            }
             if (c->kind[idx] == KIND_ARENA_VALUE || !c->type[idx] || can_carry(c->type[idx], 0))
                 loans_of(c, state, a->value, loans, 0);
             rebind(c, state, idx, loans);
@@ -783,6 +804,23 @@ static void add_column(Loans *c, int idx) {
     arrput(c->col_owner, idx);
 }
 
+/* B3: `&opt.field` where `opt` is a nullable `var`: the pointer is good
+ * only while `opt` holds the value it was taken from. */
+static void add_payload_column(Loans *c, int idx, const Iron_Node *operand) {
+    if (idx < 0 || c->payload_col[idx] >= 0 || !operand || operand->kind == IRON_NODE_IDENT) return;
+    const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+    const Iron_Type *t = NULL;
+    if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        t = vd->declared_type ? vd->declared_type : (vd->init ? expr_type(vd->init) : NULL);
+    } else if (d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var) {
+        t = ((const Iron_Param *)d)->resolved_type;
+    }
+    if (!t || t->kind != IRON_TYPE_NULLABLE) return;
+    c->payload_col[idx] = (int)arrlen(c->col_owner);
+    arrput(c->col_owner, idx);
+}
+
 static void map_pattern(Loans *c, const Iron_Node *pat, const Iron_Node *subject) {
     if (!pat || pat->kind != IRON_NODE_PATTERN) return;
     hmput(c->subject_of, pat, subject);
@@ -832,8 +870,10 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_UnaryExpr *u = (Iron_UnaryExpr *)n;
             Iron_FlowPlace place;
             if (u->op == (Iron_OpKind)IRON_TOK_AMP && u->operand &&
-                iron_flow_place_of(u->operand, &place))
+                iron_flow_place_of(u->operand, &place)) {
                 add_column(c, iron_flow_binding_index(c->table, place.root));
+                add_payload_column(c, iron_flow_binding_index(c->table, place.root), u->operand);
+            }
             break;
         }
         case IRON_NODE_CALL:
@@ -985,12 +1025,14 @@ void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Are
     c.rows = c.n + 1;
     c.row_words = (c.rows + 63) / 64;
     c.col_of = (int *)zeroed(arena, sizeof(int) * (size_t)c.n, _Alignof(int));
+    c.payload_col = (int *)zeroed(arena, sizeof(int) * (size_t)c.n, _Alignof(int));
     c.kind = (uint8_t *)zeroed(arena, (size_t)c.n, 1);
     c.type = (const Iron_Type **)zeroed(arena, sizeof(void *) * (size_t)c.n, _Alignof(void *));
     c.pinned = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c.row_words, _Alignof(uint64_t));
-    if (!c.col_of || !c.kind || !c.type || !c.pinned) return;
+    if (!c.col_of || !c.payload_col || !c.kind || !c.type || !c.pinned) return;
     for (int i = 0; i < c.n; i++) {
         c.col_of[i] = -1;
+        c.payload_col[i] = -1;
         const Iron_Node *d = iron_flow_binding_at(c.table, i).decl;
         c.type[i] = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->declared_type
                   : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->declared_type
