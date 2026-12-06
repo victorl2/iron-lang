@@ -4248,13 +4248,25 @@ the command line (section 10.4), `borrow_check`, off. Vendored code
 (section 10.3) does not take the package's default or the command line's:
 a vendored directory with its own `iron.toml` follows the `borrow_check`
 written there, other vendored code is off, and hints apply in both. The
-standard library is never affected. The rules are being added (issue #954). The one in
+standard library is never affected. The rules are being added (issue #954). Those in
 force: a borrow-checked function may not obtain an unchecked pointer
 (a parameter, a result, a call such as `Box.unwrap()`, `RawPtr.of(x)` or
 `Ptr.cast[T](raw)`, a field or an element whose type holds `*unchecked T`
 or `RawPtr`) and may not call an `extern func` or use one as a value
 (`E0374`). Such code belongs in a function marked `//iron:noborrow`, which
-borrow-checked functions may call.
+borrow-checked functions may call. And a local binding that was freed
+(`free x`, `defer free x` when its block ends) is
+not used again, read, written, passed, captured or freed a second time,
+until it is assigned a new value; this holds on every path, so a binding
+freed in one branch of an `if` or in a loop body counts as freed after it
+(`E0375`). `leak x` frees nothing. A heap value read by a `spawn` body is
+freed only after that task was awaited on every path. A task handle is
+consumed the same way by `await h` and by `h.take()`: any later use of `h`
+is `E0375` (a second `await` or `take()` stays `E0325`, 7.1). A `Box` is
+null after `b.free()`, so testing it or freeing it again is allowed and
+only `b.unwrap()` after the `free()` is `E0375`, whether the `Box` is a
+local, a global or a field. `take()` on a list, a map or a set leaves it
+empty and usable and consumes nothing.
 
 #### 10.2.1 Test blocks
 
@@ -4497,6 +4509,7 @@ codes cited in this manual:
 | E0370 | a view source is not borrowable or is changed while the view is live |
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
+| E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

@@ -568,6 +568,12 @@ target_link_libraries(test_borrow_flow iron_compiler unity)
 add_test(NAME test_borrow_flow COMMAND test_borrow_flow)
 set_tests_properties(test_borrow_flow PROPERTIES LABELS "unit")
 
+# Borrow check: B2 (#960)
+add_executable(test_borrow_consume test_borrow_consume.c)
+target_link_libraries(test_borrow_consume iron_compiler unity)
+add_test(NAME test_borrow_consume COMMAND test_borrow_consume)
+set_tests_properties(test_borrow_consume PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)

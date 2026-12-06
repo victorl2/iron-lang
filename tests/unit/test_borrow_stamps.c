@@ -216,6 +216,48 @@ void test_raw_memory_enforced_is_an_error(void) {
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, find(res, "peek")->stamp);
 }
 
+/* ── B2: consumed bindings ───────────────────────────────────────────────── */
+
+static const char *FREE_SRC =
+    "object Buffer {\n"
+    "    val id: Int\n"
+    "}\n"
+    "func peek() -> Int {\n"
+    "    val buf = heap Buffer(1)\n"
+    "    free buf\n"
+    "    return buf.id\n"
+    "}\n"
+    "func fine() -> Int {\n"
+    "    val buf = heap Buffer(1)\n"
+    "    val id = buf.id\n"
+    "    free buf\n"
+    "    return id\n"
+    "}\n";
+
+void test_use_after_free_unenforced_is_stamped_not_reported(void) {
+    Iron_BorrowResult *res = analyze(FREE_SRC, "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    Iron_BorrowFunc *peek = find(res, "peek");
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, peek->stamp);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_CONSUMED, peek->reason_code);
+    TEST_ASSERT_EQUAL_UINT(7, peek->reason_span.line);
+    TEST_ASSERT_EQUAL_STRING("`buf` is used after it was freed", peek->reason_message);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, find(res, "fine")->stamp);
+}
+
+void test_use_after_free_enforced_points_at_the_free(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(FREE_SRC, "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    const Iron_Diagnostic *d = NULL;
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == IRON_ERR_BORROW_CONSUMED) d = &diags.items[i];
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_UINT(7, d->span.line);
+    TEST_ASSERT_EQUAL_UINT(6, d->related_span.line);
+    TEST_ASSERT_EQUAL_STRING("freed here", d->related_label);
+}
+
 /* ── Report ──────────────────────────────────────────────────────────────── */
 
 static char *render(const Iron_BorrowResult *res, bool json) {
@@ -307,6 +349,8 @@ int main(void) {
     RUN_TEST(test_violation_in_foreign_function_is_ignored);
     RUN_TEST(test_raw_memory_unenforced_is_stamped_not_reported);
     RUN_TEST(test_raw_memory_enforced_is_an_error);
+    RUN_TEST(test_use_after_free_unenforced_is_stamped_not_reported);
+    RUN_TEST(test_use_after_free_enforced_points_at_the_free);
     RUN_TEST(test_text_report);
     RUN_TEST(test_json_report_is_stable);
     RUN_TEST(test_empty_program);

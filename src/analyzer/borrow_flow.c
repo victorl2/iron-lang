@@ -124,12 +124,14 @@ struct Iron_Flow {
     St                    *ret;         /* join of the states that leave the body */
     int                    quiet;       /* > 0 while repeating a loop body */
     int                    in_defer;    /* > 0 while running deferred statements */
+    const Iron_Node       *exiting;     /* the scope whose deferred statements run */
     bool                   failed;
 };
 
 void *iron_flow_ctx(const Iron_Flow *f) { return f->client->ctx; }
 Iron_Arena *iron_flow_arena(const Iron_Flow *f) { return f->arena; }
 bool iron_flow_final(const Iron_Flow *f) { return f->quiet == 0; }
+const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f) { return f->exiting; }
 
 static St st_new(Iron_Flow *f) {
     St s = { false, NULL };
@@ -187,12 +189,15 @@ static void declare(Iron_Flow *f, St *s, const Iron_Node *decl, const char *name
  * registered first, then its locals, last declared first
  * (docs/dev/DEFER-SEMANTICS.md). */
 static void frame_exit(Iron_Flow *f, int i, St *s, Iron_FlowExitKind kind) {
+    const Iron_Node *outer_exiting = f->exiting;
     f->in_defer++;
+    f->exiting = f->frames[i].scope;
     for (int d = (int)arrlen(f->frames[i].defers) - 1; d >= 0 && s->live; d--) {
         Iron_Node *deferred = f->frames[i].defers[d];   /* re-read: the stack may move */
         flow_node(f, deferred, s);
     }
     f->in_defer--;
+    f->exiting = outer_exiting;
     if (!s->live || !f->client->scope_exit) return;
     int count = (int)arrlen(f->frames[i].locals);
     Iron_FlowBinding *rev = NULL;
@@ -654,17 +659,20 @@ bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *a
 
 /* ── Liveness ────────────────────────────────────────────────────────────── */
 
-typedef struct { const Iron_Node *key; int value; } DeclIndex;
 typedef struct { const Iron_Node *key; uint64_t *value; } AfterSet;
 
+struct Iron_FlowBindings {
+    Iron_FlowBinding *items;    /* arena; sorted by decl, so one decl's are adjacent */
+    int               count;
+};
+
 struct Iron_FlowLiveness {
-    Iron_Arena       *arena;
-    Iron_FlowBinding *bindings;     /* stb_ds; bindings of one decl are adjacent */
-    DeclIndex        *by_decl;      /* stb_ds hash: decl -> first index */
-    int               words;
-    uint64_t         *pinned;
-    uint64_t         *drops;        /* bindings used where their scope ends */
-    AfterSet         *after;        /* stb_ds hash: statement -> live after it */
+    Iron_Arena        *arena;
+    Iron_FlowBindings *table;
+    int                words;
+    uint64_t          *pinned;
+    uint64_t          *drops;       /* bindings used where their scope ends */
+    AfterSet          *after;       /* stb_ds hash: statement -> live after it */
 };
 
 typedef struct { int exit_base; uint64_t *brk; uint64_t *cont; } LiveLoop;
@@ -677,67 +685,113 @@ typedef struct {
     bool                failed;
 } Live;
 
-static int lv_index(const Iron_FlowLiveness *lv, Iron_FlowBinding b) {
-    if (!b.decl) return -1;
-    ptrdiff_t slot = hmgeti(((Iron_FlowLiveness *)lv)->by_decl, b.decl);
-    if (slot < 0) return -1;
-    for (int i = lv->by_decl[slot].value; i < (int)arrlen(lv->bindings); i++) {
-        if (lv->bindings[i].decl != b.decl) break;
-        if (iron_flow_binding_eq(lv->bindings[i], b)) return i;
-    }
-    return -1;
-}
-
-static void lv_add(Iron_FlowLiveness *lv, const Iron_Node *decl, const char *name) {
+static void tb_add(Iron_FlowBinding **list, const Iron_Node *decl, const char *name) {
     if (!decl || !name) return;
     Iron_FlowBinding b = { decl, name };
-    if (lv_index(lv, b) >= 0) return;
-    if (hmgeti(lv->by_decl, decl) < 0) hmput(lv->by_decl, decl, (int)arrlen(lv->bindings));
-    arrput(lv->bindings, b);
+    for (int i = (int)arrlen(*list) - 1; i >= 0 && (*list)[i].decl == decl; i--)
+        if (iron_flow_binding_eq((*list)[i], b)) return;
+    arrput(*list, b);
 }
 
-static void lv_add_pattern(Iron_FlowLiveness *lv, const Iron_Node *pat) {
+static void tb_add_pattern(Iron_FlowBinding **list, const Iron_Node *pat) {
     if (!pat || pat->kind != IRON_NODE_PATTERN) return;
     const Iron_Pattern *p = (const Iron_Pattern *)pat;
     /* Every name of one pattern first, so they stay adjacent. */
     for (int i = 0; i < p->binding_count; i++)
-        if (p->binding_names && p->binding_names[i]) lv_add(lv, pat, p->binding_names[i]);
+        if (p->binding_names && p->binding_names[i]) tb_add(list, pat, p->binding_names[i]);
     for (int i = 0; i < p->binding_count; i++)
         if (p->nested_patterns && i < (int)arrlen(p->nested_patterns) && p->nested_patterns[i])
-            lv_add_pattern(lv, p->nested_patterns[i]);
+            tb_add_pattern(list, p->nested_patterns[i]);
 }
 
 static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
-    Iron_FlowLiveness *lv = (Iron_FlowLiveness *)v->ctx;
+    Iron_FlowBinding **list = (Iron_FlowBinding **)v->ctx;
     switch ((int)n->kind) {
         case IRON_NODE_PARAM:
-            lv_add(lv, n, ((Iron_Param *)n)->name);
+            tb_add(list, n, ((Iron_Param *)n)->name);
             break;
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)n;
             if (vd->binding_count > 0)
-                for (int i = 0; i < vd->binding_count; i++) lv_add(lv, n, vd->binding_names[i]);
+                for (int i = 0; i < vd->binding_count; i++) tb_add(list, n, vd->binding_names[i]);
             else
-                lv_add(lv, n, vd->name);
+                tb_add(list, n, vd->name);
             break;
         }
         case IRON_NODE_VAR_DECL:
-            lv_add(lv, n, ((Iron_VarDecl *)n)->name);
+            tb_add(list, n, ((Iron_VarDecl *)n)->name);
             break;
         case IRON_NODE_FOR:
-            lv_add(lv, n, ((Iron_ForStmt *)n)->var_name);
-            lv_add(lv, n, ((Iron_ForStmt *)n)->var_name2);
+            tb_add(list, n, ((Iron_ForStmt *)n)->var_name);
+            tb_add(list, n, ((Iron_ForStmt *)n)->var_name2);
             break;
         case IRON_NODE_SPAWN:
-            lv_add(lv, n, ((Iron_SpawnStmt *)n)->handle_name);
+            tb_add(list, n, ((Iron_SpawnStmt *)n)->handle_name);
             break;
         case IRON_NODE_MATCH_CASE:
-            lv_add_pattern(lv, ((Iron_MatchCase *)n)->pattern);
+            tb_add_pattern(list, ((Iron_MatchCase *)n)->pattern);
             break;
         default:
             break;
     }
     return true;
+}
+
+Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena) {
+    if (!root || !arena) return NULL;
+    Iron_FlowBindings *t = ARENA_ALLOC(arena, Iron_FlowBindings);
+    if (!t) return NULL;
+    t->items = NULL;
+    t->count = 0;
+    Iron_FlowBinding *list = NULL;
+    Iron_Visitor collect = { &list, collect_visit, NULL };
+    iron_ast_walk(root, &collect);
+    int n = (int)arrlen(list);
+    if (n > 0) {
+        t->items = (Iron_FlowBinding *)iron_arena_alloc(arena, sizeof(*list) * (size_t)n,
+                                                        _Alignof(Iron_FlowBinding));
+        if (t->items) {
+            /* Sorted by declaration, names of one declaration in the order
+             * they were found: a stable insertion sort (a function has few
+             * bindings, and they arrive nearly in address order). */
+            for (int k = 0; k < n; k++) {
+                Iron_FlowBinding cur = list[k];
+                int at = k - 1;
+                while (at >= 0 && t->items[at].decl > cur.decl) {
+                    t->items[at + 1] = t->items[at];
+                    at--;
+                }
+                t->items[at + 1] = cur;
+            }
+            t->count = n;
+        }
+    }
+    arrfree(list);
+    return t;
+}
+
+int iron_flow_binding_count(const Iron_FlowBindings *t) { return t ? t->count : 0; }
+
+Iron_FlowBinding iron_flow_binding_at(const Iron_FlowBindings *t, int index) {
+    Iron_FlowBinding none = { NULL, NULL };
+    return t && index >= 0 && index < t->count ? t->items[index] : none;
+}
+
+int iron_flow_binding_index(const Iron_FlowBindings *t, Iron_FlowBinding b) {
+    if (!t || !b.decl) return -1;
+    int lo = 0, hi = t->count;
+    while (lo < hi) {            /* first item whose decl is not below b.decl */
+        int mid = lo + (hi - lo) / 2;
+        if (t->items[mid].decl < b.decl) lo = mid + 1;
+        else hi = mid;
+    }
+    for (int i = lo; i < t->count && t->items[i].decl == b.decl; i++)
+        if (iron_flow_binding_eq(t->items[i], b)) return i;
+    return -1;
+}
+
+static int lv_index(const Iron_FlowLiveness *lv, Iron_FlowBinding b) {
+    return iron_flow_binding_index(lv->table, b);
 }
 
 static uint64_t *set_new(Iron_FlowLiveness *lv) {
@@ -837,6 +891,7 @@ static uint64_t *live_block(Live *L, Iron_Node *n, const uint64_t *out) {
         }
     }
     arrput(L->exits, exit_uses);
+    live_record(L, n, out);
     uint64_t *cur = set_dup(lv, out);
     set_or(lv, cur, exit_uses);
     for (int i = b->stmt_count - 1; i >= 0 && !L->failed; i--) {
@@ -1011,14 +1066,14 @@ Iron_FlowLiveness *iron_flow_liveness(Iron_Node *root, const char *const *drop_t
     memset(lv, 0, sizeof(*lv));
     lv->arena = arena;
 
-    Iron_Visitor collect = { lv, collect_visit, NULL };
-    iron_ast_walk(root, &collect);
-    lv->words = ((int)arrlen(lv->bindings) + 63) / 64;
+    lv->table = iron_flow_bindings(root, arena);
+    if (!lv->table) return NULL;
+    lv->words = (lv->table->count + 63) / 64;
     lv->pinned = set_new(lv);
     lv->drops = set_new(lv);
 
-    for (int i = 0; i < (int)arrlen(lv->bindings); i++) {
-        const Iron_Type *t = decl_type(lv->bindings[i].decl);
+    for (int i = 0; i < lv->table->count; i++) {
+        const Iron_Type *t = decl_type(lv->table->items[i].decl);
         if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) continue;
         for (int k = 0; k < drop_type_count; k++)
             if (drop_types[k] && strcmp(drop_types[k], t->object.decl->name) == 0) {
@@ -1051,8 +1106,17 @@ Iron_FlowLiveness *iron_flow_liveness(Iron_Node *root, const char *const *drop_t
     if (body && none) (void)live_node(&L, body, none);
     arrfree(L.exits);
     arrfree(L.loops);
-    if (L.failed || cancelled(cancel_flag)) return NULL;
+    if (L.failed || cancelled(cancel_flag)) {
+        iron_flow_liveness_free(lv);
+        return NULL;
+    }
     return lv;
+}
+
+void iron_flow_liveness_free(Iron_FlowLiveness *lv) {
+    if (!lv) return;
+    hmfree(lv->after);
+    lv->after = NULL;
 }
 
 bool iron_flow_live_after(const Iron_FlowLiveness *lv, const Iron_Node *stmt,

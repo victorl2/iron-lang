@@ -1,0 +1,18 @@
+-- B2: the freed binding lives on in a closure the function returns.
+object Number {
+    val value: Int
+}
+
+//iron:borrow
+func make_reader() -> func() -> Int {
+    val number = heap Number(7)
+    defer free number
+    return func() -> Int {
+        return number.value
+    }
+}
+
+func main() {
+    val read = make_reader()
+    println("{read()}")
+}

@@ -180,7 +180,7 @@ the invalid internal state being reported.
 | E0372 | `IRON_ERR_SIMD_CONDITION` | A lane mask requires a reduction before use as a condition. | Write `if a == b` for two vectors. | emitted |
 | E0373 | `IRON_ERR_BORROW_CONFIG` | The borrow-check enforcement settings contradict each other or are invalid. | `//iron:borrow` and `//iron:noborrow` above one function; `borrow_check = "yes"` in `iron.toml`. | emitted |
 | E0374 | `IRON_ERR_BORROW_RAW_MEMORY` | Raw memory or a direct `extern` call outside a `//iron:noborrow` function. | Call `Box.unwrap()` or an `extern func` in a function compiled with `--borrow-check`. | emitted |
-| E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed or moved. | No current trigger. | reserved |
+| E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed, or freed twice; a task handle is used after `await` or `take()`; a `Box` is unwrapped after `free()`. | `free buf` then `buf.id` in a function compiled with `--borrow-check`. | emitted |
 | E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer or view outlives the storage it refers to. | No current trigger. | reserved |
 | E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is restructured while one of its elements is borrowed. | No current trigger. | reserved |
 | E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A borrowed pointer is stored in a global, an rc object, a channel or an escaping closure. | No current trigger. | reserved |

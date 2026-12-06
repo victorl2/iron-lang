@@ -1,0 +1,272 @@
+/* test_borrow_consume.c — B2, a consumed binding is not used again (#960):
+ * task handles after `await` and `take()`, what does not consume, and when
+ * a task that reads a heap value has ended. The `free` cases that came
+ * first are in test_borrow_stamps.c; Box needs the standard library and is
+ * covered by the fixtures under tests/compile_fail/borrow. */
+
+#include "unity.h"
+#include "analyzer/analyzer.h"
+#include "analyzer/borrow.h"
+#include "hir/stdlib_origin.h"
+#include "util/arena.h"
+#include "diagnostics/diagnostics.h"
+
+#include <string.h>
+
+static Iron_Arena    arena;
+static Iron_DiagList diags;
+
+void setUp(void) {
+    arena = iron_arena_create(131072);
+    diags = iron_diaglist_create();
+    iron_borrow_config_reset();
+    iron_stdlib_origin_reset();
+}
+
+void tearDown(void) {
+    iron_borrow_config_reset();
+    iron_stdlib_origin_reset();
+    iron_diaglist_free(&diags);
+    iron_arena_free(&arena);
+}
+
+static Iron_BorrowResult *analyze(const char *src) {
+    Iron_AnalyzeResult r = iron_analyze_buffer(src, strlen(src), "src/main.iron",
+                                               IRON_ANALYSIS_MODE_CLI, &arena, &diags, NULL, 0);
+    TEST_ASSERT_NOT_NULL(r.borrow);
+    return r.borrow;
+}
+
+static Iron_BorrowFunc *find(Iron_BorrowResult *res, const char *name) {
+    for (int i = 0; i < res->count; i++)
+        if (strcmp(res->funcs[i].name, name) == 0) return &res->funcs[i];
+    TEST_FAIL_MESSAGE(name);
+    return NULL;
+}
+
+static int count_code(int code) {
+    int n = 0;
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == code) n++;
+    return n;
+}
+
+static void expect_verified(Iron_BorrowResult *res, const char *name) {
+    Iron_BorrowFunc *fn = find(res, name);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(NULL, fn->reason_message, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_BORROW_STAMP_VERIFIED, fn->stamp, name);
+}
+
+static void expect_reason(Iron_BorrowResult *res, const char *name, unsigned line,
+                          const char *message) {
+    Iron_BorrowFunc *fn = find(res, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_BORROW_STAMP_UNVERIFIED, fn->stamp, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_ERR_BORROW_CONSUMED, fn->reason_code, name);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(message, fn->reason_message, name);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(line, fn->reason_span.line, name);
+}
+
+/* ── Task handles ────────────────────────────────────────────────────────── */
+
+static const char *HANDLE_SRC =
+    "func peek(task: *Task[Int]) -> Bool {\n"         /* 1 */
+    "    return true\n"
+    "}\n"
+    "func after_await() -> Bool {\n"                  /* 4 */
+    "    val h = spawn(\"h\") { return 7 }\n"
+    "    val r = await h\n"
+    "    return peek(h)\n"                            /* 7 */
+    "}\n"
+    "func after_take() -> Int {\n"                    /* 9 */
+    "    val h = spawn(\"h\") { return 7 }\n"
+    "    val moved = h.take()\n"
+    "    val seen = peek(h)\n"                        /* 12 */
+    "    return await moved\n"
+    "}\n"
+    "func on_one_path(early: Bool) -> Bool {\n"       /* 15 */
+    "    val h = spawn(\"h\") { return 7 }\n"
+    "    if early {\n"
+    "        val r = await h\n"
+    "    }\n"
+    "    return peek(h)\n"                            /* 20 */
+    "}\n"
+    "func before_await() -> Int {\n"                  /* 22 */
+    "    val h = spawn(\"h\") { return 7 }\n"
+    "    val seen = peek(h)\n"
+    "    return await h\n"
+    "}\n"
+    "func handle_replaced() -> Bool {\n"              /* 27 */
+    "    var h = spawn(\"a\") { return 1 }\n"
+    "    val other = spawn(\"b\") { return 2 }\n"
+    "    val r = await h\n"
+    "    h = other.take()\n"
+    "    val seen = peek(h)\n"
+    "    val s = await h\n"
+    "    return seen\n"
+    "}\n"
+    "func each_iteration() -> Int {\n"                /* 36 */
+    "    var total = 0\n"
+    "    for i in range(3) {\n"
+    "        val h = spawn(\"job\") { return 1 }\n"
+    "        if peek(h) {\n"
+    "            total += await h\n"
+    "        }\n"
+    "    }\n"
+    "    return total\n"
+    "}\n";
+
+void test_handle_used_after_await(void) {
+    Iron_BorrowResult *res = analyze(HANDLE_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_reason(res, "after_await", 7, "`h` is used after it was awaited");
+}
+
+void test_handle_used_after_take(void) {
+    Iron_BorrowResult *res = analyze(HANDLE_SRC);
+    expect_reason(res, "after_take", 12, "`h` is used after it was moved");
+}
+
+void test_handle_awaited_on_one_path(void) {
+    Iron_BorrowResult *res = analyze(HANDLE_SRC);
+    expect_reason(res, "on_one_path", 20, "`h` is used after it may have been awaited");
+}
+
+void test_handle_uses_that_are_fine(void) {
+    Iron_BorrowResult *res = analyze(HANDLE_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_verified(res, "before_await");
+    expect_verified(res, "handle_replaced");
+    expect_verified(res, "each_iteration");
+}
+
+void test_handle_diagnostic_points_at_the_await(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(HANDLE_SRC);
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_CONSUMED));
+    const Iron_Diagnostic *d = NULL;
+    for (int i = 0; i < diags.count && !d; i++)
+        if (diags.items[i].code == IRON_ERR_BORROW_CONSUMED) d = &diags.items[i];
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_UINT(7, d->span.line);
+    TEST_ASSERT_EQUAL_UINT(6, d->related_span.line);
+    TEST_ASSERT_EQUAL_STRING("awaited here", d->related_label);
+}
+
+/* A second await, or an await after take(), is E0325 on every build: this
+ * rule adds nothing to it. */
+void test_second_await_stays_e0325(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    Iron_BorrowResult *res = analyze(
+        "func twice() -> Int {\n"
+        "    val h = spawn(\"h\") { return 7 }\n"
+        "    val a = await h\n"
+        "    val b = await h\n"
+        "    return a + b\n"
+        "}\n"
+        "func moved() -> Int {\n"
+        "    val h = spawn(\"h\") { return 7 }\n"
+        "    val other = h.take()\n"
+        "    val a = await h\n"
+        "    return a + await other\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(2, count_code(IRON_ERR_AWAIT_TWICE));
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_CONSUMED));
+    TEST_ASSERT_EQUAL_INT(0, find(res, "twice")->violations);
+    TEST_ASSERT_EQUAL_INT(0, find(res, "moved")->violations);
+}
+
+/* ── What does not consume ───────────────────────────────────────────────── */
+
+void test_list_take_and_leak_do_not_consume(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Buffer {\n"
+        "    val id: Int\n"
+        "}\n"
+        "func list_take() -> Int {\n"
+        "    var xs = [1, 2, 3]\n"
+        "    val moved = xs.take()\n"
+        "    xs.push(4)\n"
+        "    return xs.len() + moved.len()\n"
+        "}\n"
+        "func leaked() -> Int {\n"
+        "    val buf = heap Buffer(1)\n"
+        "    leak buf\n"
+        "    return buf.id\n"
+        "}\n"
+        "func leaked_then_freed() -> Int {\n"
+        "    val other = heap Buffer(2)\n"
+        "    val buf = heap Buffer(1)\n"
+        "    leak buf\n"
+        "    free other\n"
+        "    return buf.id\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_verified(res, "list_take");
+    expect_verified(res, "leaked");
+    expect_verified(res, "leaked_then_freed");
+}
+
+/* ── A task that reads a heap value ──────────────────────────────────────── */
+
+static const char *TASK_SRC =
+    "object Buffer {\n"                               /* 1 */
+    "    val id: Int\n"
+    "}\n"
+    "func awaited_first() -> Int {\n"                 /* 4 */
+    "    val buf = heap Buffer(1)\n"
+    "    val task = spawn(\"reader\") { return buf.id }\n"
+    "    val id = await task\n"
+    "    free buf\n"
+    "    return id\n"
+    "}\n"
+    "func freed_first() -> Int {\n"                   /* 11 */
+    "    val buf = heap Buffer(1)\n"
+    "    val task = spawn(\"reader\") { return buf.id }\n"
+    "    free buf\n"                                  /* 14 */
+    "    return await task\n"
+    "}\n"
+    "func awaited_on_one_path(wait: Bool) -> Int {\n" /* 17 */
+    "    val buf = heap Buffer(1)\n"
+    "    val task = spawn(\"reader\") { return buf.id }\n"
+    "    var id = 0\n"
+    "    if wait {\n"
+    "        id = await task\n"
+    "    }\n"
+    "    free buf\n"                                  /* 24 */
+    "    return id\n"
+    "}\n"
+    "func handle_moved_away() -> Int {\n"             /* 27 */
+    "    val buf = heap Buffer(1)\n"
+    "    val task = spawn(\"reader\") { return buf.id }\n"
+    "    val other = task.take()\n"
+    "    free buf\n"                                  /* 31 */
+    "    return await other\n"
+    "}\n";
+
+void test_free_after_the_task_was_awaited(void) {
+    Iron_BorrowResult *res = analyze(TASK_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_verified(res, "awaited_first");
+}
+
+void test_free_while_the_task_may_run(void) {
+    Iron_BorrowResult *res = analyze(TASK_SRC);
+    const char *msg = "`buf` is freed while a closure that uses it may still run";
+    expect_reason(res, "freed_first", 14, msg);
+    expect_reason(res, "awaited_on_one_path", 24, msg);
+    expect_reason(res, "handle_moved_away", 31, msg);
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_handle_used_after_await);
+    RUN_TEST(test_handle_used_after_take);
+    RUN_TEST(test_handle_awaited_on_one_path);
+    RUN_TEST(test_handle_uses_that_are_fine);
+    RUN_TEST(test_handle_diagnostic_points_at_the_await);
+    RUN_TEST(test_second_await_stays_e0325);
+    RUN_TEST(test_list_take_and_leak_do_not_consume);
+    RUN_TEST(test_free_after_the_task_was_awaited);
+    RUN_TEST(test_free_while_the_task_may_run);
+    return UNITY_END();
+}

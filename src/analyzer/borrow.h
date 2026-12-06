@@ -64,11 +64,23 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
 void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                            int code, Iron_Span span, const char *message, const char *hint);
 
+/* The same, with a label under the caret and a second location with its
+ * own label (related_span.line == 0 for none). */
+void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                                   int code, Iron_Span span, const char *message,
+                                   const char *label, Iron_Span related_span,
+                                   const char *related_label, const char *hint);
+
 /* ── Rules: each checks one function and reports through
  *    iron_borrow_violation. ────────────────────────────────────────────── */
 
 /* B5: raw memory and direct `extern` calls (borrow_raw.c). */
 void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags);
+
+/* B2: use after `free`, double free, a task handle used after `await` or
+ * `take()`, a Box unwrapped after `free()` (borrow_consume.c). */
+void iron_borrow_rule_consume(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                              const _Atomic bool *cancel_flag);
 
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
 

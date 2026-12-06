@@ -141,12 +141,22 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
                                              : IRON_BORROW_STAMP_VERIFIED;
         if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) continue;
         iron_borrow_rule_raw(fn, arena, diags);
+        iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
     }
     return result;
 }
 
 void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                            int code, Iron_Span span, const char *message, const char *hint) {
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_borrow_violation_labeled(fn, arena, diags, code, span, message, NULL, none, NULL, hint);
+}
+
+void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                                   int code, Iron_Span span, const char *message,
+                                   const char *label, Iron_Span related_span,
+                                   const char *related_label, const char *hint) {
     if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     if (fn->violations++ == 0) {
         fn->reason_code = code;
@@ -156,7 +166,8 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
     if (fn->enforcement.vouched) return;
     fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
     if (fn->enforcement.mode != IRON_BORROW_OFF)
-        iron_diag_emit(diags, arena, IRON_DIAG_ERROR, code, span, message, hint);
+        iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, code, span, message, label,
+                               related_span, related_label, NULL, hint);
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */
