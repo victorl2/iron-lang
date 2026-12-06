@@ -236,8 +236,9 @@ endif()
 include(FetchContent)
 FetchContent_Declare(
     unity
-    GIT_REPOSITORY https://github.com/ThrowTheSwitch/Unity.git
-    GIT_TAG        v2.6.1
+    # Unity v2.6.1, fetched without an interactive Git credential prompt.
+    URL https://codeload.github.com/ThrowTheSwitch/Unity/tar.gz/cbcd08fa7de711053a3deec6339ee89cad5d2697
+    URL_HASH SHA256=a197ea06556f524e378861e503fcfe2fe040447c7b90540ad86b653b13245ae4
 )
 FetchContent_MakeAvailable(unity)
 # Enable double-precision float assertions for all Unity test targets

@@ -576,6 +576,27 @@ def gen_structure():
         ('{"a":1}{"b":2}', "two objects (NDJSON is not one document)"), ("[1]\n[2]", "two lines"),
     ]:
         m.add("reject", doc, desc)
+    # Exercise the transition from a numeric run back to general values
+    # on either side of a 64-byte block boundary.
+    for padding in (0, 1, 54, 55, 56, 62, 63, 64, 65, 127):
+        prefix = "[0,1,2,3," + " " * padding
+        for suffix in ('-4.0e-2, 17]', '5, "x,]y", 6]', '5, [6,7], {"x":8}]'):
+            m.add("accept", prefix + suffix, f"numeric run followed by {suffix!r}, pad={padding}")
+        for suffix in ('4 5]', '4e+]', '4,]', '4,5}', '4\v,5]', '4', '4"bad",5]'):
+            m.add("reject", prefix + suffix, f"invalid numeric run {suffix!r}, pad={padding}")
+    m.add("accept", "[0,1,2,3,4" + " " * 130 + ",5]", "numeric separator after two empty blocks")
+    # Compare numbers reached by the eager array loop with the tape reader
+    # and the independent decimal model, including each fixed-point width.
+    prefix = "[0,1,2,3,"
+    for width in range(1, 17):
+        tail = ("9876543210" * 2)[:width]
+        for lead in ("0", "-0", "9", "-9"):
+            m.add("accept", prefix + lead + "." + tail + "]", f"fixed point {lead}, width={width}")
+    for token in ("-0.00000000000000", "0e-2", "3E+05", "-12345678", "123456789", "10.25"):
+        m.add("accept", prefix + token + "]", f"numeric run final token {token}")
+    for token in ("-00", "01.25", "0.12a45", "4.", "3.12345678x09", "2.0123456789012x", "3e-"):
+        m.add("reject", prefix + token + "]", f"invalid numeric run final token {token}")
+    m.add("reject:4005", "[0,1,2,3,1e1000]", "overflow inside numeric run")
     m.add("reject", b"\xff\xfe[\x001\x00]\x00", "UTF-16 LE with BOM")
     m.add("reject", b"\x00[\x001\x00]", "UTF-16 BE without BOM")
     m.add("reject", b"\x00\x00\x00[", "UTF-32")

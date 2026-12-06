@@ -144,7 +144,8 @@ def _string(val):
     """The text of an Iron_String (small-string or heap form)."""
     heap = val["heap"]
     flags = int(heap["flags"])
-    if flags & ~3:
+    # Heap, interned, JSON plain ASCII, and JSON valid UTF-8 (iron_runtime.h).
+    if flags & ~0x0F:
         raise gdb.error("not a string yet")  # a binding not assigned so far
     if flags & 1:
         n = int(heap["byte_length"])

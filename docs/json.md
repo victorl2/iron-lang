@@ -113,8 +113,10 @@ dispatches to x86-64-v2, x86-64-v3 or arm64+aes when available. Stage
 two runs in `src/stdlib/json.iron`. Malformed documents use the native
 diagnostic path so offsets, messages and error precedence match the default.
 Both scanners use the bundled Iron Eisel-Lemire conversion for wider
-decimal significands. The tree and streaming writers share the bundled
-Iron Ryu conversion for shortest-roundtrip float digits.
+decimal significands. The tree and streaming writers share the bundled Iron float formatter. It
+selects the shortest decimal in the binary64 rounding interval and uses Ryu
+for ambiguous boundaries. The formatter writes long significands in groups
+of four digits using a shared 40,000-byte read-only table.
 
 On the web target the default build uses WebAssembly SIMD128. Compile
 with `--target=web --simd=off` to use scalar operations with the same API.
@@ -505,14 +507,22 @@ leaves a choice (JSONTestSuite's `i_` cases), the module:
 
 ## Performance
 
-The scanner validates and decodes in one pass in C (strings eight bytes at
-a time, integers accumulated directly, floats through an exact fast path
-before `strtod`) and hands Iron a flat tape; `Json.parse` builds the tree
-from it, wrapping each array and object in its `rc` cell once. Strings of
-up to 23 bytes are stored inline in the value, so most keys cost no
-allocation. Serialization writes into one growing buffer. The numbers in
-the pull request that added the module compare `Json.parse`,
-`to_string()`, Python's `json` and yyjson on the same machine.
+Use `Json.parse(text)` when you need a mutable tree. It reads structural
+positions from the SIMD scanner and builds the arrays and objects as it
+consumes their members. Copies of a container still share mutations.
+Inputs beyond the direct reader's stack budget use the native scanner and
+the iterative tree builder. The same scanner supplies error locations.
+
+Use `JsonDoc.vector(text)` when you want to select a field or construct just
+one subtree. The parser stores opcodes in bounded pages once the string
+table grows large, then joins the pages into the document's contiguous
+tape. A child handle keeps that tape alive.
+
+`value.to_string()` writes the current tree into a growing buffer. It
+preserves insertion order, duplicate keys and shortest-roundtrip float
+spelling. Use `JsonWriter` to stream fields as your program produces them.
+The [benchmark guide](../bench/json/README.md) describes the full-tree,
+tape-only and serialization measurements.
 
 Lookups by key scan an object's members (from the end, so the last
 duplicate wins): fine for the objects APIs return, linear for an object

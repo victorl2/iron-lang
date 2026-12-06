@@ -197,3 +197,37 @@ pub func json_kernel_small_integer(mantissa: UInt64, exponent: Int) -> UInt64 {
     if (whole << fraction) != m { return 0 }
     return whole
 }
+
+// Shortest decimal for regularly spaced binary64 values. Adapted from the
+// interval fast path in yyjson (MIT, YaoYuan). The cached power is rounded
+// down. Keep four guard bits when comparing the distance to a multiple of
+// ten with half an ulp. Exact and ambiguous boundaries go to Ryu.
+pub func json_kernel_interval_digits(mantissa: UInt64, h: Int,
+                                     high: UInt64, low: UInt64) -> UInt64 {
+    val scaled = (mantissa | (UInt64(1) << 52)) << ((h & 3) + 1)
+    val (extra, _) = scaled.mul_wide(low)
+    val (top, bottom) = scaled.mul_wide(high)
+    val (fraction, carry) = bottom.add_overflow(extra)
+    val integer = top + UInt64(carry)
+    val last = integer % 10
+    val distance = (last << 60) | (fraction >> 4)
+    val half_ulp = high >> (4 - (h & 3))
+    val next = UInt64(10) << 60
+    val upper = distance + half_ulp
+    val midpoint = UInt64(1) << 63
+    if fraction == midpoint or distance == half_ulp or next - upper <= 1 { return 0 }
+    val shorter = distance < half_ulp or upper >= next
+    val increment = UInt64(upper >= next) * 10
+    var rounded = last + UInt64(fraction > midpoint)
+    if shorter { rounded = increment }
+    return integer - last + rounded
+}
+
+// Each set bit identifies one byte that needs escaping in valid UTF-8.
+// Non-ASCII bytes can pass through unchanged.
+pub func json_quote_escape_mask(data: Bytes) -> UInt64 {
+    val block = U8x16.load(data, 0)
+    val special = (block < 32) | (block == 34) | (block == 92)
+    if special.any() { return special.bits() }
+    return 0
+}
