@@ -1161,14 +1161,7 @@ object JsonTreeReader {
             }
         }
         if not self.ok { return Json.null() }
-        if values.len() != 0 {
-            match values[0].node {
-                JsonNode.Arr(_) -> { return JsonNative.own_array(values) }
-                JsonNode.Obj(_) -> { return JsonNative.own_array(values) }
-                else -> {}
-            }
-        }
-        return Json(JsonNode.Arr(rc values.take()))
+        return JsonNative.own_array(values)
     }
 
     //iron:inline
@@ -1322,7 +1315,7 @@ func Json.read_container(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: 
             }
         }
         i += 1
-        return Json(JsonNode.Arr(rc values.take()))
+        return JsonNative.own_array(values)
     }
     var keys: [String] = []
     var values: [Json] = []
@@ -1333,10 +1326,7 @@ func Json.read_container(t: JsonTape, op: Int, var i: Int, var si: Int, var fi: 
         values.push(Json.read_value(t, i, si, fi, remaining - 1))
     }
     i += 1
-    val obj = rc JsonObject()
-    obj.keys = keys.take()
-    obj.values = values.take()
-    return Json(JsonNode.Obj(obj))
+    return JsonNative.own_object(keys, values)
 }
 
 //iron:inline

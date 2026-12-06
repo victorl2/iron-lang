@@ -36,11 +36,25 @@ func releases_built_tree(depth: Int) -> Bool {
     return root.to_string().byte_len() == depth * 8 + 2
 }
 
+func releases_reparented_parses(depth: Int) -> Bool {
+    val root = Json.parse("[1]").value
+    var leaf = root
+    for i in range(depth) {
+        var child = Json.null()
+        if i % 2 == 0 { child = Json.parse("[1]").value }
+        else { child = JsonDoc.vector("[2]").value() }
+        leaf.push(child)
+        leaf = child
+    }
+    return root.len() == 2
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
-             releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048)
+             releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
+             releases_reparented_parses(4096)
     val invalid = Json.validate("[1,]")
     println("{ok} {invalid}")
 }
