@@ -535,6 +535,40 @@ func record_scalars(t: Tally) {
 
 
 
+func nested_stream_records(t: Tally) {
+    val long = "雪🌿".repeat(180)
+    val inner = "\{\"s\":\"" + long + "\",\"a\":[1,2,3],\"v\":-0.0}"
+    val first = "\{\"inner\":" + inner + ",\"tag\":1}"
+    val rest = "\{\"tag\":\"other\",\"inner\":" + inner + "}"
+    val prefix = "\{\"records\":[" + first + "," + (rest + ",").repeat(112)
+    val full = prefix + "false,\{\"other\":true},3],\"tail\":7}"
+    var survivor = Json.null()
+    {
+        val parsed = Json.parse(full)
+        val records = parsed.value.get("records")
+        ok(t, "nested object stream resumes at a mixed element", parsed.error == 0 and records.len() == 116 and
+           records.at(113).is_bool() and records.at(115).int_or(0) == 3 and
+           parsed.value.get("tail").int_or(0) == 7 and parsed.value.equals(JsonDoc.vector(full).value()),
+           "all preceding records and the following enclosing member are preserved")
+        survivor = records.at(81).get("inner")
+        survivor.get("a").push(Json.int(7))
+        survivor.set("s", Json.str("updated"))
+        val sibling = records.at(82).get("inner")
+        ok(t, "nested stream repetitions own their mutable cells", sibling.get("a").len() == 3 and
+           sibling.get("s").string_or("") == long and survivor.get("v").float_or(1.0).to_bits() == (UInt64(1) << 63),
+           "adjacent repeated objects and nested arrays can be edited independently")
+    }
+    ok(t, "nested stream descendant survives after document release", survivor.get("a").at(3).int_or(0) == 7 and
+       survivor.get("s").string_or("") == "updated", "the saved child remains mutable")
+    val invalid = prefix + "\n\{\"bad\":[1,]}]}"
+    val error = Json.parse(invalid)
+    val tape = JsonDoc.vector(invalid)
+    ok(t, "nested object stream preserves precise grammar errors", error.error != 0 and
+       error.error == tape.error() and error.line == tape.line() and error.offset == tape.offset() and
+       error.column == tape.column() and Json.parse_with(full, JsonLimits(3, -1)).error != 0,
+       "malformed final objects and depth limits")
+}
+
 func repeated_nested_objects(t: Tally) {
     val text = "Unicode ∫ with an escaped quote \" and a newline\n".repeat(33)
     val spelling = Json.str(text).to_string()
@@ -916,6 +950,7 @@ func main() {
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)
+    nested_stream_records(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

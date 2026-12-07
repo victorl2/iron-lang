@@ -1,4 +1,4 @@
-/* Eager construction for top-level arrays of JSON objects. The stream owns
+/* Eager construction for arrays of JSON objects. The stream owns
  * a bounded window of string delimiter masks. Its only layout hints are
  * allocation sizes. Each object reads and owns its actual keys and values. */
 #ifndef IRON_JSON_OBJECT_SEQUENCE_H
@@ -18,6 +18,7 @@ typedef struct {
     IronRcPayloadWindow window;
     char *cursor;
     unsigned cells, strings;
+    bool sample_objects;
 } JsonObjectStream;
 
 static inline size_t json_stream_space(const JsonObjectStream *stream, size_t at) {
@@ -455,6 +456,28 @@ static bool json_stream_array(JsonObjectStream *stream, size_t *position, unsign
     return false;
 }
 
+/* A repeated long string makes a repeated enclosing object plausible.
+ * The builder retains the first tree during parsing. Every matching spelling
+ * receives fresh mutable containers and may share immutable string storage. */
+static bool json_stream_nested_object(JsonObjectStream *stream, size_t *position, unsigned depth,
+                                      uint64_t parent, Iron_Json *out) {
+    if (!depth) return false;
+    size_t start = *position;
+    if (!stream->sample_objects || stream->builder->text_hits < 2 || start < 4096)
+        return json_stream_object(stream, position, depth, parent, out);
+    int64_t end = (int64_t)start;
+    const JsonCopyLayout *layout = json_find_object_copy(stream->handle, stream->data, (int64_t)start, depth, &end);
+    if (layout) {
+        json_stream_commit(stream);
+        *out = json_copy_object(stream->builder, layout);
+        *position = (size_t)end;
+        return true;
+    }
+    if (!json_stream_object(stream, position, depth, parent, out)) return false;
+    Iron_jsonnative_sample_object(stream->handle, stream->data, (int64_t)start, (int64_t)*position, *out);
+    return true;
+}
+
 static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsigned depth,
                               uint64_t parent, Iron_Json *out) {
     size_t p = *position;
@@ -462,7 +485,7 @@ static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsign
     const uint8_t *s = stream->bytes;
     size_t left = stream->length - p;
     switch (s[p]) {
-    case '{': return depth && json_stream_object(stream, position, depth, parent, out);
+    case '{': return json_stream_nested_object(stream, position, depth, parent, out);
     case '[': return depth && json_stream_array(stream, position, depth, parent, out);
     case '"':
         if (!json_stream_string(stream, position, &out->node.data.Str._0)) return false;
@@ -505,7 +528,8 @@ int64_t Iron_jsonnative_object_sequence(Iron_Optional_Iron_JsonBuildContext_ han
     uint64_t *marks = malloc((blocks + 1) * sizeof(*marks));
     if (!marks) return start;
     JsonObjectStream stream = {.handle = handle, .builder = builder, .data = data, .bytes = data.ptr,
-                               .length = (size_t)data.len, .marks = marks, .mark_capacity = blocks};
+                               .length = (size_t)data.len, .marks = marks, .mark_capacity = blocks,
+                               .sample_objects = start >= JSON_COPY_MIN_BYTES && data.len >= JSON_TEXT_MIN_INPUT};
     size_t p = (size_t)start;
     while (p < stream.length && stream.bytes[p] == '{') {
         size_t next = p;

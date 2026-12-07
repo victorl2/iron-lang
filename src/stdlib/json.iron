@@ -1852,6 +1852,8 @@ object JsonTreeReader {
         val scope = self.enclosing_key
         var values: [Json] = []
         var record_misses = 0
+        var tried_stream = false
+        val collection_start = self.pos
         val n = bytes.len()
         if root and n >= 2048 and self.storage != null and self.pos < n and bytes[self.pos] == 123 {
             var closed = false
@@ -1891,6 +1893,19 @@ object JsonTreeReader {
                 }
                 val end = self.pos
                 if not self.separator(bytes, 93) { break }
+                // Large records in a leading array, or records with repeated long
+                // strings, can use one delimiter window across their nested members.
+                if not tried_stream and n >= 131072 and end - start >= 1024 and bytes[start] == 123 and
+                   self.pos < n and bytes[self.pos] == 123 and
+                   ((values.len() == 1 and collection_start < 256) or
+                    (values.len() >= 4 and JsonNative.has_repeated_text(self.storage))) {
+                    tried_stream = true
+                    var closed = false
+                    val before = self.pos
+                    self.pos = JsonNative.object_sequence(self.storage, bytes, self.pos, remaining, values, closed)
+                    if closed { break }
+                    if self.pos != before { continue }
+                }
                 if bytes[start] == 91 and self.pos < n and bytes[self.pos] == 91 {
                     if end - start > 24 {
                         if self.pair_run(text, bytes, values) { break }

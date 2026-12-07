@@ -155,10 +155,13 @@ static JsonBuilder *json_object_source(Iron_Optional_Iron_JsonBuildContext_ hand
     return state;
 }
 
-Iron_Json Iron_jsonnative_repeated_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
-                                          int64_t start, int64_t depth, int64_t *end) {
+/* Look up the complete spelling before disturbing another builder's open
+ * payload window. Only constructing the matched copy allocates on its cursor. */
+static const JsonCopyLayout *json_find_object_copy(Iron_Optional_Iron_JsonBuildContext_ handle,
+                                                   Iron_View_uint8_t data, int64_t start, int64_t depth,
+                                                   int64_t *end) {
     JsonBuilder *state = json_object_source(handle, data, start);
-    if (!state || !state->object_samples || depth < 1) return (Iron_Json){0};
+    if (!state || !state->object_samples || depth < 1) return NULL;
     uint32_t hash = json_record_hash(data.ptr + start);
     JsonCopyEntry *bucket = state->object_samples->entries[hash & (JSON_COPY_BUCKETS - 1)];
     for (size_t i = 0; i < JSON_COPY_WAYS; ++i) {
@@ -170,9 +173,15 @@ Iron_Json Iron_jsonnative_repeated_object(Iron_Optional_Iron_JsonBuildContext_ h
         if (!layout || layout->depth > (uint64_t)depth) continue;
         if (entry->hits < UINT8_MAX) ++entry->hits;
         *end = start + entry->length;
-        return json_copy_object(state, layout);
+        return layout;
     }
-    return (Iron_Json){0};
+    return NULL;
+}
+
+Iron_Json Iron_jsonnative_repeated_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+                                          int64_t start, int64_t depth, int64_t *end) {
+    const JsonCopyLayout *layout = json_find_object_copy(handle, data, start, depth, end);
+    return layout ? json_copy_object(json_builder(handle), layout) : (Iron_Json){0};
 }
 
 void Iron_jsonnative_sample_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
