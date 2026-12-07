@@ -592,6 +592,12 @@ target_link_libraries(test_borrow_summary iron_compiler unity)
 add_test(NAME test_borrow_summary COMMAND test_borrow_summary)
 set_tests_properties(test_borrow_summary PROPERTIES LABELS "unit")
 
+# Borrow check: summaries of the built-in methods (#969)
+add_executable(test_borrow_builtins test_borrow_builtins.c)
+target_link_libraries(test_borrow_builtins iron_compiler unity)
+add_test(NAME test_borrow_builtins COMMAND test_borrow_builtins)
+set_tests_properties(test_borrow_builtins PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)

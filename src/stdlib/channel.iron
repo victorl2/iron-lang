@@ -26,7 +26,9 @@ nocopy object Channel[T] {
 func Channel.new[T](capacity: Int) -> Channel[T] {}
 
 -- ch.send(value: T)   (receiver-form): enqueue, blocking while the buffer is full.
+//iron:summary value>self
 func Channel.send[T](value: T) {}
 
 -- ch.recv() -> T       (receiver-form): dequeue, blocking while the buffer is empty.
+//iron:summary self>result
 func Channel.recv[T]() -> T {}

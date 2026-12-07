@@ -324,6 +324,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_infer.c
+    src/analyzer/borrow_builtins.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -1711,6 +1712,15 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_corpus PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_corpus OK"
+        TIMEOUT 300
+    )
+    # Declared summaries of the standard library's runtime stubs (#969).
+    add_test(
+        NAME test_borrow_stdlib_summaries
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stdlib_summaries.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_stdlib_summaries PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
         TIMEOUT 300
     )
 endif()
