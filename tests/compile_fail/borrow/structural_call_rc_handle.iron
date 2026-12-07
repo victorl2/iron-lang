@@ -1,0 +1,15 @@
+-- B3: an `rc` list cleared by a function given another handle to it, in a
+-- loop over it.
+func empty(r: rc [Int]) {
+    r.clear()
+}
+
+//iron:borrow
+func main() {
+    val r: rc [Int] = rc [1, 2, 3]
+    val other = r
+    for x in r {
+        empty(other)
+        println("{x}")
+    }
+}

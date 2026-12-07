@@ -126,7 +126,7 @@ static void run_rules(Iron_BorrowFunc *fn, Iron_Program *program,
     iron_borrow_rule_raw(fn, arena, diags);
     iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
     iron_borrow_rule_loans(fn, program, summaries, arena, diags, cancel_flag);
-    iron_borrow_rule_structural(fn, program, arena, diags);
+    iron_borrow_rule_structural(fn, program, summaries, arena, diags);
     iron_borrow_rule_threads(fn, program, summaries, arena, diags, cancel_flag);
 }
 
@@ -222,6 +222,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
     clock_t infer_started = trace ? clock() : 0;
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
+    iron_borrow_structural_begin(result->summaries);
     clock_t infer_done = trace ? clock() : 0;
     int units = 0;
     for (int i = 0; i < total; i++)

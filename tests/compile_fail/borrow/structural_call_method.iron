@@ -1,0 +1,22 @@
+-- B3: a method of the owning object empties the list a loop is running over.
+object Sack {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+    func wipe() {
+        self.xs.clear()
+    }
+    //iron:borrow
+    func drain() {
+        for x in self.xs {
+            println("{x}")
+            self.wipe()
+        }
+    }
+}
+
+func main() {
+    var s = Sack()
+    s.drain()
+}

@@ -321,6 +321,179 @@ void test_nullable_near_misses(void) {
         "}\n");
 }
 
+/* ── Changes made by a called function ───────────────────────────────────── */
+
+#define SACK                                                                 \
+    "var shared: [Int] = [1, 2]\n"                                           \
+    "object Sack {\n"                                                        \
+    "    var xs: [Int]\n"                                                    \
+    "    var ys: [Int]\n"                                                    \
+    "    init() {\n"                                                         \
+    "        self.xs = [1, 2, 3]\n"                                          \
+    "        self.ys = []\n"                                                 \
+    "    }\n"                                                                \
+    "    func wipe() {\n"                                                    \
+    "        self.xs.clear()\n"                                              \
+    "    }\n"                                                                \
+    "    func note(x: Int) {\n"                                              \
+    "        self.ys.push(x)\n"                                              \
+    "    }\n"                                                                \
+    "    func wipe_twice() {\n"                                              \
+    "        self.wipe()\n"                                                  \
+    "        self.wipe()\n"                                                  \
+    "    }\n"                                                                \
+    "    func renew() {\n"                                                   \
+    "        self.xs = [9]\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func grow(var xs: [Int]) {\n"                                           \
+    "    xs.push(1)\n"                                                       \
+    "}\n"                                                                    \
+    "func total(xs: [Int]) -> Int {\n"                                       \
+    "    return xs.len()\n"                                                  \
+    "}\n"                                                                    \
+    "func empty(s: *var Sack) {\n"                                           \
+    "    s.wipe()\n"                                                         \
+    "}\n"                                                                    \
+    "func ping(n: Int) {\n"                                                  \
+    "    if n > 0 {\n"                                                       \
+    "        pong(n - 1)\n"                                                  \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func pong(n: Int) {\n"                                                  \
+    "    ping(n)\n"                                                          \
+    "    shared.push(n)\n"                                                   \
+    "}\n"
+#define SACK_LINES 40
+
+void test_method_of_the_owner_changes_the_iterated_list(void) {
+    Iron_BorrowFunc *f = expect_b3(
+        SACK
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    for x in s.xs {\n"
+        "        s.wipe()\n"
+        "    }\n"
+        "}\n",
+        "cannot call `Sack.wipe`, which changes list `s.xs`, while a `for` loop over it is "
+        "running");
+    TEST_ASSERT_EQUAL_INT(TYPES_LINES + SACK_LINES + 4, (int)f->reason_span.line);
+}
+
+void test_the_label_names_the_callee_and_its_line(void) {
+    const char *src = TYPES SACK
+        "//iron:borrow\n"
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    for x in s.xs {\n"
+        "        s.wipe_twice()\n"
+        "    }\n"
+        "}\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    const Iron_Diagnostic *d = &diags.items[0];
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_STRUCTURAL, d->code);
+    TEST_ASSERT_EQUAL_STRING(
+        "cannot call `Sack.wipe_twice`, which changes list `s.xs`, while a `for` loop over it "
+        "is running", d->message);
+    /* The line of wipe_twice that does it: its first call of wipe(). */
+    char want[160];
+    snprintf(want, sizeof(want), "`Sack.wipe_twice` adds to or removes from it, main.iron:%d",
+             TYPES_LINES + 16);
+    TEST_ASSERT_NOT_NULL(d->label);
+    TEST_ASSERT_EQUAL_STRING(want, d->label);
+}
+
+void test_helper_given_the_list_by_var(void) {
+    expect_b3(
+        SACK
+        "func f() {\n"
+        "    var xs = [1, 2, 3]\n"
+        "    for x in xs {\n"
+        "        grow(xs)\n"
+        "    }\n"
+        "}\n",
+        "cannot call `grow`, which changes list `xs`, while a `for` loop over it is running");
+}
+
+void test_callee_reaches_the_list_through_a_pointer(void) {
+    expect_b3(
+        SACK
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    for x in s.xs {\n"
+        "        empty(&s)\n"
+        "    }\n"
+        "}\n",
+        "cannot call `empty`, which changes list `s.xs`, while a `for` loop over it is running");
+}
+
+void test_callee_replaces_the_list(void) {
+    expect_b3(
+        SACK
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    for x in s.xs {\n"
+        "        s.renew()\n"
+        "    }\n"
+        "}\n",
+        "cannot call `Sack.renew`, which changes list `s.xs`, while a `for` loop over it is "
+        "running");
+}
+
+void test_global_list_changed_by_functions_that_call_each_other(void) {
+    expect_b3(
+        SACK
+        "func f() {\n"
+        "    for x in shared {\n"
+        "        ping(x)\n"
+        "    }\n"
+        "}\n",
+        "cannot call `ping`, which changes list `shared`, while a `for` loop over it is running");
+}
+
+void test_element_held_while_the_callee_grows_the_list(void) {
+    /* The list itself in the same call is E0330's. */
+    expect_b3(
+        SACK
+        "func both(p: *Int, s: *var Sack) {\n"
+        "    s.wipe()\n"
+        "}\n"
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    both(&s.xs[0], &s)\n"
+        "}\n",
+        "cannot call `both`, which changes list `s.xs`, while a pointer to one of its elements "
+        "is in use");
+}
+
+void test_call_near_misses(void) {
+    expect_verified(
+        SACK
+        "func f() {\n"
+        "    var s = Sack()\n"
+        "    var t = Sack()\n"
+        "    for x in s.xs {\n"
+        "        s.note(x)\n"               /* another list of the same object */
+        "        t.wipe()\n"                /* the same list of another object */
+        "        val n = total(s.xs)\n"     /* passed by value: the callee has a copy */
+        "        grow(s.ys)\n"
+        "        empty(&t)\n"
+        "    }\n"
+        "    s.wipe()\n"                    /* after the loop */
+        "    var xs = [1, 2, 3]\n"
+        "    for x in xs {\n"
+        "        ping(x)\n"                 /* changes the global list, not this one */
+        "        apply(func() {\n"
+        "            s.wipe()\n"
+        "        })\n"
+        "    }\n"
+        "    for x in shared.copy() {\n"
+        "        ping(x)\n"
+        "    }\n"
+        "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_field_list_grown_in_its_loop);
@@ -337,5 +510,13 @@ int main(void) {
     RUN_TEST(test_element_near_misses);
     RUN_TEST(test_pointer_into_a_nullable_set_to_null);
     RUN_TEST(test_nullable_near_misses);
+    RUN_TEST(test_method_of_the_owner_changes_the_iterated_list);
+    RUN_TEST(test_the_label_names_the_callee_and_its_line);
+    RUN_TEST(test_helper_given_the_list_by_var);
+    RUN_TEST(test_callee_reaches_the_list_through_a_pointer);
+    RUN_TEST(test_callee_replaces_the_list);
+    RUN_TEST(test_global_list_changed_by_functions_that_call_each_other);
+    RUN_TEST(test_element_held_while_the_callee_grows_the_list);
+    RUN_TEST(test_call_near_misses);
     return UNITY_END();
 }
