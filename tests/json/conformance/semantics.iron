@@ -734,6 +734,18 @@ func streamed_key_widths(t: Tally) {
         row += ",\"" + key + "X\":[{width}]"
     }
     row += "}"
+    -- Walk the last quote of a long key through every bitmap lane. Its
+    -- value's opening quote can fall in the next word or input window.
+    val boundary_key = "k".repeat(53)
+    for lane in range(64) {
+        val spacing = " ".repeat(lane)
+        val member = "\{\"" + boundary_key + "\": \"é\\nvalue\"}"
+        val aligned = "[" + spacing + member + "," + row + "," + row + "]"
+        val value = Json.parse(aligned)
+        ok(t, "streamed value after long key at {lane}", value.error == 0 and
+           value.value.at(0).get(boundary_key).string_or("") == "é\nvalue",
+           "the opening value quote and the escaped text retain their own offsets")
+    }
     val prefix = "[" + (row + ",").repeat(70)
     val text = prefix + row + "]"
     var survivor = Json.null()
