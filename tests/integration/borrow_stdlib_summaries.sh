@@ -10,10 +10,12 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 25 in all. all_modules.iron sees the 22
-# outside raylib; raylib.iron sees raylib's 3 and those 22 less the 2 of
+# Stubs with a declared summary: 27 in all. all_modules.iron sees the 24
+# outside raylib; raylib.iron sees raylib's 3 and those 24 less the 4 of
 # json, which it does not import (the two cannot share a file).
-DECLARED_ALL=22
+# docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
+# tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
+DECLARED_ALL=24
 DECLARED_RAYLIB=23
 
 report() {
@@ -43,16 +45,21 @@ expect "${rows}" "__Array.reduce"             "self>result, init>result, f>resul
 expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
 expect "${rows}" "Mutex.new"              "value>result"
-expect "${rows}" "Mutex.lock"             "&self>result"
+expect "${rows}" "Mutex.lock"             "self>result"
+expect "${rows}" "MutexGuard.get"         "self>result"
 expect "${rows}" "MutexGuard.set"         "value>self"
-expect "${rows}" "RWLock.write"           "&self>result"
+expect "${rows}" "RWLock.read"            "self>result"
+expect "${rows}" "RWLock.write"           "self>result"
 expect "${rows}" "Box.unwrap"             "&self>result"
 expect "${rows}" "RawPtr.of"              "&x>result"
 expect "${rows}" "Arena.reset"            "resets(self)"
 expect "${rows}" "Arena.restore"          "resets(self)"
 expect "${rows}" "JsonNative.own_array"   "values>result, restructures(values)"
 expect "${rows}" "JsonNative.own_object"  "keys>result, restructures(keys), values>result, restructures(values)"
+expect "${rows}" "JsonNative.take_object" "keys>result, restructures(keys), values>result, restructures(values)"
+expect "${rows}" "JsonNative.small_object" "k1>result, v1>result, k2>result, v2>result"
 # The default is reported as such.
+expect "${rows}" "JsonNative.number_pair" "none"
 expect "${rows}" "Arena.save"             "none"
 expect "${rows}" "Channel.new"            "none"
 n="$(count_declared "${rows}")"

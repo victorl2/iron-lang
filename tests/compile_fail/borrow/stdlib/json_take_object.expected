@@ -1,0 +1,1 @@
+error[E0377]: cannot call `JsonNative.take_object`, which changes list `values`, while a `for` loop over it is running

@@ -3813,7 +3813,9 @@ errors (`E0382`), whatever the borrow-check setting.
 The functions of the standard library that are implemented in the runtime
 declare their summaries this way, so `Mutex.lock()`, `Box.new()`,
 `Arena.reset()` and `map`, `filter` and `reduce` on a list are known to the
-checker. The built-in methods of lists, maps, sets, views, `String` and
+checker: a pointer put in a `Mutex`, an `RWLock`, a `Box` or a `Channel`
+is followed into it and out again, and the list that `map` or `filter`
+returns carries what the elements and the closure carry. The built-in methods of lists, maps, sets, views, `String` and
 `StringBuilder` have no declaration; the compiler holds their summaries
 itself. A library's stub carries the summaries its build inferred (6.9.11).
 
@@ -3931,6 +3933,14 @@ body. It is not a proof about the program, for these reasons:
   - A task handle in an element of a list whose index is computed, and a
     lambda kept by a function value or by a function without a body or a
     declared summary.
+  - A pointer stored in a `Mutex` or an `RWLock` through a guard's
+    `set()`, and read back through a later guard after what it points to
+    is gone.
+  - A resource of a C library that the program holds as a plain value
+    and ends with a call, used after that call: a raylib `Image` after
+    `unload()`. Files, sockets, database connections and the other handles
+    of the standard library do not have this gap: a closed one makes the
+    next call fail with an error, and its memory is freed by a `drop`.
   - In the thread rule, a second holder of the same `rc` handle that is
     not a binding made from the first by name: a field, a list element,
     an argument, a binding that is assigned again.

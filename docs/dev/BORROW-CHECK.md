@@ -80,7 +80,12 @@ are not part of its text: for a parameter that holds a function, whether
 the body may call it and which other parameters it may use afterwards
 (`calls`, `then_uses`, read off the body by `borrow_callorder.c`). B1
 reads them at a call that is given a lambda; a declared summary states
-neither, so a function without a body never has them. Built-in methods with
+neither, so a function without a body never has them. A call resolves to a
+function, a method of the receiver's type, the `init` of a constructed
+type or, for a type of the runtime, its `new` stub (`Mutex(v)`), and for a
+list to a method the library declares (`func [T].map`). A pointer passed
+to a parameter of a generic type is the value itself: what the summary
+says the value carries includes what the pointer points to. Built-in methods with
 no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
 the rules themselves; `borrow_builtins.c` holds their summaries as a table
 that no rule reads yet. A declaration of a library stub carries the stamp
@@ -122,6 +127,7 @@ check still catches it. The gaps are listed below and in the manual
 |---|---|
 | `tests/integration/borrow_corpora.py` (`test_borrow_corpora`) | every `.iron` file under `tests/` and `examples/` under `--borrow-check=on`: the trap corpus (`borrow_corpora/traps.txt`: each fixture written to show a memory error, with the codes reported or the reason it is missed) and the acceptance corpus (`rejections.txt`: every correct program that is rejected, with its class). A changed report fails until the manifests are regenerated with `--update` |
 | `tests/integration/borrow_stdlib_gate.py` (`test_borrow_stdlib_gate`) | no standard library function unverified, verified counts per module not below `borrow_stdlib/baseline.txt`, the vouched list pinned, every module covered |
+| `tests/integration/borrow_stdlib_summaries.sh` and `tests/compile_fail/borrow/stdlib/` | the declared summaries of the runtime stubs: their number and text, and one rejected program per declaration. The review behind them is `docs/dev/BORROW-STDLIB-STUBS.md` |
 | `tests/integration/borrow_tsan.sh` (`test_borrow_tsan`, and a step of `tsan.yml`) | every thread fixture B7 accepts, built with the thread sanitizer and run: no report. Skipped where the C compiler has no usable libtsan |
 | `tests/integration/borrow_cache_corpus.sh` | I6 |
 | `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
@@ -145,7 +151,7 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function keeps in storage of its caller, seen from the caller; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
+| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard's `set`, read back through another guard; pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function keeps in storage of its caller, seen from the caller; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
 | B2 | a handle in an element whose index is computed, or returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |

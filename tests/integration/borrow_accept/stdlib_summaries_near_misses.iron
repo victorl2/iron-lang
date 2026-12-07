@@ -1,0 +1,107 @@
+-- Declared summaries of the runtime's stubs: programs that put pointers
+-- into a lock, a channel, a box and a list combinator and stay within B1.
+object P {
+    val hp: Int
+}
+
+-- A pointer read out of a mutex is the pointer that was put in: it does not
+-- borrow from the mutex, so it may outlive it.
+func through_a_mutex() {
+    val base = P(1)
+    var hold: *P = &base
+    {
+        val other = P(2)
+        val m = Mutex(&base)
+        val g = m.lock()
+        hold = g.get()
+        println("{other.hp}")
+    }
+    println("{hold.hp}")
+}
+
+func through_a_rwlock() {
+    val base = P(3)
+    var hold: *P = &base
+    {
+        val l = RWLock(&base)
+        val g = l.read()
+        hold = g.get()
+    }
+    println("{hold.hp}")
+}
+
+-- What is stored through a guard outlives the guard, not the value.
+func set_through_a_guard() {
+    val first = P(4)
+    val second = P(5)
+    val m = Mutex(&first)
+    {
+        val g = m.lock()
+        g.set(&second)
+    }
+    val g = m.lock()
+    val back: *P = g.get()
+    println("{back.hp}")
+}
+
+-- A channel that carries pointers to values that outlive it.
+func through_a_channel() {
+    val a = P(6)
+    var back: *P = &a
+    {
+        val ch = Channel[*P](1)
+        ch.send(&a)
+        back = ch.recv()
+    }
+    println("{back.hp}")
+}
+
+-- The list `map` returns carries what the elements carry, and no more.
+func mapped(ps: [*P]) -> [*P] {
+    return ps.map(func(p: *P) -> *P { return p })
+}
+
+func kept(ps: [*P]) -> [*P] {
+    return ps.filter(func(p: *P) -> Bool { return p.hp > 0 })
+}
+
+func strongest(ps: [*P], start: *P) -> *P {
+    return ps.reduce(start, func(best: *P, p: *P) -> *P {
+        if p.hp > best.hp {
+            return p
+        }
+        return best
+    })
+}
+
+func hps(ps: [*P]) -> [Int] {
+    val bonus = P(100)
+    val b = &bonus
+    return ps.map(func(p: *P) -> Int { return p.hp + b.hp })
+}
+
+func combinators() {
+    val a = P(7)
+    val b = P(8)
+    val ps: [*P] = [&a, &b]
+    val all = mapped(ps)
+    val some = kept(ps)
+    val best = strongest(ps, &a)
+    val ns = hps(ps)
+    println("{all.len()} {some.len()} {best.hp} {ns[0]}")
+}
+
+func boxed() {
+    val a = P(9)
+    val b = Box(&a)
+    println("{b.is_null()}")
+}
+
+func main() {
+    through_a_mutex()
+    through_a_rwlock()
+    set_through_a_guard()
+    through_a_channel()
+    combinators()
+    boxed()
+}

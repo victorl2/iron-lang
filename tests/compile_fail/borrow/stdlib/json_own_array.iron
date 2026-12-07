@@ -1,0 +1,12 @@
+-- JsonNative.own_array is declared `values>result, restructures(values)`:
+-- it takes the list's elements away.
+import json
+
+//iron:borrow
+func main() {
+    var items: [Json] = [Json.int(1), Json.int(2)]
+    for item in items {
+        val taken = JsonNative.own_array(items)
+        println("{taken.len()}")
+    }
+}

@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after the arena `arena`, which holds its storage, was reset

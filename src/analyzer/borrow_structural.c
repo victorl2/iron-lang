@@ -674,7 +674,9 @@ static Effect *compute_effects(const Iron_Node *decl) {
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);
-    if (!body) return summary_effects(decl);
+    /* A runtime stub of the standard library has an empty body, which says
+     * nothing: its declared summary does. */
+    if (!body || iron_borrow_decl_is_foreign(decl)) return summary_effects(decl);
     EffectWalk w = { decl, NULL, 0 };
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);

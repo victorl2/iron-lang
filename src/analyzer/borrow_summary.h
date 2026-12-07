@@ -191,7 +191,8 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
 /* ── Calls ───────────────────────────────────────────────────────────────── */
 
 /* The declaration a call resolves to, from what the analyzer recorded: a
- * function, a method of the receiver's static type, or, for a call through
+ * function, a method of the receiver's static type (for a list, one the
+ * library declares as `func [T].m`), or, for a call through
  * an interface, the method's signature in the interface (whose summary is
  * the join over the implementors). `call` is an IRON_NODE_CALL or an
  * IRON_NODE_METHOD_CALL. NULL when the callee is not a declaration of the
@@ -203,8 +204,9 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
 const Iron_Node *iron_borrow_method_decl(const Iron_BorrowSummaries *table, const char *type_name,
                                          const char *method_name);
 
-/* The anonymous `init` of a type that takes `arg_count` arguments; NULL
- * when the type has none (construction is then positional). */
+/* The anonymous `init` of a type that takes `arg_count` arguments, or for
+ * a type of the runtime its `new` stub (`Mutex(v)` is `Mutex.new(v)`);
+ * NULL when the type has neither (construction is then positional). */
 const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const char *type_name,
                                        int arg_count);
 
