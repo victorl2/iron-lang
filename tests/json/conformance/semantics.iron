@@ -532,6 +532,25 @@ func compiled_records(t: Tally) {
     val varied = parsed(prefix + rewritten + "," + row + "]")
     ok(t, "compiled record falls back at changed punctuation and types", varied.at(55).get("s").get("different").int_or(0) == 2 and
        varied.at(55).get("items").at(0).at(0).int_or(0) == 1 and varied.at(56).get("payload").get("id").int_or(0) == 2, "a mixed row followed by an unchanged row")
+    val spellings = ["a\\u0000b", "a\\u0000c", "multibyte雪", "a\\\"b", "\\uD83D\\uDE00"]
+    val expected = ["a" + String.from_byte(0) + "b", "a" + String.from_byte(0) + "c", "multibyte雪", "a\"b", "😀"]
+    var first_rows = "["
+    for i in range(101) { first_rows += start + "\"" + spellings[i % 5] + "\"" + finish + "," }
+    val last = start + "\"" + spellings[2] + "\"" + finish + "]"
+    val text_rows = parsed(first_rows + last)
+    var exact = text_rows.len() == 102
+    for i in range(101) {
+        exact = exact and text_rows.at(i).get("payload").get(long_key).string_or("bad") == expected[i % 5]
+    }
+    ok(t, "record fields retain complete decoded spellings with matching byte prefixes",
+       exact and text_rows.at(101).get("payload").get(long_key).string_or("bad") == expected[2],
+       "escaped NUL, quotes, surrogate pair and raw UTF-8")
+    val truncated = first_rows + start + "\"a\\u0000b\\q\"" + finish + "]"
+    val bad_text = Json.parse(truncated)
+    val bad_tape = JsonDoc.vector(truncated)
+    ok(t, "changed escape after a previously valid prefix is rejected",
+       bad_text.error != 0 and bad_text.error == bad_tape.error() and bad_text.offset == bad_tape.offset(),
+       "complete spelling comparison and original error offset")
     val broken = Json.parse(prefix + start + "\"broken\\q\"" + finish + "]")
     ok(t, "compiled record reports the bad escape in a partial row", broken.error != 0 and broken.offset >= prefix.byte_len() + start.byte_len(),
        "the unfinished eager object can release every initialized member")

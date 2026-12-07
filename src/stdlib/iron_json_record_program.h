@@ -12,8 +12,18 @@ enum {
     JSON_PROGRAM_BYTES = 2640,
     JSON_PROGRAM_PREFIX = 512,
     JSON_PROGRAM_SAMPLE = 32768,
+    JSON_PROGRAM_TEXT_SLOTS = 16,
+    JSON_PROGRAM_TEXT_BYTES = 64,
     JSON_PROGRAM_CELL_HEADER = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr)
 };
+/* A field can repeat a short escaped or multibyte spelling. Entries
+ * borrow the input only until this record stream ends. Their decoded
+ * strings are inline and have no heap reference to transfer or retain. */
+typedef struct {
+    const uint8_t *spelling;
+    Iron_String decoded;
+    uint8_t length;
+} JsonProgramText;
 typedef struct {
     const JsonRecordNode *node;
     unsigned parent, field, offset;
@@ -23,6 +33,7 @@ typedef struct {
     unsigned parent, field, depth;
     uint16_t start, length, value_width, destination;
     uint64_t first, last;
+    JsonProgramText *texts;
 } JsonProgramStep;
 typedef struct {
     _Alignas(8) unsigned char image[JSON_PROGRAM_BYTES];
@@ -263,7 +274,48 @@ static inline bool json_program_hint_string(JsonRecordLayout *layout, const Json
     *position = p + width + 2;
     return true;
 }
-static bool json_program_value(JsonRecordLayout *layout, const JsonProgramStep *step, size_t *p,
+static inline unsigned json_program_text_bucket(const uint8_t *spelling) {
+    uint32_t first;
+    memcpy(&first, spelling, sizeof(first));
+    return (first * UINT32_C(2654435761)) >> 28;
+}
+
+static bool json_program_string(JsonRecordLayout *layout, JsonProgramStep *step,
+                                size_t *position, Iron_Json *out) {
+    const size_t start = *position, available = layout->length - start;
+    const uint8_t *spelling = layout->bytes + start;
+    Iron_String *decoded = &out->node.data.Str._0;
+    if (step->texts && available >= sizeof(uint32_t)) {
+        const JsonProgramText *entry = &step->texts[json_program_text_bucket(spelling)];
+        if (entry->spelling && entry->length <= available && spelling[entry->length - 1] == '"' &&
+            !memcmp(entry->spelling, spelling, entry->length)) {
+            *decoded = entry->decoded;
+            out->node.tag = Iron_JsonNode_TAG_Str;
+            *position += entry->length;
+            return true;
+        }
+    }
+    int64_t end = (int64_t)start;
+    if (!json_read_string_with_window(layout->data, &end, layout->handle, decoded, &layout->allocation))
+        return false;
+    size_t length = (size_t)end - start;
+    if (!(decoded->heap.flags & 1u) && length >= sizeof(uint32_t) && length <= JSON_PROGRAM_TEXT_BYTES) {
+        if (!step->texts)
+            step->texts = calloc(JSON_PROGRAM_TEXT_SLOTS, sizeof(*step->texts));
+        if (step->texts)
+            step->texts[json_program_text_bucket(spelling)] =
+                (JsonProgramText){.spelling = spelling, .decoded = *decoded, .length = (uint8_t)length};
+    }
+    out->node.tag = Iron_JsonNode_TAG_Str;
+    *position = (size_t)end;
+    return true;
+}
+
+static void json_program_forget_texts(JsonRecordProgram *program) {
+    for (unsigned k = 0; k < program->steps; ++k) free(program->step[k].texts);
+}
+
+static bool json_program_value(JsonRecordLayout *layout, JsonProgramStep *step, size_t *p,
                                int64_t depth, Iron_Json *out) {
     size_t at = *p, n = layout->length;
     if (at >= n)
@@ -281,13 +333,7 @@ static bool json_program_value(JsonRecordLayout *layout, const JsonProgramStep *
                 return true;
             }
         }
-        int64_t end = (int64_t)at;
-        if (!json_read_string_with_window(layout->data, &end, layout->handle, &out->node.data.Str._0,
-                                          &layout->allocation))
-            return false;
-        out->node.tag = Iron_JsonNode_TAG_Str;
-        *p = (size_t)end;
-        return true;
+        return json_program_string(layout, step, p, out);
     }
     if ((unsigned)(c - '0') < 10 || c == '-')
         return json_record_number(layout, p, out);
@@ -336,7 +382,7 @@ static unsigned char *json_program_allocate(JsonRecordLayout *layout, const Json
         iron_string_retain((void *)(raw + program->key_refs[i]));
     return raw;
 }
-static bool json_program_parse(JsonRecordLayout *layout, const JsonRecordProgram *program, size_t *position,
+static bool json_program_parse(JsonRecordLayout *layout, JsonRecordProgram *program, size_t *position,
                                int64_t depth, Iron_Json *out) {
     if ((int64_t)program->deepest >= depth)
         return false;
@@ -345,7 +391,7 @@ static bool json_program_parse(JsonRecordLayout *layout, const JsonRecordProgram
     unsigned char *raw = json_program_allocate(layout, program, &object);
     if (!raw) return false;
     for (unsigned k = 0; k < program->steps; ++k) {
-        const JsonProgramStep *step = program->step + k;
+        JsonProgramStep *step = program->step + k;
         if (step->length && !json_record_match_bytes(layout->bytes + p, n - p, program->raw + step->start,
                                                      step->length, step->first, step->last))
             goto bad;

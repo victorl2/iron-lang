@@ -685,6 +685,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         pos = json_record_skip_space(data.ptr, n, end + 1);
     }
     iron_rc_commit_payload(&layout.allocation);
+    if (have_program) json_program_forget_texts(&program);
     json_forget_tiles(&layout);
     free(layout.recent);
     return (int64_t)pos;
