@@ -428,6 +428,10 @@ static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
     return slots;
 }
 
+void Iron_jsonnative_push_number(Iron_List_Iron_Json *out, int64_t kind, uint64_t bits) {
+    json_store_number(json_slots(out, 1), kind, bits);
+}
+
 /* Each array has an ordinary RC cell. Its initial list, when present,
  * owns an independent weak reference and can move or grow normally. */
 static inline Iron___RcList__Json *json_array_in_window(IronRcPayloadCursor *cursor, IronRcPage **page,
@@ -2469,8 +2473,14 @@ static __attribute__((noinline)) char *compact_grow(Compact *writer, char *dst, 
      * result near the maximum String size. Retry with the exact writer. */
     if (need > (int64_t)UINT32_MAX - 1 - writer->sb.length) return NULL;
     int64_t capacity = writer->sb.capacity;
-    /* For large strings limit the tail without a final realloc. */
-    int64_t extra = capacity < 2 * 1024 * 1024 ? capacity : capacity / 4;
+    /* Smaller growth steps avoid glibc shrinking the heap between large
+     * writes. Other allocators can use the larger growth threshold. */
+#if defined(__GLIBC__)
+    const int64_t large_buffer = 32 * 1024;
+#else
+    const int64_t large_buffer = 2 * 1024 * 1024;
+#endif
+    int64_t extra = capacity < large_buffer ? capacity : capacity / 4;
     int64_t target = capacity + extra;
     if (target < writer->sb.length + need) target = writer->sb.length + need;
     if (target > (int64_t)UINT32_MAX - 1) target = (int64_t)UINT32_MAX - 1;

@@ -145,6 +145,7 @@ func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: 
 func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
 func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
 func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
+func JsonNative.push_number(var result: [Json], kind: Int, bits: UInt64) {}
 func JsonNative.decimal_rows(storage: rc JsonBuildContext?, data: Bytes, start: Int, var out: [Json], var closed: Bool) -> Int {}
 func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
 func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
@@ -1696,14 +1697,14 @@ func Json.array_number(data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
                     val packed = quads.bitcast[U64x2]()
                     val chunks = (packed & 0xffffffff) * 10000 + (packed >> 32)
                     val mantissa = chunks[0] * 100000000 + chunks[1]
-                    var f = Float(mantissa) / JSON_POW10[fraction]
+                    var f = Float(Int(mantissa)) / JSON_POW10[fraction]
                     if negative { f = -f }
                     return (4, f.to_bits())
                 }
             }
             var mantissa = UInt64(digit)
             if Json.append_fraction(data, i + 2, fraction, mantissa) {
-                var f = Float(mantissa) / JSON_POW10[fraction]
+                var f = Float(Int(mantissa)) / JSON_POW10[fraction]
                 if negative { f = -f }
                 return (4, f.to_bits())
             }
@@ -2361,13 +2362,12 @@ object JsonTreeReader {
             var end = at
             while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
             val (kind, bits) = Json.array_number(bytes, p, end)
-            last_integer = kind == 3
-            if kind == 4 { values.push(Json(JsonNode.Float(Float.from_bits(bits)))) }
-            elif kind == 3 { values.push(Json(JsonNode.Int(Int(bits)))) }
-            else {
+            if kind != 3 and kind != 4 {
                 self.ok = false
                 return
             }
+            last_integer = kind == 3
+            JsonNative.push_number(values, kind, bits)
             if bytes[at] == 44 {
                 p = Json.skip_space(bytes, at + 1)
                 if p < n and (bytes[p] == 45 or (bytes[p] >= 48 and bytes[p] <= 57)) { continue }
