@@ -362,6 +362,54 @@ func contextual_objects(t: Tally) {
        "malformed punctuation in the final child")
 }
 
+func repeated_nested_objects(t: Tally) {
+    val text = "Unicode ∫ with an escaped quote \" and a newline\n".repeat(33)
+    val spelling = Json.str(text).to_string()
+    val key = "a long field name kept with its own string ownership"
+    val start = "\{\"label\":" + spelling + ",\"nested\":\{\"points\":[\{\"v\":3,\"v\":7},[]],\"{key}\":" + spelling + "},\"tail\":"
+    val first = start + "-0.0}"
+    val changed = start + "17.5}"
+    val prefix = "[" + (spelling + ",").repeat(3) + ("0," + first + ",0," + first + ",0," + changed + ",").repeat(40)
+    var kept = Json.null()
+    var keys: [String] = []
+    var values: [Json] = []
+    {
+        val doc = parsed(prefix + first + "]")
+        val a = doc.at(64)
+        val b = doc.at(66)
+        kept = doc.at(70).get("nested").get("points").at(0)
+        ok(t, "nested repeated objects compare the entire spelling", a.get("tail").float_or(1.0).to_bits() == 0x8000000000000000
+           and b.get("label").string_or("") == text and doc.at(68).get("tail").float_or(0.0) == 17.5
+           and kept.len() == 2 and kept.key_at(0) == "v" and kept.key_at(1) == "v",
+           "equal prefixes with different trailing numbers and ordered duplicate keys")
+        a.get("nested").get("points").at(0).set("v", Json.int(19))
+        a.get("nested").get("points").at(1).push(Json.int(8))
+        match b.get("nested").node {
+            JsonNode.Obj(o) -> {
+                keys = o.keys.take()
+                values = o.values.take()
+            }
+            else -> {}
+        }
+        ok(t, "every copied nested object and array is independently mutable", kept.get("v").int_or(0) == 7
+           and values[0].at(0).get("v").int_or(0) == 7 and values[0].at(1).len() == 0
+           and a.get("nested").get("points").at(0).get("v").int_or(0) == 19
+           and a.get("nested").get("points").at(1).at(0).int_or(0) == 8,
+           "changing both types of child and moving one sibling's lists preserves the other siblings")
+    }
+    keys.push("extra")
+    values.push(Json.int(9))
+    kept.set("added", Json.bool(true))
+    ok(t, "copied members survive input and parent release", keys.len() == 3 and keys[1] == key and values[1].string_or("") == text
+       and values[2].int_or(0) == 9 and kept.get("added").bool_or(false), "detached lists and a retained grandchild can grow")
+    val bad = Json.parse(prefix + start + "1x.5}]")
+    ok(t, "nested repeated objects check a malformed suffix", bad.error != 0 and bad.offset == prefix.byte_len() + start.byte_len() + 1,
+       "invalid number after a shared prefix")
+    val deep = Json.parse_with(prefix + "[" + first + "]]", JsonLimits(5, -1))
+    ok(t, "nested repeated objects respect remaining depth", deep.error == 4001 and deep.offset >= prefix.byte_len(),
+       "an object previously allowed at the root array is too deep in the last array")
+}
+
 func repeated_flat_records(t: Tally) {
     val name = "repeated field with independent ownership"
     val shared = "long text with a newline\n, an escaped quote \" and Unicode ∫ ".repeat(18)
@@ -690,6 +738,7 @@ func main() {
     learned_records(t)
     contextual_objects(t)
     repeated_flat_records(t)
+    repeated_nested_objects(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

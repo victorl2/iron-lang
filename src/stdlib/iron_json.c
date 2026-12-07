@@ -172,6 +172,7 @@ typedef struct {
     Iron_JsonObject *shapes[JSON_SHAPE_SLOTS];
     Iron_JsonObject **context_shapes;
     Iron_String source;
+    struct JsonObjectSamples *object_samples;
     JsonOwnedText *texts;
     uint16_t *text_index;
     uint32_t text_slots, text_count, text_capacity;
@@ -180,11 +181,14 @@ typedef struct {
 
 static _Thread_local char json_builder_thread;
 
+static void json_forget_object_samples(struct JsonObjectSamples *samples);
+
 static void json_drop_builder(void *ptr) {
     JsonBuilder *state = ptr;
     iron_rc_page_seal(&state->page);
     for (size_t i = 0; i < state->text_count; ++i) json_drop_string(&state->texts[i].decoded);
     free(state->texts);
+    json_forget_object_samples(state->object_samples);
     free(state->text_index);
     json_drop_string(&state->source);
     for (size_t i = 0; i < JSON_SHAPE_SLOTS; ++i)
@@ -1180,6 +1184,12 @@ Iron_Json Iron_jsonnative_read_string_value(Iron_View_uint8_t bytes, int64_t *po
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Str, .data.Str._0 = s}};
 }
 
+bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ handle) {
+    JsonBuilder *state = json_builder(handle);
+    return state && state->text_hits >= 2;
+}
+
+
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
     if (!significand || exponent < -342 || exponent > 308) return 0;
     const uint64_t *scale = json_pow5_128[exponent + 342];
@@ -1316,6 +1326,7 @@ static int js_number(JsonScan *j, Iron_Json *value) {
 }
 
 #include "iron_json_records.h"
+#include "iron_json_repeated.h"
 
 static int js_literal(JsonScan *j, const char *lit, size_t n, int64_t op) {
     if (j->len - j->pos >= n && memcmp(j->p + j->pos, lit, n) == 0) {

@@ -96,6 +96,11 @@ Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input);
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state);
 int64_t Iron_jsonnative_object_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
                                        int64_t next, int64_t depth, Iron_JsonObject *object, bool *closed);
+bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ handle);
+Iron_Json Iron_jsonnative_repeated_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+        int64_t start, int64_t depth, int64_t *end);
+void Iron_jsonnative_sample_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+        int64_t start, int64_t end, Iron_Json value);
 int64_t Iron_jsonnative_array_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
                                       int64_t next, int64_t depth, Iron_List_Iron_Json *values, bool *closed);
 Iron_Optional_Iron_JsonObject_ Iron_jsonnative_context_shape(Iron_Optional_Iron_JsonBuildContext_ state,

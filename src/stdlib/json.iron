@@ -131,6 +131,9 @@ func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.empty_array(storage: rc JsonBuildContext?) -> Json {}
 func JsonNative.object_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
                                depth: Int, obj: rc JsonObject, var closed: Bool) -> Int {}
+func JsonNative.has_repeated_text(storage: rc JsonBuildContext?) -> Bool {}
+func JsonNative.repeated_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, depth: Int, var end: Int) -> Json {}
+func JsonNative.sample_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, end: Int, value: Json) {}
 func JsonNative.array_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
                               depth: Int, var values: [Json], var closed: Bool) -> Int {}
 func JsonNative.context_shape(storage: rc JsonBuildContext?, base: Int, slot: Int) -> rc JsonObject? {}
@@ -1368,6 +1371,8 @@ object JsonTreeReader {
     var mixed_shapes: UInt64
     var pos: Int
     var ok: Bool
+    var repeated_text: Bool
+    var next_text_check: Int
     // Open objects share construction buffers. Closing a nested object takes
     // only its trailing entries, leaving its parent's pending key in place.
     var keys: [String]
@@ -1380,6 +1385,8 @@ object JsonTreeReader {
         self.mixed_shapes = 0
         self.pos = 0
         self.ok = true
+        self.repeated_text = false
+        self.next_text_check = 9223372036854775807
         self.keys = []
         self.members = []
     }
@@ -1387,6 +1394,23 @@ object JsonTreeReader {
     //iron:inline
     func string(bytes: Bytes) -> String {
         return JsonNative.read_string(bytes, self.pos, self.ok, self.storage)
+    }
+
+    // After long strings actually repeat, an exact byte match can reuse the
+    // checked spelling of a whole object. Each occurrence owns fresh containers.
+    func sampled_object(text: String, bytes: Bytes, start: Int, remaining: Int) -> Json {
+        if not self.repeated_text {
+            self.repeated_text = JsonNative.has_repeated_text(self.storage)
+            if not self.repeated_text {
+                self.next_text_check = start + 4096
+                return self.object_members(text, bytes, remaining - 1)
+            }
+        }
+        val earlier = JsonNative.repeated_object(self.storage, bytes, start, remaining, self.pos)
+        if not earlier.is_null() { return earlier }
+        val current = self.object_members(text, bytes, remaining - 1)
+        if self.ok { JsonNative.sample_object(self.storage, bytes, start, self.pos, current) }
+        return current
     }
 
     //iron:inline
@@ -1535,6 +1559,7 @@ object JsonTreeReader {
                 return Json.null()
             }
             if c == 91 { return self.array(text, bytes, remaining - 1) }
+            if p >= self.next_text_check { return self.sampled_object(text, bytes, p, remaining) }
             return self.object_members(text, bytes, remaining - 1)
         }
         if c == 110 or c == 116 or c == 102 {
@@ -2006,6 +2031,7 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         if depth > 32 { depth = 32 }
         var reader = JsonTreeReader()
         if bytes.len() >= 2048 { reader.storage = JsonNative.builder(text) }
+        if bytes.len() >= 131072 { reader.next_text_check = 4096 }
         reader.advance(bytes, 0)
         val value = reader.value(text, bytes, depth)
         reader.advance(bytes, reader.pos)
