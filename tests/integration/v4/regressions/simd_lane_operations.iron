@@ -42,6 +42,24 @@ func main() {
                "uniform shift count across lane widths")
     }
     println("{v.min(bytes).reduce_max()} {v.max(bytes).reduce_min()} {v.abs().reduce_or()} {v.reduce_xor()}")
+    val complete = U8x128.iota()
+    val lower = complete.low()
+    val upper = complete.high()
+    assert(lower[0] == 0 and lower[63] == 63 and upper[0] == 64 and upper[63] == 127,
+           "halves of a 128-lane vector")
+    val signed_halves = (I32x8.iota() - 4).high()
+    assert(signed_halves[0] == 0 and signed_halves[3] == 3, "halves of wider elements")
+    val alternate: UInt64 = 0xaaaaaaaaaaaaaaaa
+    val opposite: UInt64 = 0x5555555555555555
+    val alternating = M8x128.from_bits((alternate, opposite))
+    val selected = alternating.select(complete, U8x128.splat(200))
+    val (below, above) = (alternating | (complete == 0) | (complete == 127)).bits()
+    assert(selected[0] == 200 and selected[1] == 1 and selected[63] == 63 and
+           selected[64] == 64 and selected[65] == 200 and selected[127] == 200 and
+           below == (alternate | 1) and above == (opposite | (UInt64(1) << 63)),
+           "pack and unpack across both words of a 128-lane mask")
+    assert(M16x8.from_bits(0x1aa).bits() == 0xaa and M32x4.from_bits(0x1a).bits() == 10 and
+           M64x2.from_bits(6).bits() == 2, "mask lane order across element widths")
     val (lo, hi) = M8x128.from_bits((UInt64(1), UInt64(8))).bits()
     println("{lo} {hi} {M8x8.from_bits(3).count()}")
     val joined = Simd.concat(v, bytes)
