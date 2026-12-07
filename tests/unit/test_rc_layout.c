@@ -166,6 +166,25 @@ void test_partial_page_release_before_seal(void) {
     TEST_ASSERT_EQUAL_INT(200, g_probe_drop_count);
 }
 
+void test_batch_page_samples_independently_live_allocations(void) {
+    IronRcPage *page = NULL;
+    void *owners[24];
+    TEST_ASSERT_EQUAL_INT(IRON_PAGE_FILLING, iron_rc_page_occupancy(page));
+    iron_rc_page_open_batch(&page);
+    for (size_t i = 0; i < 24; ++i) {
+        TEST_ASSERT_NOT_NULL(iron_page_alloc(&page, 1024, &owners[i]));
+        TEST_ASSERT_EQUAL_PTR(page, owners[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(IRON_PAGE_DENSE, iron_rc_page_occupancy(page));
+    for (size_t i = 0; i < 6; ++i) iron_page_release(owners[i]);
+    TEST_ASSERT_EQUAL_INT(IRON_PAGE_DENSE, iron_rc_page_occupancy(page));
+    iron_page_release(owners[6]);
+    TEST_ASSERT_EQUAL_INT(IRON_PAGE_SPARSE, iron_rc_page_occupancy(page));
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_NULL(page);
+    for (size_t i = 7; i < 24; ++i) iron_page_release(owners[i]);
+}
+
 void test_string_page_survives_seal_and_concat(void) {
     static const char original[] = "a heap string that shares a bounded page";
     IronRcPage *page = NULL;
@@ -199,5 +218,6 @@ int main(void) {
     RUN_TEST(test_paged_cells_have_independent_weak_and_list_lifetimes);
     RUN_TEST(test_partial_page_release_before_seal);
     RUN_TEST(test_string_page_survives_seal_and_concat);
+    RUN_TEST(test_batch_page_samples_independently_live_allocations);
     return UNITY_END();
 }

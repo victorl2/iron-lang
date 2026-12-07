@@ -60,6 +60,9 @@ func writes_mixed_runs() -> Bool {
         val text = "[\"" + "a".repeat(n) + "\",\"🌿\"]"
         if Json.parse(text).value.to_string() != text { return false }
     }
+    val fields = "\{" + "\"key\":null,".repeat(17)
+    val record = fields + "\"last\":true}"
+    if Json.parse(record).value.to_string() != record or Json.parse(fields + "}").error == 0 { return false }
     val pairs = "[[1.0,2.0],[-0.0,3.0],[4.0,5.0],[6.0],null]"
     if Json.parse(pairs).value.to_string() != pairs { return false }
     val shared = rows.at(1).get("empty")

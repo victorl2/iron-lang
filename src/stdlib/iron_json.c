@@ -417,6 +417,18 @@ Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1,
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Obj, .data.Obj._0 = obj}};
 }
 
+/* The reader stages siblings and nested fields in the same lists. Reserve
+ * the next growth step before larger short objects start filling them. */
+void Iron_jsonnative_prepare_members(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values) {
+    if (keys->items || values->items) return;
+    enum { INITIAL_MEMBERS = 16 };
+    Iron_String *key_items = iron_mem_alloc(INITIAL_MEMBERS * sizeof *key_items);
+    Iron_Json *value_items = iron_mem_alloc(INITIAL_MEMBERS * sizeof *value_items);
+    if (!key_items || !value_items) iron_oom_abort("JSON object staging");
+    *keys = (Iron_List_Iron_String){.items = key_items, .capacity = INITIAL_MEMBERS};
+    *values = (Iron_List_Iron_Json){.items = value_items, .capacity = INITIAL_MEMBERS};
+}
+
 Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_String *keys, Iron_List_Iron_Json *values,
                                             int64_t count, bool more) {
     Iron_JsonObject *obj;
