@@ -257,6 +257,15 @@ json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
         for (unsigned i = 0; i < window.capacity; ++i) {
             unsigned row = done + i;
             char *block = window.block + i * window.stride;
+#if defined(__x86_64__) || defined(__i386__)
+            /* A row spans several cache lines. Acquire the next row's lines
+             * while the current independent cells and their lists are filled. */
+            if (i + 1 < window.capacity) {
+                char *next = block + window.stride;
+                for (size_t offset = 0; offset < window.stride; offset += 64)
+                    __builtin_prefetch(next + offset, 1, 3);
+            }
+#endif
             Iron_JsonObject *object =
                 iron_rc_init_page_cell(block, window.page, sizeof(*object), 2, tile->cell[0].drop);
             Iron_String *keys = iron_rc_inline_items(object, key_offset);
