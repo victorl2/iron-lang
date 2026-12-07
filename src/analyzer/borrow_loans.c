@@ -1831,6 +1831,18 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
 /* Applies the callee's summary to the arguments of a call: what it keeps
  * in another argument or in its receiver, what it lets escape, the arenas
  * it resets. (What the result carries is loans_of's.) */
+static const Iron_Node *lent_from(Loans *c, const Iron_Node *y);
+
+/* `y` names a local object as a whole, and `sets` is that local alone:
+ * not a pointer or a handle to it, not a part of it. */
+static bool whole_local(Loans *c, const Iron_Node *y, const ArgSets *sets) {
+    if (!y || y->kind != IRON_NODE_IDENT || sets->row_count != 1) return false;
+    int row = sets->rows[0];
+    const Iron_Type *t = strip(expr_type(y));
+    return row == binding_of(c, y) && row >= 0 && row < c->n &&
+           c->kind[row] != KIND_ARENA_VALUE && t && t->kind == IRON_TYPE_OBJECT;
+}
+
 static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     Iron_Node **args;
@@ -1916,7 +1928,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
         or_into(c, kept, from.carried);
         if (iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_PARAM))
             or_into(c, kept, from.own);
-        if (!any(c, kept)) continue;
+        if (!any(c, kept) && !p->replaces) continue;
         for (int b = IRON_LOAN_RECEIVER; b < argc; b++) {
             const Iron_Node *y = b < 0 ? recv : args[b];
             const Iron_Param *to_param;
@@ -1924,6 +1936,18 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             if (to < 0 || !iron_borrow_summary_flows(k.s, slot, to)) continue;
             ArgSets dst;
             if (!arg_sets(c, state, y, b < 0 || param_by_ref(to_param), &dst, 0)) return;
+            /* The callee replaces all `y` held (`replaces(a>b)`): a local
+             * named whole no longer borrows what it did. A summary keeps
+             * what was there: it only ever grows. */
+            if (!c->infer && to < IRON_BORROW_SUMMARY_MAX_SLOTS && ((p->replaces >> to) & 1u) &&
+                whole_local(c, y, &dst)) {
+                uint64_t *none = scratch(c);
+                if (!none) return;
+                rebind(c, state, dst.rows[0], none);
+            }
+            bool replaced = !c->infer && to < IRON_BORROW_SUMMARY_MAX_SLOTS &&
+                            ((p->replaces >> to) & 1u);
+            if (!any(c, kept)) continue;
             if (dst.row_count == 0) {
                 Via via = { k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM], IRON_BORROW_FACT_TO_PARAM,
                             p->name, iron_borrow_summary_param(k.s, to)->name };
@@ -1937,8 +1961,62 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                                      IRON_BORROW_FACT_TO_PARAM, p->name,
                                      iron_borrow_summary_param(k.s, to)->name };
             }
+            /* A guard stands for its lock: the lock holds the value too. */
+            const Iron_Node *lock = lent_from(c, y);
+            for (int hop = 0; lock && hop < 4; hop++) {
+                ArgSets held;
+                if (!arg_sets(c, state, lock, true, &held, 0)) return;
+                Via via = { k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM], IRON_BORROW_FACT_TO_PARAM,
+                            p->name, iron_borrow_summary_param(k.s, to)->name };
+                if (held.row_count == 0 && is_global_var(c, root_of(lock)))
+                    store_outside(c, f, kept, lock, true, x, x->span, &via);
+                /* The lock holds one value, and the guard replaced it. */
+                if (replaced && whole_local(c, lock, &held)) {
+                    uint64_t *none = scratch(c);
+                    if (!none) return;
+                    rebind(c, state, held.rows[0], none);
+                }
+                for (int r = 0; r < held.row_count; r++) {
+                    int row = held.rows[r];
+                    or_into(c, row_loans(c, state, row), kept);
+                    note_store(c, f, row, kept, e->span);
+                    c->via[row] = via;
+                }
+                lock = lent_from(c, lock);
+            }
         }
     }
+}
+
+/* The argument a value stands for: `y` is the result of a call whose
+ * summary says `result>a` (a lock guard), or a `val` initialized with one.
+ * What is stored in `y` is stored in that argument too. NULL when `y`
+ * stands for nothing else. */
+static const Iron_Node *lent_from(Loans *c, const Iron_Node *y) {
+    if (!y) return NULL;
+    if (y->kind == IRON_NODE_IDENT) {
+        int idx = binding_of(c, y);
+        if (idx < 0 || idx >= c->n) return NULL;
+        const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+        if (d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->binding_count > 0)
+            return NULL;
+        y = ((const Iron_ValDecl *)d)->init;
+        if (!y) return NULL;
+    }
+    if (y->kind != IRON_NODE_CALL && y->kind != IRON_NODE_METHOD_CALL) return NULL;
+    Callee k = callee_of(c, y);
+    if (!k.decl || !k.s) return NULL;
+    int argc = y->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)y)->arg_count
+                                         : ((const Iron_MethodCallExpr *)y)->arg_count;
+    for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
+        const Iron_Node *x = a < 0 ? (y->kind == IRON_NODE_METHOD_CALL
+                                          ? ((const Iron_MethodCallExpr *)y)->object : NULL)
+                                   : call_arg(y, a);
+        const Iron_Param *param;
+        int slot = x ? arg_slot(&k, a, &param) : -1;
+        if (slot >= 0 && iron_borrow_summary_param(k.s, slot)->lent) return x;
+    }
+    return NULL;
 }
 
 /* A local that is an arena of its own: declared with `Arena(...)`, so no
@@ -2446,6 +2524,18 @@ static void own_global(Loans *c, const Iron_Node *ident, bool write) {
         c->own_changed = true;
 }
 
+/* A field of what parameter `slot` is rooted at is assigned. The object an
+ * `init` builds is new: nobody else can see it yet. */
+static void own_writes(Loans *c, int slot) {
+    Iron_BorrowParamSummary *p = own_param(c, slot);
+    if (!p || p->writes) return;
+    if (slot == 0 && c->own->has_self && c->root->kind == IRON_NODE_METHOD_DECL &&
+        ((const Iron_MethodDecl *)c->root)->is_init)
+        return;
+    p->writes = true;
+    c->own_changed = true;
+}
+
 /* The slot of the parameter whose caller-side storage `e` reaches into:
  * `self.items`, `p.x` for a pointer or `var` parameter. -1 when it is not
  * one; `shared` when the way goes through an `rc` handle or a global. */
@@ -2560,7 +2650,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
             if (to >= 0) fact(c, to, IRON_BORROW_FACT_STALE, -1, false, n->span);
         }
         bool flows = p->to_result || p->to_param || p->escapes;
-        if (!flows && !p->restructures && !p->resets) continue;
+        if (!flows && !p->restructures && !p->resets && !p->writes) continue;
         /* The summary may speak of the argument's own storage: it needs a
          * column to be borrowed from. */
         const Iron_Type *t = strip(expr_type(x));
@@ -2576,6 +2666,18 @@ static void scan_call(Loans *c, Iron_Node *n) {
                 arrput(c->col_slot, -1);
                 arrput(c->col_addr, 0);
             }
+        }
+        if (c->infer && p->writes) {
+            /* What the callee assigns in its argument, this function
+             * assigns in what it was given, or in the global it names. */
+            bool shared;
+            int to = root_slot(c, x, &shared);
+            if (to >= 0) own_writes(c, to);
+            const Iron_Node *g = x;
+            if (g->kind == IRON_NODE_UNARY &&
+                ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_TOK_AMP)
+                g = ((const Iron_UnaryExpr *)g)->operand;
+            if (a >= 0 && g != x && g && is_global_var(c, root_of(g))) own_global(c, root_of(g), true);
         }
         if (!c->infer) continue;
         if (p->escapes || p->to_param) c->calls_escaping = true;
@@ -2622,6 +2724,21 @@ static void map_pattern(Loans *c, const Iron_Node *pat, const Iron_Node *subject
 static void classify_ident(Loans *c, const Iron_Node *ident) {
     const Iron_Node *cur = ident;
     int i = (int)arrlen(c->parents) - 1;
+    /* The receiver of a setter that replaces all it held without reading
+     * it (`replaces(a>self)`): the call overwrites the local, as an
+     * assignment to it would. */
+    if (!c->infer && i >= 0 && c->parents[i]->kind == IRON_NODE_METHOD_CALL &&
+        ((const Iron_MethodCallExpr *)c->parents[i])->object == ident) {
+        const Iron_Type *rt = strip(expr_type(ident));
+        Callee k = callee_of(c, c->parents[i]);
+        int self = k.decl && k.s && !k.ctor ? iron_borrow_summary_self_slot(k.s) : -1;
+        if (rt && rt->kind == IRON_TYPE_OBJECT && self >= 0 && self < IRON_BORROW_SUMMARY_MAX_SLOTS)
+            for (int s = 0; s < k.s->param_count; s++)
+                if ((k.s->params[s].replaces >> self) & 1u) {
+                    hmput(c->nonuse, ident, NONUSE_WRITE);
+                    return;
+                }
+    }
     for (; i >= 0; i--) {
         const Iron_Node *p = c->parents[i];
         const Iron_Node *obj = p->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)p)->object
@@ -3032,8 +3149,9 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_AssignStmt *a = (Iron_AssignStmt *)n;
             const Iron_Node *root = root_of(a->target);
             bool in_rc;
-            (void)root_slot(c, a->target, &in_rc);
+            int written = root_slot(c, a->target, &in_rc);
             if (in_rc) c->stores_global = true;
+            if (written >= 0) own_writes(c, written);
             if (is_global_var(c, root)) {
                 own_global(c, root, true);
                 c->stores_global = true;
@@ -3447,6 +3565,129 @@ void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program,
     c.root = root;
     loans_run(&c);
     loans_free(&c);
+}
+
+/* ── A setter that replaces what its receiver held ───────────────────────── */
+
+static bool has_return_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_RETURN) *(bool *)v->ctx = true;
+    return !*(bool *)v->ctx;
+}
+
+static bool has_return(const Iron_Node *n) {
+    bool found = false;
+    Iron_Visitor v = { &found, has_return_visit, NULL };
+    if (n) iron_ast_walk((Iron_Node *)n, &v);
+    return found;
+}
+
+typedef struct { const char *field; bool found; } SelfRead;
+
+/* A mention of `self` that is not `self.g` for another field `g`. */
+static bool self_read_visit(Iron_Visitor *v, Iron_Node *n) {
+    SelfRead *r = (SelfRead *)v->ctx;
+    if (r->found) return false;
+    if (n->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
+        if (fa->object && fa->object->kind == IRON_NODE_IDENT &&
+            ((const Iron_Ident *)fa->object)->name &&
+            strcmp(((const Iron_Ident *)fa->object)->name, "self") == 0) {
+            if (!fa->field || strcmp(fa->field, r->field) == 0) r->found = true;
+            return false;               /* `self.g`: not a use of `self` as a whole */
+        }
+        return true;
+    }
+    if (n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->name &&
+        strcmp(((const Iron_Ident *)n)->name, "self") == 0)
+        r->found = true;
+    return !r->found;
+}
+
+/* `self.f = p` as the last thing a method does (a `return` without a call
+ * may follow), with no `return` before it, where `f` is the only field of
+ * the object that can hold a borrow and `p` is a parameter: whatever the
+ * receiver carried before the call is gone, and it carries what `p` does.
+ * The caller then replaces the receiver's loans instead of adding to them
+ * (`s.set(&inner)` then `s.set(&outer)` no longer borrows from `inner`).
+ * Nothing is claimed for an object another one extends: a value of the
+ * extending type has fields this body does not assign. */
+void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                const Iron_Program *program) {
+    if (!decl || !s || s->declared || decl->kind != IRON_NODE_METHOD_DECL || !program) return;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+    if (md->is_init || md->is_static || md->is_drop || md->is_copy || !md->type_name ||
+        !md->body || md->body->kind != IRON_NODE_BLOCK)
+        return;
+    int self = iron_borrow_summary_self_slot(s);
+    if (self < 0 || self >= IRON_BORROW_SUMMARY_MAX_SLOTS) return;
+
+    const Iron_ObjectDecl *od = NULL;
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *cand = (const Iron_ObjectDecl *)d;
+        if (cand->extends_name && strcmp(cand->extends_name, md->type_name) == 0) return;
+        if (cand->name && strcmp(cand->name, md->type_name) == 0) {
+            if (od) return;             /* two declarations of the name: a patch */
+            od = cand;
+        }
+    }
+    if (!od || od->extends_name) return;
+    const char *only = NULL;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Node *fn = od->fields[i];
+        if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+        const Iron_Field *fd = (const Iron_Field *)fn;
+        const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+        if (!ft) return;                /* not resolved: nothing is claimed */
+        if (!can_carry(ft, 1)) continue;
+        if (only) return;
+        only = fd->name;
+    }
+    if (!only) return;
+
+    const Iron_Block *body = (const Iron_Block *)md->body;
+    int last = body->stmt_count - 1;
+    if (last >= 0 && body->stmts[last] && body->stmts[last]->kind == IRON_NODE_RETURN) {
+        const Iron_Node *v = ((const Iron_ReturnStmt *)body->stmts[last])->value;
+        if (v && v->kind != IRON_NODE_IDENT && v->kind != IRON_NODE_INT_LIT &&
+            v->kind != IRON_NODE_BOOL_LIT)
+            return;
+        last--;
+    }
+    if (last < 0) return;
+    const Iron_Node *st = body->stmts[last];
+    if (!st || st->kind != IRON_NODE_ASSIGN) return;
+    const Iron_AssignStmt *as = (const Iron_AssignStmt *)st;
+    if (as->op != IRON_TOK_ASSIGN || !as->target || !as->value ||
+        as->target->kind != IRON_NODE_FIELD_ACCESS || as->value->kind != IRON_NODE_IDENT)
+        return;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)as->target;
+    if (!fa->field || strcmp(fa->field, only) != 0 || !fa->object ||
+        fa->object->kind != IRON_NODE_IDENT)
+        return;
+    const Iron_Ident *recv = (const Iron_Ident *)fa->object;
+    /* `self` is a keyword: no other binding has the name. */
+    if (!recv->name || strcmp(recv->name, "self") != 0) return;
+    /* Nothing before it leaves early, reads the field or hands `self` on:
+     * what the receiver held is replaced without having been looked at. */
+    for (int i = 0; i < last; i++) {
+        if (has_return(body->stmts[i])) return;
+        SelfRead r = { only, false };
+        Iron_Visitor v = { &r, self_read_visit, NULL };
+        iron_ast_walk(body->stmts[i], &v);
+        if (r.found) return;
+    }
+    const Iron_Symbol *sym = ((const Iron_Ident *)as->value)->resolved_sym;
+    if (!sym || !sym->decl_node) return;
+    for (int i = 0; i < md->param_count; i++) {
+        if (md->params[i] != sym->decl_node) continue;
+        int slot = iron_borrow_summary_slot(s, decl, i);
+        if (slot < 0 || slot == self) return;
+        s->params[slot].replaces |= (uint64_t)1 << self;
+        return;
+    }
 }
 
 bool iron_borrow_loans_infer(const Iron_Node *decl, Iron_Program *program,

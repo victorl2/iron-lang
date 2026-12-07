@@ -89,6 +89,95 @@ void test_call_order_guarded_and_stale_are_read_and_printed(void) {
                              iron_borrow_summary_text(s, &arena));
 }
 
+/* `replaces(a>b)`: the store replaces all `b` held. Declared for a stub,
+ * and read off a setter whose receiver has one field that can hold a
+ * borrow and that assigns it last, on every path. */
+void test_replaces_is_read_printed_and_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary a>b, replaces(a>b)\n"
+        "extern func c_put(a: *Int, b: *var Int)\n"
+        "//iron:summary replaces(a)\n"
+        "extern func c_bad(a: *Int, b: *var Int)\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_TRUE(has_message("invalid item `replaces(a)`"));
+    const Iron_BorrowSummary *s = summary(res, "c_put");
+    TEST_ASSERT_EQUAL_UINT64(2u, s->params[0].replaces);
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("a>b, replaces(a>b)", iron_borrow_summary_text(s, &arena));
+
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    res = analyze(
+        "object One {\n"
+        "    var p: *Int\n"
+        "    var n: Int\n"
+        "    init(p: *Int) {\n        self.p = p\n        self.n = 0\n    }\n"
+        "    func set(p: *Int) {\n        self.n = self.n + 1\n        self.p = p\n    }\n"
+        "    func swap(p: *Int) -> Int {\n        val was = self.n\n        self.p = p\n        return was\n    }\n"
+        "    func maybe(on: Bool, p: *Int) {\n        if on {\n            self.p = p\n        }\n    }\n"
+        "    func early(on: Bool, p: *Int) {\n        if on {\n            return\n        }\n        self.p = p\n    }\n"
+        "    func then_more(p: *Int) {\n        self.p = p\n        self.n = 1\n    }\n"
+        "}\n"
+        "object Two {\n"
+        "    var a: *Int\n"
+        "    var b: *Int\n"
+        "    init(a: *Int, b: *Int) {\n        self.a = a\n        self.b = b\n    }\n"
+        "    func set_a(p: *Int) {\n        self.a = p\n    }\n"
+        "}\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self, replaces(p>self)",
+                             iron_borrow_summary_text(summary(res, "One.set"), &arena));
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self, replaces(p>self)",
+                             iron_borrow_summary_text(summary(res, "One.swap"), &arena));
+    /* Not on every path, not last, not the only field: nothing is claimed. */
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self",
+                             iron_borrow_summary_text(summary(res, "One.maybe"), &arena));
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self",
+                             iron_borrow_summary_text(summary(res, "One.early"), &arena));
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self",
+                             iron_borrow_summary_text(summary(res, "One.then_more"), &arena));
+    TEST_ASSERT_EQUAL_STRING("writes(self), p>self",
+                             iron_borrow_summary_text(summary(res, "Two.set_a"), &arena));
+    /* An `init` builds a new object: there is nothing to replace. */
+    TEST_ASSERT_EQUAL_UINT64(0u, summary(res, "One.init")->params[1].replaces |
+                                     summary(res, "One.init")->params[0].replaces);
+}
+
+void test_writes_and_lent_are_read_and_printed(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary a>result, result>a\n"
+        "extern func c_lock(a: *Int) -> *Int\n"
+        "//iron:summary writes(a)\n"
+        "extern func c_poke(a: *Int, b: *Int)\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "c_lock");
+    TEST_ASSERT_TRUE(s->params[0].lent);
+    TEST_ASSERT_TRUE(s->params[0].to_result);
+    TEST_ASSERT_EQUAL_STRING("a>result, result>a", iron_borrow_summary_text(s, &arena));
+    s = summary(res, "c_poke");
+    TEST_ASSERT_TRUE(s->params[0].writes);
+    TEST_ASSERT_FALSE(s->params[1].writes);
+    TEST_ASSERT_TRUE(iron_borrow_summary_writes_slot(s, 0));
+    TEST_ASSERT_FALSE(iron_borrow_summary_writes_slot(s, 1));
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("writes(a)", iron_borrow_summary_text(s, &arena));
+}
+
+void test_result_into_a_function_without_a_result_is_rejected(void) {
+    (void)analyze(
+        "//iron:summary result>a\n"
+        "extern func c_poke(a: *Int)\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_TRUE(has_message("names `result`, but `c_poke` returns nothing"));
+}
+
 void test_call_order_is_inferred_into_the_text(void) {
     Iron_BorrowResult *res = analyze(
         "func each(p: *Int, f: func()) -> *Int {\n"
@@ -610,7 +699,7 @@ void test_the_receiver_and_what_it_keeps(void) {
     Iron_BorrowResult *res = infer("func main() {}\n");
     expect_summary(res, "Counter.handle", "&self>result");
     expect_summary(res, "Counter.count", "none");
-    expect_summary(res, "Slot.set", "x>self");
+    expect_summary(res, "Slot.set", "writes(self), x>self, replaces(x>self)");
     expect_summary(res, "Slot.get", "self>result");
     expect_summary(res, "Slot.add", "restructures(self)");
     expect_summary(res, "Holder.init", "p>self");
@@ -640,8 +729,8 @@ void test_stores_through_parameters(void) {
         "    return xs.len()\n"
         "}\n"
         "func main() {}\n");
-    expect_summary(res, "put", "x>s");
-    expect_summary(res, "swap_in", "src>dst");
+    expect_summary(res, "put", "writes(s), x>s");
+    expect_summary(res, "swap_in", "writes(dst), src>dst");
     expect_summary(res, "grow", "restructures(xs)");
     expect_summary(res, "look", "none");
 }
@@ -687,7 +776,7 @@ void test_summaries_follow_calls(void) {
     /* Mutual recursion settles. */
     expect_summary(res, "even", "x>result");
     expect_summary(res, "odd", "x>result");
-    expect_summary(res, "store", "x>s");
+    expect_summary(res, "store", "writes(s), x>s");
     expect_summary(res, "grow_more", "restructures(xs)");
     /* What an `init` keeps in `self` is in the constructed value. */
     expect_summary(res, "boxed", "x>result");
@@ -758,6 +847,59 @@ void test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on(v
     /* `get` neither changes nor stores into its receiver. */
     TEST_ASSERT_EQUAL_INT(
         0, iron_borrow_summary_of(res->summaries, find(res, "look")->decl)->written_global_count);
+}
+
+void test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on(void) {
+    Iron_BorrowResult *res = infer(
+        "var total = Counter(0)\n"
+        "func used() {\n"
+        "    total.uses = total.uses + 1\n"
+        "}\n"
+        "object Tally {\n"
+        "    var n: Int\n"
+        "    init(n: Int) {\n"
+        "        self.n = n\n"
+        "    }\n"
+        "    func bump() {\n"
+        "        self.n = self.n + 1\n"
+        "    }\n"
+        "    func twice() {\n"
+        "        self.bump()\n"
+        "        self.bump()\n"
+        "    }\n"
+        "    func read() -> Int {\n"
+        "        return self.n\n"
+        "    }\n"
+        "}\n"
+        "var tally = Tally(0)\n"
+        "func poke(t: *var Tally) {\n"
+        "    t.n = 0\n"
+        "}\n"
+        "func through_method() {\n"
+        "    tally.twice()\n"
+        "}\n"
+        "func through_pointer() {\n"
+        "    poke(&tally)\n"
+        "}\n"
+        "func reader() -> Int {\n"
+        "    return tally.read()\n"
+        "}\n"
+        "func local_only() -> Int {\n"
+        "    var t = Tally(0)\n"
+        "    t.twice()\n"
+        "    return t.read()\n"
+        "}\n"
+        "func main() {}\n");
+    expect_summary(res, "Tally.bump", "writes(self)");
+    expect_summary(res, "Tally.twice", "writes(self)");
+    expect_summary(res, "Tally.read", "none");
+    expect_summary(res, "poke", "writes(t)");
+    expect_summary(res, "through_method", "globals(r: tally), globals(w: tally)");
+    expect_summary(res, "through_pointer", "globals(r: tally), globals(w: tally)");
+    expect_summary(res, "reader", "globals(r: tally)");
+    expect_summary(res, "local_only", "none");
+    /* The object an `init` builds is new. */
+    expect_summary(res, "Counter.init", "none");
 }
 
 void test_declared_globals_by_name(void) {
@@ -902,6 +1044,10 @@ int main(void) {
     RUN_TEST(test_summaries_follow_calls);
     RUN_TEST(test_globals_and_long_lived_places);
     RUN_TEST(test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on);
+    RUN_TEST(test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on);
+    RUN_TEST(test_writes_and_lent_are_read_and_printed);
+    RUN_TEST(test_replaces_is_read_printed_and_inferred);
+    RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);
     RUN_TEST(test_function_values_are_pessimistic);
     RUN_TEST(test_interface_call_joins_the_implementors);

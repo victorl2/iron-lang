@@ -1,0 +1,28 @@
+-- B7: a task calls a function that calls a method which assigns a field of
+-- its receiver, a global.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+}
+
+var counter = Counter()
+
+func tick() {
+    counter.bump()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        tick()
+        return 0
+    }
+    tick()
+    await t
+    println("{counter.n}")
+}

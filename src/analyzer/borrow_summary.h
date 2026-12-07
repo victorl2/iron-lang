@@ -62,6 +62,22 @@ typedef struct Iron_BorrowParamSummary {
      * `calls(f: a b)`, which is how they reach the stub of a library. */
     bool        calls;
     uint64_t    then_uses;
+    /* A field of what it is rooted at may be assigned (the receiver of a
+     * method that sets a field, what a pointer parameter points to):
+     * `writes(a)`. Only B7 reads it: called on a global, the global is
+     * written. */
+    bool        writes;
+    /* The result stands for it: what is later stored in the result is
+     * stored in the parameter too (a lock guard and its lock). In the hint
+     * syntax `result>a`. */
+    bool        lent;
+    /* Bit j: whatever slot j carried before the call is gone when it
+     * returns, replaced by what this parameter carries: the body assigns
+     * the parameter to the only field of j that can hold a borrow, on every
+     * path. In the hint syntax `replaces(a>b)`, beside `a>b`. Read off the
+     * body of that one function (borrow_loans.c); it is not joined into an
+     * interface signature, where another implementation may not do so. */
+    uint64_t    replaces;
     /* Where each fact comes from, for the note of a diagnostic that depends
      * on it: the `//iron:summary` line of a declared summary (line 0 when
      * the fact does not hold). */
@@ -157,7 +173,8 @@ bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);
 bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_BorrowFact fact);
 
 /* May a call write what the slot's argument is rooted at: a list reached
- * from it changes structurally, or another argument is stored into it? */
+ * from it changes structurally, another argument is stored into it, or a
+ * field of it is assigned? */
 bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot);
 
 /* Nothing but the default. */
@@ -221,6 +238,12 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
 /* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
  * (a function or a method with a body) in its summary `s`. */
 void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s);
+
+/* Fills `replaces` of the parameters of the method `decl` in its summary
+ * `s`: a setter whose receiver has one field that can hold a borrow
+ * (borrow_loans.c). */
+void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                const Iron_Program *program);
 
 /* ── Inference ───────────────────────────────────────────────────────────── */
 

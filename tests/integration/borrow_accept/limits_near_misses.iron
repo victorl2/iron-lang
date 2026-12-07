@@ -1,0 +1,143 @@
+-- Near misses of the later extensions: a local `rc` handle, a lambda held
+-- by a `var`, a `drop` value in a field, a lock guard, a method that
+-- assigns a field of a local.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func get() -> Int {
+        return self.hp
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object Q {
+    val hp: Int
+}
+
+object W {
+    val p: *Q
+    drop {
+        println("{self.p.hp}")
+    }
+}
+
+object Outer {
+    val w: W
+}
+
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+    func get() -> Int {
+        return self.n
+    }
+}
+
+var keep: [rc P] = []
+var counter = Counter()
+
+-- A second handle keeps the object alive.
+func rc_shared() {
+    var a = rc P(3)
+    val b = a
+    val v = V(&a.hp)
+    a = rc P(4)
+    println("{v.p} {b.hp}")
+}
+
+-- So does a handle in a global list.
+func rc_kept() {
+    var a = rc P(3)
+    keep.push(a)
+    val v = V(&a.hp)
+    a = rc P(4)
+    println("{v.p}")
+}
+
+-- The pointer is taken again after the handle is replaced; a write of a
+-- field does not replace the object.
+func rc_retaken() {
+    var a = rc P(3)
+    var v = V(&a.hp)
+    println("{v.p} {a.get()}")
+    a = rc P(4)
+    v = V(&a.hp)
+    a.hp = 9
+    println("{v.p}")
+}
+
+-- A `var` lambda that is assigned again is not the one written first.
+func lambda_replaced() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    var wipe = func() {
+        a.reset()
+    }
+    wipe = func() { }
+    wipe()
+    println("{h.hp}")
+}
+
+-- The value with the `drop` block is destroyed before what it points to.
+func drop_in_order() {
+    val first = Q(1)
+    val later = Q(2)
+    var o = Outer(W(&first))
+    o = Outer(W(&later))
+}
+
+-- A guard stores what outlives the lock.
+func guard_stores_longer_lived() {
+    val first = Q(1)
+    val second = Q(2)
+    val m = Mutex(&first)
+    {
+        val g = m.lock()
+        g.set(&second)
+    }
+    val n = Mutex(5)
+    {
+        val g = n.lock()
+        g.set(g.get() + 1)
+    }
+    val back: *Q = m.lock().get()
+    println("{back.hp} {n.lock().get()}")
+}
+
+-- Each thread bumps a counter of its own; the global one is written by
+-- the main thread alone, after the task is over.
+func tick() -> Int {
+    var local = Counter()
+    local.bump()
+    return local.get()
+}
+
+func threads() {
+    val t = spawn("worker") {
+        return tick()
+    }
+    val a = tick()
+    val b = await t
+    counter.bump()
+    println("{counter.get()} {a} {b}")
+}
+
+func main() {
+    rc_shared()
+    rc_kept()
+    rc_retaken()
+    lambda_replaced()
+    drop_in_order()
+    guard_stores_longer_lived()
+    threads()
+}

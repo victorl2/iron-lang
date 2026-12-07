@@ -4,7 +4,7 @@
  * which has no bodies. The library's own build writes, above every public
  * function and method of the stub, what the checker found for it:
  *
- *     -- iron-stub-borrow: 2
+ *     -- iron-stub-borrow: 3
  *     //iron:stamp verified
  *     //iron:summary &self>result
  *     pub func first() -> *Int {
@@ -26,7 +26,12 @@
  * private type of the library reached through its fields (the worst of
  * them); `hash` and `equals` for a method of that name that is not public.
  * They are comments to the code generator: a consumer does not come to
- * know the block, only what strict mode needs (borrow_reach.c). */
+ * know the block, only what strict mode needs (borrow_reach.c).
+ *
+ * Format 3 adds the summary items `writes(a)`, `result>a` and
+ * `replaces(a>b)`. Its stamps and blocks are those of format 2, and a stub
+ * of format 2 is read as before; a compiler that reads up to format 2
+ * takes a stub of format 3 as one it cannot read. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -38,7 +43,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 2
+#define IRON_STUB_BORROW_VERSION 3
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */

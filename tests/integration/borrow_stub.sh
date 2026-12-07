@@ -128,7 +128,7 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 [ -f "${STUB}" ] || fail "no stub written"
 [ "$(sed -n 1p "${STUB}")" = "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit." ] \
     || fail "the first line of the stub changed"
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 2" ] || fail "no format version on line 2"
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 3" ] || fail "no format version on line 2"
 expect_above() {   # $1: signature line, $2...: the lines directly above it, top first
     local sig="$1"; shift
     local n; n="$(grep -nF -- "${sig}" "${STUB}" | head -1 | cut -d: -f1)"
@@ -143,7 +143,7 @@ expect_above() {   # $1: signature line, $2...: the lines directly above it, top
 expect_above "pub func stronger(" "//iron:stamp verified full" "//iron:summary a>result, b>result"
 expect_above "pub func total(" "" "//iron:stamp verified full"
 expect_above "pub func grow(" "//iron:stamp verified full" "//iron:summary restructures(xs)"
-expect_above "pub func set(" "// Keeps the pointer it is given." "//iron:stamp verified full" "//iron:summary x>self"
+expect_above "pub func set(" "// Keeps the pointer it is given." "//iron:stamp verified full" "//iron:summary writes(self), x>self, replaces(x>self)"
 expect_above "pub func trusted(" "//iron:noborrow" "//iron:stamp vouched full"
 # `full` is only for a function that reaches no unverified code.
 expect_above "pub func broken(" "//iron:stamp unverified"
@@ -292,7 +292,7 @@ has '"name": "stronger", "stamp": "verified", "library": true, "full": true'
 has '"name": "trusted", "stamp": "vouched", "library": true, "full": true'
 has '"name": "leans", "stamp": "verified", "library": true, "full": false'
 has '"name": "broken", "stamp": "unverified", "library": true, "full": false'
-has '"name": "Slot.set", "stamp": "verified", "library": true, "full": true, "enforcement": "off", "summary": "x>self"'
+has '"name": "Slot.set", "stamp": "verified", "library": true, "full": true, "enforcement": "off", "summary": "writes(self), x>self, replaces(x>self)"'
 has '"library": {"verified": 14, "vouched": 1, "unverified": 1, "foreign": 0}'
 grep -qF '"group": "package", "file": "app.iron"' <<< "${json}" || fail "report: main is not in the package group"
 text="$(check --report-borrow)"
@@ -381,7 +381,7 @@ grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
 
 # A stub of format 1 has stamps but says nothing of the blocks of its
 # types: they are not taken as verified.
-sed -E -e 's/^-- iron-stub-borrow: 2$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
+sed -E -e 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
     lib/target/shapes.iron-stub > older.stub
 pack older.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "format 1: a library type is taken as verified"; }
@@ -410,11 +410,23 @@ has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 16}'
 pack bare.stub strict_drop_reaches.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a type of a stub with no hints is rejected"; }
 
+# ── A stub of format 2 ───────────────────────────────────────────────────
+# It lacks only the items format 3 added to a summary: its stamps, its
+# summaries and the blocks of its types are read as before.
+sed 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
+grep -q '^-- iron-stub-borrow: 2$' format2.stub || fail "format 2: the version line was not rewritten"
+pack format2.stub result.iron
+out="$(check)" && { echo "${out}"; fail "format 2: its summaries are not used"; }
+grep -q 'error\[E0376\]' <<< "${out}" || { echo "${out}"; fail "format 2: no E0376"; }
+grep -q 'W0617' <<< "${out}" && { echo "${out}"; fail "format 2: warned about"; }
+pack format2.stub strict_drop_ok.iron
+out="$(check --borrow-check=strict)" || { echo "${out}"; fail "format 2: the blocks of its types are not read"; }
+
 # ── A stub of a newer format ─────────────────────────────────────────────
-sed 's/^-- iron-stub-borrow: 2$/-- iron-stub-borrow: 3/' lib/target/shapes.iron-stub > newer.stub
+sed 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 4/' lib/target/shapes.iron-stub > newer.stub
 pack newer.stub result.iron
 out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
-[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 3' <<< "${out}")" = "1" ] \
+[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 4' <<< "${out}")" = "1" ] \
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"
