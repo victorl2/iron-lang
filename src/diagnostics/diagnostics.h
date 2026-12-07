@@ -701,7 +701,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_LONG_LIVED        378   /* B4: a value that borrows from a local stored in a global or an `rc` object, or passed to a function that keeps it in one */
 #define IRON_ERR_BORROW_NOT_SENDABLE      379   /* B7: a task captures, or a channel is sent, a value that is not sendable; a captured `var` written while the other thread may use it */
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
-#define IRON_ERR_BORROW_STRICT_CALL       381   /* reserved (#954) strict: a call can reach an unverified function */
+#define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
 #define IRON_ERR_BORROW_SUMMARY           382   /* a malformed `//iron:summary`, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */

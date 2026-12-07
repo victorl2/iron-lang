@@ -299,6 +299,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         for (int i = 0; i < fn->log->count; i++) emit(fn, arena, diags, &fn->log->items[i]);
         fn->log = NULL;
     }
+    iron_borrow_reach(program, result, arena, diags, cancel_flag);
 
     if (trace)
         fprintf(stderr, "borrow-check: %.3f ms (summaries %.3f ms), %d analyzed, %d loaded\n",
@@ -367,9 +368,11 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         (const Iron_BorrowFunc **)malloc(sizeof(*sorted) * (size_t)(count ? count : 1));
     if (!sorted) return;
     int totals[IRON_BORROW_GROUP_COUNT][4] = {{0}};
+    int full[IRON_BORROW_GROUP_COUNT] = {0};
     for (int i = 0; i < count; i++) {
         sorted[i] = &result->funcs[i];
         totals[sorted[i]->group][sorted[i]->stamp]++;
+        if (sorted[i]->fully_verified) full[sorted[i]->group]++;
     }
     qsort(sorted, (size_t)count, sizeof(*sorted), cmp_funcs);
 
@@ -398,6 +401,11 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             } else {
                 fputs("null", out);
             }
+            fprintf(out, ", \"fully_verified\": %s", f->fully_verified ? "true" : "false");
+            if (f->unverified_path) {
+                fputs(", \"unverified_path\": ", out);
+                json_string(out, f->unverified_path);
+            }
             fputc('}', out);
         }
         fputs(count ? "\n  ],\n" : "],\n", out);
@@ -413,7 +421,11 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                     totals[g][IRON_BORROW_STAMP_VERIFIED], totals[g][IRON_BORROW_STAMP_VOUCHED],
                     totals[g][IRON_BORROW_STAMP_UNVERIFIED], totals[g][IRON_BORROW_STAMP_FOREIGN]);
         }
-        fputs("\n  }", out);
+        fputs("\n  },\n  \"fully_verified\": {", out);
+        for (int g = 0; g < 3; g++)
+            fprintf(out, "%s\"%s\": %d", g ? ", " : "", group_name((Iron_BorrowGroup)g), full[g]);
+        fprintf(out, "},\n  \"foreign_boundary\": {\"runtime\": %d, \"extern\": %d}",
+                result ? result->foreign_runtime : 0, result ? result->foreign_extern : 0);
         if (result && result->cached)
             fprintf(out, ",\n  \"cache\": {\"analyzed\": %d, \"loaded\": %d}",
                     result->analyzed, result->loaded);
@@ -447,6 +459,8 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");
+        if (f->unverified_path)
+            fprintf(out, "            not fully verified: reaches %s\n", f->unverified_path);
     }
     static const char *const labels[IRON_BORROW_GROUP_COUNT] = { "package", "vendored",
                                                                  "standard library", "libraries" };
@@ -457,6 +471,16 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 totals[g][IRON_BORROW_STAMP_VERIFIED], totals[g][IRON_BORROW_STAMP_VOUCHED],
                 totals[g][IRON_BORROW_STAMP_UNVERIFIED], totals[g][IRON_BORROW_STAMP_FOREIGN]);
     }
+    /* Every verified function is fully verified unless a line above says
+     * otherwise; the total is per group, like the stamps. */
+    for (int g = 0; g < 3; g++) {
+        if (totals[g][IRON_BORROW_STAMP_VERIFIED] == 0) continue;
+        fprintf(out, "%s: %d of %d verified functions are fully verified\n", labels[g], full[g],
+                totals[g][IRON_BORROW_STAMP_VERIFIED]);
+    }
+    if (result && (result->foreign_runtime || result->foreign_extern))
+        fprintf(out, "foreign boundary: the package reaches %d runtime functions and %d extern "
+                     "functions\n", result->foreign_runtime, result->foreign_extern);
     if (result && result->cached)
         fprintf(out, "cache: %d analyzed, %d loaded\n", result->analyzed, result->loaded);
     free(sorted);

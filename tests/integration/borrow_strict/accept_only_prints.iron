@@ -1,0 +1,4 @@
+-- A program that only prints is fully verified and passes strict.
+func main() {
+    println("hello")
+}

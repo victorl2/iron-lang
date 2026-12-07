@@ -321,17 +321,17 @@ void test_the_stub_carries_stamps_and_summaries(void) {
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
         "-- iron-stub-borrow: 1\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified\n"
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"
                                       "pub func stronger(a: *P, b: *P) -> *P {\n"));
     /* The default summary is not written. */
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified\npub func total("));
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:stamp vouched\npub func trusted("));
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\npub func total("));
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:stamp vouched full\npub func trusted("));
     /* It breaks B5 and nothing enforces the checker: unverified. */
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp unverified\npub func direct("));
     TEST_ASSERT_NULL(strstr(stub, "hidden"));
-    /* No function is fully verified until #966 decides it. */
-    TEST_ASSERT_NULL(strstr(stub, " full\n"));
+    /* `full` is never said of a function that is not verified. */
+    TEST_ASSERT_NULL(strstr(stub, "unverified full"));
 
     /* Deterministic: the same program prints the same stub. */
     char *again = print_stub(&r, r.program, true);

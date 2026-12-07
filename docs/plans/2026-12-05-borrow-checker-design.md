@@ -144,6 +144,17 @@ the control on them is B5, which lets a user's `extern` be called only
 from a vouched function. `"on"` does not require any of this, so a project can enforce its own code while still
 calling dependencies that have not been brought to pass.
 
+One mistake is reported once. A function that fails where the checker is
+enforced already has its own error, so its callers get no `E0381` for it;
+and when a strict function is reported, the strict functions that call it
+are not. What `E0381` marks is the first call out of strict code on the
+way to a function that is not verified and not enforced: a vendored
+package that does not check itself, a library whose stub records an
+unverified stamp. The fully verified fact and `E0381` are recomputed on
+every build from the stamps and are not part of a cached result. Calls the
+compiler inserts (`drop`, `copy`, `to_string()` in an interpolation,
+operator methods) are not followed yet.
+
 **Stamps and summaries travel with the code.**
 
 - Vendored source is compiled with the package, so its stamps and

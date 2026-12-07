@@ -71,9 +71,18 @@ typedef struct {
     /* A declaration of a library stub. It has no body here, so no rule runs
      * on it, but `stamp` is the one the library's own build recorded in the
      * stub (borrow_stub.h) and `full` whether that build found it fully
-     * verified. A stub that records nothing leaves it foreign. */
+     * verified. A stub that records nothing leaves it foreign. For a
+     * function with a body, `full` is what its stub will say: verified or
+     * vouched, and nothing it can reach is unverified (borrow_reach.c). */
     bool                   library;
     bool                   full;
+    /* Verified, and so is every Iron function it can reach through calls,
+     * or vouched (borrow_reach.c). Foreign code is outside the claim. */
+    bool                   fully_verified;
+    /* For a verified function that is not fully verified: the shortest
+     * way to a function that is not verified, `a -> b (E0376 at f.iron:3)`.
+     * NULL otherwise. */
+    const char            *unverified_path;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {
@@ -87,6 +96,11 @@ typedef struct Iron_BorrowResult {
     int              analyzed;
     int              loaded;
     bool             cached;
+    /* The foreign boundary: how many distinct functions without an Iron
+     * body the package's own code can reach, runtime stubs of the standard
+     * library and `extern` functions (borrow_reach.c). */
+    int              foreign_runtime;
+    int              foreign_extern;
 } Iron_BorrowResult;
 
 /* Stamps every analyzable declaration of `program`. Returns an arena-owned
@@ -163,6 +177,15 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
 /* B7: a hash of every write of a global by a function or a method, with its
  * position and the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program);
+
+/* What each function can reach, once every stamp is known: sets
+ * fully_verified and unverified_path, counts the foreign boundary, and in a
+ * function checked as `strict` reports a call that can reach a function
+ * that is not verified and is not enforced itself (E0381). Run by
+ * iron_borrow_check; recomputed on every build, never cached
+ * (borrow_reach.c). */
+void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
+                       Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
 
