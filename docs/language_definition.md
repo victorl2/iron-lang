@@ -4445,7 +4445,16 @@ no Iron body: an `extern func` or a function of the runtime, about which
 nothing is claimed). A function whose summary, declared or inferred, is
 not the default has it on the next line. `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `summary` in the syntax
-of the hint (`none` for the default). `--no-strict-v3` accepts a few removed syntax forms for
+of the hint (`none` for the default).
+In a package the borrow checker keeps each function's result in
+`target/.iron-cache/borrow/` and analyzes again only the functions an edit
+can affect: the one that changed, and those that call it when its stamp or
+its summary changed. Comments and layout are not an edit. The result is
+the same with and without the stored results; `--no-borrow-cache`, accepted
+by `iron check`, `build`, `run` and `test`, ignores them, and with them
+`--report-borrow` ends with how many functions were analyzed and how many
+were loaded. A single file given to `ironc` stores nothing.
+`--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
 with. On Linux and macOS the environment variable `IRON_CFLAGS` adds C

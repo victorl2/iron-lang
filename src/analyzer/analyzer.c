@@ -325,7 +325,8 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Step 3.57: the borrow checker stamps every function; enforcement
      * decides which failures are errors (analyzer/borrow.h). */
-    result.borrow = iron_borrow_check(program, arena, diags, cancel_flag);
+    result.borrow = iron_borrow_check_cached(program, arena, diags, cancel_flag,
+                                             mode == IRON_ANALYSIS_MODE_LSP);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 

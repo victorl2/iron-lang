@@ -10,6 +10,7 @@
 #endif
 
 #include "cli/build.h"
+#include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "cli/target.h"
 #include "cli/check.h"
@@ -329,6 +330,11 @@ static int ironc_main(int argc, char **argv) {
                 return 1;
             }
             iron_borrow_config_set_default(borrow_mode);
+        } else if (strncmp(argv[i], "--borrow-cache-dir=", 19) == 0) {
+            /* Written by `iron`: where the package keeps borrow-check results. */
+            iron_borrow_cache_config_set_dir(argv[i] + 19);
+        } else if (strcmp(argv[i], "--no-borrow-cache") == 0) {
+            iron_borrow_cache_config_disable();
         } else if (strncmp(argv[i], "--borrow-check-path=", 20) == 0) {
             /* Written by `iron` for vendored code: <path prefix>=<mode>. */
             if (!iron_borrow_config_add_path_arg(argv[i] + 20)) {

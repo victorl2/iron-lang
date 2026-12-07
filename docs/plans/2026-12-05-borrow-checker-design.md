@@ -428,9 +428,12 @@ call graph, the processing order, and the fully-verified fact.
 
 **Storage.**
 
-- In a package, content-addressed files under `target/.iron-cache/borrow/`.
-  Writes go to a temporary file and are renamed into place, because builds
-  and checks of the same package may run at the same time.
+- In a package, one table file under `target/.iron-cache/borrow/`, holding
+  every result by key. It is read once per run and, when a result was
+  added, written to a temporary file and renamed into place, because builds
+  and checks of the same package may run at the same time. A file per
+  result was the first plan; a clean function's result is 20 bytes, and
+  opening some hundreds of files costs more than analyzing the functions.
 - The standard library needs nothing special: its functions hash the same
   in every build of a given compiler, so they are analyzed once per cache.
 - A single file built with `ironc` uses no disk cache.
@@ -445,8 +448,20 @@ CI job builds the test corpus with and without the cache and requires
 identical stamps, summaries and diagnostics.
 
 **Budget.** The cold and warm cost are measured on a fixed corpus (the
-standard library plus `examples/`) when the flow framework lands (stage 3),
-and the numbers are recorded with the pass. Two existing gates must keep
+standard library plus `examples/`), and the numbers are recorded with the
+pass. As measured with rules B1, B2, B3, B5 and B7 and summary inference
+in place (Linux x86-64 on a busy machine, medians of 15 runs, a program
+importing every standard library module but raylib: 748 units, 378 of them
+with a body): the whole pass takes 4.9 ms of a 50 ms `ironc check`.
+Inferring the summaries is 1.9 ms of that; it is a whole-program step and
+runs on every build, cached or not, because the keys read its result. With
+the cache a cold run takes 6.0 ms and a warm one 3.8 ms (2 functions
+analyzed, 376 loaded), so the rules themselves go from about 2.9 ms to
+about 1.9 ms of key computation and table reading. On small programs the
+difference is within the noise (`examples/http_crud/server.iron`: 0.43 ms
+without, 0.42 ms warm, 0.71 ms cold). What would move the warm number
+further is caching the inference, which needs keys that do not depend on
+it. Two existing gates must keep
 passing with the pass on: the LSP latency gate (`slos.yml`), since the pass
 runs in the language server, and the CLI/LSP parity gate (`parity.yml`),
 since a replayed diagnostic must be identical in both.

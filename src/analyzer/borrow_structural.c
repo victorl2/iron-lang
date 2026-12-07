@@ -275,7 +275,7 @@ static void only_called_leave(Iron_Visitor *v, Iron_Node *n) {
 
 /* Does the callee do nothing with this parameter but call it, in its own
  * body? Then a lambda passed for it runs during the call and not after. */
-static bool param_only_called(const Iron_Node *decl, const Iron_Node *param) {
+bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param) {
     Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
                                                         : ((const Iron_MethodDecl *)decl)->body;
     if (!body || !param || param->kind != IRON_NODE_PARAM) return false;
@@ -446,7 +446,7 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
     for (int i = 0; i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
-        if (!param_only_called(decl, params[i])) continue;
+        if (!iron_borrow_param_only_called(decl, params[i])) continue;
         Hold *given = NULL;
         Iron_Node *body = ((Iron_LambdaExpr *)args[i])->body;
         for (int k = 0; k < (int)arrlen(elements); k++)

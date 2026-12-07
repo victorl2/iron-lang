@@ -433,6 +433,11 @@ typedef struct {
     /* `static func` in an interface body: a function of the implementing
      * type, called as `T.f(args)` (no receiver). */
     bool               is_static;
+    /* A hash of the declaration's tokens, set by the parser: kinds and
+     * texts, comments and layout left out. 0 when the parser could not tell
+     * which tokens are the declaration's. The borrow checker's result cache
+     * keys on it (analyzer/borrow_cache.h). */
+    uint64_t           token_hash;
 } Iron_FuncDecl;
 
 typedef struct {
@@ -528,6 +533,7 @@ typedef struct {
      * receiver. is_receiver_form is true (it was declared in a body) but
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
+    uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
 } Iron_MethodDecl;
 
 /* Number of leading entries of md->params that are the receiver: 1 for a

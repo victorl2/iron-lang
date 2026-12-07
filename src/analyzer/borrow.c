@@ -1,9 +1,11 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static inline bool cancel_requested(const _Atomic bool *flag) {
     return flag != NULL && atomic_load_explicit(flag, memory_order_relaxed);
@@ -109,30 +111,133 @@ static Iron_BorrowGroup unit_group(const char *filename) {
 
 /* ── The pass ────────────────────────────────────────────────────────────── */
 
+/* The violations found in one function, in the order the rules reported
+ * them (arena-owned). */
+typedef struct Iron_BorrowLog {
+    Iron_BorrowViolation *items;
+    int                   count;
+    int                   cap;
+} Iron_BorrowLog;
+
+/* Every rule, on one function. */
+static void run_rules(Iron_BorrowFunc *fn, Iron_Program *program,
+                      struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                      Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
+    iron_borrow_rule_raw(fn, arena, diags);
+    iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
+    iron_borrow_rule_loans(fn, program, summaries, arena, diags, cancel_flag);
+    iron_borrow_rule_structural(fn, program, arena, diags);
+    iron_borrow_rule_threads(fn, program, summaries, arena, diags, cancel_flag);
+}
+
+/* What a violation does to the function's stamp, whatever the enforcement. */
+static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span span,
+                    const char *message) {
+    if (fn->violations++ == 0) {
+        fn->reason_code = code;
+        fn->reason_span = span;
+        fn->reason_message = message ? iron_arena_strdup(arena, message, strlen(message)) : NULL;
+    }
+    if (!fn->enforcement.vouched) fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
+}
+
+/* A violation is an error only where the checker is enforced. */
+static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                 const Iron_BorrowViolation *v) {
+    if (fn->enforcement.vouched || fn->enforcement.mode == IRON_BORROW_OFF) return;
+    iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, v->code, v->span, v->message, v->label,
+                           v->related_span, v->related_label, NULL, v->hint);
+}
+
+static const char *log_str(Iron_Arena *arena, const char *s) {
+    return s ? iron_arena_strdup(arena, s, strlen(s)) : NULL;
+}
+
+static bool log_add(Iron_BorrowLog *log, Iron_Arena *arena, const Iron_BorrowViolation *v) {
+    if (log->count == log->cap) {
+        int cap = log->cap ? log->cap * 2 : 4;
+        Iron_BorrowViolation *items = (Iron_BorrowViolation *)iron_arena_alloc(
+            arena, sizeof(Iron_BorrowViolation) * (size_t)cap, _Alignof(Iron_BorrowViolation));
+        if (!items) return false;
+        if (log->count) memcpy(items, log->items, sizeof(Iron_BorrowViolation) * (size_t)log->count);
+        log->items = items;
+        log->cap = cap;
+    }
+    Iron_BorrowViolation *dst = &log->items[log->count++];
+    *dst = *v;
+    dst->message = log_str(arena, v->message);
+    dst->label = log_str(arena, v->label);
+    dst->related_label = log_str(arena, v->related_label);
+    dst->hint = log_str(arena, v->hint);
+    return true;
+}
+
 Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
                                      Iron_DiagList *diags,
                                      const _Atomic bool *cancel_flag) {
+    return iron_borrow_check_cached(program, arena, diags, cancel_flag, false);
+}
+
+/* Analyzes one function, or replays its result from the cache. */
+static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
+                       Iron_Arena *arena, Iron_DiagList *diags, const _Atomic bool *cancel_flag,
+                       Iron_BorrowCache *cache, const Iron_BorrowKeys *keys) {
+    Iron_BorrowFunc *fn = &result->funcs[u];
+    if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    bool cacheable = cache && keys && iron_borrow_keys_cacheable(keys, u);
+    uint64_t key = 0;
+    if (cacheable) {
+        key = iron_borrow_key(keys, u);
+        Iron_BorrowViolation *found = NULL;
+        int count = 0;
+        if (iron_borrow_cache_lookup(cache, keys, u, key, fn, arena, &found, &count)) {
+            for (int i = 0; i < count; i++)
+                iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
+                                              found[i].message, found[i].label,
+                                              found[i].related_span, found[i].related_label,
+                                              found[i].hint);
+            result->loaded++;
+            return;
+        }
+    }
+    run_rules(fn, program, result->summaries, arena, diags, cancel_flag);
+    result->analyzed++;
+    /* A rule that was cancelled stopped early: its result is not one. */
+    if (cacheable && !cancel_requested(cancel_flag) && fn->log->count == fn->violations) {
+        uint64_t layout = fn->log->count ? iron_borrow_key_layout(keys, u) : 0;
+        iron_borrow_cache_store(cache, key, layout, fn, fn->log->items, fn->log->count);
+    }
+}
+
+Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *arena,
+                                            Iron_DiagList *diags,
+                                            const _Atomic bool *cancel_flag, bool in_memory) {
     Iron_BorrowResult *result = ARENA_ALLOC(arena, Iron_BorrowResult);
-    result->funcs = NULL;
-    result->count = 0;
-    result->summaries = NULL;
+    memset(result, 0, sizeof(*result));
     if (!program || cancel_requested(cancel_flag)) return result;
+    const char *trace = getenv("IRON_BORROW_TRACE");
+    clock_t started = trace ? clock() : 0;
 
     int total = program->decl_count + program->prelude_decl_count;
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
+    clock_t infer_started = trace ? clock() : 0;
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
+    clock_t infer_done = trace ? clock() : 0;
     int units = 0;
     for (int i = 0; i < total; i++)
         if (decl_is_unit(program->decls[i])) units++;
     if (units == 0) return result;
     result->funcs = (Iron_BorrowFunc *)iron_arena_alloc(
         arena, sizeof(Iron_BorrowFunc) * (size_t)units, _Alignof(Iron_BorrowFunc));
+    Iron_BorrowLog *logs = (Iron_BorrowLog *)iron_arena_alloc(
+        arena, sizeof(Iron_BorrowLog) * (size_t)units, _Alignof(Iron_BorrowLog));
+    if (!result->funcs || !logs) { result->funcs = NULL; return result; }
+    memset(logs, 0, sizeof(Iron_BorrowLog) * (size_t)units);
 
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!decl_is_unit(d)) continue;
-        if (cancel_requested(cancel_flag)) break;
-        Iron_BorrowFunc *fn = &result->funcs[result->count++];
+        Iron_BorrowFunc *fn = &result->funcs[result->count];
         memset(fn, 0, sizeof(*fn));
         fn->decl = d;
         fn->name = unit_name(d, arena);
@@ -146,13 +251,50 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
         const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, d);
         fn->summary = iron_borrow_summary_text(summary, arena);
         fn->summary_declared = summary && summary->declared;
-        if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) continue;
-        iron_borrow_rule_raw(fn, arena, diags);
-        iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
-        iron_borrow_rule_loans(fn, program, result->summaries, arena, diags, cancel_flag);
-        iron_borrow_rule_structural(fn, program, arena, diags);
-        iron_borrow_rule_threads(fn, program, result->summaries, arena, diags, cancel_flag);
+        fn->log = &logs[result->count];
+        result->count++;
     }
+
+    /* With a cache the functions are taken callees first, since a key
+     * reads the stamps of what the function calls. No rule reads another
+     * function's result while it runs, so without one the order does not
+     * matter and no key is computed. */
+    Iron_BorrowCache *cache = iron_borrow_cache_open(in_memory);
+    Iron_BorrowKeys *keys = cache ? iron_borrow_keys_build(program, result->funcs,
+                                                           result->count, result->summaries,
+                                                           arena) : NULL;
+    if (cache && !keys) {
+        iron_borrow_cache_close(cache);
+        cache = NULL;
+    }
+    result->cached = cache != NULL;
+    if (keys) {
+        int groups = iron_borrow_keys_group_count(keys);
+        for (int g = 0; g < groups && !cancel_requested(cancel_flag); g++) {
+            int n;
+            const int *members = iron_borrow_keys_group(keys, g, &n);
+            for (int i = 0; i < n; i++)
+                check_unit(result, members[i], program, arena, diags, cancel_flag, cache, keys);
+        }
+    } else {
+        for (int u = 0; u < result->count && !cancel_requested(cancel_flag); u++)
+            check_unit(result, u, program, arena, diags, cancel_flag, NULL, NULL);
+    }
+    iron_borrow_keys_free(keys);
+    iron_borrow_cache_close(cache);
+
+    /* Reported in declaration order, whatever order they were found in. */
+    for (int u = 0; u < result->count; u++) {
+        Iron_BorrowFunc *fn = &result->funcs[u];
+        for (int i = 0; i < fn->log->count; i++) emit(fn, arena, diags, &fn->log->items[i]);
+        fn->log = NULL;
+    }
+
+    if (trace)
+        fprintf(stderr, "borrow-check: %.3f ms (summaries %.3f ms), %d analyzed, %d loaded\n",
+                (double)(clock() - started) * 1000.0 / (double)CLOCKS_PER_SEC,
+                (double)(infer_done - infer_started) * 1000.0 / (double)CLOCKS_PER_SEC,
+                result->analyzed, result->loaded);
     return result;
 }
 
@@ -168,16 +310,12 @@ void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_
                                    const char *label, Iron_Span related_span,
                                    const char *related_label, const char *hint) {
     if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
-    if (fn->violations++ == 0) {
-        fn->reason_code = code;
-        fn->reason_span = span;
-        fn->reason_message = message ? iron_arena_strdup(arena, message, strlen(message)) : NULL;
-    }
-    if (fn->enforcement.vouched) return;
-    fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
-    if (fn->enforcement.mode != IRON_BORROW_OFF)
-        iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, code, span, message, label,
-                               related_span, related_label, NULL, hint);
+    Iron_BorrowViolation v = { code, span, message, label, related_span, related_label, hint };
+    /* Kept for the end of the pass when the pass is running; if it cannot
+     * be kept it is reported now, and the function is not cached. */
+    bool kept = fn->log && log_add(fn->log, arena, &v);
+    account(fn, arena, code, span, message);
+    if (!kept) emit(fn, arena, diags, &v);
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */
@@ -250,7 +388,11 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                     totals[g][IRON_BORROW_STAMP_VERIFIED], totals[g][IRON_BORROW_STAMP_VOUCHED],
                     totals[g][IRON_BORROW_STAMP_UNVERIFIED], totals[g][IRON_BORROW_STAMP_FOREIGN]);
         }
-        fputs("\n  }\n}\n", out);
+        fputs("\n  }", out);
+        if (result && result->cached)
+            fprintf(out, ",\n  \"cache\": {\"analyzed\": %d, \"loaded\": %d}",
+                    result->analyzed, result->loaded);
+        fputs("\n}\n", out);
         free(sorted);
         return;
     }
@@ -287,5 +429,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 totals[g][IRON_BORROW_STAMP_VERIFIED], totals[g][IRON_BORROW_STAMP_VOUCHED],
                 totals[g][IRON_BORROW_STAMP_UNVERIFIED], totals[g][IRON_BORROW_STAMP_FOREIGN]);
     }
+    if (result && result->cached)
+        fprintf(out, "cache: %d analyzed, %d loaded\n", result->analyzed, result->loaded);
     free(sorted);
 }

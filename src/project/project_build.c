@@ -623,7 +623,8 @@ static bool manifest_usable(const IronProject *proj, bool colors) {
 static bool is_borrow_flag(const char *arg) {
     return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
            strncmp(arg, "--borrow-check=", 15) == 0 ||
-           strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0;
+           strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
+           strcmp(arg, "--no-borrow-cache") == 0;
 }
 
 /* The vendored packages (a directory with an iron.toml and a src/, as
@@ -684,6 +685,12 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
         snprintf(def, sizeof(def), "--borrow-check=%s", proj->borrow_check);
         path_list_add(args, def);
     }
+    /* Results of the borrow checker are kept with the package's other
+     * build products; `--no-borrow-cache` makes ironc ignore the directory. */
+    char cache_dir[4200];
+    snprintf(cache_dir, sizeof(cache_dir), "--borrow-cache-dir=%s/target/.iron-cache/borrow",
+             proj_dir);
+    path_list_add(args, cache_dir);
     /* cmd_build forwards its flags itself, after this default. */
     for (int i = 2; forward_flags && i < argc && strcmp(argv[i], "--") != 0; i++)
         if (is_borrow_flag(argv[i])) path_list_add(args, argv[i]);
@@ -1300,13 +1307,13 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
                             g_debug_session ? allowed_debug : run_after ? allowed_run : allowed_build,
@@ -1692,7 +1699,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     bool colors = iron_color_init();
@@ -1814,7 +1821,7 @@ static bool defines_main(const char *path) {
  */
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
