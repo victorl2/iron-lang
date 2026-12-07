@@ -3237,6 +3237,10 @@ empty and usable, so neither uses the binding up.
 
 #### 6.9.5 A pointer does not outlive what it points to
 
+Restoring an arena through a helper ends loans known to have been
+allocated after the supplied save point. A save taken inside the helper
+preserves allocations already present on entry.
+
 A pointer borrows from the storage it points to, and so does any value
 that holds one: an object with a pointer field, a list of pointers, an enum
 payload, a closure that uses one. Such a value is not used after that
@@ -3876,7 +3880,7 @@ given, and the caller is checked against that:
 | `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
-| `resets(a)` | an arena reached from `a` may be reset or restored |
+| `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
 | `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
