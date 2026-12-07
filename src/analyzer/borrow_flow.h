@@ -32,6 +32,18 @@ bool iron_flow_binding_eq(Iron_FlowBinding a, Iron_FlowBinding b);
 /* The binding an identifier refers to; `decl` is NULL when it is unresolved. */
 Iron_FlowBinding iron_flow_ident_binding(const Iron_Node *ident);
 
+/* Every local binding declared under a root (parameters, `val` / `var`,
+ * loop variables, pattern bindings, spawn handles, those of nested lambdas
+ * included), numbered from 0 in a fixed order. Clients keep one bit or one
+ * slot per binding. */
+typedef struct Iron_FlowBindings Iron_FlowBindings;
+
+Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena);
+int iron_flow_binding_count(const Iron_FlowBindings *t);
+/* -1 when the binding is not one of them (a global, a function). */
+int iron_flow_binding_index(const Iron_FlowBindings *t, Iron_FlowBinding binding);
+Iron_FlowBinding iron_flow_binding_at(const Iron_FlowBindings *t, int index);
+
 /* ── Places ──────────────────────────────────────────────────────────────── */
 
 /* A place: a binding and a path of fields into it. Every element of a list
@@ -135,8 +147,13 @@ Iron_Arena *iron_flow_arena(const Iron_Flow *f);
 
 /* False while a loop body is being repeated to reach its fixed point: the
  * state is not final yet, so a client must not report from it. Every node
- * is visited exactly once with this true. */
+ * is visited once with this true, except a deferred statement, which is
+ * visited at each exit of its block. */
 bool iron_flow_final(const Iron_Flow *f);
+
+/* While the deferred statements of a scope run, that scope (as given to
+ * scope_exit); NULL at any other time. */
+const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f);
 
 /* Analyze one body: a function, a method, a lambda, a spawn, a parallel
  * `for`, or a top-level `val` / `var`. Returns false when the analysis was
@@ -156,8 +173,11 @@ Iron_FlowLiveness *iron_flow_liveness(Iron_Node *root, const char *const *drop_t
                                       int drop_type_count, Iron_Arena *arena,
                                       const _Atomic bool *cancel_flag);
 
-/* May `binding` be used after `stmt` (a statement of a block of the body)
- * has run? Errs towards true: an unknown statement or binding is live, and
+/* Release what the arena does not hold. */
+void iron_flow_liveness_free(Iron_FlowLiveness *lv);
+
+/* May `binding` be used after `stmt` (a statement of a block of the body,
+ * or a block) has run? Errs towards true: an unknown statement or binding is live, and
  * so is a binding a lambda, a spawn or a parallel `for` mentions, since
  * that code runs at a time this analysis does not follow. */
 bool iron_flow_live_after(const Iron_FlowLiveness *lv, const Iron_Node *stmt,

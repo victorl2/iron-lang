@@ -1,0 +1,14 @@
+-- B2: a closure created after the `free` reads the binding.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    val read = func() -> Int {
+        return buf.id
+    }
+    println("{read()}")
+}

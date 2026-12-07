@@ -1,0 +1,109 @@
+-- B2: programs that free and stay within the rule.
+object Buffer {
+    val id: Int
+}
+
+func reassigned() -> Int {
+    var buf = heap Buffer(1)
+    free buf
+    buf = heap Buffer(2)
+    val id = buf.id
+    free buf
+    return id
+}
+
+func both_branches(first: Bool) {
+    val buf = heap Buffer(3)
+    if first {
+        println("{buf.id}")
+        free buf
+    } else {
+        free buf
+    }
+}
+
+func deferred() -> Int {
+    val buf = heap Buffer(4)
+    defer free buf
+    if buf.id > 3 {
+        return buf.id
+    }
+    return 0
+}
+
+func leaked() -> Int {
+    val buf = heap Buffer(5)
+    leak buf
+    return buf.id
+}
+
+func per_iteration() {
+    for i in range(3) {
+        val buf = heap Buffer(i)
+        println("{buf.id}")
+        free buf
+    }
+}
+
+func early_return(done: Bool) -> Int {
+    val buf = heap Buffer(6)
+    if done {
+        free buf
+        return 0
+    }
+    val id = buf.id
+    free buf
+    return id
+}
+
+func closure_frees_its_own() {
+    val run = func() {
+        val buf = heap Buffer(7)
+        println("{buf.id}")
+        free buf
+    }
+    run()
+}
+
+func main() {
+    println("{reassigned()} {deferred()} {leaked()} {early_return(false)}")
+    both_branches(true)
+    per_iteration()
+    closure_frees_its_own()
+    val boxed = Box(41)
+    println("{boxed.is_null()}")
+    boxed.free()
+}
+
+-- A closure that is not called again after the `free` is no use of it,
+-- and neither is a lambda handed straight to a call.
+func closure_done_before_free() -> Int {
+    val buf = heap Buffer(8)
+    val read = func() -> Int {
+        return buf.id
+    }
+    val id = read()
+    free buf
+    return id
+}
+
+func apply(f: func() -> Int) -> Int {
+    return f()
+}
+
+func lambda_argument() -> Int {
+    val buf = heap Buffer(9)
+    defer free buf
+    return apply(func() -> Int {
+        return buf.id
+    })
+}
+
+func closure_with_deferred_free() -> Int {
+    val buf = heap Buffer(10)
+    defer free buf
+    val read = func() -> Int {
+        return buf.id
+    }
+    return read()
+}

@@ -1,0 +1,14 @@
+-- B2: a task handle used after `take()` moved it to another binding.
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+//iron:borrow
+func main() {
+    val h = spawn("h") {
+        return 7
+    }
+    val moved = h.take()
+    println("{peek(h)}")
+    println("{await moved}")
+}

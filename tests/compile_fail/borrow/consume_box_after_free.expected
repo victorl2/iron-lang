@@ -1,0 +1,1 @@
+error[E0375]: `boxed` is unwrapped after it was freed

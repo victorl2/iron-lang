@@ -230,11 +230,15 @@ pointer into a heap value used after `free`, an arena value used after
 `reset`, and a pointer into an `rc` object used after its handle is gone.
 It replaces `dangling stack pointer` and `stale pointer dereference` aborts.
 
-**B2. A consumed binding is dead.** `free x`, `x.take()` of a whole value,
-`b.free()` on a `Box`, moving a `nocopy` value and `await` on a task handle
-consume the binding. Any later use on any path, including a second `free`,
-is an error unless the binding was assigned again. `leak x` does not
-consume. `E0325` (awaited twice) becomes a case of this rule.
+**B2. A consumed binding is dead.** `free x` consumes a heap binding, and
+`await h` or `h.take()` consumes a task handle. Any later use on any path,
+including a second `free`, is an error unless the binding was assigned
+again. A `Box` is null after `b.free()`, so only `b.unwrap()` after it is
+an error. `leak x` does not consume, and neither does `take()` on a list,
+map or set, which leaves it empty and usable. A `nocopy` value cannot be
+moved out of a named binding at all (`E0286`), so there is nothing to
+track for it. A second `await` or `take()` on a handle stays `E0325`,
+which is an error on every build.
 
 **B3. No structural change while borrowed.** A list may not be structurally
 changed while a loan of its elements is live. A binding that holds a
