@@ -1,4 +1,5 @@
 #include "iron_runtime.h"
+#include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
 #include "runtime/iron_panic.h"  /* Phase 19-02: iron_panic_init_from_env */
 
@@ -37,17 +38,8 @@ static inline bool iron__str_counted(const Iron_String *s) {
     return (s->heap.flags & 0x01) && !(s->heap.flags & 0x02);
 }
 
-/* Immutable strings on a bounded page share its reference count. Keep
- * the backward offset in spare payload bytes; heap.data still points to
- * ordinary NUL-terminated text. Byte zero is reserved for concat metadata. */
-static inline void *iron__str_page(const Iron_String *s) {
-    uint32_t offset;
-    memcpy(&offset, s->heap._padding + 1, sizeof(offset));
-    return s->heap.data - offset;
-}
-
 static void iron__str_free(Iron_String *s) {
-    if (s->heap.flags & IRON_STRING_PAGED) iron_page_release(iron__str_page(s));
+    if (s->heap.flags & IRON_STRING_PAGED) iron_page_release(iron_string_storage_page(s));
     else free(iron__str_hdr(s));
 }
 
@@ -149,13 +141,8 @@ void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage 
         void *page;
         char *data = iron_page_alloc(cursor, len + 1, &page);
         if (data) {
-            uint32_t offset = (uint32_t)(data - (char *)page);
             *dst = data;
-            data[len] = 0;
-            *s = (Iron_String){.heap = {.data = data, .byte_length = (uint32_t)len,
-                                        .codepoint_count = IRON_STRING_COUNT_UNKNOWN,
-                                        .flags = 1 | IRON_STRING_PAGED}};
-            memcpy(s->heap._padding + 1, &offset, sizeof(offset));
+            iron_string_init_on_page(s, data, len, page, IRON_STRING_COUNT_UNKNOWN, 0);
             return;
         }
     }
@@ -485,14 +472,14 @@ Iron_String iron_string_intern(Iron_String s) {
 
 void iron_string_retain(const Iron_String *s) {
     if (!s || !iron__str_counted(s)) return;
-    if (s->heap.flags & IRON_STRING_PAGED) iron_page_retain(iron__str_page(s));
+    if (s->heap.flags & IRON_STRING_PAGED) iron_page_retain(iron_string_storage_page(s));
     else (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(iron__str_hdr(s)->rc, 1);
 }
 
 void iron_string_release(Iron_String *s) {
     if (!s) return;
     if (iron__str_counted(s) && (s->heap.flags & IRON_STRING_PAGED)) {
-        iron_page_release(iron__str_page(s));
+        iron_page_release(iron_string_storage_page(s));
     } else if (iron__str_counted(s)) {
         IRON_HB_BEFORE(&iron__str_hdr(s)->rc);
         uint64_t prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(iron__str_hdr(s)->rc, 1);

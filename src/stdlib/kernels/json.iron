@@ -389,3 +389,18 @@ pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
     if carry != 0 { return -1 }
     return p
 }
+
+// Index quotes, escapes, non-ASCII bytes and control characters for a bounded
+// input window. A string starting in the window needs its full string decoder
+// only when the first marked byte is an escape, a control or a UTF-8 byte.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+pub func json_stream_string_stops(data: Bytes, marks: ViewMut[UInt64]) {
+    var p = 0
+    var i = 0
+    while p < data.len() and i < marks.len() {
+        val block = U8x64.load_or(data, p, 0)
+        marks[i] = (((block - 32) > 95) | (block == 34) | (block == 92)).bits()
+        p += 64
+        i += 1
+    }
+}

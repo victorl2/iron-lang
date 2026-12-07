@@ -2,6 +2,7 @@
 #define IRON_RC_PAGE_H
 
 #include "runtime/iron_payload_alloc.h"
+#include <string.h>
 
 /* A parser with exclusive use of a page cursor may construct ordinary RC
  * cells directly in this window. Finish the window before allocating on the
@@ -14,6 +15,37 @@ typedef struct {
 
 IronRcCellWindow iron_rc_open_cell_window(IronRcPage **cursor, size_t stride, size_t maximum);
 void iron_rc_finish_cell_window(IronRcCellWindow window, size_t rows, unsigned cells_per_row);
+
+/* An exclusive builder may pack differently sized cells and immutable
+ * string bytes into the rest of its active page. Commit the initialized
+ * prefix before any other allocation on that cursor or before sealing it. */
+typedef struct {
+    IronRcPage *page;
+    char *begin;
+    size_t available;
+} IronRcPayloadWindow;
+
+IronRcPayloadWindow iron_rc_open_payload_window(IronRcPage **cursor, size_t minimum);
+void iron_rc_finish_payload_window(IronRcPayloadWindow window, size_t bytes, unsigned cells, unsigned strings);
+void iron_rc_release_page_references(void *page, size_t count);
+
+/* Page-backed immutable strings store their owner offset after the concat
+ * metadata byte. Their character pointer addresses ordinary terminated text. */
+static inline void *iron_string_storage_page(const Iron_String *string) {
+    uint32_t offset;
+    memcpy(&offset, string->heap._padding + 1, sizeof(offset));
+    return string->heap.data - offset;
+}
+
+static inline void iron_string_init_on_page(Iron_String *out, char *data, size_t length, void *page,
+                                            uint32_t codepoints, uint8_t properties) {
+    uint32_t offset = (uint32_t)(data - (char *)page);
+    data[length] = 0;
+    *out = (Iron_String){.heap = {.data = data, .byte_length = (uint32_t)length,
+                                  .codepoint_count = codepoints,
+                                  .flags = (uint8_t)(1 | IRON_STRING_PAGED | properties)}};
+    memcpy(out->heap._padding + 1, &offset, sizeof(offset));
+}
 
 static inline void *iron_rc_init_fields(void *block, uint64_t encoded_size, uint64_t weak_count,
                                         void (*drop)(void *)) {

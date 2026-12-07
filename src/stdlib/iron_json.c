@@ -390,17 +390,41 @@ static size_t json_object_values_offset(size_t n) {
     return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;
 }
 
+typedef struct {
+    void *page;
+    size_t count;
+} JsonStringPageRefs;
+
+/* A moved key or an edited value can point to any owner. Combine only
+ * references obtained from the live descriptors of strings being dropped. */
+static inline void json_drop_member_string(JsonStringPageRefs *refs, Iron_String *string) {
+    unsigned flags = string->heap.flags;
+    if (!(flags & 1)) return;
+    if ((flags & (IRON_STRING_PAGED | 3)) != (IRON_STRING_PAGED | 1)) {
+        iron_string_release(string);
+        return;
+    }
+    void *page = iron_string_storage_page(string);
+    if (page != refs->page) {
+        if (refs->count) iron_rc_release_page_references(refs->page, refs->count);
+        refs->page = page;
+        refs->count = 0;
+    }
+    ++refs->count;
+}
+
 static void json_drop_packed_object(void *p) {
     Iron_JsonObject *obj = p;
     if (json_object_drop_depth < 16 && obj->keys.storage_align == IRON_LIST_PACKED &&
         obj->values.storage_align == IRON_LIST_PACKED && obj->keys.items && obj->values.items &&
         ((void **)obj->keys.items)[-1] == p && ((void **)obj->values.items)[-1] == p) {
         ++json_object_drop_depth;
-        for (int64_t i = 0; i < obj->keys.count; i++) json_drop_string(&obj->keys.items[i]);
+        JsonStringPageRefs refs = {0};
+        for (int64_t i = 0; i < obj->keys.count; i++) json_drop_member_string(&refs, &obj->keys.items[i]);
         for (int64_t i = 0; i < obj->values.count; i++) {
             Iron_JsonNode *node = &obj->values.items[i].node;
             switch (node->tag) {
-            case Iron_JsonNode_TAG_Str: json_drop_string(&node->data.Str._0); break;
+            case Iron_JsonNode_TAG_Str: json_drop_member_string(&refs, &node->data.Str._0); break;
             case Iron_JsonNode_TAG_Arr: iron_rc_release(node->data.Arr._0); break;
             case Iron_JsonNode_TAG_Obj: iron_rc_release(node->data.Obj._0); break;
             case Iron_JsonNode_TAG_Null:
@@ -409,11 +433,22 @@ static void json_drop_packed_object(void *p) {
             case Iron_JsonNode_TAG_Float: break;
             }
         }
+        if (refs.count) iron_rc_release_page_references(refs.page, refs.count);
         --json_object_drop_depth;
         iron_rc_finish_inline_lists(p, 2);
     } else {
         json_drop_object(p);
     }
+}
+
+static inline Iron_JsonObject *json_init_object_lists(Iron_JsonObject *obj, void *items, size_t n, size_t offset) {
+    void *values = (char *)items + offset;
+    ((void **)values)[-1] = obj;
+    obj->keys = (Iron_List_Iron_String){.items = items, .count = (int64_t)n, .capacity = (int64_t)n,
+                                        .storage_align = IRON_LIST_PACKED};
+    obj->values = (Iron_List_Iron_Json){.items = values, .count = (int64_t)n, .capacity = (int64_t)n,
+                                       .storage_align = IRON_LIST_PACKED};
+    return obj;
 }
 
 /* Both lists own a weak reference to the cell. Either can grow, move or
@@ -425,13 +460,7 @@ static Iron_JsonObject *json_packed_object(IronRcPage **page, size_t n) {
     void *items;
     Iron_JsonObject *obj = iron_rc_page_alloc_with_list(page, sizeof(*obj), offset + n * sizeof(Iron_Json),
                                                    2, json_drop_packed_object, &items);
-    void *values = (char *)items + offset;
-    ((void **)values)[-1] = obj;
-    obj->keys = (Iron_List_Iron_String){.items = items, .count = (int64_t)n, .capacity = (int64_t)n,
-                                        .storage_align = IRON_LIST_PACKED};
-    obj->values = (Iron_List_Iron_Json){.items = values, .count = (int64_t)n, .capacity = (int64_t)n,
-                                       .storage_align = IRON_LIST_PACKED};
-    return obj;
+    return json_init_object_lists(obj, items, n, offset);
 }
 
 static Iron_Optional_Iron_JsonObject_ json_start_shape(JsonBuilder *state, const Iron_JsonObject *source) {
@@ -2753,3 +2782,5 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 }
 
 #include "kernels/json.generated.h"
+
+#include "iron_json_object_sequence.h"

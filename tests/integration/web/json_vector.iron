@@ -93,12 +93,62 @@ func parses_decimal_row_boundaries() -> Bool {
            Json.parse(extra_close).error != 0 and Json.parse(trailing).error != 0 and Json.parse(wrong).error != 0
 }
 
+func take_stream_fields(text: String, var keys: [String], var values: [Json]) {
+    val tree = Json.parse(text).value
+    match tree.at(31).node {
+        JsonNode.Obj(o) -> {
+            keys = o.keys.take()
+            values = o.values.take()
+        }
+        else -> {}
+    }
+}
+
+func retain_stream_string(text: String, key: String) -> String {
+    val tree = Json.parse(text).value
+    val first = tree.at(0)
+    val kept = first.get(key).string_or("")
+    tree.at(1).set(key, Json.str(kept))
+    first.set(key, Json.str("a replacement from another owner".repeat(2)))
+    return tree.at(1).get(key).string_or("")
+}
+
+func parses_root_object_stream() -> Bool {
+    val row = "\{\"long field name held independently\":\"plain text that exceeds the inline capacity\",\"a\":[true,null,1.5]}"
+    val prefix = "[" + (row + ",").repeat(31)
+    val mixed = prefix + " 1,2]"
+    val records = Json.parse(mixed)
+    if records.error != 0 or records.value.len() != 33 or not records.value.equals(JsonDoc.vector(mixed).value()) { return false }
+    val first = records.value.at(0)
+    first.set("a", Json.int(7))
+    if not records.value.at(1).get("a").is_array() { return false }
+    val wide = "\{\n  \"a\":1,\n  \"b\":2,\n  \"c\":3,\n  \"d\":4,\n  \"e\":5,\n  \"f\":6,\n  \"g\":7,\n  \"a\":8}"
+    val unicode = "\{\n  \"key\": \"λ\\n\\u0000\\\"\",\r\n\t\"key\":null}"
+    val edges = prefix + wide + "," + unicode + "]"
+    var keys: [String] = []
+    var values: [Json] = []
+    take_stream_fields(edges, keys, values)
+    keys.push("after release")
+    values.push(Json.int(9))
+    if keys.len() != 9 or values.len() != 9 or keys[0] != "a" or keys[7] != "a" or
+       values[7].int_or(0) != 8 or values[8].int_or(0) != 9 { return false }
+    val crossed = prefix + "\{\"payload\":\"" + "q".repeat(131090) + "\",\"a\":true}]"
+    val edge_tree = Json.parse(edges)
+    val long_tree = Json.parse(crossed)
+    return edge_tree.error == 0 and edge_tree.value.equals(JsonDoc.vector(edges).value()) and
+           long_tree.error == 0 and long_tree.value.at(31).get("payload").string_or("").byte_len() == 131090 and
+           retain_stream_string(edges, "long field name held independently") == "plain text that exceeds the inline capacity" and
+           Json.parse(prefix + "]").error != 0 and Json.parse(prefix + "\{\"k\":true,}]").error != 0 and
+           Json.parse(prefix + "\{\"k\":01}]").error != 0 and Json.parse(prefix + "\{\"k\":\"bad\\x\"}]").error != 0 and
+           Json.parse_with(edges, JsonLimits(2, -1)).error != 0
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096) and parses_decimal_rows() and parses_decimal_row_boundaries() and
+             releases_reparented_parses(4096) and parses_root_object_stream() and parses_decimal_rows() and parses_decimal_row_boundaries() and
              retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
              retained_decimal_rows().at(1).at(2).int_or(0) == 3
     val invalid = Json.validate("[1,]")
