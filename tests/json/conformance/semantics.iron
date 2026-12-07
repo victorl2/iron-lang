@@ -340,6 +340,33 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func repeated_flat_records(t: Tally) {
+    val name = "repeated field with independent ownership"
+    val shared = "long text with a newline\n, an escaped quote \" and Unicode ∫ ".repeat(18)
+    val prefix = "\{\"entry\":\{\"{name}\":" + Json.str(shared).to_string() + ",\"tail\":"
+    val first = prefix + "-0.0}}"
+    val second = prefix + "19.5}}"
+    var kept = Json.null()
+    {
+        val input = "[" + (first + "," + second + ",").repeat(100) + first + "]"
+        val doc = parsed(input)
+        val a = doc.at(90).get("entry")
+        val b = doc.at(91).get("entry")
+        kept = doc.at(92).get("entry")
+        ok(t, "flat record compares its complete byte spelling", a.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and
+           b.get("tail").float_or(0.0) == 19.5 and kept.get(name).string_or("") == shared,
+           "equal prefixes and lengths with different trailing values")
+        a.set("tail", Json.int(7))
+        a.set(name, Json.str("changed"))
+        b.set("extra", Json.bool(true))
+        ok(t, "flat record copies have independently mutable key and value lists", a.get("tail").int_or(0) == 7 and
+           kept.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.get("extra").is_null() and
+           b.get(name).string_or("") == shared, "changing one occurrence preserves its siblings")
+    }
+    ok(t, "flat record outlives its source and sibling records", kept.get(name).string_or("") == shared and kept.len() == 2,
+       "heap key and escaped heap value remain owned")
+}
+
 func nested_numeric_runs(t: Tally) {
     val many = "1234,".repeat(4400)
     val prefix = "[[1,2],[0,1,2,3," + many
@@ -639,6 +666,7 @@ func main() {
     parsed_integer_batches(t)
     nested_numeric_runs(t)
     learned_records(t)
+    repeated_flat_records(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

@@ -143,12 +143,23 @@ enum { JSON_RECORD_NODES = 96 };
 typedef struct {
     Iron_JsonObject *object;
     uint16_t next, count;
-    uint8_t kind, prefix_length, has_heap_keys;
+    uint8_t kind, prefix_length, has_heap_keys, repeated_text;
     const uint8_t *prefix;
     uint64_t first_word, last_word;
 } JsonRecordNode;
 
 typedef struct {
+    const Iron_JsonObject *object;
+    const JsonRecordNode *shape;
+    const uint8_t *raw;
+    uint32_t length, hash;
+} JsonRecordSpelling;
+typedef struct {
+    JsonRecordSpelling *recent;
+    /* Publish these borrowed object pointers only when the parent list owns
+     * the complete record. A failed partial parse never enters the table. */
+    JsonRecordSpelling pending[8];
+    unsigned pending_count;
     Iron_Optional_Iron_JsonBuildContext_ handle;
     JsonBuilder *state;
     Iron_View_uint8_t data;
@@ -169,12 +180,26 @@ static bool json_record_learn(JsonRecordLayout *layout, const Iron_Json *value, 
     node->count = 0;
     node->prefix_length = 0;
     node->has_heap_keys = 0;
+    node->repeated_text = 0;
     if (value->node.tag == Iron_JsonNode_TAG_Obj) {
         node->object = value->node.data.Obj._0;
         if (!node->object || node->object->keys.count < 0 || node->object->keys.count > 32 ||
             node->object->keys.count != node->object->values.count)
             return false;
         node->count = (uint16_t)node->object->keys.count;
+        if (layout->state->text_hits >= 2) {
+            bool flat = true, large = false;
+            for (unsigned j = 0; j < node->count; ++j) {
+                const Iron_JsonNode *v = &node->object->values.items[j].node;
+                if (v->tag > Iron_JsonNode_TAG_Str)
+                    flat = false;
+                if (v->tag == Iron_JsonNode_TAG_Str && (v->data.Str._0.heap.flags & 1) &&
+                    v->data.Str._0.heap.byte_length >= 128)
+                    large = true;
+            }
+            node->repeated_text = flat && large;
+        }
+
         for (unsigned j = 0; j < node->count; ++j)
             node->has_heap_keys |= node->object->keys.items[j].heap.flags & 1;
         for (unsigned j = 0; j < node->count; ++j)
@@ -269,8 +294,7 @@ static size_t json_record_learn_prefixes(JsonRecordLayout *layout, JsonRecordNod
     return json_record_skip(s, n, pos);
 }
 
-static inline bool json_record_prefix_matches(const uint8_t *s, size_t available,
-                                              const JsonRecordNode *child) {
+static inline bool json_record_prefix_matches(const uint8_t *s, size_t available, const JsonRecordNode *child) {
     unsigned len = child->prefix_length;
     if (!len || available < len)
         return false;
@@ -308,6 +332,70 @@ static inline int64_t json_record_member(JsonRecordLayout *layout, const JsonRec
 static bool json_record_value(JsonRecordLayout *layout, const JsonRecordNode *node, size_t *position,
                               int64_t depth, Iron_Json *out);
 
+enum { JSON_RECORD_SPELLINGS = 1024, JSON_RECORD_SAMPLE_BYTES = 256 };
+
+/* Sample the midpoint of each quarter of the same 256-byte prefix. A hash
+ * selects a candidate. Matching every input byte, including the closing
+ * brace, proves its numbers, strings and punctuation have the same values. */
+static uint32_t json_record_hash(const uint8_t *bytes) {
+    const size_t quarter = JSON_RECORD_SAMPLE_BYTES / 4;
+    uint64_t a, b, c, d;
+    memcpy(&a, bytes + quarter / 2, 8);
+    memcpy(&b, bytes + quarter + quarter / 2, 8);
+    memcpy(&c, bytes + 2 * quarter + quarter / 2, 8);
+    memcpy(&d, bytes + 3 * quarter + quarter / 2, 8);
+    uint64_t mixed =
+        a ^ (b << 27 | b >> 37) ^ (c * UINT64_C(0xa0761d6478bd642f)) ^ (d * UINT64_C(0xe7037ed1a0b428db));
+    return (uint32_t)((mixed * UINT64_C(0x9e3779b97f4a7c15)) >> 32);
+}
+
+static bool json_record_copy_spelling(JsonRecordLayout *layout, const JsonRecordNode *node, size_t *pos,
+                                      Iron_Json *out) {
+    const uint8_t *raw = layout->bytes + *pos;
+    size_t available = layout->length - *pos;
+    if (!layout->recent || available < JSON_RECORD_SAMPLE_BYTES)
+        return false;
+    uint32_t hash = json_record_hash(raw);
+    const JsonRecordSpelling *entry = &layout->recent[hash & (JSON_RECORD_SPELLINGS - 1)];
+    if (entry->shape != node || entry->hash != hash || entry->length > available ||
+        raw[entry->length - 1] != '}' || memcmp(raw, entry->raw, entry->length))
+        return false;
+    /* Each copy owns its own mutable object and both lists. Only immutable
+     * string backing may share a reference with the earlier complete value. */
+    Iron_JsonObject *obj = json_packed_object(&layout->state->page, node->count);
+    memcpy(obj->keys.items, entry->object->keys.items, node->count * sizeof(Iron_String));
+    memcpy(obj->values.items, entry->object->values.items, node->count * sizeof(Iron_Json));
+    for (unsigned j = 0; j < node->count; ++j) {
+        if (node->has_heap_keys && (obj->keys.items[j].heap.flags & 1))
+            iron_string_retain(obj->keys.items + j);
+        Iron_JsonNode *value = &obj->values.items[j].node;
+        if (value->tag == Iron_JsonNode_TAG_Str && (value->data.Str._0.heap.flags & 1))
+            iron_string_retain(&value->data.Str._0);
+    }
+    out->node.tag = Iron_JsonNode_TAG_Obj;
+    out->node.data.Obj._0 = obj;
+    *pos += entry->length;
+    return true;
+}
+
+static void json_record_stage_spelling(JsonRecordLayout *layout, const JsonRecordNode *node, size_t start,
+                                       size_t end, Iron_JsonObject *obj) {
+    size_t length = end - start;
+    if (length < 2 * JSON_RECORD_SAMPLE_BYTES || length > 16384 ||
+        layout->pending_count == sizeof(layout->pending) / sizeof(layout->pending[0]))
+        return;
+    for (unsigned j = 0; j < node->count; ++j)
+        if (obj->values.items[j].node.tag > Iron_JsonNode_TAG_Str)
+            return;
+    if (!layout->recent) {
+        layout->recent = calloc(JSON_RECORD_SPELLINGS, sizeof(*layout->recent));
+        if (!layout->recent)
+            return;
+    }
+    const uint8_t *raw = layout->bytes + start;
+    layout->pending[layout->pending_count++] = (JsonRecordSpelling){
+        .object = obj, .shape = node, .raw = raw, .length = (uint32_t)length, .hash = json_record_hash(raw)};
+}
 /* Build directly into fresh public key and value lists. Advance the value
  * count after each complete child so a failed match releases exactly its
  * already initialized contents before the ordinary parser retries. */
@@ -364,6 +452,16 @@ bad:
     return false;
 }
 
+static bool json_record_with_literals(JsonRecordLayout *layout, const JsonRecordNode *node, size_t *p,
+                                      int64_t depth, Iron_Json *out) {
+    if (json_record_copy_spelling(layout, node, p, out))
+        return true;
+    size_t start = *p;
+    if (!json_record_object(layout, node, p, depth, out))
+        return false;
+    json_record_stage_spelling(layout, node, start, *p, out->node.data.Obj._0);
+    return true;
+}
 static bool json_record_array(JsonRecordLayout *layout, const JsonRecordNode *node, size_t *position,
                               int64_t depth, Iron_Json *out) {
     if (!node || node->kind != Iron_JsonNode_TAG_Arr)
@@ -425,7 +523,11 @@ static bool json_record_value(JsonRecordLayout *layout, const JsonRecordNode *no
         return false;
     switch (s[p]) {
     case '{':
-        return depth > 0 && json_record_object(layout, node, position, depth, out);
+        if (depth <= 0)
+            return false;
+        if (node && node->repeated_text)
+            return json_record_with_literals(layout, node, position, depth, out);
+        return json_record_object(layout, node, position, depth, out);
     case '[':
         return depth > 0 && json_record_array(layout, node, position, depth, out);
     case '"': {
@@ -472,12 +574,10 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
                                Iron_List_Iron_String *keys, bool *closed) {
     *closed = false;
     JsonBuilder *state = json_builder(handle);
-    if (!state || depth < 1 || start < 0 || start >= next || next < 0 || next >= data.len ||
-        values->count < 1)
+    if (!state || depth < 1 || start < 0 || start >= next || next < 0 || next >= data.len || values->count < 1)
         return next;
     Iron_Json *sample = &values->items[values->count - 1];
-    if (sample->node.tag != Iron_JsonNode_TAG_Obj || data.ptr[next] != (keys ? '"' : '{') ||
-        values->count < 3)
+    if (sample->node.tag != Iron_JsonNode_TAG_Obj || data.ptr[next] != (keys ? '"' : '{') || values->count < 3)
         return next;
     if (values->items[values->count - 2].node.tag != Iron_JsonNode_TAG_Obj ||
         !values->items[values->count - 2].node.data.Obj._0 || !sample->node.data.Obj._0 ||
@@ -490,6 +590,8 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
     layout.bytes = data.ptr;
     layout.length = (size_t)data.len;
     layout.used = 0;
+    layout.recent = NULL;
+    layout.pending_count = 0;
     layout.sample_end = (size_t)next;
     if (!json_record_learn(&layout, sample, 0))
         return next;
@@ -515,7 +617,10 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
             }
         }
         Iron_Json value;
-        if (!json_record_object(&layout, layout.nodes, &at, depth, &value)) {
+        bool ok = layout.nodes[0].repeated_text
+                      ? json_record_with_literals(&layout, layout.nodes, &at, depth, &value)
+                      : json_record_object(&layout, layout.nodes, &at, depth, &value);
+        if (!ok) {
             json_drop_string(&key);
             break;
         }
@@ -531,12 +636,19 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         Iron_Json *slot = json_slots(values, 1);
         slot->node.tag = Iron_JsonNode_TAG_Obj;
         slot->node.data.Obj._0 = value.node.data.Obj._0;
+        for (unsigned j = 0; j < layout.pending_count; ++j) {
+            JsonRecordSpelling spelling = layout.pending[j];
+            layout.recent[spelling.hash & (JSON_RECORD_SPELLINGS - 1)] = spelling;
+        }
+        layout.pending_count = 0;
         if (data.ptr[end] == close) {
             *closed = true;
-            return (int64_t)end + 1;
+            pos = end + 1;
+            break;
         }
         pos = json_record_skip_space(data.ptr, n, end + 1);
     }
+    free(layout.recent);
     return (int64_t)pos;
 }
 
