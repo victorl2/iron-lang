@@ -146,6 +146,11 @@ A direct `//iron:target=x86-64-v3` helper requires an equally capable caller.
 Use a multiversion function as the public entry point. Pass views to specialized
 functions so vector register widths stay local to a compiled copy.
 
+A call between two functions with the same `//iron:multiversion` target list
+uses the caller's selected implementation directly. Give a helper the same
+list when it uses target-dependent operations such as byte-table lookup or
+`Target.has`. Function values still refer to the public dispatcher.
+
 ## Working with lanes
 
 Build a vector with one argument per lane, or load a fixed array with

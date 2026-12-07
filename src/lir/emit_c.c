@@ -220,7 +220,7 @@ static bool emit_func_use_sret(const IronLIR_Func *fn) {
  * is sret-eligible (requires callee metadata — existing call emission
  * doesn't need this). Returns NULL if not found (extern callee — use standard
  * ABI). */
-static const IronLIR_Func *emit_find_lir_func_by_name(const EmitCtx *ctx,
+static IronLIR_Func *emit_find_lir_func_by_name(const EmitCtx *ctx,
                                                         const char *name) {
     if (!ctx || !ctx->module || !name) return NULL;
     for (int i = 0; i < ctx->module->func_count; i++) {
@@ -230,6 +230,16 @@ static const IronLIR_Func *emit_find_lir_func_by_name(const EmitCtx *ctx,
         }
     }
     return NULL;
+}
+
+/* An indirect call can still point directly at a named function in LIR. */
+static const char *emit_direct_callee_name(IronLIR_Func *fn, const IronLIR_Instr *call) {
+    if (call->call.func_decl) return call->call.func_decl->name;
+    IronLIR_ValueId value = call->call.func_ptr;
+    if (value == IRON_LIR_VALUE_INVALID || value >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return NULL;
+    IronLIR_Instr *ref = fn->value_table[value];
+    return ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
 }
 
 /* Emit a Float constant as a C floating-point literal cast to its C type.
@@ -7402,18 +7412,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * Look up callee by IR name in the LIR module to check is_readonly +
          * return_type (Pitfall 6: both decl and call sites must agree on ABI). */
         {
-            const char *callee_ir_name = NULL;
-            if (instr->call.func_decl) {
-                callee_ir_name = instr->call.func_decl->name;
-            } else {
-                IronLIR_ValueId fptr2 = instr->call.func_ptr;
-                if (fptr2 != IRON_LIR_VALUE_INVALID &&
-                    fptr2 < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                    fn->value_table[fptr2] != NULL &&
-                    fn->value_table[fptr2]->kind == IRON_LIR_FUNC_REF) {
-                    callee_ir_name = fn->value_table[fptr2]->func_ref.func_name;
-                }
-            }
+            const char *callee_ir_name = emit_direct_callee_name(fn, instr);
             if (callee_ir_name) {
                 const IronLIR_Func *callee_fn = emit_find_lir_func_by_name(ctx, callee_ir_name);
                 if (emit_func_use_sret(callee_fn)) {
@@ -10831,15 +10830,7 @@ static bool emit_func_needs_no_tre(IronLIR_Func *fn) {
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind != IRON_LIR_CALL) continue;
-            const char *callee = NULL;
-            if (in->call.func_decl) {
-                callee = in->call.func_decl->name;
-            } else if (in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
-                       in->call.func_ptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                       fn->value_table[in->call.func_ptr] &&
-                       fn->value_table[in->call.func_ptr]->kind == IRON_LIR_FUNC_REF) {
-                callee = fn->value_table[in->call.func_ptr]->func_ref.func_name;
-            }
+            const char *callee = emit_direct_callee_name(fn, in);
             if (callee && strcmp(callee, fn->name) == 0) return true;
         }
     }
@@ -11860,6 +11851,44 @@ static void emit_closing_line(Iron_StrBuf *body, IronLIR_Func *fn) {
     *body = out;
 }
 
+/* Both dispatchers consult the same CPU capabilities in the same order when
+ * their declared target sets agree. Bind only direct calls inside these
+ * clones. Taking the address of the callee still gives its public dispatcher. */
+static IronLIR_Func **simd_direct_callees(EmitCtx *ctx, IronLIR_Func *caller) {
+    IronLIR_Func **callees = NULL;
+    for (int i = 0; i < caller->block_count; i++) {
+        IronLIR_Block *block = caller->blocks[i];
+        for (int j = 0; j < block->instr_count; j++) {
+            IronLIR_Instr *in = block->instrs[j];
+            if (in->kind != IRON_LIR_CALL) continue;
+            const char *name = emit_direct_callee_name(caller, in);
+            IronLIR_Func *callee = emit_find_lir_func_by_name(ctx, name);
+            if (!callee || callee == caller || callee->is_extern ||
+                callee->multiversion != caller->multiversion) continue;
+            int k = 0;
+            while (k < arrlen(callees) && callees[k] != callee) k++;
+            if (k == arrlen(callees)) arrput(callees, callee);
+        }
+    }
+    return callees;
+}
+
+static void emit_simd_clone_body(EmitCtx *ctx, Iron_StrBuf *out, Iron_StrBuf *body,
+                                 IronLIR_Func **callees, const char *suffix) {
+    for (int i = 0; i < arrlen(callees); i++) {
+        const char *name = emit_mangle_func_name(callees[i]->name, ctx->arena);
+        iron_strbuf_appendf(out, "#define %s iron__simd_%s_%s\nIRON_SIMD_CLONE ", name, name, suffix);
+        emit_func_signature(out, callees[i], ctx, true);
+        iron_strbuf_appendf(out, "#undef %s\n#define %s(...) iron__simd_%s_%s(__VA_ARGS__)\n",
+                            name, name, name, suffix);
+    }
+    iron_strbuf_append(out, iron_strbuf_get(body), body->len);
+    for (int i = 0; i < arrlen(callees); i++) {
+        const char *name = emit_mangle_func_name(callees[i]->name, ctx->arena);
+        iron_strbuf_appendf(out, "\n#undef %s\n", name);
+    }
+}
+
 /* A dispatcher's address and ABI stay constant. Each clone compiles the same
  * body with its architecture's target attribute. Renaming the symbol in the
  * clone also keeps recursive calls within the selected implementation. */
@@ -11875,6 +11904,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
         raw = debug;
     }
     Iron_StrBuf *out = &ctx->implementations;
+    IronLIR_Func **callees = simd_direct_callees(ctx, fn);
     iron_strbuf_appendf(out, "\n#if defined(IRON_SIMD_BASELINE) || !(0");
     for (size_t i = 0; i < 4; i++)
         if (fn->multiversion & simd_targets[i].feature)
@@ -11883,7 +11913,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
     iron_strbuf_appendf(out, "\n#undef IRON_SIMD_CLONE\n#else\n"
                              "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static\n", name, name);
-    iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
+    emit_simd_clone_body(ctx, out, &raw, callees, "base");
     iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n", name);
     for (size_t i = 0; i < 4; i++) {
         const SimdTarget *t = &simd_targets[i];
@@ -11892,10 +11922,13 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
                                  "#define IRON_SIMD_CLONE static __attribute__((target(\"%s\")))\n",
                                  t->arch, name, name, t->feature, t->attr);
         iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
-        iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
+        char suffix[12];
+        snprintf(suffix, sizeof(suffix), "%u", t->feature);
+        emit_simd_clone_body(ctx, out, &raw, callees, suffix);
         iron_strbuf_appendf(out, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
         iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n#endif\n", name);
     }
+    arrfree(callees);
     iron_strbuf_free(&raw);
     emit_func_signature(out, fn, ctx, false);
     iron_strbuf_appendf(out, " {\n    typedef __typeof__(&iron__simd_%s_base) __iron_simd_impl_t;\n"
