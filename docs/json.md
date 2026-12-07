@@ -3,13 +3,14 @@
 `import json` gives Iron a JSON value type, a strict parser, a serializer
 and a streaming writer. The public API lives in `src/stdlib/json.iron`.
 The kernels in `src/stdlib/kernels/json.iron` handle byte classification,
-UTF-8 sequence widths, string escaping, and binary64 conversion. Both the
-compact and streaming writers use the same Iron routine to quote strings.
+UTF-8 sequence widths, escape decoding and binary64 conversion. The eager
+reader and tape scanner use the same Iron kernel to decode backslash escapes
+and combine UTF-16 surrogate pairs. The compact and streaming writers also
+share an Iron routine to quote strings.
 It writes whole characters and escapes into a bounded buffer and returns
 the first unread byte when the native builder needs to allocate more space.
 The native runtime also manages owned containers, fallback diagnostics,
-and parts of compact traversal. Every
-example below is compiled and run by `scripts/test_doc_examples.sh`.
+and parts of compact traversal. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->
 
@@ -552,3 +553,20 @@ duplicate wins): fine for the objects APIs return, linear for an object
 with thousands of keys (`equals` hashes the keys, so comparing large
 objects stays linear). For a large map, copy it into a `Map[String, Json]`
 once.
+
+## Runtime integration
+
+The Iron kernels take bounded byte views. Their callers in
+`src/stdlib/iron_json.c` provide storage and platform services.
+
+- `Iron_jsonnative_builder` creates the reference-counted build context.
+  Its destructor, `json_drop_builder`, seals the allocation page and releases
+  retained input, decoded strings and cached object shapes. A container or
+  string retained by the program can outlive the build context.
+- `jw_quote` reserves streaming output space with `iron_sb_reserve`.
+  The compact tree writer uses `compact_grow` when it needs more room.
+  Each call to the Iron quoting kernel receives a view of the available space.
+- `Iron_jsonnative_begin_numbers` and `Iron_jsonnative_end_numbers` save
+  and restore the caller's floating-point environment around number parsing.
+  The native decimal fallback also preserves that environment across its
+  call to the platform's `strtod`.

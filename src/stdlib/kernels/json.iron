@@ -684,6 +684,56 @@ pub func json_record_literal(data: Bytes, at: Int) -> Int {
     return -1
 }
 
+// Decode the four hex digits of a Unicode escape. The caller checks its
+// logical string limit before passing the byte view.
+pub func json_hex_quad(data: Bytes, at: Int) -> Int {
+    if at < 0 or data.len() - at < 4 { return -1 }
+    val word = data.load_u64_le_or(at, 0)
+    var code = 0
+    for i in range(4) {
+        val byte = Int((word >> (i * 8)) & 255)
+        if byte >= 48 and byte <= 57 { code = code * 16 + byte - 48 }
+        else {
+            val lower = byte | 32
+            if lower < 97 or lower > 102 { return -1 }
+            code = code * 16 + lower - 87
+        }
+    }
+    return code
+}
+
+// Return a Unicode scalar, or a diagnostic code: -1 unknown escape,
+// -2 missing escape byte, -3 bad hex quad, -4 lone high surrogate,
+// -5 lone low surrogate. On either path next records the reader cursor.
+//iron:inline
+pub func json_escape_scalar(data: Bytes, slash: Int, limit: Int, var next: Int) -> Int {
+    var p = slash + 1
+    next = p
+    if UInt64(p) >= UInt64(data.len()) or p >= limit { return -2 }
+    val escape = data[p]
+    p += 1
+    next = p
+    if escape == 34 or escape == 47 or escape == 92 { return Int(escape) }
+    if escape == 98 { return 8 }
+    if escape == 102 { return 12 }
+    if escape == 110 { return 10 }
+    if escape == 114 { return 13 }
+    if escape == 116 { return 9 }
+    if escape != 117 { return -1 }
+    if limit - p < 4 { return -3 }
+    val high = json_hex_quad(data, p)
+    p += 4
+    next = p
+    if high < 0 { return -3 }
+    if high < 0xd800 or high > 0xdfff { return high }
+    if high >= 0xdc00 { return -5 }
+    if limit - p < 6 or data.len() - p < 6 or data[p] != 92 or data[p + 1] != 117 { return -4 }
+    val low = json_hex_quad(data, p + 2)
+    if low < 0xdc00 or low > 0xdfff { return -4 }
+    next = p + 6
+    return 0x10000 + ((high - 0xd800) << 10) + low - 0xdc00
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.

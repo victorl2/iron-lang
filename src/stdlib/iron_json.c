@@ -874,20 +874,15 @@ static inline void js_ws(JsonScan *j) {
     j->pos = i;
 }
 
-static int js_hex4(const unsigned char *p, size_t i, size_t len, unsigned *out) {
-    if (i + 4 > len) return 0;
-    unsigned v = 0;
-    for (int k = 0; k < 4; k++) {
-        unsigned char c = p[i + k];
-        unsigned d;
-        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
-        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
-        else return 0;
-        v = v * 16 + d;
-    }
-    *out = v;
-    return 1;
+static int64_t Iron_json_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next);
+static int64_t Iron_json_hex_quad(Iron_View_uint8_t data, int64_t at);
+
+int64_t Iron_jsonnative_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next) {
+    return Iron_json_escape_scalar(data, slash, limit, next);
+}
+
+int64_t Iron_jsonnative_hex_quad(Iron_View_uint8_t data, int64_t at) {
+    return Iron_json_hex_quad(data, at);
 }
 
 static size_t js_put_utf8(char *o, unsigned cp) {
@@ -962,50 +957,24 @@ static int js_string(JsonScan *j, int64_t op) {
         unsigned char c = p[i];
         if (c == '"') break;
         if (c == '\\') {
-            if (i + 1 >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
-            unsigned char e = p[i + 1];
-            switch (e) {
-                case '"': plain = false; o[on++] = '"'; i += 2; continue;
-                case '\\': plain = false; o[on++] = '\\'; i += 2; continue;
-                case '/': o[on++] = '/'; i += 2; continue;
-                case 'b': plain = false; o[on++] = '\b'; i += 2; continue;
-                case 'f': plain = false; o[on++] = '\f'; i += 2; continue;
-                case 'n': plain = false; o[on++] = '\n'; i += 2; continue;
-                case 'r': plain = false; o[on++] = '\r'; i += 2; continue;
-                case 't': plain = false; o[on++] = '\t'; i += 2; continue;
-                case 'u': {
-                    unsigned cp;
-                    if (!js_hex4(p, i + 2, len, &cp)) {
-                        js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "\\u must be followed by four hex digits");
-                        return 0;
-                    }
-                    size_t at = i;
-                    i += 6;
-                    if (cp >= 0xD800 && cp <= 0xDBFF) {
-                        unsigned lo;
-                        if (i + 1 < len && p[i] == '\\' && p[i + 1] == 'u' &&
-                            js_hex4(p, i + 2, len, &lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
-                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                            i += 6;
-                        } else {
-                            js_fail(j, IRON_ERR_JSON_BAD_STRING, at,
-                                    "lone high surrogate (\\uD800-\\uDBFF must be followed by a low surrogate)");
-                            return 0;
-                        }
-                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                        js_fail(j, IRON_ERR_JSON_BAD_STRING, at, "lone low surrogate");
-                        return 0;
-                    }
-                    /* \uXXXX decodes to at most 3 bytes for 6 input bytes and
-                     * a pair to 4 for 12, so the buffer bound holds. */
-                    if (cp < 0x20 || cp == 34 || cp == 92) plain = false;
-                    on += js_put_utf8(o + on, cp);
-                    continue;
+            Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)len};
+            int64_t next = (int64_t)i;
+            int64_t cp = Iron_json_escape_scalar(data, (int64_t)i, data.len, &next);
+            if (cp < 0) {
+                switch (cp) {
+                case -2: js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); break;
+                case -3: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "\\u must be followed by four hex digits"); break;
+                case -4: js_fail(j, IRON_ERR_JSON_BAD_STRING, i,
+                                 "lone high surrogate (\\uD800-\\uDBFF must be followed by a low surrogate)"); break;
+                case -5: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "lone low surrogate"); break;
+                default: js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "invalid escape sequence"); break;
                 }
-                default:
-                    js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "invalid escape sequence");
-                    return 0;
+                return 0;
             }
+            if (cp < 32 || cp == '"' || cp == '\\') plain = false;
+            on += js_put_utf8(o + on, (unsigned)cp);
+            i = (size_t)next;
+            continue;
         }
         if (c < 0x20) {
             js_fail(j, IRON_ERR_JSON_BAD_STRING, i, "control character in string (escape it)");
@@ -1180,35 +1149,13 @@ static size_t json_string_close(const uint8_t *p, size_t slash, size_t n) {
 }
 
 static size_t json_escape_bytes(const uint8_t *p, size_t *i, size_t close, char *out, bool *plain) {
-    size_t pos = *i;
-    if (close - pos < 2) return 0;
-    unsigned cp;
-    switch (p[pos + 1]) {
-        case '/': cp = '/'; break;
-        case '"': cp = '"'; break;
-        case '\\': cp = '\\'; break;
-        case 'b': cp = '\b'; break;
-        case 'f': cp = '\f'; break;
-        case 'n': cp = '\n'; break;
-        case 'r': cp = '\r'; break;
-        case 't': cp = '\t'; break;
-        case 'u': {
-            if (!js_hex4(p, pos + 2, close, &cp)) return 0;
-            pos += 4;
-            if (cp >= 0xd800 && cp <= 0xdbff) {
-                unsigned lo;
-                if (close - pos < 8 || p[pos + 2] != '\\' || p[pos + 3] != 'u' ||
-                    !js_hex4(p, pos + 4, close, &lo) || lo < 0xdc00 || lo > 0xdfff) return 0;
-                cp = 0x10000 + ((cp - 0xd800) << 10) + lo - 0xdc00;
-                pos += 6;
-            } else if (cp >= 0xdc00 && cp <= 0xdfff) return 0;
-            break;
-        }
-        default: return 0;
-    }
-    *i = pos + 2;
+    Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)close};
+    int64_t next = (int64_t)*i;
+    int64_t cp = Iron_json_escape_scalar(data, next, data.len, &next);
+    if (cp < 0) return 0;
+    *i = (size_t)next;
     if (cp < 32 || cp == '"' || cp == '\\') *plain = false;
-    return js_put_utf8(out, cp);
+    return js_put_utf8(out, (unsigned)cp);
 }
 
 /* Hash only chooses a candidate. The entire original spelling, including
