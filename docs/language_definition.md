@@ -4289,16 +4289,32 @@ summary, never against its body: the result of `wrap(&local)` borrows from
 function that resets the arena it is handed ends what was allocated in it.
 The message then names the callee and the line of it that makes it so
 (`` `Slot.set` keeps `x` in `self`, slot.iron:12 ``). A function value that
-is called is assumed to return or keep anything it is given. A local's
-address that a function leaves behind in a parameter or in a global, a
-pointer into an `rc` object, and what a closure passed to a callee does
-when it runs are not followed yet; the run-time checks of section 6.4
-still cover them.
+is called is assumed to return or keep anything it is given. A pointer
+into an `rc` object, and what a closure passed to a callee does when it
+runs are not followed yet; the run-time checks of section 6.4 still cover
+them.
 
 The summary of a function with an Iron body is inferred from the body, for
 the whole program at once: callees before callers, and functions that call
 each other until nothing changes. A call through an interface uses what
 any of its implementors may do.
+
+A place that outlives the function may not be given a value that borrows
+from one of its locals. Storage of the caller is such a place (`E0376`):
+what a pointer parameter points to, and `self` (`h.p = &x` with `h` a
+`*var Hub` parameter and `x` a local, or a call that stores `&x` there).
+So is a long-lived place, which the checker cannot follow at all
+(`E0378`): a global, and an `rc` object, reached through any handle or
+being built (`rc Ref(&x)`). The same holds for a list in one of them
+(`all.push(&x)`), for a value or a closure that holds such a pointer, and
+for a call to a function whose summary says it keeps the argument there
+(`escapes`): the message names the function and the line that stores it.
+A long-lived place may hold pointers to globals, values and `rc` handles;
+a pointer read back out of one is used freely. What a function does with
+a pointer it received as a parameter is its caller's to answer for, and a
+function value that is a parameter is taken only to use what it is given.
+A view kept in such a place is `E0369` on every build, and a pointer
+captured by a task or sent on a channel is `E0379`.
 
 A growable list is not added to, removed from or replaced while its
 elements are borrowed (`E0377`): while a `for` loop over it runs, and while
@@ -4644,8 +4660,9 @@ codes cited in this manual:
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
-| E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, in a borrow-checked function |
+| E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0378 | a value that borrows from a local stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |

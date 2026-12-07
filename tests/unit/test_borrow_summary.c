@@ -634,9 +634,19 @@ void test_function_values_are_pessimistic(void) {
         "        return 1\n"
         "    }\n"
         "}\n"
+        "object Hook {\n"
+        "    val f: func(*Int) -> *Int\n"
+        "}\n"
+        "func fire(h: Hook, x: *Int) -> *Int {\n"
+        "    val g = h.f\n"
+        "    return g(x)\n"
+        "}\n"
         "func main() {}\n");
-    /* Nothing is known of `f`: it may return what it is given, or keep it. */
-    expect_summary(res, "apply", "x>result, escapes(x)");
+    /* Nothing is known of what `f` returns. What it keeps is the caller's
+     * to answer for: the caller chose the function (B4). */
+    expect_summary(res, "apply", "x>result");
+    /* A function value found anywhere else may keep what it is given. */
+    expect_summary(res, "fire", "x>result, escapes(x)");
     /* The closure holds what it mentions. */
     expect_summary(res, "reader", "x>result");
 }

@@ -1,0 +1,1 @@
+error[E0378]: cannot pass a value that borrows from `x` to `attach`, which keeps it in a place that outlives the call

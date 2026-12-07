@@ -1,0 +1,23 @@
+-- B4: the callee stores its argument in a global, two calls down.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+var saved: ?*P = null
+
+func keep(p: *P) {
+    saved = p
+}
+
+func remember(p: *P) {
+    keep(p)
+}
+
+//iron:borrow
+func main() {
+    val x = P(1)
+    remember(&x)
+}

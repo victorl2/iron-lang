@@ -1,0 +1,1 @@
+error[E0376]: a value that borrows from `x` is stored in what `h` points to, which outlives `x`

@@ -636,6 +636,143 @@ void test_init_keeps_its_argument_in_the_new_value(void) {
         "the returned value borrows from `local`, which ends when the function returns");
 }
 
+/* ── B4: long-lived places (#963) ────────────────────────────────────────── */
+
+#define LONG                                                                 \
+    "var origin: P = P(0)\n"                                                 \
+    "var saved: ?*P = null\n"                                                \
+    "var all: [*P] = []\n"                                                   \
+    "func keep(p: *P) {\n"                                                   \
+    "    saved = p\n"                                                        \
+    "}\n"                                                                    \
+    "func keep_twice(p: *P) {\n"                                             \
+    "    keep(p)\n"                                                          \
+    "}\n"                                                                    \
+    "func look(p: *P) -> Int {\n"                                            \
+    "    return p.hp\n"                                                      \
+    "}\n"                                                                    \
+    "func run(p: *P, g: func(*P) -> Int) -> Int {\n"                         \
+    "    return g(p)\n"                                                      \
+    "}\n"                                                                    \
+    "func put(s: *var Slot, p: ?*P) {\n"                                     \
+    "    s.p = p\n"                                                          \
+    "}\n"
+
+static Iron_BorrowFunc *expect_code(const char *body, int code, const char *message) {
+    char src[4096];
+    snprintf(src, sizeof(src), "%s%s%s", TYPES, LONG, body);
+    Iron_BorrowResult *res = analyze(src);
+    Iron_BorrowFunc *f = find(res, "f");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, body);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_BORROW_STAMP_UNVERIFIED, f->stamp, body);
+    TEST_ASSERT_EQUAL_INT(code, f->reason_code);
+    TEST_ASSERT_EQUAL_STRING(message, f->reason_message);
+    TEST_ASSERT_EQUAL_INT(1, f->violations);
+    return f;
+}
+
+void test_pointer_to_a_local_stored_in_a_global(void) {
+    Iron_BorrowFunc *f = expect_code(
+        "func f() {\n"
+        "    val x = P(1)\n"
+        "    saved = &x\n"
+        "}\n",
+        IRON_ERR_BORROW_LONG_LIVED,
+        "cannot store a value that borrows from `x` in the global `saved`, which outlives it");
+    TEST_ASSERT_EQUAL_INT(17 + 18 + 3, (int)f->reason_span.line);
+}
+
+void test_pointer_to_a_local_pushed_to_a_global_list(void) {
+    expect_code(
+        "func f() {\n"
+        "    val x = P(1)\n"
+        "    val p = &x\n"
+        "    all.push(p)\n"
+        "}\n",
+        IRON_ERR_BORROW_LONG_LIVED,
+        "cannot store a value that borrows from `x` in the global `all`, which outlives it");
+}
+
+void test_value_holding_a_pointer_stored_in_a_global_field(void) {
+    expect_code(
+        "var slot: Slot = Slot()\n"
+        "func f() {\n"
+        "    val x = P(1)\n"
+        "    var mine = Slot()\n"
+        "    mine.p = &x\n"
+        "    slot = mine\n"
+        "}\n",
+        IRON_ERR_BORROW_LONG_LIVED,
+        "cannot store a value that borrows from `x` in the global `slot`, which outlives it");
+}
+
+void test_callee_keeps_its_argument_in_a_global(void) {
+    const char *src = TYPES LONG
+        "//iron:borrow\n"
+        "func f() {\n"
+        "    val x = P(1)\n"
+        "    keep_twice(&x)\n"
+        "}\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    const Iron_Diagnostic *d = first_error(IRON_ERR_BORROW_LONG_LIVED);
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_STRING(
+        "cannot pass a value that borrows from `x` to `keep_twice`, which keeps it in a place "
+        "that outlives the call", d->message);
+    /* The line of keep_twice that passes it on. */
+    TEST_ASSERT_EQUAL_STRING(
+        "`keep_twice` keeps `p` in a place that outlives the call, main.iron:25", d->label);
+}
+
+void test_local_stored_in_what_a_parameter_points_to(void) {
+    expect_code(
+        "func f(s: *var Slot) {\n"
+        "    val x = P(1)\n"
+        "    s.p = &x\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "a value that borrows from `x` is stored in what `s` points to, which outlives `x`");
+}
+
+void test_callee_stores_a_local_in_what_a_parameter_points_to(void) {
+    expect_code(
+        "func f(s: *var Slot) {\n"
+        "    val x = P(1)\n"
+        "    put(s, &x)\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "a value that borrows from `x` is stored in what `s` points to, which outlives `x`");
+}
+
+void test_long_lived_near_misses(void) {
+    char src[4096];
+    snprintf(src, sizeof(src), "%s%s%s", TYPES, LONG,
+        "func f(s: *var Slot, given: *P) -> Int {\n"
+        "    saved = &origin\n"             /* a pointer to a global */
+        "    all.push(&origin)\n"
+        "    keep(&origin)\n"
+        "    saved = given\n"               /* the caller answers for its own */
+        "    s.p = given\n"
+        "    put(s, &origin)\n"
+        "    val x = P(1)\n"
+        "    var mine = Slot()\n"
+        "    mine.p = &x\n"                 /* a local holds a pointer to a local */
+        "    put(&mine, &x)\n"
+        "    val back = saved\n"            /* read back: free to use */
+        "    var n = look(&x)\n"            /* lent for the call */
+        "    n += run(&x, func(p: *P) -> Int { return p.hp })\n"
+        "    if back != null {\n"
+        "        n += back.hp\n"
+        "    }\n"
+        "    return n\n"
+        "}\n");
+    Iron_BorrowResult *res = analyze(src);
+    Iron_BorrowFunc *f = find(res, "f");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, f->stamp);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -669,5 +806,12 @@ int main(void) {
     RUN_TEST(test_what_a_value_holds_ends_with_what_it_points_to);
     RUN_TEST(test_method_gives_out_its_receiver);
     RUN_TEST(test_init_keeps_its_argument_in_the_new_value);
+    RUN_TEST(test_pointer_to_a_local_stored_in_a_global);
+    RUN_TEST(test_pointer_to_a_local_pushed_to_a_global_list);
+    RUN_TEST(test_value_holding_a_pointer_stored_in_a_global_field);
+    RUN_TEST(test_callee_keeps_its_argument_in_a_global);
+    RUN_TEST(test_local_stored_in_what_a_parameter_points_to);
+    RUN_TEST(test_callee_stores_a_local_in_what_a_parameter_points_to);
+    RUN_TEST(test_long_lived_near_misses);
     return UNITY_END();
 }

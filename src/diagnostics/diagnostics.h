@@ -696,9 +696,9 @@ void iron_diag_set_user_start_line(uint32_t line);
  * numbers reserved, emitted as each rule lands. */
 #define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `RawPtr`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */
 #define IRON_ERR_BORROW_CONSUMED          375   /* B2: use of a binding after it was freed, moved or awaited */
-#define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone */
+#define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone, or stored in storage of the caller that outlives it */
 #define IRON_ERR_BORROW_STRUCTURAL        377   /* B3: a list changed, directly or by a called function, while a `for` loop over it runs or a call holds a pointer to one of its elements; a pointer into a nullable used after it may be null */
-#define IRON_ERR_BORROW_LONG_LIVED        378   /* reserved (#954) B4: a loan that is not of a global stored in a long-lived place */
+#define IRON_ERR_BORROW_LONG_LIVED        378   /* B4: a value that borrows from a local stored in a global or an `rc` object, or passed to a function that keeps it in one */
 #define IRON_ERR_BORROW_NOT_SENDABLE      379   /* B7: a task captures, or a channel is sent, a value that is not sendable; a captured `var` written while the other thread may use it */
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* reserved (#954) strict: a call can reach an unverified function */
