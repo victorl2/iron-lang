@@ -232,6 +232,17 @@ pub func json_quote_escape_mask(data: Bytes) -> UInt64 {
     return 0
 }
 
+// Decode the known digit widths using little-endian reads. The caller's
+// SIMD classifier has validated every digit, separator and leading zero.
+//iron:inline
+pub func json_group_magnitude(word: UInt64, width: Int) -> UInt64 {
+    if width < 1 or width > 8 { return 0 }
+    val digits = (word & 0x0f0f0f0f0f0f0f0f) << ((8 - width) << 3)
+    val pairs = (digits * 10 + (digits >> 8)) & 0x00ff00ff00ff00ff
+    val groups = (pairs * 100 + (pairs >> 16)) & 0x0000ffff0000ffff
+    return (groups & 65535) * 10000 + (groups >> 32)
+}
+
 // Locate the first raw quote, escape or control and validate every UTF-8
 // byte in the preceding span. Carry newly required continuation lanes into
 // the next block, including when a truncated tail ends the input.

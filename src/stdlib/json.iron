@@ -133,6 +133,8 @@ func JsonNative.start_shape(storage: rc JsonBuildContext?, slot: Int) -> rc Json
 func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: Json) {}
 func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
 func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
+func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
+func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
 func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.pooled_object(storage: rc JsonBuildContext?, var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.own_array(var values: [Json]) -> Json {}
@@ -1578,17 +1580,8 @@ object JsonTreeReader {
             if spaces != 0 and (((block == U8x64.splat(space)).bits() & spaces) != spaces) { break }
             val next = p + step
             if bytes[next] != 45 and (bytes[next] < 48 or bytes[next] > 57) { break }
-            while p < next {
-                val word = bytes.load_u64_le_or(p, 0)
-                var v: UInt64 = 0
-                if width <= 8 { v = self.magnitude(word, width) }
-                else {
-                    val last = bytes.load_u64_le_or(p + width - 8, 0)
-                    v = self.magnitude(word, width - 8) * 100000000 + self.magnitude(last, 8)
-                }
-                values.push(Json(JsonNode.Int(Int(v))))
-                p += stride
-            }
+            if not JsonNative.push_digits(bytes, p, width, stride, count, values) { break }
+            p = next
         }
         return p
     }
@@ -1700,7 +1693,7 @@ object JsonTreeReader {
             if kb < 0 or close >= n or bytes[close] != 93 { break }
             val comma = Json.skip_space(bytes, close + 1)
             if comma >= n or bytes[comma] != 44 { break }
-            values.push(JsonNative.pooled_pair(self.storage, ka, a, kb, b))
+            JsonNative.push_pair(self.storage, values, ka, a, kb, b)
             p = Json.skip_space(bytes, comma + 1)
         }
         self.pos = p
@@ -1793,8 +1786,8 @@ object JsonTreeReader {
             if comma >= n or bytes[comma] != 44 { break }
             val a = self.row_bits(bytes, p, left)
             val b = self.row_bits(bytes, p, right)
-            values.push(JsonNative.pooled_pair(self.storage, 3 + Int(left.fraction != 0), a,
-                                                3 + Int(right.fraction != 0), b))
+            JsonNative.push_pair(self.storage, values, 3 + Int(left.fraction != 0), a,
+                                 3 + Int(right.fraction != 0), b)
             p = Json.skip_space(bytes, comma + 1)
         }
         self.pos = p

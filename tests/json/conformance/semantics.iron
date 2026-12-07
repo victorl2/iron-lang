@@ -284,6 +284,23 @@ func parsed_page_ownership(t: Tally) {
     ok(t, "moved lists grow independently", values[1].to_string() == "[1,2,3]" and keys.len() == 3, "mutable after page release")
 }
 
+func parsed_integer_batches(t: Tally) {
+    val widths = ["0", "7", "13", "127", "1023", "83001", "102381", "7000001", "72000123",
+                  "123456789", "4278190080", "21234567890", "998877665544", "1379988998877",
+                  "12340098765001", "123456789765432", "7896543210123456"]
+    for digits in widths {
+        val tail = digits.to_int()
+        val doc = parsed("[0,1,2,3," + (digits + ", ").repeat(201) + digits + ",-1,2.5]")
+        ok(t, "direct integer list writes {digits}", doc.len() == 208 and doc.at(4).int_or(-2) == tail and
+           doc.at(71).int_or(-2) == tail and doc.at(205).int_or(-2) == tail and
+           doc.at(206).int_or(-2) == -1 and doc.at(207).float_or(-1.0) == 2.5,
+           "first batch, later batch, final partial batch and mixed values")
+        doc.set_at(71, Json.int(-3))
+        ok(t, "direct integer slots remain independent {digits}", doc.at(70).int_or(-2) == tail and
+           doc.at(71).int_or(-2) == -3 and doc.at(72).int_or(-2) == tail, "in-place update")
+    }
+}
+
 func variable_numeric_rows(t: Tally) {
     val long_row = "[123.456789012345678, -456.123456789012345]"
     val inputs = "[" + (long_row + ",").repeat(64) + "[1, -0.0], [ 8.5, 17 ], " +
@@ -562,6 +579,7 @@ func main() {
     parsed_container_ownership(t)
     parsed_page_ownership(t)
     variable_numeric_rows(t)
+    parsed_integer_batches(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

@@ -131,12 +131,14 @@ Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values) {
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
 }
 
-static inline Iron_Json json_number_value(int64_t tag, uint64_t bits) {
-    if (tag == IRON_JSON_OP_INT)
-        return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Int, .data.Int._0 = (int64_t)bits}};
-    double value;
-    memcpy(&value, &bits, sizeof(value));
-    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Float, .data.Float._0 = value}};
+static inline void json_store_number(Iron_Json *slot, int64_t kind, uint64_t bits) {
+    if (kind == IRON_JSON_OP_INT) {
+        slot->node.tag = Iron_JsonNode_TAG_Int;
+        slot->node.data.Int._0 = (int64_t)bits;
+    } else {
+        slot->node.tag = Iron_JsonNode_TAG_Float;
+        memcpy(&slot->node.data.Float._0, &bits, sizeof(bits));
+    }
 }
 
 static void json_drop_pair(void *p) {
@@ -208,13 +210,74 @@ static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext
     return state ? &state->page : NULL;
 }
 
-Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
+static inline Iron___RcList__Json *json_pair_cell(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     void *items;
     Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state), sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
     array->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
-    array->items.items[0] = json_number_value(k1, a);
-    array->items.items[1] = json_number_value(k2, b);
-    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
+    json_store_number(&array->items.items[0], k1, a);
+    json_store_number(&array->items.items[1], k2, b);
+    return array;
+}
+
+Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a,
+                                    int64_t k2, uint64_t b) {
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_cell(state, k1, a, k2, b)}};
+}
+
+static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
+    IRON_LIST_CANCEL_SPARE(out);
+    size_t limit = PTRDIFF_MAX / sizeof(Iron_Json);
+    size_t used = (size_t)out->count;
+    if (used > limit || n > limit - used) iron_oom_abort("JSON numeric array");
+    size_t need = used + n;
+    size_t cap = (size_t)out->capacity;
+    if (need > cap) {
+        size_t next = cap <= limit / 2 ? 2 * cap : limit;
+        if (next < need) next = need;
+        if (next < 8) next = 8;
+        void *items = IRON_LIST_REALLOC(Iron_Json, out->storage_align, out->items,
+                                        cap * sizeof(Iron_Json), next * sizeof(Iron_Json));
+        if (!items) iron_oom_abort("JSON numeric array");
+        out->items = items;
+        out->capacity = (int64_t)next;
+    }
+    out->count = (int64_t)need;
+    return out->items + used;
+}
+
+void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out,
+                               int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
+    Iron_Json *slot = json_slots(out, 1);
+    slot->node.tag = Iron_JsonNode_TAG_Arr;
+    slot->node.data.Arr._0 = json_pair_cell(state, k1, a, k2, b);
+}
+
+/* The Iron classifier has checked all digits, separators and leading zeroes.
+ * Write their values straight to final independently addressable Json slots. */
+static uint64_t Iron_json_group_magnitude(uint64_t word, int64_t width);
+static inline uint64_t json_magnitude8(const uint8_t *p, unsigned width) {
+    uint64_t word;
+    memcpy(&word, p, sizeof(word));
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    word = __builtin_bswap64(word);
+#endif
+    return Iron_json_group_magnitude(word, (int64_t)width);
+}
+
+bool Iron_jsonnative_push_digits(Iron_View_uint8_t bytes, int64_t start, int64_t width, int64_t stride,
+                                int64_t count, Iron_List_Iron_Json *out) {
+    if (width < 1 || width > 16 || stride <= width || stride > width + 2 || count < 1 || count > 32 ||
+        start < 0 || start > bytes.len || (count - 1) * stride + (width < 8 ? 8 : width) > bytes.len - start)
+        return false;
+    Iron_Json *slots = json_slots(out, (size_t)count);
+    for (int64_t i = 0; i < count; ++i) {
+        const uint8_t *src = bytes.ptr + start + i * stride;
+        uint64_t mag = width <= 8 ? json_magnitude8(src, (unsigned)width) :
+            json_magnitude8(src, (unsigned)width - 8) * UINT64_C(100000000) + json_magnitude8(src + width - 8, 8);
+        slots[i].node.tag = Iron_JsonNode_TAG_Int;
+        slots[i].node.data.Int._0 = (int64_t)mag;
+    }
+    return true;
 }
 
 Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
