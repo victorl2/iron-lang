@@ -4,7 +4,12 @@
 #ifndef IRON_JSON_OBJECT_SEQUENCE_H
 #define IRON_JSON_OBJECT_SEQUENCE_H
 
-enum { JSON_STREAM_BLOCKS = 2048, JSON_STREAM_HINTS = 512 };
+enum {
+    JSON_STREAM_BLOCKS = 2048,
+    JSON_STREAM_HINTS = 512,
+    JSON_STREAM_INITIAL_MEMBERS = 8,
+    JSON_STREAM_PACKED_GROW_LIMIT = 32
+};
 
 typedef struct {
     Iron_Optional_Iron_JsonBuildContext_ handle;
@@ -410,10 +415,22 @@ general_value:
     return state;
 }
 
-static void json_stream_grow_object(Iron_JsonObject *obj) {
+static Iron_JsonObject *json_stream_grow_object(JsonObjectStream *stream, Iron_JsonObject *obj) {
     size_t capacity = (size_t)obj->keys.capacity;
     if (capacity > PTRDIFF_MAX / sizeof(Iron_Json) / 2) iron_oom_abort("JSON record members");
-    size_t next = capacity ? capacity * 2 : 4;
+    size_t next = capacity ? capacity * 2 : JSON_STREAM_INITIAL_MEMBERS;
+    /* The builder has the only reference, and all capacity slots are
+     * initialized. Move both lists into one packed allocation and clear
+     * the old counts before releasing their now-empty storage. Keep
+     * large objects on the ordinary list growth path. */
+    if (capacity <= JSON_STREAM_PACKED_GROW_LIMIT && obj->keys.storage_align == IRON_LIST_PACKED) {
+        Iron_JsonObject *larger = json_stream_new_object(stream, next);
+        memcpy(larger->keys.items, obj->keys.items, capacity * sizeof(Iron_String));
+        memcpy(larger->values.items, obj->values.items, capacity * sizeof(Iron_Json));
+        obj->keys.count = obj->values.count = 0;
+        iron_rc_release(obj);
+        return larger;
+    }
     void *keys = IRON_LIST_REALLOC(Iron_String, obj->keys.storage_align, obj->keys.items,
                                   capacity * sizeof(Iron_String), next * sizeof(Iron_String));
     if (!keys) iron_oom_abort("JSON record keys");
@@ -424,6 +441,7 @@ static void json_stream_grow_object(Iron_JsonObject *obj) {
     if (!values) iron_oom_abort("JSON record values");
     obj->values.items = values;
     obj->values.capacity = (int64_t)next;
+    return obj;
 }
 
 static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsigned depth,
@@ -443,7 +461,7 @@ static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsig
                                 (depth * UINT64_C(15109941189107272237))) >> 55);
     size_t capacity = stream->capacities[slot];
     if (s[p] == '}') capacity = 0;
-    else if (!capacity) capacity = 4;
+    else if (!capacity) capacity = JSON_STREAM_INITIAL_MEMBERS;
     else if (capacity >= 8) capacity = (capacity + 3) & ~(size_t)3;
     Iron_JsonObject *object = json_stream_new_object(stream, capacity);
     size_t fields = 0;
@@ -452,7 +470,7 @@ static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsig
         for (;;) {
             if (p >= n || s[p] != '"') goto bad;
             if (fields >= capacity) {
-                json_stream_grow_object(object);
+                object = json_stream_grow_object(stream, object);
                 capacity = (size_t)object->keys.capacity;
             }
             JsonStreamPosition state = json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent);
