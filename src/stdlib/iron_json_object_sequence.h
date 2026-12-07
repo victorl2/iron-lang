@@ -105,9 +105,49 @@ static inline Iron_JsonObject *json_stream_new_object(JsonObjectStream *stream, 
     return json_init_object_lists(obj, iron_rc_inline_items(obj, members), capacity, values);
 }
 
-/* All checked short strings have at least one full inline payload readable
- * from the input. The terminator and the immutable JSON flags have the same
- * representation as strings produced by the general decoder. */
+#if defined(__clang__) && defined(__x86_64__) && UINTPTR_MAX == UINT64_MAX && !defined(IRON_SIMD_SCALAR)
+typedef uint8_t JsonStreamInlineWord __attribute__((ext_vector_type(32)));
+enum { JSON_STREAM_INLINE_READ = sizeof(JsonStreamInlineWord) };
+_Static_assert(sizeof(Iron_String) == JSON_STREAM_INLINE_READ && IRON_STRING_SSO_MAX == 23 &&
+               offsetof(struct iron_string_sso_storage, len) == IRON_STRING_SSO_MAX + 1,
+               "packed JSON text requires the x86-64 string layout");
+
+/* A window into these bytes keeps exactly length source lanes. Clearing
+ * the rest supplies the C terminator, including at full inline capacity. */
+static const uint8_t json_stream_prefix_mask[24 + JSON_STREAM_INLINE_READ] = {
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+};
+
+static inline void json_stream_inline(const uint8_t *bytes, size_t length, Iron_String *out) {
+    JsonStreamInlineWord word, mask;
+    memcpy(&word, bytes, sizeof(word));
+    memcpy(&mask, json_stream_prefix_mask + 24 - length, sizeof(mask));
+    word &= mask;
+    memcpy(out, &word, sizeof(word));
+    uint16_t metadata = (uint16_t)((length << 8) | ((length < IRON_STRING_SSO_MAX) * IRON_STRING_JSON_PLAIN));
+    memcpy((uint8_t *)out + IRON_STRING_SSO_MAX, &metadata, sizeof(metadata));
+}
+
+static inline void json_stream_init_ascii(Iron_String *out, char *data, size_t length, void *page) {
+    _Static_assert(offsetof(struct iron_string_heap_storage, byte_length) == 8 &&
+                   offsetof(struct iron_string_heap_storage, codepoint_count) == 12 &&
+                   offsetof(struct iron_string_heap_storage, _padding) == 16,
+                   "packed page metadata requires adjacent x86-64 length fields");
+    /* ASCII has equal byte and codepoint counts. The next little-endian
+     * word holds the concat byte, the page offset and the immutable flags. */
+    uint64_t lengths = (uint64_t)length * UINT64_C(0x100000001);
+    uint32_t offset = (uint32_t)(data - (char *)page);
+    uint64_t flags = 1 | IRON_STRING_PAGED | IRON_STRING_JSON_PLAIN;
+    uint64_t properties = ((uint64_t)offset << 8) | (flags << 56);
+    data[length] = 0;
+    out->heap.data = data;
+    memcpy((uint8_t *)out + offsetof(struct iron_string_heap_storage, byte_length), &lengths, sizeof(lengths));
+    memcpy((uint8_t *)out + offsetof(struct iron_string_heap_storage, _padding), &properties, sizeof(properties));
+}
+#else
+enum { JSON_STREAM_INLINE_READ = sizeof(((Iron_String *)0)->sso.data) };
+
 static inline void json_stream_inline(const uint8_t *bytes, size_t length, Iron_String *out) {
     memcpy(out->sso.data, bytes, sizeof(out->sso.data));
     out->sso.data[length] = 0;
@@ -115,10 +155,15 @@ static inline void json_stream_inline(const uint8_t *bytes, size_t length, Iron_
     if (length < IRON_STRING_SSO_MAX) out->heap.flags = IRON_STRING_JSON_PLAIN;
 }
 
+static inline void json_stream_init_ascii(Iron_String *out, char *data, size_t length, void *page) {
+    iron_string_init_on_page(out, data, length, page, (uint32_t)length, IRON_STRING_JSON_PLAIN);
+}
+#endif
+
 static void json_stream_copy_long(JsonObjectStream *stream, size_t start, size_t length, Iron_String *out) {
     char *destination = length <= 2048 ? json_stream_reserve(stream, length + 1, false) : NULL;
     if (destination) {
-        iron_string_init_on_page(out, destination, length, stream->allocation.window.page, (uint32_t)length, IRON_STRING_JSON_PLAIN);
+        json_stream_init_ascii(out, destination, length, stream->allocation.window.page);
     } else {
         json_stream_commit(stream);
         iron_string_alloc_paged(out, length, &destination, &stream->builder->page);
@@ -135,7 +180,7 @@ static inline void json_stream_copy_text(JsonObjectStream *stream, size_t start,
 
 static inline bool json_stream_string(JsonObjectStream *stream, size_t *position, Iron_String *out) {
     size_t start = *position + 1;
-    if (stream->length - start >= sizeof(out->sso.data)) {
+    if (stream->length - start >= JSON_STREAM_INLINE_READ) {
         size_t end = json_stream_stop(stream, start);
         if (end < stream->length && stream->bytes[end] == '"') {
             size_t length = end - start;
@@ -153,7 +198,7 @@ static inline bool json_stream_string(JsonObjectStream *stream, size_t *position
 
 static inline bool json_stream_key(JsonObjectStream *stream, size_t *position, Iron_String *out) {
     size_t start = *position + 1;
-    if (stream->length - start >= sizeof(out->sso.data)) {
+    if (stream->length - start >= JSON_STREAM_INLINE_READ) {
         size_t end = json_stream_stop(stream, start);
         size_t length = end - start;
         if (length <= IRON_STRING_SSO_MAX && end < stream->length && stream->bytes[end] == '"') {
@@ -247,7 +292,7 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
     void *page = stream->allocation.window.page;
     unsigned strings = 0;
     JsonStreamPosition state = JSON_STREAM_KEY;
-    while (fields < capacity && n - p >= 32) {
+    while (fields < capacity && n - p >= 32 && n - p > JSON_STREAM_INLINE_READ) {
         size_t key = p + 1;
         size_t offset = json_stream_mask_offset(stream, key);
         const uint8_t *mask = (const uint8_t *)stream->marks + (offset >> 3);
@@ -267,7 +312,7 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
         Iron_JsonNode *node = &values[fields].node;
         if (kind == '"') {
             size_t first = value + 1;
-            if (n - first < sizeof(node->data.Str._0.sso.data)) break;
+            if (n - first < JSON_STREAM_INLINE_READ) break;
             /* The verified punctuation places the value's opening quote
              * three bytes after the closing key quote. Both fit in this
              * word for an inline key. The next stop terminates plain text. */
@@ -281,7 +326,7 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
             if (bytes <= IRON_STRING_SSO_MAX) {
                 json_stream_inline(s + first, bytes, out);
             } else if (text && bytes < 2048 && (size_t)(limit - text) > bytes) {
-                iron_string_init_on_page(out, text, bytes, page, (uint32_t)bytes, IRON_STRING_JSON_PLAIN);
+                json_stream_init_ascii(out, text, bytes, page);
                 json_stream_copy_heap_bytes(text, s + first, bytes);
                 text += bytes + 1;
                 ++strings;
