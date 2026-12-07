@@ -402,6 +402,21 @@ func large(t: Tally) {
     ok(t, "16 MB string", sback.error == 0 and sback.value.string_or("") == long, "a long string with escapes")
 }
 
+func repeated_validation(t: Tally) {
+    val key = "\"label\":\"" + "x".repeat(86) + "\""
+    val item = "\{" + key + ",\"child\":[true, false]}"
+    val prefix = "[" + (item + ",").repeat(1400)
+    val depth = JsonLimits(3, -1)
+    ok(t, "repeated containers", Json.validate_with(prefix + item + "]", depth), "equal siblings")
+    ok(t, "repeated container depth", not Json.validate_with(prefix + "[" + item + "]]", depth),
+       "the same bytes at a deeper level exceed the limit")
+    ok(t, "repeated container tail", not Json.validate(prefix + item + ",]"), "comma after the final replay")
+    val different = "\{" + key + ",\"child\":[true, 1e999]}"
+    ok(t, "repeated container differs", not Json.validate(prefix + different + "]"), "late nonfinite number")
+    ok(t, "repeated container key", not Json.validate(prefix + "\{" + item + ":0}]"),
+       "a previously valid object cannot be an object key")
+}
+
 func reader(t: Tally) {
     var r = JsonReader("\{\"id\": 7, \"tags\": [\"a\", 2, null], \"x\": \{\"y\": [1, \{\"z\": 1}]}, \"f\": 1.5}")
     var id = 0
@@ -450,6 +465,7 @@ func main() {
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)
+    repeated_validation(t)
     tape_word_pages(t)
     limits(t)
     built_deep(t)

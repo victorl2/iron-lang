@@ -99,6 +99,10 @@ accepts the same limits as `Json.parse_with`. For example,
 `Json.validate_with(body, JsonLimits(32, 1048576))` accepts a complete
 document up to 32 levels deep and one MiB in size. It checks grammar,
 UTF-8, escape sequences and numeric range without building a tree or tape.
+For large inputs with repeated containers, the validator can index previously
+checked values during the call. It compares all bytes before reusing a result
+and checks the depth at the new location. The index uses at most 32 KiB.
+
 Use `Json.parse` or `JsonDoc` when you also need a diagnostic.
 
 Both validation calls select the SIMD scanner automatically on x86 with

@@ -451,14 +451,172 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
     return base
 }
 
+// Sample overlapping 64-byte prefixes at container openers throughout a large
+// input. A repeated prefix enables an index for this validation call. Sampling
+// observes raw bytes, including quotes. A false positive only costs the index.
+//iron:inline
+func Json.reuse_worthwhile(data: Bytes) -> Bool {
+    val n = data.len()
+    if n < 131072 or n >= (1 << 32) { return false }
+    var first = U32x16.zero()
+    var second = U32x16.zero()
+    val step = (n - 640) / 16
+    var matches = 0
+    var start = 0
+    while start < n - 640 {
+        var offset = start
+        while offset < start + 512 {
+            val sample = U8x64.load(data, offset)
+            var opens = ((sample | 32) == 123).bits()
+            while opens != 0 {
+                val at = offset + opens.trailing_zeros()
+                val body = U8x64.load(data, at)
+                val open = ((body | 32) == 123).bits() & ~UInt64(1)
+                val close = ((body | 32) == 125).bits()
+                val shape = open | close
+                // Ignore short containers that cannot provide a reusable block.
+                if ((shape & (UInt64(0) - shape)) & close) == 0 {
+                    val word = data.load_u64_le_or(at + 16, 0) ^ data.load_u64_le_or(at + 43, 0)
+                    val slot = Int((word * UInt64(0x60bee2bee120fc15)) >> 59) & 31
+                    var previous = Int(first[slot & 15])
+                    if slot >= 16 { previous = Int(second[slot & 15]) }
+                    if previous != 0 and (U8x64.load(data, previous - 1) == body).all() {
+                        matches += 1
+                        if matches == 8 { return true }
+                    } elif slot < 16 {
+                        first = first.with(slot & 15, UInt32(at + 1))
+                    } else {
+                        second = second.with(slot & 15, UInt32(at + 1))
+                    }
+                }
+                opens = opens.clear_lowest_bit()
+            }
+            offset += 64
+        }
+        start += step
+    }
+    return false
+}
+
+// A radix tree over previously closed containers in this immutable input.
+// The low bit distinguishes an internal edge from a leaf. An internal edge
+// stores a 14-bit byte offset, the high/low nibble selector and the base of
+// its 16 children. A leaf stores the starting offset, depth and byte length.
+// The table has 256 roots and uses at most 32 KiB per enabled call.
+object JsonValidatedContainers {
+    var links: [UInt64]
+    var used: Int
+
+    init(enabled: Bool) {
+        self.links = []
+        self.used = 256
+        if enabled {
+            self.links.spare(4096)
+            self.links.commit(4096)
+        }
+    }
+
+    //iron:inline
+    readonly func find(data: Bytes, start: Int) -> (Int, UInt64) {
+        val links = self.links.view()
+        if links.len() != 4096 { return (-1, UInt64(0)) }
+        val a = data.load_u64_le_or(start, 0)
+        val b = data.load_u64_le_or(start + 8, 0)
+        var slot = Int(((a ^ b.rotate_left(13)) * UInt64(0x60bee2bee120fc15)) >> 56)
+        val body = data.slice(start, data.len())
+        var entry = links[slot & 4095]
+        while (entry & 1) != 0 {
+            val node = Int(entry >> 18) & 4080
+            val offset = Int((entry >> 2) & 16383)
+            if offset >= body.len() { return (-1, UInt64(0)) }
+            val branch = Int((UInt64(body[offset]) >> Int((entry << 1) & 4)) & 15)
+            slot = node + branch
+            entry = links[slot & 4095]
+        }
+        return (slot, entry)
+    }
+
+    func remember(data: Bytes, start: Int, length: Int, depth: Int, hint: Int) {
+        var parent = hint
+        if parent < 0 { return }
+        val links = self.links.view_mut()
+        if links.len() != 4096 { return }
+        var old = links[parent & 4095]
+        // A nested insertion can split the leaf saved at the opener.
+        if (old & 1) != 0 {
+            val (slot, entry) = self.find(data, start)
+            if slot < 0 { return }
+            parent = slot
+            old = entry
+        }
+        val leaf = (UInt64(start) << 21) | (UInt64(depth) << 17) | (UInt64(length) << 1)
+        if old == 0 {
+            links[parent & 4095] = leaf
+            return
+        }
+        // A full table still serves lookups. Only future insertions stop.
+        if self.used > 4096 - 16 { return }
+        val existing = Int(old >> 21)
+        var limit = Int((old >> 1) & 65535)
+        if length < limit { limit = length }
+        var offset = 0
+        while offset < limit {
+            val va = U8x64.load_or(data, existing + offset, UInt8(0))
+            val vb = U8x64.load_or(data, start + offset, UInt8(0))
+            val diff = (va != vb).bits()
+            if diff != 0 {
+                val lane = diff.trailing_zeros() & 63
+                if offset + lane >= limit { return }
+                val branch_offset = offset + lane
+                val ca = UInt64(va[lane])
+                val cb = UInt64(vb[lane])
+                var shift = 0
+                if ((ca ^ cb) & 15) == 0 { shift = 4 }
+                val node = self.used
+                self.used += 16
+                links[(node + Int((ca >> shift) & 15)) & 4095] = old
+                links[(node + Int((cb >> shift) & 15)) & 4095] = leaf
+                links[parent & 4095] = (UInt64(node) << 18) | (UInt64(branch_offset) << 2) | UInt64(shift >> 1) | 1
+                return
+            }
+            offset += 64
+        }
+    }
+}
+
+// A routing hit only identifies a candidate. Compare every byte, and accept
+// a replay only at an equal or shallower depth so the previously checked
+// inner nesting still fits the caller's depth limit.
+//iron:inline
+func Json.validated_match(data: Bytes, start: Int, depth: Int, entry: UInt64) -> Int {
+    val length = Int((entry >> 1) & 65535)
+    if length < 64 or length > data.len() - start or depth > Int((entry >> 17) & 15) { return 0 }
+    val previous = Int(entry >> 21)
+    if data.slice(start, start + length).equals(data.slice(previous, previous + length)) { return length }
+    return 0
+}
+
 // Validate both the bytes and the JSON grammar in 64-byte blocks. Strings
 // contribute one token at their opening quote. Short integers need no
 // conversion. Only brackets and exceptional atoms require individual visits.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_blocks(text: String, max_depth: Int) -> Bool {
+    if Json.reuse_worthwhile(text.bytes()) {
+        return json_validate_blocks_impl(text, max_depth, true)
+    }
+    return json_validate_blocks_impl(text, max_depth, false)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool) -> Bool {
     val data = text.bytes()
     val n = data.len()
     var stack = JsonContainerStack()
+    var opened_at = U32x16.zero()
+    var known = JsonValidatedContainers(enabled)
+    var leaf_slots = I16x16.zero()
+    var replayed_close = -1
     var string_carry: UInt64 = 0
     var escape_carry: UInt64 = 0
     var atom_carry: UInt64 = 0
@@ -508,11 +666,13 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
         val brackets_mask = ((kind & 8) != 0).bits() & outside
         val opens_or_commas = ((kind & 80) != 0).bits() & outside
         val objects_or_colons = ((kind & 132) != 0).bits() & outside
-        val opens = brackets_mask & opens_or_commas
-        val closes = brackets_mask & ~opens_or_commas
-        val objects = brackets_mask & objects_or_colons
-        val commas = opens_or_commas & ~brackets_mask
-        val colons = objects_or_colons & ~brackets_mask
+        var opens = brackets_mask & opens_or_commas
+        var closes = brackets_mask & ~opens_or_commas
+        var range_mask: UInt64 = 0xffffffffffffffff
+        var next_base = base + 64
+        var objects = brackets_mask & objects_or_colons
+        var commas = opens_or_commas & ~brackets_mask
+        var colons = objects_or_colons & ~brackets_mask
         val atoms = ((kind & 31) == 0).bits() & outside
         val starts = atoms & ~((atoms << 1) | atom_carry)
         // The low run of set bits continues the preceding block's last atom.
@@ -577,21 +737,59 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
             val is_object = (objects & bit) != 0
             if (opens & bit) != 0 {
                 if stack.depth >= max_depth { return false }
+                if enabled and stack.depth < 16 {
+                    val at = base + brackets.trailing_zeros()
+                    opened_at = opened_at.with(stack.depth & 15, UInt32(at))
+                    if n - at >= 64 {
+                        val (parent, entry) = known.find(data, at)
+                        leaf_slots = leaf_slots.with(stack.depth & 15, Int16(parent))
+                        val length = Json.validated_match(data, at, stack.depth, entry)
+                        if length != 0 {
+                            // Feed the opener through this block's grammar and
+                            // resume at the verified matching close. This also
+                            // checks where the value appears in its parent.
+                            range_mask = bit | (bit - 1)
+                            next_base = at + length - 1
+                            replayed_close = next_base
+                            string_carry = 0
+                            escape_carry = 0
+                            utf8_carry = 0
+                            atom_carry = 0
+                            paired_low = -1
+                            opens &= range_mask
+                            closes &= range_mask
+                            commas &= range_mask
+                            colons &= range_mask
+                            objects &= range_mask
+                            remaining = 0
+                            stack.push(is_object)
+                            break
+                        }
+                    }
+                }
                 stack.push(is_object)
             } else {
                 if stack.depth == 0 or ((stack.objects & 1) != 0) != is_object { return false }
                 stack.pop()
+                if enabled and stack.depth < 16 {
+                    val start = Int(opened_at[stack.depth & 15])
+                    val end = base + brackets.trailing_zeros()
+                    val length = end + 1 - start
+                    if length >= 64 and length < 16384 and end != replayed_close {
+                        known.remember(data, start, length, stack.depth, Int(leaf_slots[stack.depth & 15]))
+                    }
+                }
             }
             brackets = brackets.clear_lowest_bit()
         }
         if stack.depth == 0 and remaining != 0 { return false }
         if (stack.objects & 1) != 0 { object_commas |= remaining }
 
-        val strings = inside & quotes
-        val values = strings | starts | opens
+        val strings = inside & quotes & range_mask
+        val values = strings | (starts & range_mask) | opens
         val tokens = values | closes | colons | commas
-        base += 64
-        if string_carry == 0 and block[63] == 32 and base < n {
+        base = next_base
+        if range_mask == 0xffffffffffffffff and string_carry == 0 and block[63] == 32 and base < n {
             if Target.has(CpuFeature.Avx2) {
                 // One AVX2 comparison skips an indentation run. The sentinel
                 // caps the advance at 32 even when every lane is a space.
