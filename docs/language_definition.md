@@ -3115,6 +3115,11 @@ on.
 
 #### 6.9.3 Raw memory stays in vouched functions
 
+An object field or enum payload can carry raw memory through a parameter
+even when the function only reads a scalar sibling. A vouched object may
+encapsulate a private raw field. Reading that field still requires a vouched
+function.
+
 A borrow-checked function may not obtain an unchecked pointer: a parameter,
 a result, a field or an element whose type holds `*unchecked T` or
 `RawPtr`, or a call that yields one such as `Box.unwrap()`, `RawPtr.of(x)`
