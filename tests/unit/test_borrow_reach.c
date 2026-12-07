@@ -364,7 +364,7 @@ void test_report(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"fully_verified\": {\"package\": 3, \"vendor\": 0, \"stdlib\": 0}"), json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
-        "\"foreign_boundary\": {\"runtime\": 0, \"extern\": 1, "
+        "\"foreign_boundary\": {\"runtime\": 0, \"extern\": 1, \"assumed\": 0, "
         "\"functions\": [{\"name\": \"getpid\", \"kind\": \"extern\"}]}"), json);
     /* What a function calls there itself. */
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"foreign\": [\"getpid\"]"), json);
@@ -372,6 +372,36 @@ void test_report(void) {
     TEST_ASSERT_EQUAL_INT(0, find(res, "a")->foreign_call_count);
     TEST_ASSERT_EQUAL_INT(1, res->foreign_count);
     TEST_ASSERT_TRUE(res->foreign[0].is_extern);
+    free(json);
+}
+
+void test_report_marks_the_bodiless_functions_taken_on_trust(void) {
+    Iron_BorrowResult *res = analyze_mode(
+        "extern func getpid() -> Int32\n"
+        "extern func c_fill(p: *Int)\n"
+        "//iron:summary none\n"
+        "extern func c_peek(p: *Int) -> Int\n"
+        "//iron:noborrow\n"
+        "func a() -> Int {\n"
+        "    val x = 1\n"
+        "    c_fill(&x)\n"
+        "    val p = getpid()\n"
+        "    return c_peek(&x)\n"
+        "}\n",
+        IRON_BORROW_OFF);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, res->foreign_assumed);
+    char *text = render(res, false);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text,
+        "foreign boundary: 1 of them take or return a pointer, a view or a function and "
+        "declare no summary: the checker assumes they keep nothing\n"), text);
+    free(text);
+    char *json = render(res, true);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
+        "{\"name\": \"c_fill\", \"kind\": \"extern\", \"summary\": \"assumed\"}"), json);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
+        "{\"name\": \"c_peek\", \"kind\": \"extern\"}"), json);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"extern\": 3, \"assumed\": 1, "), json);
     free(json);
 }
 
@@ -393,5 +423,6 @@ int main(void) {
     RUN_TEST(test_strict_reports_an_inserted_call_once);
     RUN_TEST(test_vouched_caller_is_not_checked);
     RUN_TEST(test_report);
+    RUN_TEST(test_report_marks_the_bodiless_functions_taken_on_trust);
     return UNITY_END();
 }

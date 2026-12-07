@@ -445,6 +445,40 @@ static bool is_runtime_stub(const Iron_BorrowFunc *f) {
     return !(f->decl->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)f->decl)->is_extern);
 }
 
+static bool is_carrier(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ARRAY))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->array.elem;
+    return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW ||
+                 t->kind == IRON_TYPE_FUNC);
+}
+
+/* A function without a body that takes or returns a pointer, a view or a
+ * function and declares no summary: the default ("borrows its arguments
+ * for the call and keeps nothing") is an assumption about its code. */
+static bool is_assumed(const Iron_BorrowFunc *f) {
+    if (f->summary_declared || !f->decl) return false;
+    Iron_Node **params = NULL;
+    int count = 0;
+    const Iron_Type *ret = NULL;
+    if (f->decl->kind == IRON_NODE_FUNC_DECL) {
+        params = ((const Iron_FuncDecl *)f->decl)->params;
+        count = ((const Iron_FuncDecl *)f->decl)->param_count;
+        ret = ((const Iron_FuncDecl *)f->decl)->resolved_return_type;
+    } else if (f->decl->kind == IRON_NODE_METHOD_DECL) {
+        params = ((const Iron_MethodDecl *)f->decl)->params;
+        count = ((const Iron_MethodDecl *)f->decl)->param_count;
+        ret = ((const Iron_MethodDecl *)f->decl)->resolved_return_type;
+    } else {
+        return false;
+    }
+    bool takes = false;
+    for (int i = 0; i < count; i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        if (p && p->kind == IRON_NODE_PARAM && is_carrier(p->resolved_type)) takes = true;
+    }
+    return takes || is_carrier(ret);
+}
+
 /* The function itself is where a way to unverified code ends: it failed a
  * rule, or it is a library function whose stub does not say ` full`, which
  * means the library's own build found that it reaches such a function. A
@@ -718,7 +752,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         while (arrlen(stack) > 0) {
             int at = arrpop(stack);
             for (int i = 0; i < (int)arrlen(x.builtins[at]); i++) {
-                Iron_BorrowForeign f = { x.builtins[at][i], false };
+                Iron_BorrowForeign f = { x.builtins[at][i], false, false };
                 arrput(reached, f);
             }
             for (int i = 0; i < (int)arrlen(x.sites[at]); i++) {
@@ -730,7 +764,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                     if (all[t].stamp != IRON_BORROW_STAMP_FOREIGN) {
                         arrput(stack, t);
                     } else {
-                        Iron_BorrowForeign f = { all[t].name, !is_runtime_stub(&all[t]) };
+                        Iron_BorrowForeign f = { all[t].name, !is_runtime_stub(&all[t]),
+                                                 is_assumed(&all[t]) };
                         arrput(reached, f);
                     }
                 }
@@ -746,6 +781,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
             for (int i = 0; result->foreign && i < n; i++) {
                 if (i > 0 && cmp_foreign(&reached[i - 1], &reached[i]) == 0) continue;
                 result->foreign[result->foreign_count++] = reached[i];
+                if (reached[i].assumed) result->foreign_assumed++;
                 if (reached[i].is_extern) result->foreign_extern++;
                 else result->foreign_runtime++;
             }
