@@ -1173,7 +1173,14 @@ static void start_call(Structural *c, Iron_Node *call) {
 
     for (int i = 0; decl && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
-        if (!iron_borrow_param_only_called(decl, params[i])) continue;
+        /* Only a reachable call can execute the callback while the hold
+         * is live. Its other uses must also rule out escape. */
+        const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, decl);
+        int first = decl->kind == IRON_NODE_METHOD_DECL
+                        ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
+        int slot = iron_borrow_summary_slot(summary, decl, first + i);
+        if (!iron_borrow_summary_param(summary, slot)->calls ||
+            !iron_borrow_param_only_called(decl, params[i])) continue;
         Hold *given = NULL;
         Iron_Node *body = ((Iron_LambdaExpr *)args[i])->body;
         for (int k = 0; k < (int)arrlen(elements); k++)

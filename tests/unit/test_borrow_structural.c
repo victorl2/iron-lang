@@ -564,8 +564,16 @@ void test_unused_callback_and_distinct_destructured_roots(void) {
         "}\n");
 }
 
+void test_zero_executions_do_not_call_a_callback(void) {
+    expect_verified(
+        "var items: [Int] = [1]\nfunc grow(n: Int) { items.push(n) }\n"
+        "func never(cb: func()) { for i in range(0) { cb() } }\n"
+        "func f() { for n in items { never(func() { grow(n) }) } }\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_zero_executions_do_not_call_a_callback);
     RUN_TEST(test_unused_callback_and_distinct_destructured_roots);
     RUN_TEST(test_field_list_grown_in_its_loop);
     RUN_TEST(test_enforced_violation_is_an_error_with_the_loop_as_related);
