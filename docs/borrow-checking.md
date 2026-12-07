@@ -298,7 +298,11 @@ A strict package whose `--report-borrow` says every verified function is
 fully verified has no path from its own code to Iron code the checker
 rejected. What remains outside is C code and what you vouched for; the
 `foreign boundary` line of the report counts the former, and
-`--report-borrow=json` names each function of it.
+`--report-borrow=json` names each function of it. Those that handle a
+pointer, a view or a function without a declared summary are marked
+`"summary": "assumed"` there: for them the checker assumes the default,
+that they keep nothing. Declare a `//iron:summary` for each one whose C
+code you have read.
 
 ## Libraries
 

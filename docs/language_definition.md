@@ -3092,7 +3092,11 @@ default), the first failure, if any, `fully_verified`,
 functions without an Iron body it calls itself; the totals and the two
 counts follow as `totals`, `fully_verified` and `foreign_boundary`, whose
 `functions` names each function of the boundary with its `kind`
-(`runtime` or `extern`). This is how a package
+(`runtime` or `extern`). A function of the boundary that takes or returns
+a pointer, a view or a function and declares no `//iron:summary` is marked
+`"summary": "assumed"`: the checker takes it to keep nothing of what it is
+given (6.9.9), which nothing checks. They are counted as `assumed`, and
+the text report adds a line with that count when there are any. This is how a package
 that has the checker off finds what would have to change before turning it
 on.
 
@@ -3293,7 +3297,8 @@ lambda's own copy, which is gone when the lambda returns: it may not be
 stored where it outlives that.
 
 A lambda written as an argument runs while the callee does. So does a
-lambda held by a `val` when the `val` is called or passed. If it resets
+lambda held by a `val` when the `val` is called or passed, and one held by
+a `var` that is never assigned again and only ever called. If it resets
 or restores an arena, what lived in the arena is gone for the rest of the
 callee:
 
@@ -3369,6 +3374,17 @@ allocated in it. A function value that is a parameter is taken only to use
 what it is given; any other function value that is called (one read from a
 field, say) is assumed to return or keep it.
 
+What a call stores is added to what the destination held: after
+`pair.set_b(&inner)` and `pair.set_a(&outer)` the pair still borrows from
+`inner`. A setter that provably replaces everything its receiver held is
+the exception, and a local it is called on borrows from the new argument
+alone, as after an assignment: `slot.set(&inner)` then `slot.set(&outer)`
+leaves `slot` borrowing from `outer` only. The compiler finds this for a
+method that ends, on every path, by assigning a parameter to the only field
+of its object that can hold a pointer, without reading that field or using
+`self` as a whole before (`replaces(x>self)`, section 6.9.9). A setter of
+any other shape, or one called through a pointer or an `rc` handle, adds.
+
 Storage of the caller outlives every local of the function, so a value
 that borrows from a local may not be left there either (`E0376`): in what a
 pointer parameter points to, or in `self`, whether the function stores it
@@ -3409,6 +3425,12 @@ lives as long as the call. Any
 other use of the handle (`val other = h.r`, passing `h`, a closure that
 mentions it) means another handle may exist, and the object is not
 followed.
+
+A local that is itself the handle is followed in the same way when it is
+given a new object that can hold no handle (`var a = rc P(3)`): the object
+is freed when `a` is assigned or its block ends. Reading or writing inside
+the object (`a.hp`) and calling its methods leave `a` the only handle;
+copying it, passing it or mentioning it in a closure does not.
 
 <!-- doctest-expect-error: E0376 -->
 ```iron
@@ -3741,7 +3763,10 @@ func main() {
 The message names the call, the global and the function: ``task `worker`
 calls `handle`, which writes the global `served` (in `count_one`) without
 a lock``. A call to a function declared with `globals(w)`, which names no
-global, is reported as a write of some global.
+global, is reported as a write of some global. A method called on a global
+writes it when it assigns a field of its receiver, grows a list of it or
+stores an argument in it, and so does a function that is given the address
+of the global and assigns through it.
 
 <!-- doctest-expect-error: E0380 -->
 ```iron
@@ -3794,6 +3819,9 @@ given, and the caller is checked against that:
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
+| `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
+| `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
+| `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
 | `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
@@ -3831,7 +3859,8 @@ The functions of the standard library that are implemented in the runtime
 declare their summaries this way, so `Mutex.lock()`, `Box.new()`,
 `Arena.reset()` and `map`, `filter` and `reduce` on a list are known to the
 checker: a pointer put in a `Mutex`, an `RWLock`, a `Box` or a `Channel`
-is followed into it and out again, and the list that `map` or `filter`
+is followed into it and out again (also when one guard stores it and a
+later guard of the same lock reads it), and the list that `map` or `filter`
 returns carries what the elements and the closure carry. The built-in methods of lists, maps, sets, views, `String` and
 `StringBuilder` have no declaration; the compiler holds their summaries
 itself. A library's stub carries the summaries its build inferred (6.9.11).
@@ -3893,7 +3922,8 @@ function of the standard library is unverified, so calls into it pass.
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
 found. The second line of the stub is `-- iron-stub-borrow: 3`, the version
-of this format. Above each public function and method stands
+of this format (a stub of format 2, which lacks only the items `writes`,
+`result>a` and `replaces`, is still read). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -3956,13 +3986,14 @@ body. It is not a proof about the program, for these reasons:
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
   - A pointer into an `rc` object, unless one local provably holds the only
-    handle to it (section 6.9.5): an object reached through a handle that
-    was copied, passed on, stored in a list or received as a parameter is
-    not followed.
+    handle to it (section 6.9.5), as the handle itself or in its one handle
+    field: an object reached through a handle that was copied, passed on,
+    stored in a list or received as a parameter is not followed.
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the
-    call, or held by a `val`, is followed, and of what it does only arena
+    call, or held by a `val` or by a `var` that is never assigned again
+    and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
   - A pointer into the value of a narrowed `var` after the `var` was
     assigned a value that is not null: the storage then holds the new
@@ -3970,16 +4001,18 @@ body. It is not a proof about the program, for these reasons:
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when the cell ends before the function does.
-  - A value with a `drop` block held in a field of another value, destroyed
-    after a local it points to.
+  - A value with a `drop` block reached through an `rc` handle, a pointer
+    or a generic container, destroyed after a local it points to. One held
+    by value in a field, a tuple or a list is followed.
   - A task handle in an element of a list whose index is the result of a
     call, a field, a division or anything else than `+`, `-` and `*` of
     integer literals and local bindings, and a
     lambda kept by a function value or by a function without a body or a
     declared summary.
-  - A pointer stored in a `Mutex` or an `RWLock` through a guard's
-    `set()`, and read back through a later guard after what it points to
-    is gone.
+  - A pointer stored in a `Mutex` or an `RWLock` through a guard that was
+    passed to another function, kept in a `var` or in a field, and read
+    back through a later guard after what it points to is gone. A guard
+    held by a `val` or used where `lock()` is written is followed.
   - A resource of a C library that the program holds as a plain value
     and ends with a call, used after that call: a raylib `Image` after
     `unload()`. Files, sockets, database connections and the other handles
@@ -3988,10 +4021,11 @@ body. It is not a proof about the program, for these reasons:
   - In the thread rule, a second holder of the same `rc` handle that is
     not a binding made from the first by name: a field, a list element,
     an argument, a binding that is assigned again.
-  - In the thread rule, a write of a global made by a method that assigns
-    a field of its receiver (`counter.bump()` on a global `counter`), when
-    the call is not in the task's own body; a method that grows a list of
-    the receiver or stores an argument in it is followed.
+  - In the thread rule, a write of a global made through a pointer to it
+    that was first stored somewhere (a field, a list, a local of another
+    function). A method that assigns a field of its receiver, grows a list
+    of it or stores an argument in it is followed, and so is a function
+    given `&global`.
 - **Some values count as safe.** In the thread rule a closure, an interface
   value and a value of a generic type count as safe to share.
 - **There is no "shared or mutable" rule.** Two pointers to the same
