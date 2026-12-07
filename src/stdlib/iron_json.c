@@ -1005,6 +1005,8 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
 static uint64_t Iron_json_kernel_small_integer(uint64_t mantissa, int64_t exponent);
 static uint64_t Iron_json_kernel_interval_digits(uint64_t mantissa, int64_t h,
                                                  uint64_t high, uint64_t low);
+static uint64_t Iron_json_kernel_short_decimal(uint64_t mantissa, uint64_t power,
+                                               uint64_t mask, int64_t shift);
 static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
 static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
 static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
@@ -1472,20 +1474,96 @@ static inline char *compact_integer(char *dst, int64_t v) {
     return dst + 8;
 }
 
+/* The coarse decimal interval can produce twelve digits, or thirteen at a
+ * decade boundary. Powers of two have unequal rounding distances above
+ * and below them and stay on the general path. */
+static inline uint64_t compact_short_decimal(uint64_t bits, int *decimal) {
+    unsigned index = (unsigned)((bits >> 52) & 0x7ff) - JSON_FIRST_SHORT_EXPONENT;
+    uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
+    if (index >= sizeof json_short_intervals / sizeof *json_short_intervals || !fraction)
+        return 0;
+    *decimal = -json_short_intervals[index].decimal;
+    return Iron_json_kernel_short_decimal(fraction | (UINT64_C(1) << 52),
+                                          json_short_intervals[index].power,
+                                          json_short_intervals[index].mask,
+                                          json_short_intervals[index].shift);
+}
+
+static inline size_t compact_write_short(char *out, uint64_t sig, int decimal, bool negative) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return json_write_significand(out, sig, decimal, negative);
+#else
+    uint32_t high = (uint32_t)(sig / UINT64_C(100000000));
+    uint32_t middle = (uint32_t)(sig / 10000);
+    int extra = high >= 10000;
+    int count = 12 + extra;
+    int exponent = count + decimal - 1;
+    if (exponent < -7) return json_write_significand(out, sig, decimal, negative);
+
+    uint32_t first = json_digits4[high % 10000];
+    uint32_t second = json_digits4[middle - high * 10000u];
+    uint32_t third = json_digits4[(uint32_t)sig - middle * 10000u];
+    unsigned char leading = (unsigned char)('0' + high / 10000);
+    const uint32_t zeros = UINT32_C(0x30303030);
+    if (third != zeros) count -= json_group_trailing(third);
+    else if (second != zeros) count -= 4 + json_group_trailing(second);
+    else if (first != zeros) count -= 8 + json_group_trailing(first);
+    else count -= 12;
+
+    *out = '-';
+    char *number = out + negative;
+    int whole = exponent + 1;
+    bool point_inside = whole > 0 && whole < count;
+    char *digits = number + (whole <= 0 ? 2 - whole : point_inside);
+    if (whole <= 0) memcpy(number, "0.000000", 8);
+    *digits = (char)leading;
+    memcpy(digits + extra, &first, 4);
+    memcpy(digits + extra + 4, &second, 4);
+    memcpy(digits + extra + 8, &third, 4);
+    if (whole <= 0) return (size_t)(digits + count - out);
+    if (point_inside) {
+        /* The suffix is already one byte to the right. Insert the decimal
+         * point in the two digit words without reloading recent stores. */
+        uint64_t pair = first | ((uint64_t)second << 32);
+        uint64_t head = extra ? (pair << 8) | leading : pair;
+        if (whole < 8) {
+            unsigned shift = (unsigned)whole * 8;
+            uint64_t mask = (UINT64_C(1) << shift) - 1;
+            uint64_t dotted = (head & mask) | ((head & ~mask) << 8) | ((uint64_t)'.' << shift);
+            memcpy(number, &dotted, 8);
+        } else {
+            memcpy(number, &head, 8);
+            memmove(number + 8, number + 9, (size_t)(whole - 8));
+            number[whole] = '.';
+        }
+        return (size_t)(number + count + 1 - out);
+    }
+    /* A whole value keeps its type when parsed again. The unused trailing
+     * digits have already supplied all zeros up to the point. */
+    memcpy(number + whole, ".0", 2);
+    return (size_t)(number + whole + 2 - out);
+#endif
+}
+
 /* Decompose a short run of floats before writing. The calculations for
  * each significand are independent of the variable-length output cursor. */
 static inline __attribute__((always_inline)) char *compact_float_run(char *dst,
                                                                       const Iron_Json *nodes,
                                                                       unsigned count) {
-    struct { uint64_t sig, bits; int decimal; } fields[4];
+    struct { uint64_t sig, bits; int decimal; bool short_decimal; } fields[4];
     for (unsigned i = 0; i < count; i++) {
         double v = nodes[i].node.data.Float._0;
         memcpy(&fields[i].bits, &v, 8);
-        fields[i].sig = isfinite(v) && v != 0.0
-            ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
+        fields[i].sig = count == 4 ? compact_short_decimal(fields[i].bits, &fields[i].decimal) : 0;
+        fields[i].short_decimal = fields[i].sig != 0;
+        if (!fields[i].short_decimal)
+            fields[i].sig = isfinite(v) && v != 0.0
+                ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
     }
     for (unsigned i = 0; i < count; i++) {
-        if (fields[i].sig) {
+        if (fields[i].short_decimal) {
+            dst += compact_write_short(dst, fields[i].sig, fields[i].decimal, fields[i].bits >> 63);
+        } else if (fields[i].sig) {
             dst += json_write_significand(dst, fields[i].sig, fields[i].decimal, fields[i].bits >> 63);
         } else {
             dst += json_fmt_float(nodes[i].node.data.Float._0, dst);

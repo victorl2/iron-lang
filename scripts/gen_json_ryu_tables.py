@@ -78,3 +78,22 @@ print("static const uint32_t json_digits4[10000] = {")
 for start in range(0, len(digits4), 8):
     print("    " + ", ".join(f"0x{word:08x}" for word in digits4[start:start+8]) + ",")
 print("};")
+
+# Scaling to twelve digits fits three four-digit groups, with one carry
+# digit when a binary exponent bucket crosses a power of ten. Restrict
+# this table to exact powers and shifts expressible in a single word.
+intervals = {}
+for raw in range(1, 2047):
+    e = raw - 1023
+    decade = len(str(1 << e)) - 1 if e >= 0 else -len(str(1 << -e))
+    decimal = 11 - decade
+    shift = 52 - e - decimal
+    if 0 <= decimal <= 22 and 1 <= shift < 64:
+        power = 5 ** decimal
+        assert power < 1 << shift
+        intervals[raw] = (power, (1 << shift) - 1, shift, decimal)
+print("#define JSON_FIRST_SHORT_EXPONENT %du" % min(intervals))
+print("static const struct { uint64_t power, mask; int shift, decimal; } json_short_intervals[] = {")
+for raw in range(min(intervals), max(intervals) + 1):
+    print("    { %dULL, 0x%xULL, %d, %d }," % intervals[raw])
+print("};")

@@ -80,6 +80,7 @@ uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v
 uint64_t Iron_json_kernel_small_integer(uint64_t _v1, int64_t _v2);
 uint64_t Iron_json_kernel_interval_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, uint64_t _v4);
 uint64_t Iron_json_quote_escape_mask(Iron_View_uint8_t _v1);
+uint64_t Iron_json_kernel_short_decimal(uint64_t _v1, uint64_t _v2, uint64_t _v3, int64_t _v4);
 
 int64_t Iron_json_kernel_ryu_scale(int64_t _v1, int64_t *_v2, int64_t *_v3) {
 entry_b1:;
@@ -2392,5 +2393,40 @@ return_exit_138_b4:;
     return _v28;
 drop_cleanup_139_b5:;
     goto return_exit_138_b4;
+}
+
+uint64_t Iron_json_kernel_short_decimal(uint64_t _v1, uint64_t _v2, uint64_t _v3, int64_t _v4) {
+entry_b1:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 244
+    uint64_t _v10 = iron_mul_hi_u64(_v1, _v2);
+    uint64_t _v12 = iron_mul_lo_u64(_v1, _v2);
+    Iron_Tuple_UInt64_UInt64 _v13 = { .v0 = _v10, .v1 = _v12 };
+    uint64_t _v14 = _v13.v0;
+    uint64_t _v15 = _v13.v1;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 245
+    uint64_t _v17 = (_v2 >> 1);
+    uint64_t _v19 = iron_add_wrap_u64(_v15, _v17);
+    bool _v21 = iron_add_ovf_u64(_v15, _v17);
+    Iron_Tuple_UInt64_Bool _v22 = { .v0 = _v19, .v1 = _v21 };
+    uint64_t _v23 = _v22.v0;
+    bool _v24 = _v22.v1;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 246
+    if ((_v23 & _v3) >= _v2) goto if_then_140_b2; else goto if_merge_141_b3;
+if_then_140_b2:;
+    uint64_t _v27 = (uint64_t)0LL;
+    goto drop_cleanup_143_b5;
+if_merge_141_b3:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 247
+    return (iron_shr_u64(_v23, (_v4 & ((int64_t)63LL)), IRON_SITE) | iron_shl_u64((_v14 + (/* cast */ (uint64_t)_v24)), ((/* _v35 */ ((int64_t)64LL) - _v4) & ((int64_t)63LL)), IRON_SITE));
+return_exit_142_b4:;
+#undef IRON_SITE
+#define IRON_SITE "json.iron", 246
+    return _v27;
+drop_cleanup_143_b5:;
+    goto return_exit_142_b4;
 }
 
