@@ -393,7 +393,7 @@ func Json.plain_hex_quad(data: Bytes, start: Int) -> Bool {
 
 // A block with escapes or multibyte characters carries at most three UTF-8
 // continuation bytes and one odd backslash into its successor.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: UInt64, base: Int,
                                 var escape_carry: UInt64, var utf8_carry: UInt64, var last_unicode: Int,
                                 var escaped: UInt64) -> Bool {
@@ -492,7 +492,7 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
 }
 
 // Skip runs of simple ASCII in object strings, including newline escapes.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 //iron:noinline
 func json_object_string_tail(data: Bytes, start: Int, var string_carry: UInt64) -> Int {
     val n = data.len()
@@ -789,22 +789,18 @@ object JsonValidatedSpans {
         if UInt64(pos) > UInt64(data.len()) { return (0, UInt64(0)) }
         val here = data.slice(pos, data.len())
         if here.len() < 136 { return (0, UInt64(0)) }
-        // Sample one word in each of the first three 64-byte blocks.
-        val a = here.load_u64_le_or(0, 0)
-        val b = here.load_u64_le_or(64, 0)
-        val c = here.load_u64_le_or(128, 0)
-        val hash = a ^ b.rotate_left(11) ^ c.rotate_left(22) ^ start_state.rotate_left(37)
-        val product = hash * UInt64(0x60bee2bee120fc15)
-        val key = Int(product >> 53)
-        // The stack occupies 16 bits. Spare bits cheaply distinguish
-        // candidates sharing an origin table slot.
-        val signature = start_state | (product & 0xffff0000)
-        // The hash only selects a candidate. Every transferred byte must
-        // compare equal, and the source interval must end before this one.
-        val slot = key & 2047
+        // Choose the slot from two separate blocks. The first word and
+        // the marked container stack form the tag while the table is read.
+        val first = here.load_u64_le_or(0, 0)
+        val words = here.load_u64_le_or(64, 0) ^ here.load_u64_le_or(128, 0)
+        val mixed = words ^ (words << 21) ^ (words << 42) ^ (words << 8)
+        val slot = Int(mixed >> 53) & 2047
+        val signature = start_state | ((first ^ (mixed >> 25)) & 0xffff0000)
+        // Every transferred byte must compare equal, and the source interval
+        // must end before this one. The root marker makes a live tag nonzero.
         val old = origins[slot]
         origins[slot] = (UInt64(pos) << 32) | signature
-        if old == 0 or (old & 0xffffffff) != signature { return (0, UInt64(0)) }
+        if (old & 0xffffffff) != signature { return (0, UInt64(0)) }
         val previous = Int(old >> 32)
         if UInt64(previous) >= UInt64(pos) { return (0, UInt64(0)) }
         val prior = data.slice(previous, pos)
@@ -872,7 +868,7 @@ func Json.flat_string_grammar(strings: UInt64, commas: UInt64, colons: UInt64, g
 
 // A span can reuse a parser checkpoint only after a 128-byte match. A short
 // final tail can be left for the caller to validate at its next checkpoint.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 //iron:noinline
 func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
     if left.len() != right.len() or left.len() < 128 { return 0 }
@@ -925,7 +921,7 @@ func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
 // Validate both the bytes and the JSON grammar in 64-byte blocks. Strings
 // contribute one token at their opening quote. Short integers need no
 // conversion. Only brackets and exceptional atoms require individual visits.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_blocks(text: String, max_depth: Int) -> Bool {
     if Json.object_strings_worthwhile(text.bytes()) {
         val result = json_validate_blocks_impl(text, max_depth, JsonBlockGrammar.StringObjects)
@@ -945,7 +941,7 @@ func json_validate_blocks(text: String, max_depth: Int) -> Bool {
 // Return 1 for a valid document, 0 for a syntax or limit failure, and -1
 // when the object/string grammar encounters another value type. Return -2
 // when the span scanner needs the full stack beyond its 63 inline levels.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 //iron:inline
 func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGrammar) -> Int {
     val indexed_containers = mode == JsonBlockGrammar.RepeatedContainers
