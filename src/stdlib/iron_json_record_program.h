@@ -16,6 +16,9 @@ enum {
     JSON_PROGRAM_TEXT_BYTES = 64,
     JSON_PROGRAM_CELL_HEADER = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr)
 };
+_Static_assert(JSON_PROGRAM_SAMPLE <= UINT16_MAX && JSON_PROGRAM_BYTES <= UINT16_MAX,
+               "record source and destination offsets must fit in 16 bits");
+
 /* A field can repeat a short escaped or multibyte spelling. Entries
  * borrow the input only until this record stream ends. Their decoded
  * strings are inline and have no heap reference to transfer or retain. */
@@ -26,21 +29,17 @@ typedef struct {
 } JsonProgramText;
 typedef struct {
     const JsonRecordNode *node;
-    unsigned parent, field, offset;
+    uint16_t cell_offset, keys_offset, values_offset, parent_value_offset;
 } JsonProgramObject;
 typedef struct {
-    const JsonRecordNode *node;
-    unsigned parent, field, depth;
-    uint16_t start, length, value_width, destination;
     uint64_t first, last;
     JsonProgramText *texts;
+    uint16_t start, length, destination;
+    uint8_t value_width, node_index;
 } JsonProgramStep;
 typedef struct {
     _Alignas(8) unsigned char image[JSON_PROGRAM_BYTES];
-    struct {
-        uint16_t offset, target;
-    } fixes[5 * JSON_PROGRAM_OBJECTS];
-    unsigned fix_count, heap_keys;
+    unsigned heap_keys;
     uint16_t key_refs[JSON_RECORD_NODES];
     const uint8_t *raw;
     size_t begin, previous;
@@ -56,8 +55,20 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
     if (!node || node->kind != Iron_JsonNode_TAG_Obj || program->objects == JSON_PROGRAM_OBJECTS ||
         node->repeated_text || at >= n || layout->bytes[at++] != '{')
         return false;
+    const size_t cell = program->width + JSON_PROGRAM_CELL_HEADER;
+    const size_t keys = cell + ((sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7);
+    const size_t values = keys + json_object_values_offset(node->count);
+    const size_t end = (values + node->count * sizeof(Iron_Json) + 7) & ~(size_t)7;
+    if (!node->count || end > JSON_PROGRAM_BYTES)
+        return false;
     unsigned id = program->objects++;
-    program->object[id] = (JsonProgramObject){.node = node, .parent = parent, .field = field};
+    JsonProgramObject *object = &program->object[id];
+    *object = (JsonProgramObject){.node = node, .cell_offset = (uint16_t)program->width,
+                                  .keys_offset = (uint16_t)keys, .values_offset = (uint16_t)values};
+    if (id)
+        object->parent_value_offset =
+            (uint16_t)(program->object[parent].values_offset + field * sizeof(Iron_Json));
+    program->width = (unsigned)end;
     if (level > program->deepest)
         program->deepest = level;
     const JsonRecordNode *child = node + 1;
@@ -82,10 +93,8 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
                 at - program->previous > JSON_PROGRAM_PREFIX)
                 return false;
             JsonProgramStep *step = program->step + program->steps++;
-            *step = (JsonProgramStep){.node = child,
-                                      .parent = id,
-                                      .field = j,
-                                      .depth = level + 1,
+            *step = (JsonProgramStep){.node_index = (uint8_t)(child - layout->nodes),
+                                      .destination = (uint16_t)(values + j * sizeof(Iron_Json)),
                                       .start = (uint16_t)(program->previous - program->begin),
                                       .length = (uint16_t)(at - program->previous)};
 
@@ -98,7 +107,7 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
             if (end <= at || end >= n)
                 return false;
             if (child->kind == Iron_JsonNode_TAG_Str && end - at >= 2 && end - at <= 98)
-                step->value_width = (uint16_t)(end - at - 2);
+                step->value_width = (uint8_t)(end - at - 2);
             program->previous = end;
             at = end;
         }
@@ -113,24 +122,12 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
 /* The template contains only ordinary member descriptors, scalar nulls
  * and original key spellings. Pointers to the new allocation are installed
  * after copying. Atomic reference counts are initialized in the new cells. */
-static void json_program_link(JsonRecordProgram *program, size_t offset, size_t target) {
-    unsigned i = program->fix_count++;
-    program->fixes[i].offset = (uint16_t)offset;
-    program->fixes[i].target = (uint16_t)target;
-}
-static size_t json_program_values_at(const JsonProgramObject *obj) {
-    size_t after_header = obj->offset + JSON_PROGRAM_CELL_HEADER;
-    size_t key_offset = (sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7;
-    return after_header + key_offset + json_object_values_offset(obj->node->count);
-}
 static void json_program_image(JsonRecordProgram *program) {
-    const size_t header = JSON_PROGRAM_CELL_HEADER;
     for (unsigned i = 0; i < program->objects; ++i) {
-        JsonProgramObject *obj = program->object + i;
+        const JsonProgramObject *obj = &program->object[i];
         size_t count = obj->node->count;
-        size_t cell = obj->offset + header,
-               keys = cell + ((sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7);
-        size_t vals = json_program_values_at(obj);
+        size_t cell = obj->cell_offset + JSON_PROGRAM_CELL_HEADER;
+        size_t keys = obj->keys_offset;
         Iron_JsonObject object = {
             .keys = {.count = count, .capacity = count, .storage_align = IRON_LIST_PACKED},
             .values = {.count = count, .capacity = count, .storage_align = IRON_LIST_PACKED}};
@@ -140,24 +137,11 @@ static void json_program_image(JsonRecordProgram *program) {
         for (unsigned j = 0; j < count; ++j)
             if (original_keys[j].heap.flags & 1u)
                 program->key_refs[program->heap_keys++] = (uint16_t)(keys + j * sizeof(Iron_String));
-        json_program_link(program, keys - sizeof(void *), cell);
-        json_program_link(program, vals - sizeof(void *), cell);
-        json_program_link(
-            program, cell + offsetof(Iron_JsonObject, keys) + offsetof(Iron_List_Iron_String, items), keys);
-        json_program_link(
-            program, cell + offsetof(Iron_JsonObject, values) + offsetof(Iron_List_Iron_Json, items), vals);
         if (i) {
-            size_t parent =
-                json_program_values_at(program->object + obj->parent) + obj->field * sizeof(Iron_Json);
             Iron_JsonNode_Tag tag = Iron_JsonNode_TAG_Obj;
-            memcpy(program->image + parent + offsetof(Iron_JsonNode, tag), &tag, sizeof(tag));
-            json_program_link(program, parent + offsetof(Iron_JsonNode, data), cell);
+            memcpy(program->image + obj->parent_value_offset + offsetof(Iron_JsonNode, tag), &tag, sizeof(tag));
         }
     }
-    for (unsigned i = 0; i < program->steps; ++i)
-        program->step[i].destination =
-            (uint16_t)(json_program_values_at(program->object + program->step[i].parent) +
-                       program->step[i].field * sizeof(Iron_Json));
 }
 static bool json_program_prepare(JsonRecordLayout *layout, JsonRecordProgram *program, size_t start) {
     const JsonRecordNode *root = layout->nodes;
@@ -177,19 +161,6 @@ static bool json_program_prepare(JsonRecordLayout *layout, JsonRecordProgram *pr
     if (!json_program_shape(layout, program, root, &end, 0, 0, 0) || program->objects < 2 ||
         program->steps < 8 || end - program->previous > JSON_PROGRAM_PREFIX)
         return false;
-    for (unsigned i = 0; i < program->objects; ++i) {
-        JsonProgramObject *obj = program->object + i;
-        unsigned count = obj->node->count;
-        const size_t header = JSON_PROGRAM_CELL_HEADER;
-        const size_t key_offset = (sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7;
-        size_t stride =
-            (header + key_offset + json_object_values_offset(count) + count * sizeof(Iron_Json) + 7) &
-            ~(size_t)7;
-        if (!count || stride > JSON_PROGRAM_BYTES - program->width)
-            return false;
-        obj->offset = program->width;
-        program->width += (unsigned)stride;
-    }
     json_program_image(program);
     program->tail_start = (uint16_t)(program->previous - start);
     program->tail_len = (uint16_t)(end - program->previous);
@@ -337,10 +308,11 @@ static bool json_program_value(JsonRecordLayout *layout, JsonProgramStep *step, 
     }
     if ((unsigned)(c - '0') < 10 || c == '-')
         return json_record_number(layout, p, out);
-    if (c == '[' && depth > (int64_t)step->depth) {
-        if (json_program_string_array(layout, step->node, p, out)) return true;
+    const JsonRecordNode *node = &layout->nodes[step->node_index];
+    if (c == '[' && depth > node->depth) {
+        if (json_program_string_array(layout, node, p, out)) return true;
         iron_rc_commit_payload(&layout->allocation);
-        return json_record_array(layout, step->node, p, depth - (int64_t)step->depth, out);
+        return json_record_array(layout, node, p, depth - node->depth, out);
     }
     if (c == 't' && n - at >= 4 && !memcmp(layout->bytes + at, "true", 4)) {
         out->node.tag = Iron_JsonNode_TAG_Bool;
@@ -360,7 +332,7 @@ static bool json_program_value(JsonRecordLayout *layout, JsonProgramStep *step, 
         return true;
     }
     iron_rc_commit_payload(&layout->allocation);
-    return json_record_value(layout, step->node, p, depth - (int64_t)step->depth, out);
+    return json_record_value(layout, node, p, depth - node->depth, out);
 }
 static unsigned char *json_program_allocate(JsonRecordLayout *layout, const JsonRecordProgram *program,
                                             Iron_JsonObject **root) {
@@ -369,14 +341,20 @@ static unsigned char *json_program_allocate(JsonRecordLayout *layout, const Json
     if (!raw) return NULL;
     memcpy(raw, program->image, program->width);
     for (unsigned i = 0; i < program->objects; ++i) {
-        Iron_JsonObject *o = iron_rc_init_page_cell((char *)raw + program->object[i].offset, layout->allocation.window.page,
-                                                    sizeof(*o), 2, json_drop_packed_object);
-        if (!i)
-            *root = o;
-    }
-    for (unsigned i = 0; i < program->fix_count; ++i) {
-        void *pointer = raw + program->fixes[i].target;
-        memcpy(raw + program->fixes[i].offset, &pointer, sizeof(pointer));
+        const JsonProgramObject *shape = &program->object[i];
+        Iron_JsonObject *object = iron_rc_init_page_cell((char *)raw + shape->cell_offset,
+                                                         layout->allocation.window.page, sizeof(*object),
+                                                         2, json_drop_packed_object);
+        object->keys.items = (void *)(raw + shape->keys_offset);
+        ((void **)object->keys.items)[-1] = object;
+        object->values.items = (void *)(raw + shape->values_offset);
+        ((void **)object->values.items)[-1] = object;
+        if (i) {
+            Iron_Json *parent_value = (void *)(raw + shape->parent_value_offset);
+            parent_value->node.data.Obj._0 = object;
+        } else {
+            *root = object;
+        }
     }
     for (unsigned i = 0; i < program->heap_keys; ++i)
         iron_string_retain((void *)(raw + program->key_refs[i]));
@@ -390,8 +368,8 @@ static bool json_program_parse(JsonRecordLayout *layout, JsonRecordProgram *prog
     Iron_JsonObject *object = NULL;
     unsigned char *raw = json_program_allocate(layout, program, &object);
     if (!raw) return false;
-    for (unsigned k = 0; k < program->steps; ++k) {
-        JsonProgramStep *step = program->step + k;
+    JsonProgramStep *end = program->step + program->steps;
+    for (JsonProgramStep *step = program->step; step < end; ++step) {
         if (step->length && !json_record_match_bytes(layout->bytes + p, n - p, program->raw + step->start,
                                                      step->length, step->first, step->last))
             goto bad;

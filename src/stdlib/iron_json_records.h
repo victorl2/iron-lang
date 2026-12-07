@@ -153,11 +153,11 @@ static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *
 }
 
 enum { JSON_RECORD_NODES = 96, JSON_RECORD_TILE_LIMIT = 16 };
+_Static_assert(JSON_RECORD_NODES <= UINT8_MAX, "record node indices must fit in one byte");
 typedef struct {
     Iron_JsonObject *object;
     struct JsonFlatTile *flat_tile;
-    uint16_t next, count;
-    uint8_t kind, prefix_length;
+    uint8_t next, count, depth, kind, prefix_length;
     bool has_heap_keys : 1, repeated_text : 1;
     uint8_t group_id;
     const uint8_t *prefix;
@@ -197,13 +197,13 @@ static bool json_record_learn(JsonRecordLayout *layout, const Iron_Json *value, 
     if (layout->used == JSON_RECORD_NODES || level > 8)
         return false;
     JsonRecordNode *node = &layout->nodes[layout->used++];
-    *node = (JsonRecordNode){.kind = (uint8_t)value->node.tag};
+    *node = (JsonRecordNode){.kind = (uint8_t)value->node.tag, .depth = (uint8_t)level};
     if (value->node.tag == Iron_JsonNode_TAG_Obj) {
         node->object = value->node.data.Obj._0;
         if (!node->object || node->object->keys.count < 0 || node->object->keys.count > 32 ||
             node->object->keys.count != node->object->values.count)
             return false;
-        node->count = (uint16_t)node->object->keys.count;
+        node->count = (uint8_t)node->object->keys.count;
         if (layout->state->text_hits >= 2) {
             bool flat = true, large = false;
             for (unsigned j = 0; j < node->count; ++j) {
@@ -226,11 +226,11 @@ static bool json_record_learn(JsonRecordLayout *layout, const Iron_Json *value, 
         const Iron___RcList__Json *array = value->node.data.Arr._0;
         if (!array || array->items.count < 0 || array->items.count > 64)
             return false;
-        node->count = (uint16_t)array->items.count;
+        node->count = (uint8_t)array->items.count;
         if (node->count && !json_record_learn(layout, array->items.items, level + 1))
             return false;
     }
-    node->next = (uint16_t)layout->used;
+    node->next = (uint8_t)layout->used;
     return true;
 }
 

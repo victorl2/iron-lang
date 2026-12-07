@@ -613,6 +613,34 @@ func compiled_records(t: Tally) {
        "the unfinished eager object can release every initialized member")
     val limited = Json.parse_with(prefix + row + "]", JsonLimits(3, -1))
     ok(t, "compiled nested records enforce depth", limited.error == 4001, "the innermost fixed object consumes depth")
+    // A nested record array enters the repeated-record reader after ordinary
+    // rows have established its shape. Keep objects from two different rows.
+    val records = "\{\"records\":[" + (row + ",").repeat(71)
+    val changed_child = start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[\{\"extra\":17}]}},\"items\":[]}"
+    val nested = records + changed_child + "," + row + "]}"
+    var left = Json.null()
+    var right = Json.null()
+    {
+        val document = parsed(nested)
+        val rows = document.get("records")
+        left = rows.at(38).get("payload").get("xy")
+        right = rows.at(39).get("payload").get("xy")
+        val changed_value = rows.at(71).get("payload").get("xy").get("y")
+        ok(t, "nested records retain the current type of each child", rows.len() == 73 and
+           changed_value.at(0).get("extra").int_or(0) == 17 and rows.at(72).get("payload").get("xy").get("y").int_or(0) == 21,
+           "an array in a previously numeric member, followed by the original shape")
+    }
+    left.set("y", Json.int(47))
+    right.set("marker", Json.bool(true))
+    ok(t, "children from different record rows retain their own storage", left.get("y").int_or(0) == 47 and
+       left.get("marker").is_null() and right.get("y").int_or(0) == 21 and right.get("marker").bool_or(false),
+       "two nested cells stay independently mutable after the outer document is released")
+    val invalid = records + start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[1,]}}}]}"
+    val tree_error = Json.parse(invalid)
+    val tape_error = JsonDoc.vector(invalid)
+    ok(t, "partially built nested records preserve error location", tree_error.error != 0 and
+       tree_error.error == tape_error.error() and tree_error.offset == tape_error.offset() and tree_error.column == tape_error.column(),
+       "error after a changed member containing a nested array")
 }
 
 
