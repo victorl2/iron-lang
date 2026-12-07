@@ -17,7 +17,12 @@
  *
  * When an origin ends (its block ends, it is freed, its arena is reset),
  * every row that borrows from it stops doing so and becomes dangling. B1
- * reports the next use of a dangling row. */
+ * reports the next use of a dangling row.
+ *
+ * B3 adds one origin, the payload of a nullable `var` (`&opt.field`), which
+ * ends when the binding is assigned a value that may be null. The borrows
+ * of list elements last for one loop or one call and are checked on the
+ * tree (borrow_structural.c). */
 #ifndef IRON_BORROW_LOANS_H
 #define IRON_BORROW_LOANS_H
 
@@ -42,7 +47,8 @@ typedef enum {
     IRON_LOAN_END_SCOPE,    /* the origin's block ended */
     IRON_LOAN_END_FREE,     /* `free` */
     IRON_LOAN_END_RESET,    /* `arena.reset()` */
-    IRON_LOAN_END_RESTORE   /* `arena.restore(point)` */
+    IRON_LOAN_END_RESTORE,  /* `arena.restore(point)` */
+    IRON_LOAN_END_REPLACED  /* B3: the nullable it points into was set to a value that may be null */
 } Iron_LoanEnd;
 
 #endif /* IRON_BORROW_LOANS_H */

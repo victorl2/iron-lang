@@ -1,0 +1,25 @@
+-- B3: the change is on one path of the loop body only.
+object Inner {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+}
+
+object Outer {
+    var inner: Inner
+    init() {
+        self.inner = Inner()
+    }
+}
+
+//iron:borrow
+func main() {
+    var b = Outer()
+    for x in b.inner.xs {
+        if x == 2 {
+            b.inner.xs.clear()
+        }
+    }
+    println("{b.inner.xs.len()}")
+}

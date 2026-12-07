@@ -697,7 +697,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `RawPtr`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */
 #define IRON_ERR_BORROW_CONSUMED          375   /* B2: use of a binding after it was freed, moved or awaited */
 #define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone */
-#define IRON_ERR_BORROW_STRUCTURAL        377   /* reserved (#954) B3: a structural change of a list, or a reassignment of a payload, while a loan of it is live */
+#define IRON_ERR_BORROW_STRUCTURAL        377   /* B3: a list changed while a `for` loop over it runs or a call holds a pointer to one of its elements; a pointer into a nullable used after it may be null */
 #define IRON_ERR_BORROW_LONG_LIVED        378   /* reserved (#954) B4: a loan that is not of a global stored in a long-lived place */
 #define IRON_ERR_BORROW_NOT_SENDABLE      379   /* reserved (#954) B7: a task captures or sends a value that is not sendable, or writes a captured `var` */
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* reserved (#954) B7: unsynchronized access to a mutable global from a task */

@@ -182,7 +182,7 @@ the invalid internal state being reported.
 | E0374 | `IRON_ERR_BORROW_RAW_MEMORY` | Raw memory or a direct `extern` call outside a `//iron:noborrow` function. | Call `Box.unwrap()` or an `extern func` in a function compiled with `--borrow-check`. | emitted |
 | E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed, or freed twice; a task handle is used after `await` or `take()`; a `Box` is unwrapped after `free()`. | `free buf` then `buf.id` in a function compiled with `--borrow-check`. | emitted |
 | E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone. | `p = &inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
-| E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is restructured while one of its elements is borrowed. | No current trigger. | reserved |
+| E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is added to, removed from or replaced while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set loses entries in a loop over it; a pointer into a nullable is used after it was set to a value that may be null. | `for x in self.items { self.items.push(x) }` in a function compiled with `--borrow-check`. | emitted |
 | E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A borrowed pointer is stored in a global, an rc object, a channel or an escaping closure. | No current trigger. | reserved |
 | E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures a value that cannot cross threads. | No current trigger. | reserved |
 | E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task reaches a mutable global without a lock. | No current trigger. | reserved |

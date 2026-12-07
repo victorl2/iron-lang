@@ -1,0 +1,13 @@
+-- B3: a map loses an entry in a loop over it.
+//iron:borrow
+func main() {
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    m.put("b", 2)
+    for (k, v) in m {
+        if v > 1 {
+            m.remove(k)
+        }
+    }
+    println("{m.len()}")
+}

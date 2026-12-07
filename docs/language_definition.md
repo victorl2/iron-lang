@@ -4286,6 +4286,24 @@ given, a pointer stored through another pointer, in `self` or in a global,
 and a pointer into an `rc` object are not followed yet; the run-time checks
 of section 6.4 still cover them.
 
+A growable list is not added to, removed from or replaced while its
+elements are borrowed (`E0377`): while a `for` loop over it runs, and while
+a call holds a pointer to one of its elements (`f(&xs[i])`, an element
+passed to a `*T` or `var` parameter, a method called on an element). The
+checker reports the changes it can see in the function itself: in the body
+of the loop when the list is named by a field path (`for x in self.items {
+self.items.push(x) }`; a list named by a plain binding is `E0346` on every
+build), and in a lambda written as an argument of a call in the loop body,
+or of the call that holds the element, when the callee only calls that
+parameter. A map or a set iterated by a `for` may not lose entries in the
+same way (`remove`, `clear`, `take`, replacing it); `put` and `add` are not
+reported, since they change no entry when the key is present. And a pointer
+into the value a nullable `var` holds (`&opt.field`) is not used after
+`opt` was assigned `null` or another nullable value. A change made by a
+function the body calls, through another `rc` handle or through a pointer
+is not followed yet; the run-time pin of sections 4.6 and 6.4 still covers
+it.
+
 A function with no Iron body (an `extern func`, a function of the runtime, a
 declaration of a library stub) cannot be analyzed, so the checker assumes
 the default about it: it uses its arguments during the call and keeps
@@ -4562,6 +4580,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
