@@ -319,6 +319,29 @@ void test_hir_verify_collects_all_errors(void) {
     TEST_ASSERT_TRUE(g_diags.error_count >= 3);
 }
 
+void test_hir_verify_deferred_return_targets(void) {
+    Iron_Span span = zero_span();
+    IronHIR_Func *fn = iron_hir_func_create(g_mod, "cleanup", NULL, 0, NULL);
+    fn->body = iron_hir_block_create(g_mod);
+    iron_hir_module_add_func(g_mod, fn);
+    IronHIR_Block *cleanup = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(fn->body, iron_hir_stmt_defer(g_mod, cleanup, span));
+
+    IronHIR_Block *lambda = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(lambda, iron_hir_stmt_return(g_mod, NULL, span));
+    IronHIR_Expr *closure = iron_hir_expr_closure(g_mod, NULL, 0, NULL, lambda,
+                                                   NULL, NULL, NULL, 0, span);
+    iron_hir_block_add_stmt(cleanup, iron_hir_stmt_expr(g_mod, closure, span));
+    iron_hir_block_add_stmt(fn->body, iron_hir_stmt_return(g_mod, NULL, span));
+    TEST_ASSERT_TRUE(iron_hir_verify(g_mod, &g_diags, &g_arena));
+
+    IronHIR_Block *nested = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(cleanup, iron_hir_stmt_block(g_mod, nested, span));
+    iron_hir_block_add_stmt(nested, iron_hir_stmt_return(g_mod, NULL, span));
+    TEST_ASSERT_FALSE(iron_hir_verify(g_mod, &g_diags, &g_arena));
+    TEST_ASSERT_TRUE(has_error(&g_diags, IRON_ERR_RETURN_IN_DEFER));
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -330,6 +353,7 @@ int main(void) {
     RUN_TEST(test_hir_verify_null_pointer);
     RUN_TEST(test_hir_verify_nested_scopes);
     RUN_TEST(test_hir_verify_closure_scope);
+    RUN_TEST(test_hir_verify_deferred_return_targets);
     RUN_TEST(test_hir_verify_collects_all_errors);
     return UNITY_END();
 }

@@ -21,9 +21,9 @@ typedef struct {
 typedef ScopeEntry **ScopeStack;
 
 /* Forward declarations */
-static void verify_block(const IronHIR_Block *block, const IronHIR_Module *mod,
+static void verify_block(const IronHIR_Block *block, const IronHIR_Module *mod, bool in_defer,
                           ScopeStack *stack, Iron_DiagList *diags, Iron_Arena *arena);
-static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
+static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod, bool in_defer,
                          ScopeStack *stack, Iron_DiagList *diags, Iron_Arena *arena);
 static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
                          ScopeStack *stack, Iron_DiagList *diags, Iron_Arena *arena);
@@ -116,23 +116,23 @@ static void verify_func(const IronHIR_Func *func, const IronHIR_Module *mod,
         declare_var(&stack, p->var_id, mod, span, diags, arena);
     }
 
-    verify_block(func->body, mod, &stack, diags, arena);
+    verify_block(func->body, mod, false, &stack, diags, arena);
 
     pop_scope(&stack);
     arrfree(stack);
 }
 
-static void verify_block(const IronHIR_Block *block, const IronHIR_Module *mod,
+static void verify_block(const IronHIR_Block *block, const IronHIR_Module *mod, bool in_defer,
                           ScopeStack *stack, Iron_DiagList *diags, Iron_Arena *arena) {
     if (!block) return;
     push_scope(stack);
     for (int i = 0; i < block->stmt_count; i++) {
-        verify_stmt(block->stmts[i], mod, stack, diags, arena);
+        verify_stmt(block->stmts[i], mod, in_defer, stack, diags, arena);
     }
     pop_scope(stack);
 }
 
-static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
+static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod, bool in_defer,
                          ScopeStack *stack, Iron_DiagList *diags, Iron_Arena *arena) {
     if (!stmt) {
         Iron_Span span = iron_span_make("<hir>", 0, 0, 0, 0);
@@ -182,10 +182,10 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
                            "provide a condition expression");
         }
         if (stmt->if_else.then_body) {
-            verify_block(stmt->if_else.then_body, mod, stack, diags, arena);
+            verify_block(stmt->if_else.then_body, mod, in_defer, stack, diags, arena);
         }
         if (stmt->if_else.else_body) {
-            verify_block(stmt->if_else.else_body, mod, stack, diags, arena);
+            verify_block(stmt->if_else.else_body, mod, in_defer, stack, diags, arena);
         }
         break;
 
@@ -199,10 +199,10 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
                            "provide a loop condition");
         }
         if (stmt->while_loop.step) {
-            verify_block(stmt->while_loop.step, mod, stack, diags, arena);
+            verify_block(stmt->while_loop.step, mod, in_defer, stack, diags, arena);
         }
         if (stmt->while_loop.body) {
-            verify_block(stmt->while_loop.body, mod, stack, diags, arena);
+            verify_block(stmt->while_loop.body, mod, in_defer, stack, diags, arena);
         }
         break;
 
@@ -215,7 +215,7 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
             verify_expr(stmt->for_loop.iterable, mod, stack, diags, arena);
         }
         if (stmt->for_loop.body) {
-            verify_block(stmt->for_loop.body, mod, stack, diags, arena);
+            verify_block(stmt->for_loop.body, mod, in_defer, stack, diags, arena);
         }
         pop_scope(stack);
         break;
@@ -234,13 +234,18 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
                 verify_expr(arm->guard, mod, stack, diags, arena);
             }
             if (arm->body) {
-                verify_block(arm->body, mod, stack, diags, arena);
+                verify_block(arm->body, mod, in_defer, stack, diags, arena);
             }
             pop_scope(stack);
         }
         break;
 
     case IRON_HIR_STMT_RETURN:
+        if (in_defer) {
+            iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_RETURN_IN_DEFER,
+                           stmt->span, "'return' inside a defer body",
+                           "move the return outside the deferred cleanup");
+        }
         if (stmt->return_stmt.value) {
             verify_expr(stmt->return_stmt.value, mod, stack, diags, arena);
         }
@@ -248,13 +253,13 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
 
     case IRON_HIR_STMT_DEFER:
         if (stmt->defer.body) {
-            verify_block(stmt->defer.body, mod, stack, diags, arena);
+            verify_block(stmt->defer.body, mod, true, stack, diags, arena);
         }
         break;
 
     case IRON_HIR_STMT_BLOCK:
         if (stmt->block.block) {
-            verify_block(stmt->block.block, mod, stack, diags, arena);
+            verify_block(stmt->block.block, mod, in_defer, stack, diags, arena);
         }
         break;
 
@@ -277,7 +282,7 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
 
     case IRON_HIR_STMT_SPAWN:
         if (stmt->spawn.body) {
-            verify_block(stmt->spawn.body, mod, stack, diags, arena);
+            verify_block(stmt->spawn.body, mod, false, stack, diags, arena);
         }
         break;
 
@@ -302,7 +307,7 @@ static void verify_stmt(const IronHIR_Stmt *stmt, const IronHIR_Module *mod,
             verify_expr(stmt->in_arena.arena, mod, stack, diags, arena);
         }
         if (stmt->in_arena.body) {
-            verify_block(stmt->in_arena.body, mod, stack, diags, arena);
+            verify_block(stmt->in_arena.body, mod, in_defer, stack, diags, arena);
         }
         break;
 
@@ -483,7 +488,7 @@ static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
             declare_var(stack, p->var_id, mod, expr->span, diags, arena);
         }
         if (expr->closure.body) {
-            verify_block(expr->closure.body, mod, stack, diags, arena);
+            verify_block(expr->closure.body, mod, false, stack, diags, arena);
         }
         pop_scope(stack);
         break;
@@ -495,7 +500,7 @@ static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
             verify_expr(expr->parallel_for.range, mod, stack, diags, arena);
         }
         if (expr->parallel_for.body) {
-            verify_block(expr->parallel_for.body, mod, stack, diags, arena);
+            verify_block(expr->parallel_for.body, mod, false, stack, diags, arena);
         }
         pop_scope(stack);
         break;

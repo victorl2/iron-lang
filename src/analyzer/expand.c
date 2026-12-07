@@ -1153,6 +1153,21 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
                 expand_expr(ctx, ((Iron_WhileStmt *)stmt)->condition);
             expand_block(ctx, ((Iron_WhileStmt *)stmt)->body);
             break;
+        case IRON_NODE_DEFER: {
+            Iron_DeferStmt *defer = (Iron_DeferStmt *)stmt;
+            if (!defer->expr) break;
+            if (defer->expr->kind == IRON_NODE_BLOCK) {
+                expand_block(ctx, defer->expr);
+                break;
+            }
+            /* A single deferred statement can expand to zero or more statements.
+             * Preserve the single-statement form (including defer free) when possible. */
+            Iron_Block *body = (Iron_Block *)single_stmt_block(ctx, defer->expr);
+            if (!body) iron_oom_abort("expand.c: deferred statement");
+            expand_block(ctx, (Iron_Node *)body);
+            defer->expr = body->stmt_count == 1 ? body->stmts[0] : (Iron_Node *)body;
+            break;
+        }
         case IRON_NODE_FOR: {
             Iron_ForStmt *n = (Iron_ForStmt *)stmt;
             n->iterable = expand_expr(ctx, n->iterable);

@@ -1,10 +1,11 @@
 # JSON
 
 `import json` gives Iron a JSON value type, a strict parser, a serializer
-and a streaming writer. This guide covers the whole module; the
-declarations are in `src/stdlib/json.iron` and the scanner and writer in
-`src/stdlib/iron_json.c`. Every example below is compiled and run by
-`scripts/test_doc_examples.sh`.
+and a streaming writer. The public API lives in `src/stdlib/json.iron`.
+The lexical, SIMD and binary64 kernels in `src/stdlib/kernels/json.iron`
+compile into the runtime bundle. The native runtime handles ownership,
+allocation, fallback diagnostics, and parts of compact traversal. Every
+example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->
 

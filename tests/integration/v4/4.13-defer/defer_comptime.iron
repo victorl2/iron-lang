@@ -1,0 +1,13 @@
+func main() {
+    defer comptime if true {
+        println("last")
+    }
+    defer {
+        comptime if false {
+            println(unselected)
+        } else {
+            println("first")
+        }
+    }
+    println("body")
+}

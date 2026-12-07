@@ -3,126 +3,44 @@
 #ifndef IRON_JSON_RECORDS_H
 #define IRON_JSON_RECORDS_H
 
+static int64_t Iron_json_record_space_end(Iron_View_uint8_t data, int64_t start);
+
 static inline size_t json_record_skip_space(const uint8_t *p, size_t n, size_t i) {
-    while (i < n) {
-        uint8_t c = p[i];
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
-            break;
-        ++i;
-        while (n - i >= 8) {
-            uint64_t w;
-            memcpy(&w, p + i, 8);
-            w ^= UINT64_C(0x2020202020202020);
-            if (w) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-                w = __builtin_bswap64(w);
-#endif
-                i += (unsigned)__builtin_ctzll(w) / 8;
-                break;
-            }
-            i += 8;
-        }
-    }
-    return i;
+    Iron_View_uint8_t data = {(uint8_t *)(uintptr_t)p, (int64_t)n};
+    return (size_t)Iron_json_record_space_end(data, (int64_t)i);
 }
 
 /* Count the leading ASCII digits of one checked, little-endian word. */
+static int64_t Iron_json_record_digit_count(uint64_t word);
+
 static inline unsigned json_record_digits(const uint8_t *p) {
     uint64_t w;
     memcpy(&w, p, 8);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     w = __builtin_bswap64(w);
 #endif
-    w = ((w + UINT64_C(0x4646464646464646)) | (w - UINT64_C(0x3030303030303030))) &
-        UINT64_C(0x8080808080808080);
-    return w ? (unsigned)__builtin_ctzll(w) / 8 : 8;
+    return (unsigned)Iron_json_record_digit_count(w);
 }
 
-static const uint64_t json_record_powers[] = {
-    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000,
-    UINT64_C(1000000000), UINT64_C(10000000000), UINT64_C(100000000000),
-    UINT64_C(1000000000000), UINT64_C(10000000000000), UINT64_C(100000000000000),
-    UINT64_C(1000000000000000), UINT64_C(10000000000000000)
-};
+static int64_t Iron_json_record_decimal(Iron_View_uint8_t data, int64_t start, uint64_t *magnitude,
+                                        int64_t *exponent, bool *real, bool *negative);
 
-static inline unsigned json_record_magnitude(const uint8_t *p, uint64_t *mag) {
-    unsigned n = json_record_digits(p);
-    if (!n)
-        return 0;
-    *mag = json_magnitude8(p, n);
-    if (n < 8)
-        return n;
-    unsigned tail = json_record_digits(p + 8);
-    if (tail)
-        *mag = *mag * json_record_powers[tail] + json_magnitude8(p + 8, tail);
-    return n + tail;
-}
-
-/* Decode a decimal of up to 19 digits without losing its significand.
- * The existing scanner handles long integers, subnormals and range errors. */
+/* Materialize the classified decimal in its final DOM slot. The general
+ * decoder handles long significands, subnormals and range errors. */
 static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *pos, Iron_Json *out) {
-    size_t i = *pos;
-    bool negative = p[i] == '-';
-    i += negative;
-    if (n - i < 17)
-        return false;
+    Iron_View_uint8_t bytes = {(uint8_t *)(uintptr_t)p, (int64_t)n};
     uint64_t mag;
-    unsigned whole = json_record_magnitude(p + i, &mag);
-    if (!whole || (whole > 1 && p[i] == '0'))
-        return false;
-    i += whole;
-    unsigned frac = 0;
-    bool real = false;
-    if (p[i] == '.') {
-        real = true;
-        if (n - i < 18)
-            return false;
-        uint64_t part;
-        ++i;
-        frac = json_record_magnitude(p + i, &part);
-        if (!frac || whole + frac > 19)
-            return false;
-        mag = mag * json_record_powers[frac] + part;
-        i += frac;
-        if (frac == 16) {
-            while (i < n && (unsigned)(p[i] - '0') <= 9) {
-                if (whole + frac >= 19)
-                    return false;
-                mag = mag * 10 + p[i++] - '0';
-                ++frac;
-            }
-        }
-        if (i == n)
-            return false;
-    }
-    int exponent = -(int)frac;
-    if ((p[i] | 32) == 'e') {
-        real = true;
-        ++i;
-        if (i == n)
-            return false;
-        bool minus = p[i] == '-';
-        if (minus || p[i] == '+')
-            ++i;
-        if (i == n || (unsigned)(p[i] - '0') > 9)
-            return false;
-        int e = 0;
-        while (i < n && (unsigned)(p[i] - '0') <= 9) {
-            if (e > 400)
-                return false;
-            e = e * 10 + p[i++] - '0';
-        }
-        exponent += minus ? -e : e;
-    }
-    if (i == n || (p[i] != ',' && p[i] != '}' && p[i] != ']' && p[i] != ' ' && p[i] != '\t' && p[i] != '\r' &&
-                   p[i] != '\n'))
+    int64_t exponent;
+    bool real, negative;
+    int64_t i = Iron_json_record_decimal(bytes, (int64_t)*pos, &mag, &exponent, &real, &negative);
+    if (!i)
         return false;
     /* On this range a nonzero significand gives a normal binary64 result.
      * The one-multiply kernel declines a possible carry from the lower power
      * limb, which the general converter below resolves exactly. */
     if (real && mag && exponent >= -18 && exponent <= -5) {
         uint64_t bits = Iron_json_row_normal_bits(mag, json_pow5_128[342 + exponent][0],
-                                                 json_normal_exponent_word(exponent, negative));
+                                                 json_normal_exponent_word((int)exponent, negative));
         if (bits) {
             out->node.tag = Iron_JsonNode_TAG_Float;
             memcpy(&out->node.data.Float._0, &bits, sizeof(bits));

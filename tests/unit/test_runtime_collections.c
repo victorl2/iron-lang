@@ -51,6 +51,52 @@ void test_list_alignment_through_growth_take_and_clone(void) {
     Iron_List_uint8_t_free(&duplicate);
 }
 
+void test_list_spare_reuses_growth_and_tracks_only_the_last_view(void) {
+    typedef struct { int64_t *ptr; int64_t len; } WordView;
+    Iron_List_int64_t words = {0};
+    WordView empty = iron_t_list_spare(WordView, &words, 0);
+    TEST_ASSERT_NULL(empty.ptr);
+    iron_list_commit(&words, 0);
+    TEST_ASSERT_EQUAL_INT64(0, words.capacity);
+
+    int growths = 0;
+    for (int batch = 0; batch < 1024; batch++) {
+        int64_t before = words.capacity;
+        WordView view = iron_t_list_spare(WordView, &words, 128);
+        TEST_ASSERT_EQUAL_INT64(128, view.len);
+        view.ptr[0] = batch;
+        iron_list_commit(&words, 128);
+        if (before != words.capacity) growths++;
+    }
+    TEST_ASSERT_EQUAL_INT(11, growths);
+    TEST_ASSERT_EQUAL_INT64(131072, words.count);
+    TEST_ASSERT_EQUAL_INT64(1023, words.items[words.count - 128]);
+    int64_t kept = words.capacity;
+    (void)iron_t_list_spare(WordView, &words, 8);
+    WordView smaller = iron_t_list_spare(WordView, &words, 3);
+    smaller.ptr[0] = 777;
+    iron_list_commit(&words, 1);
+    TEST_ASSERT_EQUAL_INT64(777, words.items[131072]);
+    TEST_ASSERT_EQUAL_INT64(kept, words.capacity);
+    (void)iron_t_list_spare(WordView, &words, 5);
+    Iron_List_int64_t_push(&words, 88);
+    TEST_ASSERT_EQUAL_INT64(88, words.items[131073]);
+    TEST_ASSERT_EQUAL_INT64(kept, words.capacity);
+    Iron_List_int64_t_free(&words);
+
+    typedef struct { uint8_t *ptr; int64_t len; } ByteView;
+    Iron_List_uint8_t bytes = {0};
+    bytes.storage_align = 4096;
+    for (int batch = 0; batch < 8; batch++) {
+        ByteView view = iron_t_list_spare(ByteView, &bytes, 19);
+        TEST_ASSERT_TRUE(((uintptr_t)bytes.items % 4096) == 0);
+        for (int i = 0; i < 19; i++) view.ptr[i] = (uint8_t)(batch + i);
+        iron_list_commit(&bytes, 19);
+    }
+    TEST_ASSERT_EQUAL_INT(25, bytes.items[151]);
+    Iron_List_uint8_t_free(&bytes);
+}
+
 void test_list_push_and_get(void) {
     Iron_List_int64_t list = Iron_List_int64_t_create();
     Iron_List_int64_t_push(&list, 1);
@@ -257,6 +303,7 @@ int main(void) {
     /* List tests */
     RUN_TEST(test_list_create_empty);
     RUN_TEST(test_list_alignment_through_growth_take_and_clone);
+    RUN_TEST(test_list_spare_reuses_growth_and_tracks_only_the_last_view);
     RUN_TEST(test_list_push_and_get);
     RUN_TEST(test_list_len);
     RUN_TEST(test_list_set);
