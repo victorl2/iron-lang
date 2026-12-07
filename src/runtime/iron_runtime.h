@@ -1814,7 +1814,7 @@ void  iron_closure_release(Iron_Closure c);
 /* qsort comparators for list.sort() on numeric and String elements.
  * Floats order NaN after every number so the order is total. */
 #define IRON_LIST_CANCEL_SPARE(self) \
-    do { if ((self)->capacity < 0) (self)->capacity = (self)->count; } while (0)
+    do { if ((self)->capacity < 0) (self)->capacity = -((self)->capacity + 1); } while (0)
 
 #define IRON_SORT_CMP_NUM(name, T) \
     static inline int name(const void *pa, const void *pb) { \

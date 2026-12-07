@@ -2,6 +2,8 @@
 
 func main() {
     var xs: [UInt8] = []
+    val first = xs.spare(4)
+    first[0] = UInt8(5)
     val room = xs.spare(1)
     room[0] = UInt8(7)
     xs.commit(2)
