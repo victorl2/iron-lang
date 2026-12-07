@@ -75,12 +75,14 @@ a loop body is not final until the fixed point is reached.
 
 `borrow_loans.c` reads a call through `call_effect`, which reads the
 callee's entry in the summaries table (`borrow_summary.c`): declared with
-`//iron:summary` or inferred by `borrow_infer.c`. Two facts of a summary
-are not part of its text: for a parameter that holds a function, whether
-the body may call it and which other parameters it may use afterwards
-(`calls`, `then_uses`, read off the body by `borrow_callorder.c`). B1
-reads them at a call that is given a lambda; a declared summary states
-neither, so a function without a body never has them. A call resolves to a
+`//iron:summary` or inferred by `borrow_infer.c`. Two facts
+beyond the flows are part of the summary's text as well, so they survive a
+library stub: for a
+parameter that holds a function, whether the body may call it and which
+other parameters it may use afterwards (`calls(f: a b)`, read off the body
+by `borrow_callorder.c`, read by B1 at a call that is given a lambda);
+whether a self-guarding global is reached (`globals(guarded)`, read by the
+`rc` rule: a place a second handle could be put). A call resolves to a
 function, a method of the receiver's type, the `init` of a constructed
 type or, for a type of the runtime, its `new` stub (`Mutex(v)`), and for a
 list to a method the library declares (`func [T].map`). A pointer passed
@@ -156,7 +158,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
 | B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written by a method that assigns a field of its receiver, reached through a call (`borrow_loans.c` records a write for `restructures(self)` and `x>self` only); a read through a callee whose summary says `globals(r)` without names; closures, interface values and generic values count as safe to share |
-| reach | the `drop` and `copy` blocks and the private `hash` and `equals` of a type that comes from a library stub: a stub lists only public functions and methods, so nothing states what those blocks reach. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a format 2 stub the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## The editor
 

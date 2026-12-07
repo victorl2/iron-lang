@@ -135,11 +135,12 @@ bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
-        s->read_global_count || s->written_global_count)
+        s->read_global_count || s->written_global_count || s->touches_guarded)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
-        if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets)
+        if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
+            p->calls)
             return false;
     }
     return true;
@@ -333,6 +334,25 @@ static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set
     text_put(t, item, at);
 }
 
+/* `calls(f)`, or `calls(f: a b)` with the parameters the function may use
+ * after `f` returned. */
+static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowParamSummary *p) {
+    size_t need = strlen(p->name) + 16;
+    for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+        if ((p->then_uses >> j) & 1u) need += strlen(s->params[j].name) + 1;
+    char *item = (char *)iron_arena_alloc(t->arena, need, 1);
+    if (!item) return;
+    size_t at = (size_t)snprintf(item, need, "calls(%s", p->name);
+    bool first = true;
+    for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++) {
+        if (!((p->then_uses >> j) & 1u)) continue;
+        at += (size_t)snprintf(item + at, need - at, "%s %s", first ? ":" : "", s->params[j].name);
+        first = false;
+    }
+    at += (size_t)snprintf(item + at, need - at, ")");
+    text_put(t, item, at);
+}
+
 const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
     if (iron_borrow_summary_is_default(s)) return "none";
     Text t = { NULL, 0, 0, arena };
@@ -349,6 +369,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->calls) text_calls(&t, s, p);
     }
     for (int i = 0; i < s->shared_type_count; i++)
         text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
@@ -356,6 +377,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         text_add(&t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
     text_globals(&t, "r", s->read_globals, s->read_global_count);
     text_globals(&t, "w", s->written_globals, s->written_global_count);
+    if (s->touches_guarded) text_add(&t, "globals(guarded)");
     if (s->detaches) text_add(&t, "detaches");
     return t.buf ? t.buf : "none";
 }
@@ -501,8 +523,8 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, escapes(a), restructures(a), resets(a), "
-    "restructures-shared(T), globals(r), globals(w), globals(rw), globals(r: g h), "
-    "globals(w: g h), detaches, none";
+    "calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "globals(r: g h), globals(w: g h), globals(guarded), detaches, none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -654,6 +676,35 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
                    "`%.*s` in `//iron:summary` names no global", shown, item);
 }
 
+/* `calls(f)` and `calls(f: a b)`: the function may call the function its
+ * parameter `f` holds, and may use `a` and `b` after that call returned. */
+static void read_calls(Hint *h, const char *arg, size_t arg_len, const char *item, int shown) {
+    const char *colon = memchr(arg, ':', arg_len);
+    const char *fn = arg;
+    size_t fn_len = colon ? (size_t)(colon - arg) : arg_len;
+    trim(&fn, &fn_len);
+    if (fn_len == 0) {
+        hint_error(h, "name the parameter that holds the function: calls(f)",
+                   "`%.*s` in `//iron:summary` names no parameter", shown, item);
+        return;
+    }
+    int slot = slot_of(h, fn, fn_len);
+    if (slot < 0) return;
+    Iron_BorrowParamSummary *p = &h->summary->params[slot];
+    p->calls = true;
+    if (!colon) return;
+    const char *q = colon + 1, *end = arg + arg_len;
+    while (q < end) {
+        while (q < end && (*q == ' ' || *q == '\t')) q++;
+        const char *start = q;
+        while (q < end && *q != ' ' && *q != '\t') q++;
+        if (q == start) break;
+        int used = slot_of(h, start, (size_t)(q - start));
+        if (used < 0) return;
+        if (used < IRON_BORROW_SUMMARY_MAX_SLOTS) p->then_uses |= (uint64_t)1 << used;
+    }
+}
+
 static void read_item(Hint *h, const char *s, size_t len) {
     trim(&s, &len);
     int shown = (int)(len > 80 ? 80 : len);
@@ -690,6 +741,14 @@ static void read_item(Hint *h, const char *s, size_t len) {
         }
         if (is_word(name, name_len, "globals") && memchr(arg, ':', arg_len)) {
             read_named_globals(h, arg, arg_len, s, shown);
+            return;
+        }
+        if (is_word(name, name_len, "globals") && is_word(arg, arg_len, "guarded")) {
+            sum->touches_guarded = true;
+            return;
+        }
+        if (is_word(name, name_len, "calls")) {
+            read_calls(h, arg, arg_len, s, shown);
             return;
         }
         if (is_word(name, name_len, "globals")) {

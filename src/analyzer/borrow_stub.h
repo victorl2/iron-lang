@@ -4,7 +4,7 @@
  * which has no bodies. The library's own build writes, above every public
  * function and method of the stub, what the checker found for it:
  *
- *     -- iron-stub-borrow: 1
+ *     -- iron-stub-borrow: 2
  *     //iron:stamp verified
  *     //iron:summary &self>result
  *     pub func first() -> *Int {
@@ -12,7 +12,21 @@
  *
  * so a consumer checks a call into the library as it checks a call into its
  * own code, and reports the function with the stamp its library gave it.
- * The summary line is read by borrow_summary.c like any declared summary. */
+ * The summary line is read by borrow_summary.c like any declared summary.
+ *
+ * Format 2 adds, above a public object, the blocks the compiler runs for a
+ * value of the type without a call being written, which the stub does not
+ * otherwise show:
+ *
+ *     //iron:stamp drop verified full
+ *     //iron:stamp hash unverified
+ *     pub object Handle {
+ *
+ * `drop` and `copy` stand for the type's own block and for those of every
+ * private type of the library reached through its fields (the worst of
+ * them); `hash` and `equals` for a method of that name that is not public.
+ * They are comments to the code generator: a consumer does not come to
+ * know the block, only what strict mode needs (borrow_reach.c). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -21,8 +35,10 @@
 
 /* The format this compiler writes and the newest it reads. A stub that
  * states a newer one is read as if it had no stamps and no summaries, with
- * one warning; a stub that states none is read as written. */
-#define IRON_STUB_BORROW_VERSION 1
+ * one warning; a stub that states none is read as written. A stub of
+ * format 1 states stamps but not the blocks of its types, which are then
+ * unknown: never taken as verified. */
+#define IRON_STUB_BORROW_VERSION 2
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */
@@ -37,6 +53,21 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
  * declaration of a readable stub or states none (or an invalid one): it is
  * then foreign, as a stub declaration always was. */
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full);
+
+/* A block the compiler runs for a value of a library type. */
+typedef struct {
+    const char      *block;   /* `drop`, `copy`, `hash`, `equals` */
+    Iron_BorrowStamp stamp;
+    bool             full;
+} Iron_BorrowStubBlock;
+#define IRON_BORROW_STUB_BLOCKS 4
+
+/* The blocks an object declaration of a library stub states, into `out`;
+ * their number. 0 when it states none, or is not a declaration of a stub
+ * that carries stamps. -1 when the stub is of format 1: it has stamps, but
+ * what its types run is not stated. */
+int iron_borrow_stub_blocks(const Iron_Node *object_decl,
+                            Iron_BorrowStubBlock out[IRON_BORROW_STUB_BLOCKS]);
 
 /* For the printer: the hint lines of the functions in `result`. The value
  * points at `result`, which must outlive the printing. */

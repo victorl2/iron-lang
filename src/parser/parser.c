@@ -553,13 +553,14 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
              * summary it stays in the directives: iron_borrow_stub_check
              * validates it, since only a stub may carry one. */
             if (!dirs[i].trailing &&
-                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
+                 n->kind == IRON_NODE_OBJECT_DECL))
                 continue;
             if (p->quiet_hints) continue;
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
                            dirs[i].trailing
                                ? "`//iron:stamp` must be above the function it describes"
-                               : "`//iron:stamp` applies to a function or method of a library stub",
+                               : "`//iron:stamp` applies to a function, a method or an object of a library stub",
                            "the compiler writes it in the `.iron-stub` of a library");
             continue;
         }

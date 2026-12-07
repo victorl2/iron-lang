@@ -67,6 +67,57 @@ static bool has_message(const char *part) {
     return false;
 }
 
+/* ── Facts a stub carries (format 2) ─────────────────────────────────────── */
+
+void test_call_order_and_guarded_are_read_and_printed(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary calls(f: a b), calls(g), globals(guarded)\n"
+        "extern func mix(a: *Int, b: *Int, f: func(), g: func())\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "mix");
+    TEST_ASSERT_TRUE(s->params[2].calls);
+    TEST_ASSERT_EQUAL_UINT64(3u, s->params[2].then_uses);
+    TEST_ASSERT_TRUE(s->params[3].calls);
+    TEST_ASSERT_EQUAL_UINT64(0u, s->params[3].then_uses);
+    TEST_ASSERT_TRUE(s->touches_guarded);
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("calls(f: a b), calls(g), globals(guarded)",
+                             iron_borrow_summary_text(s, &arena));
+}
+
+void test_call_order_is_inferred_into_the_text(void) {
+    Iron_BorrowResult *res = analyze(
+        "func each(p: *Int, f: func()) -> *Int {\n"
+        "    f()\n"
+        "    return p\n"
+        "}\n"
+        "func only(f: func()) {\n"
+        "    f()\n"
+        "}\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("p>result, calls(f: p)", find(res, "each")->summary);
+    TEST_ASSERT_EQUAL_STRING("calls(f)", find(res, "only")->summary);
+}
+
+void test_calls_names_parameters(void) {
+    analyze("//iron:summary calls(h)\n"
+            "extern func a(f: func())\n"
+            "//iron:summary calls(f: z)\n"
+            "extern func b(f: func())\n"
+            "//iron:summary calls()\n"
+            "extern func c(f: func())\n"
+            "func main() {}\n",
+            "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
+    TEST_ASSERT_TRUE(has_message("names `h`, which is not a parameter"));
+    TEST_ASSERT_TRUE(has_message("names `z`, which is not a parameter"));
+    TEST_ASSERT_TRUE(has_message("names no parameter"));
+}
+
 /* ── Declared summaries ──────────────────────────────────────────────────── */
 
 void test_every_item_is_read(void) {
@@ -722,7 +773,7 @@ void test_function_values_are_pessimistic(void) {
         "func main() {}\n");
     /* Nothing is known of what `f` returns. What it keeps is the caller's
      * to answer for: the caller chose the function (B4). */
-    expect_summary(res, "apply", "x>result");
+    expect_summary(res, "apply", "calls(f), x>result");
     /* A function value found anywhere else may keep what it is given. */
     expect_summary(res, "fire", "x>result, escapes(x)");
     /* The closure holds what it mentions. */
@@ -774,6 +825,9 @@ void test_a_declared_summary_is_not_inferred_over(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_call_order_and_guarded_are_read_and_printed);
+    RUN_TEST(test_call_order_is_inferred_into_the_text);
+    RUN_TEST(test_calls_names_parameters);
     RUN_TEST(test_every_item_is_read);
     RUN_TEST(test_default_and_none);
     RUN_TEST(test_methods_of_a_stub);

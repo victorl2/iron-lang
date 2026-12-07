@@ -237,9 +237,75 @@ void test_a_stamp_stated_twice_is_an_error(void) {
 }
 
 void test_a_stamp_that_is_not_above_a_function_is_an_error(void) {
-    analyze("//iron:stamp verified\nobject T {\n    val n: Int\n}\n", "lib/obj.iron-stub");
+    analyze("//iron:stamp verified\nenum E {\n    A,\n}\n", "lib/enum.iron-stub");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
-    TEST_ASSERT_TRUE(has_message(IRON_ERR_BORROW_SUMMARY, "applies to a function or method"));
+    TEST_ASSERT_TRUE(has_message(IRON_ERR_BORROW_SUMMARY, "applies to a function, a method or an object"));
+}
+
+/* ── Blocks of a type (format 2) ─────────────────────────────────────────── */
+
+void test_an_object_states_the_stamps_of_its_blocks(void) {
+    Iron_AnalyzeResult r = analyze_all(
+        "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
+        "-- iron-stub-borrow: 2\n"
+        "//iron:stamp drop verified full\n"
+        "//iron:stamp hash unverified\n"
+        "pub object T {\n    val n: Int\n}\n"
+        "pub object Plain {\n    val n: Int\n}\n",
+        "lib/shapes.iron-stub");
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_SUMMARY));
+    Iron_BorrowStubBlock blocks[IRON_BORROW_STUB_BLOCKS];
+    int seen = 0;
+    for (int i = 0; i < r.program->decl_count; i++) {
+        const Iron_Node *d = r.program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const char *name = ((const Iron_ObjectDecl *)d)->name;
+        int n = iron_borrow_stub_blocks(d, blocks);
+        if (strcmp(name, "T") == 0) {
+            TEST_ASSERT_EQUAL_INT(2, n);
+            TEST_ASSERT_EQUAL_STRING("drop", blocks[0].block);
+            TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, blocks[0].stamp);
+            TEST_ASSERT_TRUE(blocks[0].full);
+            TEST_ASSERT_EQUAL_STRING("hash", blocks[1].block);
+            TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, blocks[1].stamp);
+            TEST_ASSERT_FALSE(blocks[1].full);
+            seen++;
+        } else if (strcmp(name, "Plain") == 0) {
+            TEST_ASSERT_EQUAL_INT(0, n);
+            seen++;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(2, seen);
+}
+
+void test_a_stub_of_format_one_does_not_state_the_blocks(void) {
+    Iron_AnalyzeResult r = analyze_all(
+        "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
+        "-- iron-stub-borrow: 1\n"
+        "pub object T {\n    val n: Int\n}\n",
+        "lib/shapes.iron-stub");
+    Iron_BorrowStubBlock blocks[IRON_BORROW_STUB_BLOCKS];
+    for (int i = 0; i < r.program->decl_count; i++) {
+        const Iron_Node *d = r.program->decls[i];
+        if (d && d->kind == IRON_NODE_OBJECT_DECL)
+            TEST_ASSERT_EQUAL_INT(-1, iron_borrow_stub_blocks(d, blocks));
+    }
+}
+
+void test_a_block_stamp_is_checked(void) {
+    analyze("-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
+            "-- iron-stub-borrow: 2\n"
+            "//iron:stamp verified\n"
+            "pub object A {\n    val n: Int\n}\n"
+            "//iron:stamp drop verified\n"
+            "//iron:stamp drop unverified\n"
+            "pub object B {\n    val n: Int\n}\n"
+            "//iron:stamp close verified\n"
+            "pub object C {\n    val n: Int\n}\n",
+            "lib/shapes.iron-stub");
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
+    TEST_ASSERT_TRUE(has_message(IRON_ERR_BORROW_SUMMARY, "is not the stamp of a block"));
+    TEST_ASSERT_TRUE(has_message(IRON_ERR_BORROW_SUMMARY, "stated twice for one block"));
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */
@@ -319,7 +385,7 @@ void test_the_stub_carries_stamps_and_summaries(void) {
     char *stub = print_stub(&r, r.program, true);
     static const char head[] =
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
-        "-- iron-stub-borrow: 1\n\n";
+        "-- iron-stub-borrow: 2\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"
@@ -376,6 +442,9 @@ int main(void) {
     RUN_TEST(test_a_malformed_stamp_is_an_error);
     RUN_TEST(test_a_stamp_stated_twice_is_an_error);
     RUN_TEST(test_a_stamp_that_is_not_above_a_function_is_an_error);
+    RUN_TEST(test_an_object_states_the_stamps_of_its_blocks);
+    RUN_TEST(test_a_stub_of_format_one_does_not_state_the_blocks);
+    RUN_TEST(test_a_block_stamp_is_checked);
     RUN_TEST(test_report_shows_library_functions);
     RUN_TEST(test_report_has_no_library_totals_without_a_library);
     RUN_TEST(test_the_stub_carries_stamps_and_summaries);

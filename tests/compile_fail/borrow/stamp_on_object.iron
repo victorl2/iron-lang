@@ -1,4 +1,4 @@
-// A stamp describes one function or method.
+// A stamp is written by the compiler in the stub of a library.
 //iron:stamp verified
 object Counter {
     val n: Int
