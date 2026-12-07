@@ -3058,7 +3058,8 @@ Under a function follow, each on a line of its own, where they apply: the
 first failure of an `unverified` function, the summary when it is not the
 default, and, for a verified function that is not fully verified, the
 shortest chain of calls to a function that is not verified with that
-function's first failure. Then come the totals for the package, the
+function's first failure. When several `var` parameters carry expired loans
+at return, their declaration order determines which is reported first. Then come the totals for the package, the
 vendored code and the part of the standard library the program uses, how
 many of the verified functions of each are fully verified, and the foreign
 boundary: how many functions of the runtime (built-in functions such as

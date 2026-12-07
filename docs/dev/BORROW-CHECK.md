@@ -50,7 +50,9 @@ on every build, whatever the settings. `borrow_config.c` resolves one
 enforcement per unit (hint, object hint, command line, manifest, off), and
 `iron_borrow_violation_labeled` in `borrow.c` is the only place that turns
 a violation into a diagnostic: it does so only for an enforced unit, and
-otherwise records the first violation with the stamp. A rule never looks at
+otherwise records the first violation with the stamp. Binding indices follow
+AST traversal order. Simultaneous failures on return through multiple `var`
+parameters are visited in parameter order. A rule never looks at
 the enforcement, so a function's stamp does not depend on the flags it was
 built with, apart from `vouched`.
 

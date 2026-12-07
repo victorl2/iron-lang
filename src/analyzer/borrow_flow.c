@@ -4,6 +4,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
+#include "diagnostics/diagnostics.h"
 #include "vendor/stb_ds.h"
 
 #include <stdint.h>
@@ -678,8 +679,11 @@ bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *a
 
 typedef struct { const Iron_Node *key; uint64_t *value; } AfterSet;
 
+typedef struct { const Iron_Node *key; int value; } BindingIndex;
+
 struct Iron_FlowBindings {
-    Iron_FlowBinding *items;    /* arena; sorted by decl, so one decl's are adjacent */
+    Iron_FlowBinding *items;    /* traversal order, names of one declaration adjacent */
+    BindingIndex     *first;
     int               count;
 };
 
@@ -754,6 +758,11 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static void free_binding_index(void *ctx) {
+    Iron_FlowBindings *t = ctx;
+    hmfree(t->first);
+}
+
 Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena) {
     if (!root || !arena) return NULL;
     Iron_FlowBindings *t = ARENA_ALLOC(arena, Iron_FlowBindings);
@@ -767,21 +776,14 @@ Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena) {
     if (n > 0) {
         t->items = (Iron_FlowBinding *)iron_arena_alloc(arena, sizeof(*list) * (size_t)n,
                                                         _Alignof(Iron_FlowBinding));
-        if (t->items) {
-            /* Sorted by declaration, names of one declaration in the order
-             * they were found: a stable insertion sort (a function has few
-             * bindings, and they arrive nearly in address order). */
-            for (int k = 0; k < n; k++) {
-                Iron_FlowBinding cur = list[k];
-                int at = k - 1;
-                while (at >= 0 && t->items[at].decl > cur.decl) {
-                    t->items[at + 1] = t->items[at];
-                    at--;
-                }
-                t->items[at + 1] = cur;
-            }
-            t->count = n;
-        }
+        if (!t->items || !iron_arena_on_free(arena, free_binding_index, t))
+            iron_oom_abort("borrow binding index");
+        memcpy(t->items, list, sizeof(*list) * (size_t)n);
+        t->count = n;
+        /* A shared AST node can be visited twice. Keep its first group. */
+        for (int i = n - 1; i >= 0; i--)
+            if (i == 0 || list[i].decl != list[i - 1].decl)
+                hmput(t->first, list[i].decl, i);
     }
     arrfree(list);
     return t;
@@ -795,14 +797,13 @@ Iron_FlowBinding iron_flow_binding_at(const Iron_FlowBindings *t, int index) {
 }
 
 int iron_flow_binding_index(const Iron_FlowBindings *t, Iron_FlowBinding b) {
-    if (!t || !b.decl) return -1;
-    int lo = 0, hi = t->count;
-    while (lo < hi) {            /* first item whose decl is not below b.decl */
-        int mid = lo + (hi - lo) / 2;
-        if (t->items[mid].decl < b.decl) lo = mid + 1;
-        else hi = mid;
-    }
-    for (int i = lo; i < t->count && t->items[i].decl == b.decl; i++)
+    if (!t || !t->first || !b.decl) return -1;
+    /* The table is populated before use. A missing key returns -1. */
+    ptrdiff_t slot;
+    BindingIndex *index = t->first;
+    (void)hmgeti_ts(index, b.decl, slot);
+    if (slot < 0) return -1;
+    for (int i = t->first[slot].value; i < t->count && t->items[i].decl == b.decl; i++)
         if (iron_flow_binding_eq(t->items[i], b)) return i;
     return -1;
 }
