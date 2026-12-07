@@ -47,7 +47,8 @@ stamp says.
 
 Every unit (function, method, test block, global initializer) is analyzed
 on every build, whatever the settings. `borrow_config.c` resolves one
-enforcement per unit (hint, object hint, command line, manifest, off), and
+enforcement per unit (hint, object hint, command line, manifest, off).
+Package test blocks and standalone test programs receive the same policy, and
 `iron_borrow_violation_labeled` in `borrow.c` is the only place that turns
 a violation into a diagnostic: it does so only for an enforced unit, and
 otherwise records the first violation with the stamp. Binding indices follow

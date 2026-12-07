@@ -3051,6 +3051,9 @@ taken at its summary (6.9.9), and a `vouched` or `foreign` callee is
 trusted. A verified function is *fully verified* when nothing it can reach
 through calls is unverified either (6.9.10).
 
+The package borrow setting and command-line override apply to both test blocks
+and standalone `test_*.iron` programs run by `iron test`.
+
 `iron check --report-borrow` prints, on standard output, one line for each
 function of the package and of its vendored code: its stamp, its name and
 location, and `[on]` or `[strict]` when a failure in it would be an error.

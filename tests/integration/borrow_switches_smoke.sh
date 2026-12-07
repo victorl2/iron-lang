@@ -179,6 +179,19 @@ expect_fail 'takes text or json' "${IRONC}" check ok.iron --report-borrow=xml
 cd pkg
 expect_fail "unknown flag '--report-borrow'" "${IRON}" build --report-borrow
 expect_fail "unknown flag '--report-borrow'" "${IRON}" test --report-borrow
+mkdir -p tests
+cat > tests/test_policy.iron <<'IRON'
+func main() {
+    val boxed = Box(1)
+    val p = boxed.unwrap()
+    boxed.free()
+}
+IRON
+manifest 'borrow_check = "strict"'
+expect_fail 'E0374' "${IRON}" test
+expect_ok "${IRON}" test --no-borrow-check
+manifest 'borrow_check = "off"'
+expect_fail 'E0374' "${IRON}" test --borrow-check=strict
 cd "${WORK}"
 
 echo "borrow_switches_smoke OK"
