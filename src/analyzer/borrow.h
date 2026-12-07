@@ -194,10 +194,12 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
 /* May the callee of `call` assign the `rc` handle held in field `field` of
  * the local `root`, which the call passes by reference? Read from the
  * callee's body and the bodies of what it calls, like the effects above.
- * `cause` receives where it does. */
+ * `cause` receives where it does, `kept` whether the callee holds the
+ * handle in a `val` of its own from before it does, which keeps the object
+ * alive until the call returns. */
 struct Iron_Symbol;
 bool iron_borrow_call_releases(const Iron_Node *call, const struct Iron_Symbol *root,
-                               const char *field, Iron_Span *cause);
+                               const char *field, Iron_Span *cause, bool *kept);
 /* B7: a hash of every write of a global by a function or a method, with its
  * position and the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program);

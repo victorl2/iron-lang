@@ -3400,7 +3400,10 @@ call that is given `&h` keeps this knowledge when it has nowhere to put a
 second handle (it reads and writes no global, starts no task, and neither
 its result nor its other arguments can hold one); if it may assign the
 field, what points into the object is stale after the call, and an argument
-of that same call that points into the object is reported at the call. Any
+of that same call that points into the object is reported at the call,
+unless the callee itself first copies the handle into a `val` of its body
+that lasts to the end of the function (`val keep = h.r`): the object then
+lives as long as the call. Any
 other use of the handle (`val other = h.r`, passing `h`, a closure that
 mentions it) means another handle may exist, and the object is not
 followed.

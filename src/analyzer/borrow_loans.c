@@ -2032,12 +2032,15 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
             continue;
         Iron_Span cause;
         memset(&cause, 0, sizeof(cause));
+        bool kept = false;
         if (!iron_borrow_call_releases(e, ((const Iron_Ident *)root)->resolved_sym,
-                                       c->rc_field[owner], &cause))
+                                       c->rc_field[owner], &cause, &kept))
             continue;
         Callee k = callee_of(c, e);
         int col = c->rc_col[owner];
-        for (int a = IRON_LOAN_RECEIVER; iron_flow_final(f) && a < argc; a++) {
+        /* A callee that keeps the handle in a `val` of its own frees the
+         * object when it returns, not under its arguments. */
+        for (int a = IRON_LOAN_RECEIVER; !kept && iron_flow_final(f) && a < argc; a++) {
             const Iron_Node *y = a < 0 ? recv : args[a];
             if (!y || y == x || hmgeti(c->queued, y) >= 0) continue;
             ArgSets from;

@@ -354,6 +354,10 @@ typedef struct {
     bool               is_table;
     bool               whole;      /* from a summary alone: the argument itself, list or table */
     bool               handle;     /* the place is a field that holds an `rc` handle (B1) */
+    /* handle: the function copied the handle into a `val` of its own before
+     * every place where it assigns the field, so the object lives until the
+     * function returns. Not for an effect that comes from a callee. */
+    bool               kept;
     const Iron_Type   *elem;       /* ROOT_SHARED: the element type of the list */
     Iron_Span          cause;      /* where the function does it */
 } Effect;
@@ -427,8 +431,11 @@ static bool same_effect(const Effect *a, const Effect *b) {
 
 static void add_effect(Effect **list, const Effect *e) {
     if ((int)arrlen(*list) >= EFFECTS_MAX) return;
-    for (int i = 0; i < (int)arrlen(*list); i++)
-        if (same_effect(&(*list)[i], e)) return;
+    for (int i = 0; i < (int)arrlen(*list); i++) {
+        if (!same_effect(&(*list)[i], e)) continue;
+        (*list)[i].kept = (*list)[i].kept && e->kept;
+        return;
+    }
     arrput(*list, *e);
 }
 
@@ -541,11 +548,59 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
     return true;
 }
 
+/* `val keep = h.r` as a statement of the function's body itself: it runs
+ * once, before every statement after it, and `keep` holds the handle until
+ * the function returns. */
+typedef struct {
+    Effect    place;   /* root, global, path, depth */
+    Iron_Span span;
+} KeptHandle;
+
 typedef struct {
     const Iron_Node *decl;
     Effect          *found;    /* stb_ds */
     int              nested;   /* lambdas and spawns entered: they run at another time */
+    KeptHandle      *keeps;    /* stb_ds */
 } EffectWalk;
+
+static void collect_keeps(EffectWalk *w, const Iron_Node *body) {
+    if (!body || body->kind != IRON_NODE_BLOCK) return;
+    const Iron_Block *blk = (const Iron_Block *)body;
+    for (int i = 0; i < blk->stmt_count; i++) {
+        const Iron_Node *s = blk->stmts[i];
+        if (!s || s->kind != IRON_NODE_VAL_DECL) continue;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)s;
+        if (!vd->init || vd->binding_count > 0) continue;
+        const Iron_Type *t = expr_type(vd->init);
+        if (!t || t->kind != IRON_TYPE_RC) continue;
+        Place place;
+        KeptHandle k;
+        memset(&k, 0, sizeof(k));
+        if (!place_of(vd->init, &place) || place.depth == 0 || !effect_root(&place, w->decl, &k.place))
+            continue;
+        k.place.depth = place.depth;
+        for (int d = 0; d < place.depth; d++) k.place.path[d] = place.path[d];
+        k.span = s->span;
+        arrput(w->keeps, k);
+    }
+}
+
+/* Is the handle at the place of `e` held by a `val` of the function that
+ * was declared before `at`? */
+static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
+    for (int i = 0; i < (int)arrlen(w->keeps); i++) {
+        const KeptHandle *k = &w->keeps[i];
+        if (k->place.root != e->root || k->place.global != e->global || k->place.depth != e->depth)
+            continue;
+        bool same = true;
+        for (int d = 0; same && d < e->depth; d++) same = strcmp(k->place.path[d], e->path[d]) == 0;
+        if (!same) continue;
+        /* The declaration ends before the assignment starts. */
+        if (k->span.end_line < at.line || (k->span.end_line == at.line && k->span.end_col <= at.col))
+            return true;
+    }
+    return false;
+}
 
 static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     EffectWalk *w = (EffectWalk *)v->ctx;
@@ -570,6 +625,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
                 for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
                 e.replaced = true;
                 e.handle = true;
+                e.kept = handle_kept(w, &e, n->span);
                 add_effect(&w->found, &e);
             }
             return true;
@@ -628,6 +684,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         if (!effect_place(&theirs[i], n, callee, &place, &table)) continue;
         Effect mine = theirs[i];
         mine.cause = n->span;
+        mine.kept = false;
         mine.global = NULL;
         mine.is_table = table;
         mine.whole = false;
@@ -677,9 +734,11 @@ static Effect *compute_effects(const Iron_Node *decl) {
     /* A runtime stub of the standard library has an empty body, which says
      * nothing: its declared summary does. */
     if (!body || iron_borrow_decl_is_foreign(decl)) return summary_effects(decl);
-    EffectWalk w = { decl, NULL, 0 };
+    EffectWalk w = { decl, NULL, 0, NULL };
+    collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
+    arrfree(w.keeps);
     return w.found;
 }
 
@@ -741,7 +800,8 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
         const Effect *e = &list[i];
         uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                      (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
-                     (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0);
+                     (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
+                     (e->kept ? 1ull << 44 : 0);
         h = (h ^ x) * 0x100000001b3ull;
         if (e->global && e->global->name)
             for (const char *s = e->global->name; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
@@ -765,9 +825,12 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
 }
 
 /* May the callee of `call` assign the `rc` handle in field `field` of the
- * local `root`, which it is given by reference? `cause`: where it does. */
+ * local `root`, which it is given by reference? `cause`: where it does.
+ * `kept`: it holds the handle in a `val` of its own from before every such
+ * assignment, so the object is alive until the call returns. */
 bool iron_borrow_call_releases(const Iron_Node *call, const Iron_Symbol *root, const char *field,
-                               Iron_Span *cause) {
+                               Iron_Span *cause, bool *kept) {
+    if (kept) *kept = false;
     if (!call || !root || !field) return false;
     const Iron_Node *callee = iron_borrow_callee_of(g_effect_summaries, call);
     if (!callee) return false;
@@ -779,6 +842,7 @@ bool iron_borrow_call_releases(const Iron_Node *call, const Iron_Symbol *root, c
             continue;
         if (place.root != root || place.depth != 1 || strcmp(place.path[0], field) != 0) continue;
         if (cause) *cause = effects[i].cause;
+        if (kept) *kept = effects[i].kept;
         return true;
     }
     return false;
