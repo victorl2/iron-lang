@@ -712,8 +712,31 @@ void test_report_shows_the_counts_only_with_a_cache(void) {
     free(plain);
 }
 
+void test_publication_owns_only_its_temporary_file(void) {
+    run("func before() {}\n");
+    /* An overlapping writer in this process may already own the old name. */
+    char other[700];
+    snprintf(other, sizeof(other), "%s.%ld.tmp", table_path, (long)getpid());
+    FILE *f = fopen(other, "wb");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs("pending", f);
+    fclose(f);
+    run("func after() {}\n");
+    long pending_size = file_size(other);
+    remove(other);
+    TEST_ASSERT_EQUAL_INT(7, pending_size);
+
+    /* Renaming a regular file over a directory fails. A failed publish
+     * must leave the destination alone, even when remove() would succeed. */
+    TEST_ASSERT_EQUAL_INT(0, remove(table_path));
+    TEST_ASSERT_EQUAL_INT(0, mkdir(table_path, 0700));
+    run("func another() {}\n");
+    TEST_ASSERT_EQUAL_INT(0, rmdir(table_path));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_publication_owns_only_its_temporary_file);
     RUN_TEST(test_second_run_loads_everything);
     RUN_TEST(test_no_directory_means_no_cache);
     RUN_TEST(test_disabled_reads_and_writes_nothing);

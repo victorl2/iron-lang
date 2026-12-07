@@ -288,20 +288,28 @@ static void table_save(Table *t, const char *dir) {
     char final_path[4096], tmp[4096];
     if (snprintf(final_path, sizeof(final_path), "%s/%s", dir, TABLE_FILE) >=
             (int)sizeof(final_path) ||
-        snprintf(tmp, sizeof(tmp), "%s/%s.%ld.tmp", dir, TABLE_FILE, (long)getpid()) >=
+        snprintf(tmp, sizeof(tmp), "%s/%s.XXXXXX", dir, TABLE_FILE) >=
             (int)sizeof(tmp)) {
         free(w.p);
         return;
     }
     make_dirs(dir);
-    FILE *f = fopen(tmp, "wb");
-    if (f) {
-        bool ok = fwrite(w.p, 1, w.n, f) == w.n;
-        ok = fclose(f) == 0 && ok;
-        if (ok && rename(tmp, final_path) != 0) {
-            /* Windows does not rename over an existing file. */
-            (void)remove(final_path);
+    int fd = mkstemp(tmp);
+    if (fd >= 0) {
+        FILE *f = fdopen(fd, "wb");
+        bool ok = false;
+        if (f) {
+            ok = fwrite(w.p, 1, w.n, f) == w.n;
+            if (fclose(f) != 0) ok = false;
+        } else {
+            close(fd);
+        }
+        if (ok) {
+#ifdef _WIN32
+            ok = MoveFileExA(tmp, final_path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
             ok = rename(tmp, final_path) == 0;
+#endif
         }
         if (!ok) (void)remove(tmp);
     }
