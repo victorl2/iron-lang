@@ -196,8 +196,23 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_band(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x & _y)
 #define iron_simd_bor(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x | _y)
 #define iron_simd_bxor(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, _x ^ _y)
-#define iron_simd_add_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, __builtin_elementwise_add_sat(_x, _y))
-#define iron_simd_sub_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, __builtin_elementwise_sub_sat(_x, _y))
+/* GCC bootstrap builds and --simd=off use checked scalar arithmetic.
+ * On overflow the sign of the right operand determines the bound. */
+#define IRON_SIMD_LANE_MIN(x) _Generic((x), \
+    int8_t: INT8_MIN, int16_t: INT16_MIN, int32_t: INT32_MIN, int64_t: INT64_MIN, default: 0)
+#define IRON_SIMD_LANE_MAX(x) _Generic((x), \
+    int8_t: INT8_MAX, int16_t: INT16_MAX, int32_t: INT32_MAX, int64_t: INT64_MAX, \
+    uint8_t: UINT8_MAX, uint16_t: UINT16_MAX, uint32_t: UINT32_MAX, uint64_t: UINT64_MAX)
+#define IRON_SIMD_NEGATIVE_LANE(x) (IRON_SIMD_LANE_MIN(x) < 0 && ((uint64_t)(x) >> 63))
+#define IRON_SIMD_SATURATE_LANE(overflow, x, y, clamp_low) __extension__ ({ \
+    __typeof__(x) _result; \
+    if (overflow((x), (y), &_result)) \
+        _result = (clamp_low) ? IRON_SIMD_LANE_MIN(x) : IRON_SIMD_LANE_MAX(x); \
+    _result; })
+#define iron_simd_add_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, \
+    IRON_SIMD_SATURATE_LANE(__builtin_add_overflow, _x, _y, IRON_SIMD_NEGATIVE_LANE(_y)))
+#define iron_simd_sub_sat(a, b) IRON_SIMD_BINARY(__typeof__(a), a, b, \
+    IRON_SIMD_SATURATE_LANE(__builtin_sub_overflow, _x, _y, !IRON_SIMD_NEGATIVE_LANE(_y)))
 #define iron_t_simd_eq(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x == _y))
 #define iron_t_simd_neq(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x != _y))
 #define iron_t_simd_lt(T, a, b) IRON_SIMD_BINARY(T, a, b, -(_x < _y))

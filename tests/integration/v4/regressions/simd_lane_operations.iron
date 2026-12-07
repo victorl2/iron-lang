@@ -11,6 +11,18 @@ func main() {
     val shifted = (v << 1) >> U8x8.iota()
     println("{shifted[1]} {(v << 256)[0]} {v.reverse()[0]} {v.prev(2, bytes)[0]}")
     val signed = I8x8(-128, -1, -3, 64, 32, 16, 8, 4)
+    assert(signed.add_sat(I8x8.splat(-1))[0] == -128 and signed.sub_sat(I8x8.splat(-100))[3] == 127,
+           "signed byte saturation in both directions")
+    assert(v.sub_sat(U8x8.splat(3))[0] == 0 and v.add_sat(U8x8.splat(250))[7] == 255,
+           "unsigned byte saturation in both directions")
+    val minimum = Int64(-9223372036854775807) - 1
+    val maximum = Int64(9223372036854775807)
+    val extremes = I64x2(minimum, maximum)
+    assert(extremes.sub_sat(I64x2(1, -1))[0] == minimum and extremes.add_sat(I64x2(-1, 1))[1] == maximum,
+           "signed 64-bit saturation")
+    val largest = UInt64(0) - 1
+    assert(U64x2.splat(largest).add_sat(U64x2.splat(1))[0] == largest and
+           U64x2.splat(0).sub_sat(U64x2.splat(largest))[1] == 0, "unsigned 64-bit saturation")
     val wide = U8x64.iota()
     assert((wide >> 4)[63] == 3 and (wide << 3)[63] == 248, "wide uniform shifts")
     assert((wide >> -1)[63] == 0 and (wide << 8)[63] == 0, "out-of-range unsigned count")
