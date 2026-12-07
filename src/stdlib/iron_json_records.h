@@ -157,7 +157,9 @@ typedef struct {
     Iron_JsonObject *object;
     struct JsonFlatTile *flat_tile;
     uint16_t next, count;
-    uint8_t kind, prefix_length, has_heap_keys, repeated_text;
+    uint8_t kind, prefix_length;
+    bool has_heap_keys : 1, repeated_text : 1;
+    uint8_t group_id;
     const uint8_t *prefix;
     uint64_t first_word, last_word;
 } JsonRecordNode;
@@ -182,7 +184,8 @@ typedef struct {
     size_t length;
     unsigned used;
     size_t sample_end;
-    unsigned tile_count;
+    unsigned tile_count, group_count;
+    struct JsonRecordGroups *groups[JSON_RECORD_TILE_LIMIT];
     size_t tile_image_bytes;
     struct JsonFlatTile *tiles[JSON_RECORD_TILE_LIMIT];
     JsonRecordNode nodes[JSON_RECORD_NODES];
@@ -263,6 +266,7 @@ static size_t json_record_skip(const uint8_t *s, size_t n, size_t pos) {
     return pos;
 }
 #include "iron_json_flat_records.h"
+#include "iron_json_nested_records.h"
 
 /* Save each checked field's entire prefix: separator, key, colon and trivia.
  * Bounds stop at the next record. Unusual spellings take the grammar path. */
@@ -306,7 +310,10 @@ static size_t json_record_learn_prefixes(JsonRecordLayout *layout, JsonRecordNod
         size_t first = json_record_skip_space(s, n, pos + 1);
         if (first < n && s[first] != ']') {
             size_t end = json_record_learn_prefixes(layout, node + 1, first, level + 1);
-            if (end < n) json_record_learn_tile(layout, node + 1, first, end);
+            if (end < n) {
+                json_record_learn_tile(layout, node + 1, first, end);
+                json_learn_groups(layout, node + 1, first);
+            }
         }
     }
     return json_record_skip(s, n, pos);
@@ -493,6 +500,13 @@ static bool json_record_array(JsonRecordLayout *layout, const JsonRecordNode *no
         *position = p + 1;
         return true;
     }
+    JsonRecordGroups *groups = node->count && node[1].group_id ? layout->groups[node[1].group_id - 1] : NULL;
+    size_t start = *position;
+    uint32_t hash = 0;
+    if (groups && layout->length - start >= JSON_GROUP_MIN_BYTES && depth >= 4 + (groups->tile->cells > 1)) {
+        hash = json_group_hash(layout, groups, start);
+        if (json_replay_groups(layout, groups, hash, position, out)) return true;
+    } else groups = NULL;
     size_t cap = node->count ? node->count : 4;
     void *items;
     Iron___RcList__Json *arr = iron_rc_page_alloc_with_list(
@@ -519,6 +533,7 @@ static bool json_record_array(JsonRecordLayout *layout, const JsonRecordNode *no
             out->node.tag = Iron_JsonNode_TAG_Arr;
             out->node.data.Arr._0 = arr;
             *position = p + 1;
+            if (groups) json_remember_groups(layout, groups, hash, start, p + 1, arr);
             return true;
         }
         if (layout->bytes[p++] != ',')
@@ -617,6 +632,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
     layout.length = (size_t)data.len;
     layout.used = 0;
     layout.tile_count = 0;
+    layout.group_count = 0;
     layout.tile_image_bytes = 0;
     layout.recent = NULL;
     layout.pending_count = 0;
@@ -686,6 +702,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
     }
     iron_rc_commit_payload(&layout.allocation);
     if (have_program) json_program_forget_texts(&program);
+    json_forget_groups(&layout);
     json_forget_tiles(&layout);
     free(layout.recent);
     return (int64_t)pos;

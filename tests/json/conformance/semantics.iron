@@ -311,6 +311,53 @@ func parsed_integer_batches(t: Tally) {
     }
 }
 
+func grouped_records(t: Tally) {
+    val first = "\{\"score\":7,\"score\":[]}"
+    val floating = "\{\"score\":-0.0,\"score\":[]}"
+    val leaves = "[" + (first + "," + floating + ",").repeat(20) + first + "]"
+    val group = "[\{\"tag\":3,\"items\":" + leaves + "},\{\"tag\":null,\"items\":[]},\{\"tag\":5,\"items\":" + leaves + "}]"
+    val row = "\{\"groups\":" + group + ",\"flag\":true}"
+    val head = "[" + (row + ",").repeat(17)
+    val different = "\{\"groups\":[\{\"tag\":4,\"items\":[\{\"score\":17,\"score\":[99]}]}],\"flag\":false}"
+    var kept = Json.null()
+    var keys: [String] = []
+    var values: [Json] = []
+    {
+        val root = parsed(head + different + "," + row + "]")
+        val a = root.at(10).get("groups").at(0).get("items")
+        val b = root.at(11).get("groups").at(0).get("items")
+        kept = a.at(3).value_at(1)
+        kept.push(Json.str("retained child"))
+        val flat = b.at(1)
+        ok(t, "repeated groups preserve signed zero and independent duplicate child fields",
+           flat.value_at(0).float_or(1.0).to_bits() == (UInt64(1) << 63) and flat.get("score").len() == 0 and
+           a.at(3).get("score").len() == 1 and b.at(3).get("score").len() == 0 and
+           root.at(17).get("groups").at(0).get("items").at(0).get("score").at(0).int_or(0) == 99,
+           "separate mutable arrays in each eager record")
+        match root.at(8).get("groups").at(0).node {
+            JsonNode.Obj(o) -> {
+                keys = o.keys.take()
+                values = o.values.take()
+            }
+            else -> {}
+        }
+    }
+    keys.push("detached")
+    values.push(Json.int(17))
+    ok(t, "a single nested child and moved wrapper lists outlive the grouped input",
+       kept.at(0).string_or("") == "retained child" and keys.len() == 3 and keys[1] == "items" and
+       values[1].len() == 41 and values[1].at(40).value_at(0).int_or(0) == 7 and values[2].int_or(0) == 17,
+       "a retained leaf, a detached key list and a detached value list")
+    val bad_text = head + "\{\"groups\":[\{\"tag\":3,\"items\":" + leaves + ",\"bad\":[1,]}]}]"
+    val bad = Json.parse(bad_text)
+    val tape = JsonDoc.vector(bad_text)
+    ok(t, "a malformed wrapper after repeated groups retains its source position", bad.error != 0 and
+       bad.error == tape.error() and bad.offset == tape.offset() and bad.line == tape.line() and
+       bad.column == tape.column(), "nested trailing comma")
+    val limited = Json.parse_with(head + row + "]", JsonLimits(5, -1))
+    ok(t, "nested group replay observes the configured depth limit", limited.error == 4001, "nested empty array")
+}
+
 func learned_records(t: Tally) {
     val label = "a long immutable string kept by each record"
     val key = "a long field name that requires owned storage"
@@ -1070,6 +1117,7 @@ func main() {
     variable_numeric_rows(t)
     parsed_integer_batches(t)
     nested_numeric_runs(t)
+    grouped_records(t)
     learned_records(t)
     early_record_map(t)
     record_scalars(t)

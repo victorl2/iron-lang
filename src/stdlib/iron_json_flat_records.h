@@ -241,12 +241,13 @@ static inline void json_tile_set_number(Iron_Json *slot, const JsonTileStoredNum
 static inline __attribute__((always_inline)) void
 json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
                         const JsonTileStoredNumber *stored, const Iron_Json fresh[][JSON_TILE_HOLES],
-                        unsigned count, Iron_Json *out, unsigned holes, bool has_array) {
+                        unsigned count, Iron_Json *out, Iron_Json *const *groups, const unsigned *ends,
+                        unsigned holes, bool has_array) {
     const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
     size_t key_offset = (sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7;
     unsigned fields = holes + (unsigned)has_array;
     size_t value_offset = key_offset + json_object_values_offset(fields);
-    unsigned done = 0;
+    unsigned done = 0, group = 0, index = 0;
     while (done < count) {
         IronRcCellWindow window = iron_rc_open_cell_window(&layout->state->page, tile->width, count - done);
         for (unsigned i = 0; i < window.capacity; ++i) {
@@ -273,8 +274,18 @@ json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
                 values[tile->array_slot].node.tag = Iron_JsonNode_TAG_Arr;
                 values[tile->array_slot].node.data.Arr._0 = child;
             }
-            out[row].node.tag = Iron_JsonNode_TAG_Obj;
-            out[row].node.data.Obj._0 = object;
+            Iron_Json *destination;
+            if (groups) {
+                while (row == ends[group]) {
+                    ++group;
+                    index = 0;
+                }
+                destination = groups[group] + index++;
+            } else {
+                destination = out + row;
+            }
+            destination->node.tag = Iron_JsonNode_TAG_Obj;
+            destination->node.data.Obj._0 = object;
         }
         iron_rc_finish_cell_window(window, window.capacity, tile->cells);
         done += (unsigned)window.capacity;
@@ -288,11 +299,11 @@ static void json_tile_store(JsonRecordLayout *layout, const JsonFlatTile *t, con
     if (t->number_fields_only) {
         const JsonTileStoredNumber *stored = (const void *)cached;
         if (t->cells == 2 && t->holes == 1)
-            json_tile_store_numbers(layout, t, stored, numbers, count, out, 1, true);
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, NULL, NULL, 1, true);
         else if (t->cells == 1 && t->holes == 3)
-            json_tile_store_numbers(layout, t, stored, numbers, count, out, 3, false);
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, NULL, NULL, 3, false);
         else
-            json_tile_store_numbers(layout, t, stored, numbers, count, out, t->holes, t->cells == 2);
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, NULL, NULL, t->holes, t->cells == 2);
         return;
     }
     unsigned done = 0;
