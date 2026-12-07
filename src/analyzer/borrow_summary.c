@@ -1,6 +1,7 @@
 /* borrow_summary.c — function summaries: the declared ones of bodyless
  * functions (`//iron:summary`) and their validation (#964). */
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -654,6 +655,9 @@ typedef enum {
  * default one). On any error the summary is left as the default. */
 static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, HintPlace place,
                             Iron_Arena *arena, Iron_DiagList *diags) {
+    /* A stub of a newer format may spell its hints in a way this compiler
+     * would misread: none of them is used (borrow_stub.h warns once). */
+    if (iron_borrow_stub_unreadable(d->span.filename)) return;
     int count = 0;
     const Iron_Directive *dirs = decl_directives(d, &count);
     Hint h;

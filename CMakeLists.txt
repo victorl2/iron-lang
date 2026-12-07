@@ -324,6 +324,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_summary.c
+    src/analyzer/borrow_stub.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
@@ -1723,6 +1724,14 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_stdlib_summaries PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
+    )
+    add_test(
+        NAME test_borrow_stub
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stub.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_stub PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_stub OK"
+        TIMEOUT 300
     )
     add_test(
         NAME test_borrow_cache_package

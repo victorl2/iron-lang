@@ -27,8 +27,10 @@ typedef enum {
 typedef enum {
     IRON_BORROW_GROUP_PACKAGE = 0,  /* the package's own code */
     IRON_BORROW_GROUP_VENDOR,       /* under vendor/ in a packed source */
-    IRON_BORROW_GROUP_STDLIB        /* the prepended standard library */
+    IRON_BORROW_GROUP_STDLIB,       /* the prepended standard library */
+    IRON_BORROW_GROUP_LIBRARY       /* a library consumed through its `.iron-stub` */
 } Iron_BorrowGroup;
+#define IRON_BORROW_GROUP_COUNT 4
 
 /* One violation a rule found, as it was reported. */
 typedef struct {
@@ -66,6 +68,12 @@ typedef struct {
      * can be stored and replayed (borrow_cache.h). NULL for a caller that
      * runs a rule on its own: a violation is then reported at once. */
     struct Iron_BorrowLog *log;
+    /* A declaration of a library stub. It has no body here, so no rule runs
+     * on it, but `stamp` is the one the library's own build recorded in the
+     * stub (borrow_stub.h) and `full` whether that build found it fully
+     * verified. A stub that records nothing leaves it foreign. */
+    bool                   library;
+    bool                   full;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {

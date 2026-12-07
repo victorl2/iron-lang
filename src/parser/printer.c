@@ -1525,8 +1525,18 @@ static void stub_emit_trailing(FILE *out, const Iron_Directive *dirs, int count)
         if (dirs[i].trailing) fprintf(out, "  //%s:%s", dirs[i].key, dirs[i].value);
 }
 
+/* The borrow hints of the stub being written, or NULL (single-threaded:
+ * a stub is written by the build of its library). */
+static const Iron_StubBorrow *g_stub_borrow;
+
+static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *decl) {
+    if (g_stub_borrow && g_stub_borrow->emit)
+        g_stub_borrow->emit(g_stub_borrow->ctx, decl, indent, out);
+}
+
 static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
     stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
+    stub_emit_borrow(out, "", (const Iron_Node *)fd);
     fprintf(out, "pub func %s", fd->name ? fd->name : "?");
     stub_emit_generic_params(out, fd->generic_params, fd->generic_param_count);
     stub_emit_params(out, fd->params, fd->param_count);
@@ -1550,6 +1560,7 @@ static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
  * decls so the round-trip is identity-preserving. */
 static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
     stub_emit_leading(out, "    ", md->doc_comment, md->directives, md->directive_count);
+    stub_emit_borrow(out, "    ", (const Iron_Node *)md);
     fprintf(out, "    pub ");
     if (md->is_init) {
         if (md->init_name) {
@@ -1679,9 +1690,27 @@ static void stub_emit_enum(FILE *out, Iron_EnumDecl *ed) {
 
 int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
                          const char *pkg_name, const char *pkg_version) {
-    fprintf(out, "-- iron-stub: auto-generated from src/lib.iron of %s v%s. Do not edit.\n\n",
-            pkg_name ? pkg_name : "?", pkg_version ? pkg_version : "?");
+    return iron_print_pub_stubs_borrow(prog, out, pkg_name, pkg_version, NULL);
+}
 
+static int stub_print(Iron_Program *prog, FILE *out);
+
+int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
+                                const char *pkg_name, const char *pkg_version,
+                                const Iron_StubBorrow *borrow) {
+    /* The first line is unchanged, so a reader that knows nothing of the
+     * borrow hints still accepts the file; they are comments to it. */
+    fprintf(out, "-- iron-stub: auto-generated from src/lib.iron of %s v%s. Do not edit.\n",
+            pkg_name ? pkg_name : "?", pkg_version ? pkg_version : "?");
+    if (borrow) fprintf(out, "-- iron-stub-borrow: %d\n", borrow->version);
+    fprintf(out, "\n");
+    g_stub_borrow = borrow;
+    int emitted = stub_print(prog, out);
+    g_stub_borrow = NULL;
+    return emitted;
+}
+
+static int stub_print(Iron_Program *prog, FILE *out) {
     if (!prog) return 0;
 
     /* 1. Bucket pub top-level decls by kind. is_patch objects are excluded

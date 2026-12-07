@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# Stamps and summaries in library stubs (#965): a library's build writes
+# what the borrow checker found for each public function into its
+# `.iron-stub`, and a consumer of the stub checks calls into the library
+# with it and reports the functions with the stamps the library gave them.
+# Usage: borrow_stub.sh IRON_BIN
+set -uo pipefail
+IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+BIN="$(dirname "${IRON}")"
+IRONC="${BIN}/ironc"
+export PATH="${BIN}:${PATH}"
+WORK="$(mktemp -d -t iron-borrow-stub-XXXXXX)"
+trap 'rm -rf "${WORK}"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+mkdir -p "${WORK}/lib/src"
+cd "${WORK}/lib"
+
+cat > iron.toml <<'TOML'
+[package]
+name = "shapes"
+version = "0.1.0"
+type = "lib"
+TOML
+
+lib_source() {   # $1: what `stronger` returns when `a` is not the stronger
+cat > src/lib.iron <<IRON
+pub object P {
+    pub val hp: Int
+}
+
+pub object Slot {
+    var p: ?*P
+    pub init() {
+        self.p = null
+    }
+    -- Keeps the pointer it is given.
+    pub func set(x: *P) {
+        self.p = x
+    }
+    pub func hp() -> Int {
+        val q = self.p
+        if q != null {
+            return q.hp
+        }
+        return 0
+    }
+}
+
+pub func stronger(a: *P, b: *P) -> *P {
+    if a.hp > b.hp {
+        return a
+    }
+    return $1
+}
+
+pub func total(a: *P, b: *P) -> Int {
+    return a.hp + b.hp
+}
+
+pub func grow(var xs: [Int], n: Int) {
+    xs.push(n)
+}
+
+//iron:noborrow
+pub func trusted(n: Int) -> Int {
+    return n + 1
+}
+IRON
+}
+STUB=target/shapes.iron-stub
+
+# ── Writing ──────────────────────────────────────────────────────────────
+lib_source b
+iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
+[ -f "${STUB}" ] || fail "no stub written"
+[ "$(sed -n 1p "${STUB}")" = "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit." ] \
+    || fail "the first line of the stub changed"
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 1" ] || fail "no format version on line 2"
+expect_above() {   # $1: signature line, $2...: the lines directly above it, top first
+    local sig="$1"; shift
+    local n; n="$(grep -nF -- "${sig}" "${STUB}" | head -1 | cut -d: -f1)"
+    [ -n "${n}" ] || fail "stub has no \`${sig}\`"
+    local k=$#
+    for want in "$@"; do
+        local got; got="$(sed -n "$((n - k))p" "${STUB}" | sed 's/^ *//')"
+        [ "${got}" = "${want}" ] || { cat "${STUB}"; fail "above \`${sig}\`: want \`${want}\`, got \`${got}\`"; }
+        k=$((k - 1))
+    done
+}
+expect_above "pub func stronger(" "//iron:stamp verified" "//iron:summary a>result, b>result"
+expect_above "pub func total(" "" "//iron:stamp verified"
+expect_above "pub func grow(" "//iron:stamp verified" "//iron:summary restructures(xs)"
+expect_above "pub func set(" "// Keeps the pointer it is given." "//iron:stamp verified" "//iron:summary x>self"
+expect_above "pub func trusted(" "//iron:noborrow" "//iron:stamp vouched"
+grep -q ' full$' "${STUB}" && fail "a function is marked full before fully verified exists"
+cp "${STUB}" ../first.stub
+rm -rf target
+iron build > build.log 2>&1 || { cat build.log; fail "second library build"; }
+cmp -s "${STUB}" ../first.stub || fail "the stub is not deterministic"
+cd "${WORK}"
+
+# ── Reading ──────────────────────────────────────────────────────────────
+pack() {   # $1: stub file, $2: app file; writes package.iron
+    {
+        printf '%s\n' "-- @file: \"shapes.iron-stub\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
+        cat "$1"
+        printf '%s\n' '-- @file: "app.iron" @line: 1'
+        cat "$2"
+    } > package.iron
+}
+check() { "${IRONC}" check --packed-source package.iron "$@" 2>&1; }
+errors() { grep '^error' | sed 's/^\(error\[E[0-9]*\]: [^,]*\).*/\1/'; }
+
+cat > good.iron <<'IRON'
+//iron:borrow
+func main() {
+    val base = P(1)
+    val other = P(9)
+    val best = stronger(&base, &other)
+    var slot = Slot()
+    slot.set(&base)
+    var xs: [Int] = [1]
+    grow(xs, 2)
+    println("{best.hp} {slot.hp()} {trusted(total(&base, &other))} {xs.len()}")
+}
+IRON
+cat > result.iron <<'IRON'
+//iron:borrow
+func main() {
+    val base = P(1)
+    var best: *P = &base
+    {
+        val challenger = P(9)
+        best = stronger(&base, &challenger)
+    }
+    println("{best.hp}")
+}
+IRON
+cat > kept.iron <<'IRON'
+//iron:borrow
+func main() {
+    var slot = Slot()
+    {
+        val inner = P(8)
+        slot.set(&inner)
+    }
+    println("{slot.hp()}")
+}
+IRON
+
+pack lib/target/shapes.iron-stub good.iron
+out="$(check)" || { echo "${out}"; fail "a correct consumer is rejected"; }
+grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "borrow diagnostic in a correct consumer"; }
+
+pack lib/target/shapes.iron-stub result.iron
+out="$(check)" && { echo "${out}"; fail "a result that outlives its source is accepted"; }
+grep -q 'error\[E0376\]: `best` is used after `challenger`' <<< "${out}" || { echo "${out}"; fail "result: no E0376"; }
+grep -q '`stronger` returns a value that borrows from `b`, shapes.iron-stub:' <<< "${out}" \
+    || { echo "${out}"; fail "result: the library function is not named"; }
+stub_result="$(errors <<< "${out}")"
+
+pack lib/target/shapes.iron-stub kept.iron
+out="$(check)" && { echo "${out}"; fail "a kept pointer that dangles is accepted"; }
+grep -q 'error\[E0376\]: `slot` is used after `inner`' <<< "${out}" || { echo "${out}"; fail "kept: no E0376"; }
+grep -q '`Slot.set` keeps `x` in `self`, shapes.iron-stub:' <<< "${out}" \
+    || { echo "${out}"; fail "kept: the library method is not named"; }
+stub_kept="$(errors <<< "${out}")"
+
+# The same errors as when the library's source is part of the program.
+for case in result kept; do
+    cat lib/src/lib.iron "${case}.iron" > vendored.iron
+    out="$("${IRONC}" check vendored.iron 2>&1)" && fail "${case}: accepted with the source vendored"
+    want="stub_${case}"
+    [ "$(errors <<< "${out}")" = "${!want}" ] \
+        || { echo "${out}"; echo "stub: ${!want}"; fail "${case}: stub and source disagree"; }
+done
+
+# ── Report ───────────────────────────────────────────────────────────────
+pack lib/target/shapes.iron-stub good.iron
+json="$(check --report-borrow=json)"
+has() { grep -qF -- "$1" <<< "${json}" || { echo "${json}" | grep library; fail "report: no $1"; }; }
+has '"group": "library", "file": "shapes.iron-stub"'
+has '"name": "stronger", "stamp": "verified", "library": true, "full": false'
+has '"name": "trusted", "stamp": "vouched", "library": true, "full": false'
+has '"name": "Slot.set", "stamp": "verified", "library": true, "full": false, "enforcement": "off", "summary": "x>self"'
+has '"library": {"verified": 7, "vouched": 1, "unverified": 0, "foreign": 0}'
+grep -qF '"group": "package", "file": "app.iron"' <<< "${json}" || fail "report: main is not in the package group"
+text="$(check --report-borrow)"
+grep -q '^libraries: 7 verified, 1 vouched, 0 unverified, 0 foreign$' <<< "${text}" \
+    || { echo "${text}"; fail "report: no library totals"; }
+
+# ── A stub without the hints ─────────────────────────────────────────────
+grep -v -e '^ *//iron:stamp' -e '^ *//iron:summary' -e '^-- iron-stub-borrow' \
+    lib/target/shapes.iron-stub > bare.stub
+for case in good result kept; do
+    pack bare.stub "${case}.iron"
+    out="$(check)" || { echo "${out}"; fail "${case}: rejected against a stub with no hints"; }
+    grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "${case}: borrow diagnostic with no hints"; }
+done
+json="$(check --report-borrow=json)"
+has '"name": "stronger", "stamp": "foreign", "enforcement": "off", "summary": "none"'
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 8}'
+
+# ── A stub of a newer format ─────────────────────────────────────────────
+sed 's/^-- iron-stub-borrow: 1$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > newer.stub
+pack newer.stub result.iron
+out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
+[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 2' <<< "${out}")" = "1" ] \
+    || { echo "${out}"; fail "newer format: not exactly one warning"; }
+grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
+json="$(check --report-borrow=json)"
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 8}'
+
+# ── The cache follows the stub ───────────────────────────────────────────
+CACHE="${WORK}/cache"
+pack lib/target/shapes.iron-stub result.iron
+cold="$(check --borrow-cache-dir="${CACHE}")"
+warm="$(check --borrow-cache-dir="${CACHE}")"
+[ "${cold}" = "${warm}" ] || fail "cache: cold and warm differ"
+grep -q 'E0376' <<< "${warm}" || fail "cache: the error is not replayed"
+# The library changes what `stronger` returns: its summary in the stub
+# changes, and the consumer's stored result must not be used.
+( cd lib && lib_source a && iron build > build.log 2>&1 ) || { cat lib/build.log; fail "library rebuild"; }
+grep -qx '//iron:summary a>result' lib/target/shapes.iron-stub || { cat lib/target/shapes.iron-stub; fail "the stub did not follow the library"; }
+pack lib/target/shapes.iron-stub result.iron
+fresh="$(check --no-borrow-cache)" || { echo "${fresh}"; fail "the consumer is still rejected after the library changed"; }
+cached="$(check --borrow-cache-dir="${CACHE}")" || { echo "${cached}"; fail "cache: a stale result was replayed"; }
+[ "${fresh}" = "${cached}" ] || fail "cache: differs from an uncached run after the library changed"
+
+echo "borrow_stub OK"

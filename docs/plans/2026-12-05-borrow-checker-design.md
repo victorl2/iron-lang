@@ -149,12 +149,16 @@ calling dependencies that have not been brought to pass.
 - Vendored source is compiled with the package, so its stamps and
   summaries are computed directly.
 - A `type = "lib"` package is consumed through its generated `.iron-stub`,
-  which has no bodies. `iron_print_pub_stubs` writes, above each `pub`
-  signature, one generated hint line holding a format version, the stamp,
-  whether the function is fully verified, and its summary (see "Calls").
-  The consumer reads that line instead of analyzing a body.
-- A stub without the line (an older compiler) is read as unverified with
-  the default summary: borrows its arguments for the call, keeps nothing.
+  which has no bodies. The stub's second line states the format version
+  (`-- iron-stub-borrow: 1`), and above each `pub` signature the build
+  writes `//iron:stamp` with the stamp (and ` full` when the function is
+  fully verified) and, when it is not the default, `//iron:summary` with
+  the inferred summary (see "Calls"). The consumer reads those lines
+  instead of analyzing a body, and reports the function with that stamp.
+- A stub without the lines (an older compiler) is read as before: its
+  functions are foreign, with the default summary (borrows its arguments
+  for the call, keeps nothing). A stub of a newer format than the compiler
+  reads is treated the same way, with one warning.
 - A change to a `pub` function's stamp or summary is therefore a change to
   the library's interface. `--report-borrow` on the library shows it, and
   the stub diff makes it visible in review.

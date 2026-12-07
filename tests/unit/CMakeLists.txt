@@ -608,6 +608,12 @@ target_link_libraries(test_borrow_cache iron_compiler unity)
 add_test(NAME test_borrow_cache COMMAND test_borrow_cache)
 set_tests_properties(test_borrow_cache PROPERTIES LABELS "unit")
 
+# Borrow check: stamps and summaries in library stubs (#965)
+add_executable(test_borrow_stub test_borrow_stub.c)
+target_link_libraries(test_borrow_stub iron_compiler unity)
+add_test(NAME test_borrow_stub COMMAND test_borrow_stub)
+set_tests_properties(test_borrow_stub PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)

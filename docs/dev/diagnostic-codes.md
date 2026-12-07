@@ -187,7 +187,7 @@ the invalid internal state being reported.
 | E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures, or a channel is sent, a value that cannot cross threads; or a captured `var` is written while the other thread may use it. | A `spawn` that is not awaited reads `p`, a `*P` to a local, in a function compiled with `--borrow-check`. | emitted |
 | E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task writes a mutable global, or reads one that a function writes, without a lock. | `hits = hits + 1` on a global `var` in a `spawn` body, in a function compiled with `--borrow-check`. | emitted |
 | E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A strict function calls code that is not verified. | No current trigger. | reserved |
-| E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary is malformed or misplaced. | `//iron:summary value>result` above an `extern func` with no parameter `value`; `//iron:summary` above a function with a body. | emitted |
+| E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary or a stub's stamp is malformed or misplaced. | `//iron:summary value>result` above an `extern func` with no parameter `value`; `//iron:summary` above a function with a body; `//iron:stamp verified` in a source file. | emitted |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
 | E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Reserved lowering check for invalid assignment targets. | No current trigger. | reserved |
