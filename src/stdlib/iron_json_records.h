@@ -29,9 +29,9 @@ static int64_t Iron_json_record_decimal(Iron_View_uint8_t data, int64_t start, u
  * decoder handles long significands, subnormals and range errors. */
 static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *pos, Iron_Json *out) {
     Iron_View_uint8_t bytes = {(uint8_t *)(uintptr_t)p, (int64_t)n};
-    uint64_t mag;
-    int64_t exponent;
-    bool real, negative;
+    uint64_t mag = 0;
+    int64_t exponent = 0;
+    bool real = false, negative = false;
     int64_t i = Iron_json_record_decimal(bytes, (int64_t)*pos, &mag, &exponent, &real, &negative);
     if (!i)
         return false;
