@@ -192,8 +192,10 @@ null
 - A number without a fraction or exponent that fits in 64 bits is an `Int`
   and keeps its exact value (`9223372036854775807` survives a round trip;
   `-0` is the Int `0`). Every other number, including a larger integer, is
-  the nearest `Float` (correctly rounded; `-0.0` keeps its sign, and a
-  number too small for a double, such as `1e-400`, is `0.0` with its sign).
+  rounded to the nearest `Float`, with ties rounded to even. Parsing uses
+  the JSON decimal point under every numeric locale and preserves the caller’s
+  floating-point rounding mode and exception flags. `-0.0` keeps its sign.
+  A number that rounds to zero, such as `1e-400`, also keeps its sign.
 - Strings are stored decoded, as UTF-8 Iron strings.
 - An object keeps its members in the order they were written or added.
   Parsed objects keep duplicate keys as written; lookups return the last

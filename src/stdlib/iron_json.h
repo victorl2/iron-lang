@@ -69,6 +69,10 @@ Iron_Json Iron_jsonnative_read_string_value(Iron_View_uint8_t bytes, int64_t *po
 /* Correctly rounded binary64 bits for an exact, nonzero significand of
  * at most 19 digits. Zero requests the general decimal conversion path. */
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative);
+/* Full conversion after the caller has checked the JSON number grammar. */
+uint64_t Iron_jsonnative_slow_decimal_bits(Iron_View_uint8_t token);
+uint64_t Iron_jsonnative_begin_numbers(void);
+void Iron_jsonnative_end_numbers(uint64_t saved);
 
 /* The message for an IRON_ERR_JSON_* code. */
 Iron_String Iron_jsonnative_error_text(int64_t code);

@@ -168,6 +168,9 @@ func JsonNative.decoded_string(bytes: Bytes, var ok: Bool) -> String {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
 func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
+func JsonNative.slow_decimal_bits(token: Bytes) -> UInt64 {}
+func JsonNative.begin_numbers() -> UInt64 {}
+func JsonNative.end_numbers(saved: UInt64) {}
 func JsonNative.compact_tree(v: Json) -> String {}
 func JsonNative.w_new(indent: Int) -> Int {}
 func JsonNative.w_free(h: Int) {}
@@ -1548,6 +1551,15 @@ func Json.append_fraction(data: Bytes, start: Int, count: Int, var value: UInt64
     return true
 }
 
+// Integer JSON values stay exact until an accessor requests binary64.
+func Json.integer_float(value: Int) -> Float {
+    if value >= -9007199254740992 and value <= 9007199254740992 { return Float(value) }
+    val negative = value < 0
+    var magnitude = UInt64(value)
+    if negative { magnitude = UInt64(0) - magnitude }
+    return Float.from_bits(JsonNative.decimal_bits(magnitude, 0, negative))
+}
+
 val JSON_POW10: [Float; 23] = [
     1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0, 100000000.0, 1000000000.0, 10000000000.0, 100000000000.0,
     1000000000000.0, 10000000000000.0, 100000000000000.0, 1000000000000000.0, 10000000000000000.0, 100000000000000000.0, 1000000000000000000.0, 10000000000000000000.0, 100000000000000000000.0, 1000000000000000000000.0, 10000000000000000000000.0
@@ -1558,7 +1570,7 @@ val JSON_POW10: [Float; 23] = [
 // Wider significands use Eisel-Lemire; the general parser handles long
 // decimals, subnormals and overflow. Return the tape opcode and the raw
 // integer or binary64 bits; a negative opcode rejects the atom.
-func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
+func Json.number_op(data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
     val token = data.slice(start, end)
     val limit = token.len()
     val negative = token[0] == 45
@@ -1638,7 +1650,7 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UI
         if exact { bits = JsonNative.decimal_bits(v, decimal, negative) }
         if bits != 0 { f = Float.from_bits(bits) }
         else {
-            f = text.byte_slice(start, end).to_float()
+            f = Float.from_bits(JsonNative.slow_decimal_bits(token))
             if (f.to_bits() & 0x7fffffffffffffff) >= 0x7ff0000000000000 { return (-1, UInt64(0)) }
         }
     }
@@ -1649,7 +1661,7 @@ func Json.number_op(text: String, data: Bytes, start: Int, end: Int) -> (Int, UI
 // At most 15 decimal digits make the significand exact in binary64, so
 // division by an exactly representable power of ten rounds only once.
 //iron:inline
-func Json.array_number(text: String, data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
+func Json.array_number(data: Bytes, start: Int, end: Int) -> (Int, UInt64) {
     val negative = data[start] == 45
     val i = start + Int(negative)
     val fraction = end - i - 2
@@ -1705,7 +1717,7 @@ func Json.array_number(text: String, data: Bytes, start: Int, end: Int) -> (Int,
             return (3, magnitude)
         }
     }
-    return Json.number_op(text, data, start, end)
+    return Json.number_op(data, start, end)
 }
 
 // Tape opcodes for the exact little-endian spellings of null, false and true.
@@ -1769,6 +1781,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
     if limits.max_bytes >= 0 and n > limits.max_bytes {
         return JsonNative.scan(text, limits.max_depth, limits.max_bytes)
     }
+    val saved = JsonNative.begin_numbers()
     var max_depth = limits.max_depth
     if max_depth < 1 { max_depth = 1 }
     if max_depth > 4096 { max_depth = 4096 }
@@ -1873,7 +1886,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
                         room[used] = op
                         used += 1
                     } else {
-                        val (tag, payload) = Json.number_op(text, bytes, p, end)
+                        val (tag, payload) = Json.number_op(bytes, p, end)
                         if tag < 0 {
                             valid = false
                             break
@@ -1901,6 +1914,7 @@ func Json.scan_document(text: String, limits: JsonLimits) -> JsonTape {
             if batch < 4096 { batch *= 2 }
         }
     }
+    JsonNative.end_numbers(saved)
     if valid and state == JsonValidationState.AfterValue and closes.depth == 0 {
         if sealed_words > 0 {
             val total = sealed_words + ops.len()
@@ -2127,7 +2141,7 @@ object JsonTreeReader {
     // Decode the number at start while locating its end. Whole groups of
     // digits contribute without rediscovering the token boundary.
     //iron:inline
-    func number(text: String, bytes: Bytes, start: Int, var stop: Int) -> (Int, UInt64) {
+    func number(bytes: Bytes, start: Int, var stop: Int) -> (Int, UInt64) {
         val negative = bytes[start] == 45
         val i = start + Int(negative)
         val order = U8x16.iota().bitcast[U16x8]()
@@ -2215,7 +2229,7 @@ object JsonTreeReader {
             }
         }
         stop = self.atom_end(bytes, start)
-        return Json.array_number(text, bytes, start, stop)
+        return Json.array_number(bytes, start, stop)
     }
 
     //iron:inline
@@ -2249,7 +2263,7 @@ object JsonTreeReader {
         } elif c == 45 or (c >= 48 and c <= 57) {
             val end = self.atom_end(bytes, p)
             self.pos = end
-            val (tag, payload) = Json.array_number(text, bytes, p, end)
+            val (tag, payload) = Json.array_number(bytes, p, end)
             if tag == 3 { return Json.int(Int(payload)) }
             if tag == 4 { return Json.float(Float.from_bits(payload)) }
         }
@@ -2337,7 +2351,7 @@ object JsonTreeReader {
             }
             var end = at
             while end > p and Json.is_space(Int(bytes[end - 1])) { end -= 1 }
-            val (kind, bits) = Json.array_number(text, bytes, p, end)
+            val (kind, bits) = Json.array_number(bytes, p, end)
             last_integer = kind == 3
             if kind == 4 { values.push(Json(JsonNode.Float(Float.from_bits(bits)))) }
             elif kind == 3 { values.push(Json(JsonNode.Int(Int(bits)))) }
@@ -2375,12 +2389,12 @@ object JsonTreeReader {
     func number_pair(text: String, bytes: Bytes) -> Json {
         val first = self.pos
         var end = first
-        val (ka, a) = self.number(text, bytes, first, end)
+        val (ka, a) = self.number(bytes, first, end)
         val comma = Json.skip_space(bytes, end)
         if comma >= bytes.len() or bytes[comma] != 44 { return Json.null() }
         val second = Json.skip_space(bytes, comma + 1)
         if second >= bytes.len() or (bytes[second] != 45 and (bytes[second] < 48 or bytes[second] > 57)) { return Json.null() }
-        val (kb, b) = self.number(text, bytes, second, end)
+        val (kb, b) = self.number(bytes, second, end)
         val close = Json.skip_space(bytes, end)
         if close >= bytes.len() or bytes[close] != 93 { return Json.null() }
         if ka < 0 or kb < 0 { return Json.null() }
@@ -2409,12 +2423,12 @@ object JsonTreeReader {
             val first = Json.skip_space(bytes, p + 1)
             if first >= n or (bytes[first] != 45 and (bytes[first] < 48 or bytes[first] > 57)) { break }
             var end = first
-            val (ka, a) = self.number(text, bytes, first, end)
+            val (ka, a) = self.number(bytes, first, end)
             val boundary = Json.skip_space(bytes, end)
             if ka < 0 or boundary >= n or bytes[boundary] != 44 { break }
             val second = Json.skip_space(bytes, boundary + 1)
             if second >= n or (bytes[second] != 45 and (bytes[second] < 48 or bytes[second] > 57)) { break }
-            val (kb, b) = self.number(text, bytes, second, end)
+            val (kb, b) = self.number(bytes, second, end)
             val close = Json.skip_space(bytes, end)
             if kb < 0 or close >= n or bytes[close] != 93 { break }
             val comma = Json.skip_space(bytes, close + 1)
@@ -2758,6 +2772,7 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         // Bound native stack usage. The scanner below enforces the caller's
         // full depth limit and builds deeper documents iteratively.
         if depth > 32 { depth = 32 }
+        val saved = JsonNative.begin_numbers()
         var reader = JsonTreeReader()
         if bytes.len() >= 2048 { reader.storage = JsonNative.builder(text) }
         if bytes.len() >= 131072 { reader.next_text_check = 4096 }
@@ -2767,6 +2782,7 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         }
         val value = reader.value(text, bytes, depth, true)
         reader.advance(bytes, reader.pos)
+        JsonNative.end_numbers(saved)
         if reader.ok and reader.pos == bytes.len() {
             return JsonResult(value, 0, "", 0, 0, 0)
         }
@@ -3019,7 +3035,7 @@ patch object Json {
     readonly func as_float() -> Float? {
         match self.node {
             JsonNode.Float(f) -> return f
-            JsonNode.Int(i) -> return Float(i)
+            JsonNode.Int(i) -> return Json.integer_float(i)
             else -> return null
         }
         return null
@@ -3053,7 +3069,7 @@ patch object Json {
     readonly func float_or(fallback: Float) -> Float {
         match self.node {
             JsonNode.Float(f) -> return f
-            JsonNode.Int(i) -> return Float(i)
+            JsonNode.Int(i) -> return Json.integer_float(i)
             else -> return fallback
         }
         return fallback
@@ -3989,7 +4005,7 @@ object JsonDoc {
     readonly func float() -> Float? {
         val k = self.kind()
         if k == JsonKind.Float { return self.storage.tape.floats[self.fi] }
-        if k == JsonKind.Int { return Float(self.storage.tape.ops[self.pos + 1]) }
+        if k == JsonKind.Int { return Json.integer_float(self.storage.tape.ops[self.pos + 1]) }
         return null
     }
 
@@ -4171,7 +4187,7 @@ object JsonReader {
         if op == 3 {
             val v = self.tape.ops[self.pos + 1]
             self.pos += 2
-            return Float(v)
+            return Json.integer_float(v)
         }
         self.skip()
         return null

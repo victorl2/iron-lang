@@ -7,6 +7,15 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_json_suite PROPERTIES LABELS "stdlib")
+    add_library(json_rounding_env STATIC rounding_env.c)
+    set_target_properties(json_rounding_env PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rounding)
+    add_test(NAME test_json_rounding
+        COMMAND $<TARGET_FILE:ironc> run --release
+                -L$<TARGET_FILE_DIR:json_rounding_env> -ljson_rounding_env
+                ${CMAKE_CURRENT_SOURCE_DIR}/rounding.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rounding)
+    set_tests_properties(test_json_rounding PROPERTIES LABELS "stdlib")
     add_test(
         NAME test_json_scan_bounds
         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/json/test_scan_bounds.py
