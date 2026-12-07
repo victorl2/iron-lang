@@ -1605,6 +1605,7 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
  * regrouped from prog->decls by type_name (alphabetic by method_name). */
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
     stub_emit_leading(out, "", od->doc_comment, od->directives, od->directive_count);
+    stub_emit_borrow(out, "", (const Iron_Node *)od);
     fprintf(out, "pub object %s", od->name ? od->name : "?");
     stub_emit_generic_params(out, od->generic_params, od->generic_param_count);
     fprintf(out, " {");

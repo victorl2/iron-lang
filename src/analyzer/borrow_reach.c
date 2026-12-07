@@ -24,14 +24,18 @@
  * where it is the key of a Map or a Set. For these a function reaches the
  * blocks of every type one of its expressions has, looking through
  * fields, elements, payloads and handles: more than what runs, never less.
- * A type read from a library stub has no such blocks in the stub, so
- * those are not followed.
+ * A type read from a library stub has no such blocks there: its stub
+ * states their stamps above the object (borrow_stub.h), and each stated
+ * block is a unit of this pass only, with no body and no place in the
+ * report. A stub of the format before that states nothing, and its types
+ * then count as running a block that is not verified.
  *
  * Nothing here is cached: it reads only stamps and is one walk of each
  * body. E0381 is not a property of the function's own body, so it does not
  * change its stamp and is not part of a stored result (borrow_cache.h). */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -68,7 +72,14 @@ typedef struct {
     struct { const Iron_Type *key; int *value; } *of_type;   /* type -> units it may run */
     struct { int key; bool value; }              *cur_seen;  /* units the current one has */
     const char ***builtins;  /* per unit, stb_ds: built-in functions it calls */
+    /* Blocks of library types, stated by their stub: units count, count+1, … */
+    Iron_BorrowFunc *stub_units;                             /* stb_ds */
+    struct { const char *key; int *value; }      *key_blocks; /* type name -> hash, equals */
 } Reach;
+
+/* reason_message of a unit that stands for the blocks of a type whose stub
+ * does not state them. */
+static const char k_blocks_unknown[] = "the stub does not state the blocks of the type";
 
 static int unit_index(Reach *x, const Iron_Node *decl) {
     ptrdiff_t at = decl ? hmgeti(x->unit_of, decl) : -1;
@@ -173,6 +184,9 @@ static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const 
                     int u = unit_index(x, iron_borrow_method_decl(x->table, od->name, names[i]));
                     if (u >= 0) arrput(*out, u);
                 }
+                ptrdiff_t kat = shgeti(x->key_blocks, od->name);
+                for (int i = 0; kat >= 0 && i < (int)arrlen(x->key_blocks[kat].value); i++)
+                    arrput(*out, x->key_blocks[kat].value[i]);
             }
             /* Map[K, V], Set[K], Box[T]: the first argument of a keyed
              * collection is hashed and compared. */
@@ -344,6 +358,55 @@ static void collect_blocks(Reach *x) {
     if (any && !x->blocks) shput(x->blocks, "", NULL);
 }
 
+/* The blocks of the types that come from a library stub, as the stub
+ * states them: one unit each, after the units of the result. */
+static void collect_stub_blocks(Reach *x, Iron_Program *program, Iron_Arena *arena) {
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (!od->name) continue;
+        Iron_BorrowStubBlock blocks[IRON_BORROW_STUB_BLOCKS];
+        int n = iron_borrow_stub_blocks(d, blocks);
+        if (n == 0) continue;
+        for (int k = 0; k < (n < 0 ? 1 : n); k++) {
+            Iron_BorrowFunc f;
+            memset(&f, 0, sizeof(f));
+            char name[256];
+            if (n < 0) snprintf(name, sizeof(name), "%s", od->name);
+            else snprintf(name, sizeof(name), "%s.%s", od->name, blocks[k].block);
+            f.decl = d;
+            f.name = iron_arena_strdup(arena, name, strlen(name));
+            f.file = d->span.filename ? d->span.filename : "";
+            f.line = d->span.line;
+            f.group = IRON_BORROW_GROUP_LIBRARY;
+            f.library = true;
+            f.stamp = n < 0 ? IRON_BORROW_STAMP_VERIFIED : blocks[k].stamp;
+            f.full = n < 0 ? false : blocks[k].full;
+            if (n < 0) f.reason_message = k_blocks_unknown;
+            int unit = x->result->count + (int)arrlen(x->stub_units);
+            arrput(x->stub_units, f);
+            bool key = n > 0 && (strcmp(blocks[k].block, "hash") == 0 ||
+                                 strcmp(blocks[k].block, "equals") == 0);
+            if (key || n < 0) {
+                ptrdiff_t at = shgeti(x->key_blocks, od->name);
+                int *list = at >= 0 ? x->key_blocks[at].value : NULL;
+                arrput(list, unit);
+                shput(x->key_blocks, od->name, list);
+            }
+            if (!key) {
+                ptrdiff_t at = shgeti(x->blocks, od->name);
+                int *list = at >= 0 ? x->blocks[at].value : NULL;
+                arrput(list, unit);
+                shput(x->blocks, od->name, list);
+            } else if (!x->blocks) {
+                shput(x->blocks, "", NULL);
+            }
+        }
+    }
+}
+
 /* The number of calls on the shortest way from each unit to a unit of
  * `seeds`, and the unit to call next on that way (-1 at a seed). A way does
  * not pass through a unit of `stop` (may be NULL). */
@@ -393,16 +456,25 @@ static bool reaches_unverified(const Iron_BorrowFunc *f) {
 
 /* One call in a strict function that can reach a function that is not
  * verified and that nothing else reports. */
-static void report_strict(Iron_BorrowResult *r, const Site *s, int target, const int *next,
+static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int target, const int *next,
                           Iron_Arena *arena, Iron_DiagList *diags) {
-    const Iron_BorrowFunc *funcs = r->funcs;
     int end = target, steps = 1;
     while (next[end] >= 0) { end = next[end]; steps++; }
     const Iron_BorrowFunc *bad = &funcs[end];
 
     char msg[768], label[768], related[640];
     bool inside = bad->library && bad->stamp != IRON_BORROW_STAMP_UNVERIFIED;
-    if (inside && end == target)
+    bool unknown = bad->reason_message == k_blocks_unknown;
+    bool block = bad->decl && bad->decl->kind == IRON_NODE_OBJECT_DECL;
+    if (unknown)
+        snprintf(msg, sizeof(msg),
+                 "a value used here holds the library type `%s`, whose stub does not say whether "
+                 "its `drop`, `copy`, `hash` and `equals` are verified", bad->name);
+    else if (block && s->implicit && end == target)
+        snprintf(msg, sizeof(msg),
+                 "the compiler runs `%s` of a library type for a value used here, and it %s",
+                 bad->name, inside ? "can reach code that is not verified" : "is not verified");
+    else if (inside && end == target)
         snprintf(msg, sizeof(msg),
                  "`%s` is a library function that can reach code that is not verified, and "
                  "this function is checked as strict", bad->name);
@@ -448,7 +520,11 @@ static void report_strict(Iron_BorrowResult *r, const Site *s, int target, const
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     char hint[640];
-    if (bad->library)
+    if (unknown)
+        snprintf(hint, sizeof(hint),
+                 "the stub of `%s` was written by a compiler that did not record them: build "
+                 "the library again with this one", bad->name);
+    else if (bad->library)
         snprintf(hint, sizeof(hint),
                  "`%s` comes from a library stub: run `--report-borrow` on the library to see "
                  "what it does not verify, or call it from a function marked `//iron:noborrow`",
@@ -522,9 +598,29 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     memset(x.builtins, 0, sizeof(const char **) * (size_t)count);
     collect_impls(&x, program);
     collect_blocks(&x);
+    collect_stub_blocks(&x, program, arena);
+    /* The units of the result, then the blocks of library types. Read
+     * through `all`; what this pass writes goes to `funcs`, which none of
+     * the reads below depends on. */
+    int real = count;
+    count += (int)arrlen(x.stub_units);
+    Iron_BorrowFunc *all = funcs;
+    if (count > real) {
+        all = (Iron_BorrowFunc *)iron_arena_alloc(arena, sizeof(Iron_BorrowFunc) * (size_t)count,
+                                                  _Alignof(Iron_BorrowFunc));
+        if (!all) { all = funcs; count = real; }
+        else {
+            memcpy(all, funcs, sizeof(Iron_BorrowFunc) * (size_t)real);
+            memcpy(all + real, x.stub_units, sizeof(Iron_BorrowFunc) * (size_t)(count - real));
+        }
+        arrsetlen(x.sites, (size_t)count);
+        memset(x.sites + real, 0, sizeof(Site *) * (size_t)(count - real));
+        arrsetlen(x.builtins, (size_t)count);
+        memset(x.builtins + real, 0, sizeof(const char **) * (size_t)(count - real));
+    }
 
     Iron_Visitor walk = { &x, reach_visit, NULL };
-    for (int u = 0; u < count; u++) {
+    for (int u = 0; u < real; u++) {
         if (funcs[u].stamp == IRON_BORROW_STAMP_FOREIGN) continue;
         Iron_Node *body = unit_body(funcs[u].decl);
         if (!body) continue;
@@ -559,14 +655,14 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     int *next = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
     if (seeds && dist && next) {
         /* Fully verified: no way to a function that is not verified. */
-        for (int u = 0; u < count; u++) seeds[u] = reaches_unverified(&funcs[u]);
+        for (int u = 0; u < count; u++) seeds[u] = reaches_unverified(&all[u]);
         distances(count, callers, seeds, NULL, dist, next);
-        for (int u = 0; u < count; u++) {
+        for (int u = 0; u < real; u++) {
             Iron_BorrowFunc *f = &funcs[u];
             f->fully_verified = f->stamp == IRON_BORROW_STAMP_VERIFIED && dist[u] == INT_MAX;
             f->unverified_path = (f->stamp == IRON_BORROW_STAMP_VERIFIED && dist[u] != INT_MAX &&
                                   !f->library)
-                                     ? path_text(funcs, u, next, arena) : NULL;
+                                     ? path_text(all, u, next, arena) : NULL;
             /* What the stub of a library records with ` full`: for a
              * function read from a stub it is already what the stub says. */
             if (!f->library)
@@ -586,13 +682,13 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         for (int u = 0; strict && u < count; u++) {
             /* A library function has no body here, so nothing reports its
              * failure in this build whatever the mode. */
-            seeds[u] = funcs[u].library
-                           ? reaches_unverified(&funcs[u])
-                           : funcs[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
-                             funcs[u].enforcement.mode == IRON_BORROW_OFF;
-            strict[u] = funcs[u].enforcement.mode == IRON_BORROW_STRICT &&
-                        !funcs[u].enforcement.vouched && !funcs[u].library &&
-                        funcs[u].stamp != IRON_BORROW_STAMP_FOREIGN;
+            seeds[u] = all[u].library
+                           ? reaches_unverified(&all[u])
+                           : all[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
+                             all[u].enforcement.mode == IRON_BORROW_OFF;
+            strict[u] = all[u].enforcement.mode == IRON_BORROW_STRICT &&
+                        !all[u].enforcement.vouched && !all[u].library &&
+                        all[u].stamp != IRON_BORROW_STAMP_FOREIGN;
             any_silent = any_silent || seeds[u];
             any_strict = any_strict || strict[u];
         }
@@ -602,7 +698,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                 if (!strict[u]) continue;
                 for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
                     int t = nearest(&x.sites[u][i], dist);
-                    if (t >= 0) report_strict(result, &x.sites[u][i], t, next, arena, diags);
+                    if (t >= 0) report_strict(all, &x.sites[u][i], t, next, arena, diags);
                 }
             }
         }
@@ -612,7 +708,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         int *stack = NULL;
         Iron_BorrowForeign *reached = NULL;
         memset(seeds, 0, (size_t)count);
-        for (int u = 0; u < count; u++) {
+        for (int u = 0; u < real; u++) {
             if (funcs[u].group != IRON_BORROW_GROUP_PACKAGE ||
                 funcs[u].stamp == IRON_BORROW_STAMP_FOREIGN)
                 continue;
@@ -631,10 +727,10 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                     int t = s->targets[k];
                     if (seeds[t]) continue;
                     seeds[t] = true;
-                    if (funcs[t].stamp != IRON_BORROW_STAMP_FOREIGN) {
+                    if (all[t].stamp != IRON_BORROW_STAMP_FOREIGN) {
                         arrput(stack, t);
                     } else {
-                        Iron_BorrowForeign f = { funcs[t].name, !is_runtime_stub(&funcs[t]) };
+                        Iron_BorrowForeign f = { all[t].name, !is_runtime_stub(&all[t]) };
                         arrput(reached, f);
                     }
                 }
@@ -658,7 +754,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
 
         /* What each function calls there itself. */
         const char **names = NULL;
-        for (int u = 0; u < count; u++) {
+        for (int u = 0; u < real; u++) {
             arrsetlen(names, 0);
             for (int i = 0; i < (int)arrlen(x.builtins[u]); i++) arrput(names, x.builtins[u][i]);
             for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
@@ -666,8 +762,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                 /* A call through a value names no function. */
                 if (s->value_arity >= 0) continue;
                 for (int k = 0; k < (int)arrlen(s->targets); k++)
-                    if (funcs[s->targets[k]].stamp == IRON_BORROW_STAMP_FOREIGN)
-                        arrput(names, funcs[s->targets[k]].name);
+                    if (all[s->targets[k]].stamp == IRON_BORROW_STAMP_FOREIGN)
+                        arrput(names, all[s->targets[k]].name);
             }
             int m = (int)arrlen(names);
             if (m == 0) continue;
@@ -700,4 +796,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     shfree(x.blocks);
     for (int i = 0; i < (int)hmlen(x.of_type); i++) arrfree(x.of_type[i].value);
     hmfree(x.of_type);
+    for (int i = 0; i < (int)shlen(x.key_blocks); i++) arrfree(x.key_blocks[i].value);
+    shfree(x.key_blocks);
+    arrfree(x.stub_units);
 }

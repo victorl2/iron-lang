@@ -1,6 +1,7 @@
 /* borrow_stub.c — stamps and summaries in library stubs (#965). */
 #include "analyzer/borrow_stub.h"
 
+#include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdio.h>
@@ -26,6 +27,10 @@ static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
     if (d && d->kind == IRON_NODE_METHOD_DECL) {
         *count = ((const Iron_MethodDecl *)d)->directive_count;
         return ((const Iron_MethodDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_OBJECT_DECL) {
+        *count = ((const Iron_ObjectDecl *)d)->directive_count;
+        return ((const Iron_ObjectDecl *)d)->directives;
     }
     *count = 0;
     return NULL;
@@ -74,8 +79,51 @@ static bool parse_stamp(const char *text, Iron_BorrowStamp *stamp, bool *full) {
     return true;
 }
 
+static const char *const k_blocks[IRON_BORROW_STUB_BLOCKS] = { "drop", "copy", "hash", "equals" };
+
+/* `drop verified full`: the block a stamp above an object is for, then the
+ * stamp. The index into k_blocks, or -1. */
+static int parse_block_stamp(const char *text, Iron_BorrowStamp *stamp, bool *full) {
+    while (is_blank(*text)) text++;
+    size_t len = 0;
+    while (text[len] && !is_blank(text[len])) len++;
+    for (int i = 0; i < IRON_BORROW_STUB_BLOCKS; i++) {
+        if (strlen(k_blocks[i]) != len || memcmp(text, k_blocks[i], len) != 0) continue;
+        return parse_stamp(text + len, stamp, full) ? i : -1;
+    }
+    return -1;
+}
+
+int iron_borrow_stub_blocks(const Iron_Node *decl,
+                            Iron_BorrowStubBlock out[IRON_BORROW_STUB_BLOCKS]) {
+    if (!decl || decl->kind != IRON_NODE_OBJECT_DECL || !is_library_stub(decl->span.filename))
+        return 0;
+    if (iron_borrow_stub_unreadable(decl->span.filename)) return 0;
+    int version = iron_stub_borrow_version(decl->span.filename);
+    if (version == 1) return -1;
+    if (version < 1) return 0;
+    int count = 0, n = 0;
+    bool seen[IRON_BORROW_STUB_BLOCKS] = { false };
+    const Iron_Directive *dirs = decl_directives(decl, &count);
+    for (int i = 0; i < count; i++) {
+        const char *text = stamp_text(&dirs[i]);
+        if (!text || dirs[i].trailing) continue;
+        Iron_BorrowStamp stamp;
+        bool full;
+        int b = parse_block_stamp(text, &stamp, &full);
+        if (b < 0 || seen[b]) continue;   /* reported by iron_borrow_stub_check */
+        seen[b] = true;
+        out[n].block = k_blocks[b];
+        out[n].stamp = stamp;
+        out[n].full = full;
+        n++;
+    }
+    return n;
+}
+
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full) {
     if (!decl || !is_library_stub(decl->span.filename)) return false;
+    if (decl->kind == IRON_NODE_OBJECT_DECL) return false;
     if (iron_borrow_stub_unreadable(decl->span.filename)) return false;
     int count = 0, stated = 0;
     const Iron_Directive *dirs = decl_directives(decl, &count);
@@ -129,6 +177,7 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
             continue;
         }
         int count = 0, stated = 0;
+        bool block_seen[IRON_BORROW_STUB_BLOCKS] = { false };
         const Iron_Directive *dirs = decl_directives(d, &count);
         for (int k = 0; k < count; k++) {
             const char *text = stamp_text(&dirs[k]);
@@ -142,6 +191,27 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
             }
             Iron_BorrowStamp stamp;
             bool full;
+            if (d->kind == IRON_NODE_OBJECT_DECL) {
+                int b = parse_block_stamp(text, &stamp, &full);
+                if (b < 0) {
+                    char msg[256];
+                    while (is_blank(*text)) text++;
+                    snprintf(msg, sizeof(msg), "`//iron:stamp %.*s` is not the stamp of a block",
+                             (int)(strlen(text) > 80 ? 80 : strlen(text)), text);
+                    stamp_error(arena, diags, d, dirs[k].line, msg,
+                                "above an object it is `drop`, `copy`, `hash` or `equals`, "
+                                "then `verified`, `vouched` or `unverified`");
+                    break;
+                }
+                if (block_seen[b]) {
+                    stamp_error(arena, diags, d, dirs[k].line,
+                                "`//iron:stamp` is stated twice for one block",
+                                "keep one of them");
+                    break;
+                }
+                block_seen[b] = true;
+                continue;
+            }
             if (!parse_stamp(text, &stamp, &full)) {
                 char msg[256];
                 while (is_blank(*text)) text++;
@@ -170,9 +240,125 @@ static bool stub_fully_verified(const Iron_BorrowFunc *fn) {
     return fn->full;
 }
 
+/* The worst of the blocks joined so far. */
+typedef struct {
+    bool has, unverified, vouched, full;
+} BlockJoin;
+
+static void block_join(BlockJoin *j, const Iron_BorrowFunc *fn) {
+    if (!j->has) { j->has = true; j->full = true; }
+    if (fn->stamp == IRON_BORROW_STAMP_UNVERIFIED) j->unverified = true;
+    if (fn->stamp == IRON_BORROW_STAMP_VOUCHED) j->vouched = true;
+    if (!fn->full) j->full = false;
+}
+
+static void block_write(const BlockJoin *j, const char *block, const char *indent, FILE *out) {
+    if (!j->has) return;
+    fprintf(out, "%s//iron:stamp %s %s%s\n", indent, block,
+            j->unverified ? "unverified" : j->vouched ? "vouched" : "verified",
+            !j->unverified && j->full ? " full" : "");
+}
+
+/* The `drop` and `copy` blocks a value of type `t` may run that a consumer
+ * of the stub cannot see for itself: those of `root`, and those of the
+ * types reached from it, up to another public object, which states its
+ * own. Blocks of other packages are units of the consumer's build too. */
+static void type_blocks(const Iron_BorrowResult *r, const Iron_Type *t, const Iron_ObjectDecl *root,
+                        BlockJoin *drop, BlockJoin *copy, const Iron_Type **seen, int *seen_count,
+                        int depth) {
+    if (!t || depth > 16) return;
+    for (int i = 0; i < *seen_count; i++)
+        if (seen[i] == t) return;
+    if (*seen_count >= 64) return;
+    seen[(*seen_count)++] = t;
+    #define INTO(x) type_blocks(r, (x), root, drop, copy, seen, seen_count, depth + 1)
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: INTO(t->nullable.inner); break;
+        case IRON_TYPE_RC:       INTO(t->rc.inner); break;
+        case IRON_TYPE_WEAK_RC:  INTO(t->weak_rc.inner); break;
+        case IRON_TYPE_PTR:      INTO(t->ptr.pointee); break;
+        case IRON_TYPE_ARRAY:    INTO(t->array.elem); break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++) INTO(t->tuple.elem_types[i]);
+            break;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; i < t->enu.type_arg_count; i++) INTO(t->enu.type_args[i]);
+            if (t->enu.decl && t->enu.variant_payload_types) {
+                for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                        INTO(t->enu.variant_payload_types[i][k]);
+                }
+            }
+            break;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) break;
+            INTO(t->object.elem);
+            INTO(t->object.elem2);
+            if (od != root && od->is_pub) break;
+            for (int i = 0; i < r->count; i++) {
+                const Iron_BorrowFunc *fn = &r->funcs[i];
+                if (fn->group != IRON_BORROW_GROUP_PACKAGE || !fn->decl ||
+                    fn->decl->kind != IRON_NODE_METHOD_DECL)
+                    continue;
+                const Iron_MethodDecl *md = (const Iron_MethodDecl *)fn->decl;
+                if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
+                if (md->is_drop) block_join(drop, fn);
+                if (md->is_copy) block_join(copy, fn);
+            }
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                if (fd) INTO(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+            }
+            break;
+        }
+        default: break;
+    }
+    #undef INTO
+}
+
+static void writer_emit_object(const Iron_BorrowResult *r, const Iron_ObjectDecl *od,
+                               const char *indent, FILE *out) {
+    if (!od->name) return;
+    BlockJoin drop = { 0 }, copy = { 0 }, hash = { 0 }, equals = { 0 };
+    const Iron_Type *seen[64];
+    int seen_count = 0;
+    /* The object's own blocks and fields: the same walk as for a field of
+     * its type, started inside it. */
+    for (int i = 0; i < r->count; i++) {
+        const Iron_BorrowFunc *fn = &r->funcs[i];
+        if (fn->group != IRON_BORROW_GROUP_PACKAGE || !fn->decl ||
+            fn->decl->kind != IRON_NODE_METHOD_DECL)
+            continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)fn->decl;
+        if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
+        if (md->is_drop) block_join(&drop, fn);
+        else if (md->is_copy) block_join(&copy, fn);
+        else if (!md->is_pub && !md->is_static && md->method_name) {
+            if (strcmp(md->method_name, "hash") == 0) block_join(&hash, fn);
+            if (strcmp(md->method_name, "equals") == 0) block_join(&equals, fn);
+        }
+    }
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+        if (fd)
+            type_blocks(r, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, od,
+                        &drop, &copy, seen, &seen_count, 0);
+    }
+    block_write(&drop, "drop", indent, out);
+    block_write(&copy, "copy", indent, out);
+    block_write(&hash, "hash", indent, out);
+    block_write(&equals, "equals", indent, out);
+}
+
 static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
     const Iron_BorrowResult *result = (const Iron_BorrowResult *)ctx;
     if (!result || !decl) return;
+    if (decl->kind == IRON_NODE_OBJECT_DECL) {
+        writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
+        return;
+    }
     const Iron_BorrowFunc *fn = NULL;
     for (int i = 0; i < result->count; i++)
         if (result->funcs[i].decl == decl) { fn = &result->funcs[i]; break; }

@@ -129,7 +129,7 @@ is language syntax instead. The hints are:
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 6.9) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
 | `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
-| `//iron:stamp STAMP` | a function or method of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified (section 6.9.11) |
+| `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -3779,6 +3779,8 @@ given, and the caller is checked against that:
 | `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
+| `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
+| `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
 
@@ -3838,13 +3840,18 @@ and `hash` and `equals` of the key of a `Map` or a `Set`. For the last
 three there is no call in the source, so a function is taken to reach the
 blocks of every type one of its expressions has, looking through fields,
 elements, payloads and handles. That may be more than what runs, never
-less. The blocks of a type that comes from a library's stub are the
-exception: a stub lists public functions and methods only, so they are
-outside the claim, like foreign code. The error is reported at the first
-such expression:
+less. The error is reported at the first such expression:
 
 ```text
 error[E0381]: the compiler runs `Res.drop` for a value used here, and it can reach `bad_read`, which is not verified
+```
+
+A stub has no bodies, so for a type that comes from a library the stub
+states the stamp of each of these blocks above the type (6.9.11), and that
+is what the consumer's build goes by:
+
+```text
+error[E0381]: the compiler runs `Res.drop` of a library type for a value used here, and it can reach code that is not verified
 ```
 
 With `"strict"`, a call in the package's own code that can reach a function
@@ -3870,7 +3877,7 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 1`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 2`, the version
 of this format. Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
@@ -3883,6 +3890,17 @@ function can reach no function that is not verified.
 pub func first() -> *Item {}
 ```
 
+Above a public object stands one such line for each block the compiler
+may run for a value of the type, named first: `drop`, `copy`, and `hash`
+and `equals` when they are not public. The stamp of `drop` and of `copy`
+speaks also for the blocks of the library's own types that the object
+holds in its fields and that the stub does not list.
+
+```text
+//iron:stamp drop verified full
+pub object Res {
+```
+
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
 library function with the stamp the library's build gave it. Under
@@ -3893,8 +3911,17 @@ nothing in the consumer's build can report what the library let through.
 A stub with no such lines (one written by an older compiler) is used as
 before: its functions are `foreign` and get the default summary. So is a
 stub that states a newer format than the compiler reads, with one warning
-(`W0617`). The compiler writes `//iron:stamp`; anywhere but above a
-function or method of a stub, or with another value, it is an error
+(`W0617`). A stub of format 1 has stamps and summaries but says nothing of
+the blocks of its types. Its functions are used as stated; under
+`"strict"`, a value that holds one of its types is an `E0381`, because
+nothing says the blocks are verified:
+
+```text
+error[E0381]: a value used here holds the library type `Clean`, whose stub does not say whether its `drop`, `copy`, `hash` and `equals` are verified
+```
+
+The compiler writes `//iron:stamp`; anywhere but above a function, a
+method or an object of a stub, or with another value, it is an error
 (`E0382`).
 
 A change to a public function's stamp or summary changes the stub, so it is

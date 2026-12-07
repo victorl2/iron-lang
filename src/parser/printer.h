@@ -36,8 +36,8 @@ int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
 
 /* What the borrow checker found for the library's functions, for the stub
  * to carry (analyzer/borrow_stub.h supplies one). `emit` writes the hint
- * lines of one function or method, each starting with `indent` and ending
- * in a newline; it writes nothing for a declaration it knows nothing of. */
+ * lines of one function, method or object, each starting with `indent`
+ * and ending in a newline; it writes nothing for a declaration it knows nothing of. */
 typedef struct Iron_StubBorrow {
     int   version;   /* written as `-- iron-stub-borrow: <version>` */
     void *ctx;

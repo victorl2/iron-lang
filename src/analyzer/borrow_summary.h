@@ -53,8 +53,8 @@ typedef struct Iron_BorrowParamSummary {
     bool        pointer;
     /* A parameter that holds a function: the body may call it (`calls`),
      * and bit j of `then_uses`: slot j may be used after it returned. Read
-     * off the body (borrow_callorder.c); a declared summary states neither,
-     * so a function without an Iron body has them clear. */
+     * off the body (borrow_callorder.c); in the hint syntax `calls(f)` and
+     * `calls(f: a b)`, which is how they reach the stub of a library. */
     bool        calls;
     uint64_t    then_uses;
     /* Where each fact comes from, for the note of a diagnostic that depends
@@ -102,8 +102,9 @@ typedef struct Iron_BorrowSummary {
     bool                     writes_globals;
     bool                     detaches;        /* starts a task it does not await */
     /* It touches, itself or through what it calls, a global that
-     * synchronizes its users and so is in neither list above. Not part of
-     * the text: only B1's "one local alone holds the handle" reads it. */
+     * synchronizes its users and so is in neither list above: in the hint
+     * syntax `globals(guarded)`. Only B1's "one local alone holds the
+     * handle" reads it. */
     bool                     touches_guarded;
     /* Stated by `//iron:summary` (hint_span is its first line); false for
      * the default. */

@@ -1,1 +1,1 @@
-error[E0382]: `//iron:stamp` applies to a function or method of a library stub
+error[E0382]: `//iron:stamp` outside a library stub

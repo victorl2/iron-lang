@@ -197,7 +197,7 @@ expressions.
   summaries are computed directly.
 - A `type = "lib"` package is consumed through its generated `.iron-stub`,
   which has no bodies. The stub's second line states the format version
-  (`-- iron-stub-borrow: 1`), and above each `pub` signature the build
+  (`-- iron-stub-borrow: 2`), and above each `pub` signature the build
   writes `//iron:stamp` with the stamp (and ` full` when the function is
   fully verified) and, when it is not the default, `//iron:summary` with
   the inferred summary (see "Calls"). The consumer reads those lines
