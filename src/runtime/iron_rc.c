@@ -46,7 +46,7 @@
  */
 
 #include "runtime/iron_runtime.h"
-#include "runtime/iron_payload_alloc.h"
+#include "runtime/iron_rc_page.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort — runtime canonical abort.
                                        *
                                        * NB: iron_ice lives in iron_compiler
@@ -210,32 +210,9 @@ void *iron_rc_alloc(size_t size, void (*drop_fn)(void *)) {
 }
 
 static inline void *rc_init_block(void *block, uint64_t encoded, uint64_t weak_count, void (*drop_fn)(void *)) {
-    Iron_RcHeader *rch = (Iron_RcHeader *)block;
-    IRON_ATOMIC_U64_INIT(rch->refcount, 1);
-    rch->drop_fn = drop_fn;
-    /* The strong cohort collectively owns ONE weak (packed lists may own extra
-     * references). As in Rust Arc (library/alloc/src/sync.rs), the final
-     * strong release runs drop_fn and then releases this collective weak;
-     * whoever takes weak_count to 0 frees the block. A single counter thus
-     * linearizes the free. The previous scheme (weak starts at 0; strong
-     * side checks weak==0 after dec, weak side checks strong==0 after dec)
-     * was a check-then-act race across two atomics: a racing last-strong /
-     * last-weak release pair could both observe the other counter at 0 and
-     * double-free (or free mid-drop_fn). Phase 27 Pitfall 4 still applies:
-     * the field MUST be initialized here or fetch_add observes garbage. */
-    IRON_ATOMIC_U64_INIT(rch->weak_count, weak_count);
-
-    IronAllocHdr *ahd =
-        (IronAllocHdr *)((char *)block + sizeof(Iron_RcHeader));
-    /* No generation until a pointer into the object is taken
-     * (iron_rc_ptr_gen): most rc objects never pay for a table slot. */
-    IRON_ATOMIC_U64_INIT(ahd->gen, 0);
-    ahd->size = encoded;
-
-    /* Phase 37 rc-balance: debug leak detector — count the live block. */
+    void *cell = iron_rc_init_fields(block, encoded, weak_count, drop_fn);
     iron_rc_leak_track_alloc();
-
-    return (char *)block + IRON_RC_HEADER_TOTAL_SIZE;
+    return cell;
 }
 
 void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) {
@@ -255,8 +232,7 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
     uint64_t encoded;
     void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, offset + list_bytes, 8, &encoded);
     void *cell = rc_init_block(block, size | (encoded & IRON_ALLOC_PADDED), 1 + (uint64_t)lists, drop);
-    *items = (char *)cell + offset;
-    ((void **)*items)[-1] = cell;
+    *items = iron_rc_inline_items(cell, offset);
     return cell;
 }
 
@@ -289,6 +265,54 @@ static void rc_page_release(IronRcPage *page, uint64_t count) {
         IRON_ATOMIC_FENCE_ACQUIRE();
         free(page);
     }
+}
+
+/* The caller owns one strong reference to every consecutive cell, beginning
+ * at last and going backwards by stride. It checked each actual pointer in
+ * its parent list before entering here. The callback handles a prefix whose
+ * current payloads have no further cleanup beyond their owned inline lists.
+ * A shared cell, weak handle or checked pointer keeps its ordinary release. */
+size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
+                                void (*drop)(void *), IronRcFinishLeaves finish) {
+    if (!last || !finish || count < 2 || stride < IRON_RC_HEADER_TOTAL_SIZE) return 0;
+    Iron_RcHeader *header = iron_rc_header_of(last);
+    if (header->drop_fn != drop) return 0;
+    IronRcPage *page = rc_page_of(last, header);
+    if (!page) return 0;
+
+    /* The allocation containing last is live for the whole walk. At most
+     * this many of the caller's verified addresses can be on the same page. */
+    uintptr_t first = (uintptr_t)page->storage + 8 + IRON_RC_HEADER_TOTAL_SIZE;
+    size_t available = ((uintptr_t)last - first) / stride + 1;
+    if (count > available) count = available;
+    size_t n = 0;
+    for (uintptr_t address = (uintptr_t)last; n < count; address -= stride) {
+        void *cell = (void *)address;
+        Iron_RcHeader *rch = iron_rc_header_of(cell);
+        IronAllocHdr *allocation = (IronAllocHdr *)cell - 1;
+        if (rch->drop_fn != drop || rc_page_of(cell, rch) != page ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) != 1 ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->weak_count) != 1 + (uint64_t)inline_lists ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(allocation->gen)) break;
+        IRON_HB_AFTER(&rch->refcount);
+        ++n;
+    }
+    /* Read the monotone flag after all strong-count acquires. A previous
+     * holder's downgrade was sequenced before its release. With no published
+     * weak reference there is no route to upgrade any of these sole owners. */
+    if (!n || IRON_ATOMIC_U64_LOAD_ACQUIRE(page->exposed_weak)) return 0;
+    size_t done = finish(last, stride, n);
+    if (done > n) iron_oom_abort("invalid packed leaf release count");
+    if (done) {
+        /* No checked pointer can observe these cells and every weak credit
+         * belongs to the retiring payload. Only the backing page is shared. */
+        for (size_t i = 0; i < done; ++i) {
+            IRON_RC_COUNT_BUMP_RELEASE();
+            iron_rc_leak_track_free();
+        }
+        rc_page_release(page, done);
+    }
+    return done;
 }
 
 void iron_rc_page_seal(IronRcPage **cursor) {
@@ -333,6 +357,30 @@ void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
     return block;
 }
 
+IronRcCellWindow iron_rc_open_cell_window(IronRcPage **cursor, size_t stride, size_t maximum) {
+    if (!maximum || stride % 8 || stride < 8 + IRON_RC_HEADER_TOTAL_SIZE)
+        iron_oom_abort("invalid RC cell window");
+    void *owner;
+    char *block = iron_page_alloc(cursor, stride, &owner);
+    if (!block) iron_oom_abort("RC cell window exceeds page allocation limit");
+    IronRcPage *page = owner;
+    const size_t available = RC_PAGE_SIZE - sizeof(*page);
+    size_t capacity = 1 + (page->used < available ? (available - page->used) / stride : 0);
+    if (capacity > maximum) capacity = maximum;
+    return (IronRcCellWindow){page, block, stride, capacity};
+}
+
+void iron_rc_finish_cell_window(IronRcCellWindow window, size_t rows, unsigned cells_per_row) {
+    if (!rows || rows > window.capacity || !cells_per_row || cells_per_row > window.stride / IRON_RC_HEADER_TOTAL_SIZE)
+        iron_oom_abort("invalid RC cell window commit");
+    /* iron_page_alloc already charged the first row's bytes and one credit.
+     * No pages or objects beyond the initialized prefix become live. */
+    window.page->used += (unsigned)((rows - 1) * window.stride);
+    unsigned cells = (unsigned)rows * cells_per_row;
+    window.page->issued += cells - 1;
+    for (unsigned i = 0; i < cells; ++i) iron_rc_leak_track_alloc();
+}
+
 void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
                                   unsigned lists, void (*drop)(void *), void **items) {
     if (!lists && !list_bytes && !cursor) {
@@ -345,15 +393,13 @@ void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list
     void *page;
     char *p = iron_page_alloc(cursor, 8 + IRON_RC_HEADER_TOTAL_SIZE + offset + list_bytes, &page);
     if (!p) return iron_rc_alloc_with_list(size, list_bytes, lists, drop, items);
-    char *block = p + 8;
-    ((uintptr_t *)block)[-1] = (uintptr_t)page | 1;
-    void *cell = rc_init_block(block, size | IRON_ALLOC_PADDED, 1 + (uint64_t)lists, drop);
+    void *cell = iron_rc_init_page_cell(p, page, size, lists, drop);
+    iron_rc_leak_track_alloc();
     if (!lists) {
         *items = NULL;
         return cell;
     }
-    *items = (char *)cell + offset;
-    ((void **)*items)[-1] = cell;
+    *items = iron_rc_inline_items(cell, offset);
     return cell;
 }
 

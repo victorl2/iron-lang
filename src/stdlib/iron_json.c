@@ -20,6 +20,7 @@
 #endif
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
+#include "runtime/iron_rc_page.h"
 #include "iron_json_ryu.h"
 
 #include <float.h>
@@ -27,6 +28,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
+#include <tmmintrin.h>
+#endif
 
 /* ── Small helpers ──────────────────────────────────────────────────────── */
 
@@ -74,6 +79,37 @@ static inline void json_drop_string(Iron_String *s) {
     if (s->heap.flags & 1u) iron_string_release(s);
 }
 
+static void json_drop_pair(void *p);
+
+static size_t json_finish_scalar_pairs(void *last, size_t stride, size_t count) {
+    const size_t offset = (sizeof(Iron___RcList__Json) + sizeof(void *) + 7) & ~(size_t)7;
+    size_t i = 0;
+    for (uintptr_t address = (uintptr_t)last; i < count; address -= stride) {
+        Iron___RcList__Json *cell = (void *)address;
+        Iron_Json *items = (void *)(address + offset);
+        if (cell->items.items != items || cell->items.count != 2 || cell->items.storage_align != IRON_LIST_PACKED ||
+            items[0].node.tag >= Iron_JsonNode_TAG_Str || items[1].node.tag >= Iron_JsonNode_TAG_Str) break;
+        ++i;
+    }
+    return i;
+}
+
+/* Public list edits can retain, reorder or replace any child. Check the
+ * actual pointers before asking the runtime to retire a same-page prefix. */
+static size_t json_release_pair_run(const Iron_Json *last, size_t count) {
+    if (last[-1].node.tag != Iron_JsonNode_TAG_Arr) return 0;
+    uintptr_t address = (uintptr_t)last->node.data.Arr._0;
+    uintptr_t previous = (uintptr_t)last[-1].node.data.Arr._0;
+    if (previous >= address) return 0;
+    size_t stride = address - previous;
+    if (stride > 4096) return 0;
+    if (count > 32) count = 32;
+    size_t n = 2;
+    while (n < count && last[-(ptrdiff_t)n].node.tag == Iron_JsonNode_TAG_Arr &&
+           (uintptr_t)last[-(ptrdiff_t)n].node.data.Arr._0 == address - n * stride) ++n;
+    return iron_rc_release_leaf_run(last->node.data.Arr._0, n, stride, 1, json_drop_pair, json_finish_scalar_pairs);
+}
+
 static void json_drop_children(Iron_List_Iron_Json list) {
     if (!list.items) return;
     if (json_dropping) {
@@ -97,6 +133,14 @@ static void json_drop_children(Iron_List_Iron_Json list) {
             IRON_LIST_FREE(Iron_Json, top->storage_align, top->items);
             s.count--;
             continue;
+        }
+        Iron_Json *last = &top->items[top->count - 1];
+        if (last->node.tag == Iron_JsonNode_TAG_Arr && top->count >= 2) {
+            size_t done = json_release_pair_run(last, (size_t)top->count);
+            if (done) {
+                top->count -= (int64_t)done;
+                continue;
+            }
         }
         Iron_JsonNode *node = &top->items[--top->count].node;
         switch (node->tag) {
@@ -222,9 +266,9 @@ static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext
     return state ? &state->page : NULL;
 }
 
-static inline Iron___RcList__Json *json_pair_cell(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
+static inline Iron___RcList__Json *json_pair_on_page(IronRcPage **page, int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     void *items;
-    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state), sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
+    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(page, sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
     array->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
     json_store_number(&array->items.items[0], k1, a);
     json_store_number(&array->items.items[1], k2, b);
@@ -233,7 +277,7 @@ static inline Iron___RcList__Json *json_pair_cell(Iron_Optional_Iron_JsonBuildCo
 
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a,
                                     int64_t k2, uint64_t b) {
-    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_cell(state, k1, a, k2, b)}};
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_on_page(json_builder_page(state), k1, a, k2, b)}};
 }
 
 static int64_t Iron_json_flat_capacity(Iron_View_uint8_t data, int64_t start);
@@ -257,7 +301,7 @@ void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ handle
     out->capacity = capacity;
 }
 
-static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
+static inline Iron_Json *json_reserve_slots(Iron_List_Iron_Json *out, size_t n) {
     IRON_LIST_CANCEL_SPARE(out);
     size_t limit = PTRDIFF_MAX / sizeof(Iron_Json);
     size_t used = (size_t)out->count;
@@ -274,15 +318,20 @@ static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
         out->items = items;
         out->capacity = (int64_t)next;
     }
-    out->count = (int64_t)need;
     return out->items + used;
+}
+
+static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
+    Iron_Json *slots = json_reserve_slots(out, n);
+    out->count += (int64_t)n;
+    return slots;
 }
 
 void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out,
                                int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     Iron_Json *slot = json_slots(out, 1);
     slot->node.tag = Iron_JsonNode_TAG_Arr;
-    slot->node.data.Arr._0 = json_pair_cell(state, k1, a, k2, b);
+    slot->node.data.Arr._0 = json_pair_on_page(json_builder_page(state), k1, a, k2, b);
 }
 
 /* The Iron classifier has checked all digits, separators and leading zeroes.
@@ -1200,6 +1249,232 @@ static const double json_pow10[] = {
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
+
+/* A learned row contains only decimal widths, punctuation and digit ranges.
+ * Every coordinate is read from its own validated bytes and eagerly stored
+ * in an ordinary, independently owned array. A different grammar resumes in
+ * the Iron reader without advancing its public cursor. */
+enum { JSON_ROW_BYTES = 48, JSON_ROW_LAYOUTS = 8 };
+/* Selecting sixteen consecutive lanes makes the prefix and live masks
+ * without updating one lane of a vector at a time. */
+static const uint8_t json_row_lanes[48] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+typedef struct {
+    unsigned start, end, head, fraction;
+    bool negative;
+    uint64_t exponent_word;
+    uint64_t scale_high, scale_low;
+    const uint8_t *prefix, *live;
+} JsonDecimalField;
+
+typedef struct {
+    uint8_t low[JSON_ROW_BYTES], span[JSON_ROW_BYTES];
+    JsonDecimalField fields[2];
+    unsigned width;
+} JsonDecimalRow;
+
+static uint64_t Iron_json_row_punctuation(Iron_View_uint8_t data);
+static bool Iron_json_row_matches(Iron_View_uint8_t data, Iron_View_uint8_t low, Iron_View_uint8_t span);
+static uint64_t Iron_json_row_magnitude(Iron_View_uint8_t data, Iron_View_uint8_t prefix, Iron_View_uint8_t live);
+static uint64_t Iron_json_row_normal_bits(uint64_t value, uint64_t scale, uint64_t exponent_word);
+
+static inline Iron_View_uint8_t json_row_view(const uint8_t *data, int64_t len) {
+    return (Iron_View_uint8_t){(uint8_t *)data, len};
+}
+
+static inline bool json_matches_row(const uint8_t *input, const JsonDecimalRow *row) {
+    return Iron_json_row_matches(json_row_view(input, JSON_ROW_BYTES), json_row_view(row->low, JSON_ROW_BYTES),
+                                 json_row_view(row->span, JSON_ROW_BYTES));
+}
+
+static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
+    uint64_t punctuation = Iron_json_row_punctuation(json_row_view(input, JSON_ROW_BYTES));
+    memset(row->low, '0', sizeof row->low);
+    memset(row->span, 9, sizeof row->span);
+    row->low[0] = '[';
+    row->span[0] = 0;
+    unsigned i = 1;
+    for (unsigned k = 0; k < 2; ++k) {
+        JsonDecimalField *field = &row->fields[k];
+        field->negative = input[i] == '-';
+        if (field->negative) {
+            row->low[i] = '-';
+            row->span[i++] = 0;
+        }
+        unsigned start = i;
+        i = (unsigned)__builtin_ctzll(punctuation & (UINT64_MAX << i));
+        if (i >= JSON_ROW_BYTES - 1) return false;
+        unsigned whole = i - start;
+        if (!whole || whole > 8 || input[i] != '.') return false;
+        if (whole > 1) {
+            if (input[start] == '0') return false;
+            row->low[start] = '1';
+            row->span[start] = 8;
+        }
+        unsigned point = i;
+        row->low[i] = '.';
+        row->span[i++] = 0;
+        i = (unsigned)__builtin_ctzll(punctuation & (UINT64_MAX << i));
+        if (i >= JSON_ROW_BYTES - 1) return false;
+        unsigned fraction = i - point - 1;
+        unsigned digits = whole + fraction;
+        if (!fraction || fraction > 18 || digits > 19 || input[i] != (k ? ']' : ',')) return false;
+        unsigned head = digits > 16 ? digits - 16 : 0;
+        if (head > whole) return false;
+        field->start = start;
+        field->end = i;
+        field->head = head;
+        field->fraction = fraction;
+        int bias = ((-(int)fraction * 217706) >> 16) + 63 + 1022;
+        field->exponent_word = ((uint64_t)field->negative << 63) | ((uint64_t)bias << 52);
+        field->scale_high = json_pow5_128[342 - fraction][0];
+        field->scale_low = json_pow5_128[342 - fraction][1];
+        field->prefix = json_row_lanes + 16 + (fraction < 16 ? fraction : 16);
+        field->live = json_row_lanes + (digits < 16 ? digits : 16);
+        row->low[i] = input[i];
+        row->span[i++] = 0;
+    }
+    if (i >= JSON_ROW_BYTES || (input[i] != ',' && input[i] != ']')) return false;
+    /* Each use checks the enclosing separator. Both endings can reuse the
+     * same validated numeric widths and punctuation. */
+    row->width = i + 1;
+    memset(row->low + i, 0, JSON_ROW_BYTES - i);
+    memset(row->span + i, UINT8_MAX, JSON_ROW_BYTES - i);
+    return true;
+}
+
+static __attribute__((noinline)) uint64_t json_row_general_bits(uint64_t value, const JsonDecimalField *field) {
+    return Iron_json_kernel_decimal_bits(value, -(int64_t)field->fraction, field->negative,
+                                         field->scale_high, field->scale_low);
+}
+
+static inline uint64_t json_row_lower_digits(const uint8_t *input, const JsonDecimalField *field) {
+#if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
+    /* The digit products fit each signed accumulator exactly. Fold sixteen
+     * checked ASCII digits as adjacent pairs, groups of four and eights. */
+    const uint8_t *end = input + field->end;
+    __m128i before = _mm_loadu_si128((const __m128i *)(end - 17));
+    __m128i after = _mm_loadu_si128((const __m128i *)(end - 16));
+    __m128i prefix = _mm_loadu_si128((const __m128i *)field->prefix);
+    __m128i live = _mm_loadu_si128((const __m128i *)field->live);
+    __m128i selected = _mm_or_si128(_mm_and_si128(prefix, before), _mm_andnot_si128(prefix, after));
+    __m128i digits = _mm_and_si128(_mm_and_si128(selected, _mm_set1_epi8(15)), live);
+    __m128i pairs = _mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a));
+    __m128i quads = _mm_madd_epi16(pairs, _mm_set1_epi32(0x00010064));
+    __m128i halves = _mm_madd_epi16(_mm_packs_epi32(quads, quads), _mm_set1_epi32(0x00012710));
+    uint64_t groups;
+    memcpy(&groups, &halves, sizeof(groups));
+    return (uint64_t)(uint32_t)groups * UINT64_C(100000000) + (groups >> 32);
+#else
+    return Iron_json_row_magnitude(json_row_view(input + field->end - 17, 17),
+                                   json_row_view(field->prefix, 16), json_row_view(field->live, 16));
+#endif
+}
+
+static inline __attribute__((always_inline)) uint64_t json_row_bits(const uint8_t *input, const JsonDecimalField *field) {
+    uint64_t low = json_row_lower_digits(input, field);
+    uint64_t high = 0;
+    const uint8_t *head = input + field->start;
+    if (field->head) {
+        high = head[0] - '0';
+        if (field->head > 1) {
+            high = high * 10 + head[1] - '0';
+            if (field->head > 2) high = high * 10 + head[2] - '0';
+        }
+    }
+    uint64_t value = high * UINT64_C(10000000000000000) + low;
+    if (!value) return (uint64_t)field->negative << 63;
+    if (field->fraction > 4) {
+        uint64_t bits = Iron_json_row_normal_bits(value, field->scale_high, field->exponent_word);
+        if (bits) return bits;
+    }
+    return json_row_general_bits(value, field);
+}
+
+/* Keep layout discovery off the repeated-row path. Each hint is verified
+ * against the actual bytes before the caller can consume that row. */
+static __attribute__((noinline)) int json_find_row_layout(const uint8_t *input, JsonDecimalRow *layouts,
+                                                         unsigned active, unsigned used) {
+    for (unsigned i = 0; i < used; ++i) {
+        const JsonDecimalRow *candidate = &layouts[i];
+        if (i != active && input[candidate->width - 2] == ']' && input[candidate->fields[0].end] == ',' &&
+            json_matches_row(input, candidate)) return (int)i;
+    }
+    unsigned slot = used < JSON_ROW_LAYOUTS ? used : (active + 1) % JSON_ROW_LAYOUTS;
+    return json_learn_row(input, &layouts[slot]) ? (int)slot : -1;
+}
+
+int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+                                     int64_t start, Iron_List_Iron_Json *out, bool *closed) {
+    *closed = false;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    (void)handle;
+    (void)data;
+    (void)out;
+    return start;
+#else
+    JsonBuilder *builder = json_builder(handle);
+    if (!builder || start < 17 || start > data.len) return start;
+    const uint8_t *p = data.ptr + start, *end = data.ptr + data.len;
+    enum {
+        list_offset = (sizeof(Iron___RcList__Json) + sizeof(void *) + 7) & ~(size_t)7,
+        cell_stride = (8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr) + list_offset + 2 * sizeof(Iron_Json) + 7) & ~(size_t)7
+    };
+    IronRcCellWindow window = {0};
+    size_t filled = 0;
+    char *block = NULL;
+    Iron_Json *slot = NULL;
+    JsonDecimalRow layouts[JSON_ROW_LAYOUTS];
+    unsigned active = 0, used = 0;
+    while (end - p >= JSON_ROW_BYTES && *p == '[') {
+        JsonDecimalRow *row = &layouts[active];
+        if (!used || !json_matches_row(p, row)) {
+            int found = json_find_row_layout(p, layouts, active, used);
+            if (found < 0) break;
+            active = (unsigned)found;
+            if (active == used) ++used;
+            row = &layouts[active];
+        }
+        uint8_t separator = p[row->width - 1];
+        if (separator != ',' && separator != ']') break;
+        uint64_t a = json_row_bits(p, &row->fields[0]);
+        uint64_t b = json_row_bits(p, &row->fields[1]);
+        if (filled == window.capacity) {
+            if (filled) {
+                iron_rc_finish_cell_window(window, filled, 1);
+                out->count += (int64_t)filled;
+            }
+            slot = json_reserve_slots(out, 1);
+            window = iron_rc_open_cell_window(&builder->page, cell_stride, (size_t)(out->capacity - out->count));
+            block = window.block;
+            filled = 0;
+        }
+        Iron___RcList__Json *cell = iron_rc_init_page_cell(block, window.page, sizeof(*cell), 1, json_drop_pair);
+        Iron_Json *items = iron_rc_inline_items(cell, list_offset);
+        cell->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
+        json_store_number(items, IRON_JSON_OP_FLOAT, a);
+        json_store_number(items + 1, IRON_JSON_OP_FLOAT, b);
+        slot->node.tag = Iron_JsonNode_TAG_Arr;
+        slot->node.data.Arr._0 = cell;
+        ++slot;
+        block += cell_stride;
+        ++filled;
+        p += row->width;
+        if (separator == ']') {
+            *closed = true;
+            break;
+        }
+    }
+    if (filled) {
+        iron_rc_finish_cell_window(window, filled, 1);
+        out->count += (int64_t)filled;
+    }
+    return (int64_t)(p - data.ptr);
+#endif
+}
 
 static int js_number(JsonScan *j, Iron_Json *value) {
     const unsigned char *p = j->p;

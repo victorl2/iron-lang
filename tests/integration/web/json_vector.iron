@@ -49,12 +49,58 @@ func releases_reparented_parses(depth: Int) -> Bool {
     return root.len() == 2
 }
 
+func retained_decimal_rows() -> Json {
+    val row = "[12.345678901234567,0.000000000000000001]"
+    val tree = Json.parse("[" + (row + ",").repeat(130) + row + "]").value
+    val first = tree.at(23)
+    val second = tree.at(71)
+    first.set_at(0, Json.str("retained child"))
+    tree.at(44).set_at(1, Json.str("released through ordinary drop"))
+    second.push(Json.int(3))
+    return Json.array_of([first, second])
+}
+
+func parses_decimal_rows() -> Bool {
+    val sample = "[12.345678901234567,-0.000000000000000000],[-6.25,0.000000000000000001],"
+    val rows = sample.repeat(56)
+    val text = "[" + rows + "[0.5,7.25]]"
+    val tree = Json.parse(text)
+    val tape = JsonDoc.vector(text)
+    val wrong_digit = "[" + rows + "[02.345678901234567,-0.000000000000000000],[1,2]]"
+    val wrong_point = "[" + rows + "[12e345678901234567,-0.000000000000000000],[1,2]]"
+    return tree.error == 0 and tape.error() == 0 and tree.value.equals(tape.value()) and
+           tree.value.at(0).at(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and
+           Json.parse(wrong_digit).error != 0 and Json.parse(wrong_point).error != 0 and
+           Json.parse_with(text, JsonLimits(1, -1)).error != 0
+}
+
+func parses_decimal_row_boundaries() -> Bool {
+    val padding = " ".repeat(21)
+    val row = "[-83.12345678901234,61.999999999999999]"
+    val suffix = " ".repeat(64)
+    val extra_close = padding + "[" + row + "," + row + "]]" + suffix
+    val mixed = padding + "[" + row + ", \n" + row + ", true, null]" + suffix
+    val complete = padding + "[" + row + "," + row + "]" + suffix
+    val trailing = padding + "[" + row + ",]" + suffix
+    val wrong = padding + "[" + row + "!" + row + "]" + suffix
+    val pair = Json.parse(complete)
+    val combined = Json.parse(mixed)
+    return pair.error == 0 and pair.value.len() == 2 and
+           pair.value.equals(JsonDoc.vector(complete).value()) and
+           combined.error == 0 and combined.value.len() == 4 and
+           combined.value.equals(JsonDoc.vector(mixed).value()) and
+           Json.parse_with(complete, JsonLimits(1, -1)).error != 0 and
+           Json.parse(extra_close).error != 0 and Json.parse(trailing).error != 0 and Json.parse(wrong).error != 0
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096)
+             releases_reparented_parses(4096) and parses_decimal_rows() and parses_decimal_row_boundaries() and
+             retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
+             retained_decimal_rows().at(1).at(2).int_or(0) == 3
     val invalid = Json.validate("[1,]")
     println("{ok} {invalid}")
 }
