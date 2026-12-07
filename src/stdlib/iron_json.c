@@ -1155,7 +1155,7 @@ static const double json_pow10[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
 
-static int js_number(JsonScan *j) {
+static int js_number(JsonScan *j, Iron_Json *value) {
     const unsigned char *p = j->p;
     size_t len = j->len, start = j->pos, i = start;
     int neg = 0;
@@ -1227,17 +1227,16 @@ static int js_number(JsonScan *j) {
     }
     j->pos = i;
 
-    if (!is_float && dropped == 0) {
-        if (!neg && mant <= (uint64_t)INT64_MAX) {
+    if (!is_float && dropped == 0 && mant <= (uint64_t)INT64_MAX + (unsigned)neg) {
+        int64_t integer = (int64_t)(neg ? 0 - mant : mant);
+        if (value) {
+            value->node.tag = Iron_JsonNode_TAG_Int;
+            value->node.data.Int._0 = integer;
+        } else {
             js_op(j, IRON_JSON_OP_INT);
-            js_op(j, (int64_t)mant);
-            return 1;
+            js_op(j, integer);
         }
-        if (neg && mant <= (uint64_t)INT64_MAX + 1) {
-            js_op(j, IRON_JSON_OP_INT);
-            js_op(j, (int64_t)(0 - mant));
-            return 1;
-        }
+        return 1;
     }
 
     double d;
@@ -1268,12 +1267,19 @@ static int js_number(JsonScan *j) {
         js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "number is out of the range of a 64-bit float");
         return 0;
     }
-    js_op(j, IRON_JSON_OP_FLOAT);
-    if (j->nfl == j->capfl)
-        j->fl = (double *)json_grow(j->fl, &j->capfl, j->nfl + 1, sizeof(double), "json floats");
-    j->fl[j->nfl++] = d;
+    if (value) {
+        value->node.tag = Iron_JsonNode_TAG_Float;
+        value->node.data.Float._0 = d;
+    } else {
+        js_op(j, IRON_JSON_OP_FLOAT);
+        if (j->nfl == j->capfl)
+            j->fl = (double *)json_grow(j->fl, &j->capfl, j->nfl + 1, sizeof(double), "json floats");
+        j->fl[j->nfl++] = d;
+    }
     return 1;
 }
+
+#include "iron_json_records.h"
 
 static int js_literal(JsonScan *j, const char *lit, size_t n, int64_t op) {
     if (j->len - j->pos >= n && memcmp(j->p + j->pos, lit, n) == 0) {
@@ -1350,7 +1356,7 @@ value:
         case 'n': if (!js_literal(j, "null", 4, IRON_JSON_OP_NULL)) return; goto after;
         case '-': case '0': case '1': case '2': case '3': case '4':
         case '5': case '6': case '7': case '8': case '9':
-            if (!js_number(j)) return;
+            if (!js_number(j, NULL)) return;
             goto after;
         case ']': case '}': {
             size_t b = j->pos;

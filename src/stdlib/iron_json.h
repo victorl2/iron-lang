@@ -94,6 +94,10 @@ Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildConte
                                               Iron_List_Iron_Json *values, int64_t count, bool more);
 Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input);
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state);
+int64_t Iron_jsonnative_object_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
+                                       int64_t next, int64_t depth, Iron_JsonObject *object, bool *closed);
+int64_t Iron_jsonnative_array_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
+                                      int64_t next, int64_t depth, Iron_List_Iron_Json *values, bool *closed);
 Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot);
 void Iron_jsonnative_remember_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot, Iron_Json value);
 void Iron_jsonnative_shorter_shape(Iron_JsonObject *obj, int64_t count);

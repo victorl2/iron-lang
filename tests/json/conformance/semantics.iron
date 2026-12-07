@@ -301,6 +301,45 @@ func parsed_integer_batches(t: Tally) {
     }
 }
 
+func learned_records(t: Tally) {
+    val label = "a long immutable string kept by each record"
+    val key = "a long field name that requires owned storage"
+    val record = "\{\"id\":7,\"{key}\":{Json.str(label).to_string()},\"point\":\{\"x\":-0.0},\"items\":[1,2]}"
+    val changed = "\{ \"id\" : 19, \"{key}\" : \"another value\", \"point\" : \{ \"x\" : 19.4 }, \"items\" : [] }"
+    val other = "\{\"id\":11,\"different\":true}"
+    var survivor = Json.null()
+    {
+        val array = parsed("[" + (record + ",").repeat(41) + changed + "," + record + "," + other + "]")
+        val a = array.at(39)
+        val b = array.at(40)
+        a.get("items").set_at(0, Json.int(8))
+        a.get("point").set("x", Json.int(3))
+        a.set(key, Json.str("updated"))
+        survivor = b
+        ok(t, "repeated records own nested lists and fields", a.get("items").at(0).int_or(0) == 8 and
+           b.get("items").at(0).int_or(0) == 1 and b.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000
+           and b.get(key).string_or("") == label, "mutations stay with the selected record")
+        ok(t, "record layout resumes after a changed spelling or key", array.len() == 44 and
+           array.at(41).get("items").len() == 0 and array.at(41).get("point").get("x").float_or(0.0) == 19.4 and
+           array.at(42).get("id").int_or(0) == 7 and array.at(43).get("different").bool_or(false),
+           "whitespace, variable-length list and new shape")
+    }
+    ok(t, "record survives document and source", survivor.get(key).string_or("") == label and
+       survivor.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+       "owned heap strings and nested cells")
+    val entry = "\"duplicate\":" + record
+    val map = parsed("\{" + (entry + ",").repeat(142) + "\"last\":" + changed + "}")
+    ok(t, "record-valued object preserves duplicate keys", map.len() == 143 and
+       map.get("duplicate").get("id").int_or(0) == 7 and map.get("last").get("id").int_or(0) == 19,
+       "member order, final value and independent key list growth")
+    val prefix = "[" + (record + ",").repeat(40)
+    val bad = Json.parse(prefix + "\{\"id\":2,\"x\" 2}]")
+    ok(t, "record layout preserves error offsets", bad.error != 0 and bad.offset >= prefix.byte_len(),
+       "malformed later member")
+    val limited = Json.parse_with(prefix + record + "]", JsonLimits(2, -1))
+    ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
+}
+
 func nested_numeric_runs(t: Tally) {
     val many = "1234,".repeat(4400)
     val prefix = "[[1,2],[0,1,2,3," + many
@@ -599,6 +638,7 @@ func main() {
     variable_numeric_rows(t)
     parsed_integer_batches(t)
     nested_numeric_runs(t)
+    learned_records(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)
