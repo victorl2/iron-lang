@@ -2546,7 +2546,11 @@ static __attribute__((noinline)) char *compact_integer_run(Compact *w, char *dst
         const Iron_Json *stop = p + count;
         do {
             uint64_t value = (uint64_t)p->node.data.Int._0;
-            if (value < 10000) {
+            if (value >= 1000 && value < 10000) {
+                json_write_four_digits(dst, (uint32_t)value);
+                dst[4] = ',';
+                dst += 5;
+            } else if (value < 1000) {
                 uint32_t word = json_digits4[value];
                 /* The high-byte sentinel keeps one digit for zero. */
                 uint32_t nonzero = (word ^ UINT32_C(0x30303030)) | UINT32_C(0x01000000);
@@ -2559,7 +2563,7 @@ static __attribute__((noinline)) char *compact_integer_run(Compact *w, char *dst
                 memcpy(dst, &text, sizeof text);
                 dst += len + 1;
             } else {
-                dst = compact_integer(dst, p->node.data.Int._0);
+                dst = compact_word_integer(dst, p->node.data.Int._0);
                 *dst++ = ',';
             }
             p++;
@@ -2696,20 +2700,46 @@ static __attribute__((noinline)) char *compact_long_floats(Compact *w, char *dst
     }
 }
 
-/* Consume adjoining arrays of two floats without a frame for each pair. */
+/* Actual integer/float pairs do not need an additional traversal frame.
+ * An exactly representable small integer float still carries its decimal point. */
+static inline char *compact_pair_number(char *dst, const Iron_JsonNode *node) {
+    if (node->tag == Iron_JsonNode_TAG_Int)
+        return compact_word_integer(dst, node->data.Int._0);
+    double value = node->data.Float._0;
+    double magnitude = fabs(value);
+    if (magnitude < 100000000 && (double)(uint32_t)magnitude == magnitude) {
+        if (signbit(value)) *dst++ = '-';
+        dst = compact_uint8(dst, (uint32_t)magnitude);
+        memcpy(dst, ".0", 2);
+        return dst + 2;
+    }
+    return dst + json_fmt_float(value, dst);
+}
+
+/* Consume adjoining arrays of two numbers using their live element tags. */
 static __attribute__((noinline)) char *compact_pair_run(Compact *w, char *dst,
                                                         const Iron_Json **next,
                                                         const Iron_Json *end) {
     const Iron_Json *p = *next;
     while (p != end && p->node.tag == Iron_JsonNode_TAG_Arr) {
         const Iron_List_Iron_Json *inner = &p->node.data.Arr._0->items;
-        if (inner->count != 2 || inner->items[0].node.tag != Iron_JsonNode_TAG_Float ||
-            inner->items[1].node.tag != Iron_JsonNode_TAG_Float) break;
+        if (inner->count != 2) break;
+        const Iron_JsonNode *first = &inner->items[0].node;
+        const Iron_JsonNode *second = &inner->items[1].node;
+        if ((first->tag != Iron_JsonNode_TAG_Float && first->tag != Iron_JsonNode_TAG_Int) ||
+            (second->tag != Iron_JsonNode_TAG_Float && second->tag != Iron_JsonNode_TAG_Int)) break;
         dst = compact_ensure(w, dst, 83);
         if (!dst) return NULL;
         *dst++ = '[';
-        dst = compact_float_run(dst, inner->items, 2);
-        dst[-1] = ']';
+        if (first->tag == Iron_JsonNode_TAG_Float && second->tag == Iron_JsonNode_TAG_Float) {
+            dst = compact_float_run(dst, inner->items, 2);
+            dst[-1] = ']';
+        } else {
+            dst = compact_pair_number(dst, first);
+            *dst++ = ',';
+            dst = compact_pair_number(dst, second);
+            *dst++ = ']';
+        }
         *dst++ = ',';
         p++;
     }

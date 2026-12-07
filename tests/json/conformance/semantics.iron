@@ -161,6 +161,16 @@ func writer_boundaries(t: Tally) {
     val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
     ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
 
+    val pairs_text = "[[0,-0.0],[99999999.0,-9223372036854775808],[100000000.0,4294967295],[-9,-0.5],[5e-324,0],[999,1000],[9999,10000]]"
+    val pairs = parsed(pairs_text)
+    ok(t, "mixed numeric pairs", pairs.to_string() == pairs_text, "both number orders, signs and digit boundaries")
+    val held = pairs.at(2)
+    held.set_at(0, Json.float(1.0 / 0.0))
+    pairs.at(3).set_at(1, Json.str("changed"))
+    ok(t, "mixed numeric pair fallback", pairs.to_string() ==
+       "[[0,-0.0],[99999999.0,-9223372036854775808],[null,4294967295],[-9,\"changed\"],[5e-324,0],[999,1000],[9999,10000]]",
+       "live mutation, nonfinite values and the first nonnumeric sibling")
+
     -- Escapes expand the writer beyond its initial reservation. Invalid
     -- bytes each become U+FFFD, including the final truncated UTF-8 lead.
     val bad = String.from_byte(255) + String.from_byte(128)
