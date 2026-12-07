@@ -3,11 +3,13 @@
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 
 #include "vendor/stb_ds.h"
 
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +63,12 @@ static bool sig_shape(const Iron_Node *sig, DeclShape *out) {
     return true;
 }
 
+static char *summary_string(Iron_Arena *arena, const char *s, size_t len) {
+    char *copy = iron_arena_strdup(arena, s, len);
+    if (!copy) iron_oom_abort("borrow summary string");
+    return copy;
+}
+
 static Iron_BorrowSummary *summary_for_shape(const DeclShape *sh, Iron_Arena *arena);
 
 Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Arena *arena) {
@@ -71,16 +79,16 @@ Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Aren
 
 static Iron_BorrowSummary *summary_for_shape(const DeclShape *sh, Iron_Arena *arena) {
     DeclShape shape = *sh;
-    Iron_BorrowSummary *s = ARENA_ALLOC(arena, Iron_BorrowSummary);
-    memset(s, 0, sizeof(*s));
+    Iron_BorrowSummary *s = BORROW_ARRAY(arena, Iron_BorrowSummary, 1);
     s->has_self = shape.has_self;
     s->has_result = shape.has_result;
-    s->param_count = (shape.has_self ? 1 : 0) + shape.param_count - shape.recv_count;
+    s->param_count = shape.param_count - shape.recv_count;
+    if (shape.has_self) {
+        if (s->param_count == INT_MAX) iron_oom_abort("borrow parameter count");
+        s->param_count++;
+    }
     if (s->param_count == 0) return s;
-    s->params = (Iron_BorrowParamSummary *)iron_arena_alloc(
-        arena, sizeof(Iron_BorrowParamSummary) * (size_t)s->param_count,
-        _Alignof(Iron_BorrowParamSummary));
-    memset(s->params, 0, sizeof(Iron_BorrowParamSummary) * (size_t)s->param_count);
+    s->params = BORROW_ARRAY(arena, Iron_BorrowParamSummary, (size_t)s->param_count);
     int slot = 0;
     if (shape.has_self) s->params[slot++].name = "self";
     for (int i = shape.recv_count; i < shape.param_count; i++) {
@@ -160,8 +168,7 @@ static bool add_shared_type(Iron_BorrowSummary *s, const char *type, Iron_Arena 
         if (c > 0) break;
         at++;
     }
-    const char **grown = (const char **)iron_arena_alloc(
-        arena, sizeof(char *) * (size_t)(s->shared_type_count + 1), _Alignof(char *));
+    const char **grown = BORROW_ARRAY(arena, const char *, (size_t)s->shared_type_count + 1);
     for (int i = 0; i < at; i++) grown[i] = s->shared_types[i];
     grown[at] = type;
     for (int i = at; i < s->shared_type_count; i++) grown[i + 1] = s->shared_types[i];
@@ -174,7 +181,7 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
     if (!s || !type) return false;
     for (int i = 0; i < s->shared_type_count; i++)
         if (strcmp(s->shared_types[i], type) == 0) return false;
-    return add_shared_type(s, iron_arena_strdup(arena, type, strlen(type)), arena);
+    return add_shared_type(s, summary_string(arena, type, strlen(type)), arena);
 }
 
 /* Adds a global to a sorted set. True when it was not there. */
@@ -187,8 +194,7 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
         if (c > 0) break;
         at++;
     }
-    Iron_BorrowGlobal *grown = (Iron_BorrowGlobal *)iron_arena_alloc(
-        arena, sizeof(Iron_BorrowGlobal) * (size_t)(*count + 1), _Alignof(Iron_BorrowGlobal));
+    Iron_BorrowGlobal *grown = BORROW_ARRAY(arena, Iron_BorrowGlobal, (size_t)*count + 1);
     for (int i = 0; i < at; i++) grown[i] = (*set)[i];
     grown[at] = g;
     for (int i = at; i < *count; i++) grown[i + 1] = (*set)[i];
@@ -222,7 +228,7 @@ bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *glob
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
         decl_label(&shape, label, sizeof(label));
-        g.in = iron_arena_strdup(arena, label, strlen(label));
+        g.in = summary_string(arena, label, strlen(label));
     }
     return write ? add_global(&s->written_globals, &s->written_global_count, g, arena)
                  : add_global(&s->read_globals, &s->read_global_count, g, arena);
@@ -306,9 +312,9 @@ typedef struct {
 static void text_put(Text *t, const char *item, size_t n) {
     size_t need = t->len + (t->len ? 2 : 0) + n + 1;
     if (need > t->cap) {
-        size_t cap = t->cap ? t->cap * 2 : 128;
-        while (cap < need) cap *= 2;
-        char *grown = (char *)iron_arena_alloc(t->arena, cap, 1);
+        size_t cap = t->cap && t->cap <= SIZE_MAX / 2 ? t->cap * 2 : 128;
+        if (cap < need) cap = need;
+        char *grown = BORROW_ARRAY(t->arena, char, cap);
         if (t->len) memcpy(grown, t->buf, t->len);
         t->buf = grown;
         t->cap = cap;
@@ -336,7 +342,7 @@ static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set
     if (count <= 0) return;
     size_t need = 16;
     for (int i = 0; i < count; i++) need += strlen(set[i].name) + 1;
-    char *item = (char *)iron_arena_alloc(t->arena, need, 1);
+    char *item = BORROW_ARRAY(t->arena, char, need);
     size_t at = (size_t)snprintf(item, need, "globals(%s:", mode);
     for (int i = 0; i < count; i++) at += (size_t)snprintf(item + at, need - at, " %s", set[i].name);
     at += (size_t)snprintf(item + at, need - at, ")");
@@ -349,8 +355,7 @@ static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowPa
     size_t need = strlen(p->name) + 16;
     for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
         if ((p->then_uses >> j) & 1u) need += strlen(s->params[j].name) + 1;
-    char *item = (char *)iron_arena_alloc(t->arena, need, 1);
-    if (!item) return;
+    char *item = BORROW_ARRAY(t->arena, char, need);
     size_t at = (size_t)snprintf(item, need, "calls(%s", p->name);
     bool first = true;
     for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++) {
@@ -557,7 +562,7 @@ static void hint_error(Hint *h, const char *hint, const char *fmt, ...) {
     va_end(ap);
     h->failed = true;
     iron_diag_emit(h->diags, h->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, h->span,
-                   iron_arena_strdup(h->arena, msg, strlen(msg)), hint);
+                   summary_string(h->arena, msg, strlen(msg)), hint);
 }
 
 static const char *decl_label(const DeclShape *shape, char *buf, size_t size) {
@@ -682,7 +687,7 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         if (decl && iron_borrow_global_is_guarded(decl)) continue;
-        Iron_BorrowGlobal g = { iron_arena_strdup(h->arena, start, (size_t)(p - start)), decl,
+        Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
                                 NULL };
         Iron_BorrowSummary *sum = h->summary;
         if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
@@ -759,7 +764,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
                            "`restructures-shared()` in `//iron:summary` names no type");
                 return;
             }
-            add_shared_type(sum, iron_arena_strdup(h->arena, arg, arg_len), h->arena);
+            add_shared_type(sum, summary_string(h->arena, arg, arg_len), h->arena);
             return;
         }
         if (is_word(name, name_len, "globals") && memchr(arg, ':', arg_len)) {
@@ -1001,14 +1006,14 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
 
 Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Arena *arena,
                                                   Iron_DiagList *diags) {
-    Iron_BorrowSummaries *table = ARENA_ALLOC(arena, Iron_BorrowSummaries);
+    Iron_BorrowSummaries *table = BORROW_ARRAY(arena, Iron_BorrowSummaries, 1);
     table->entries = NULL;
     table->methods = NULL;
     table->method_count = 0;
     if (!program) return table;
 
     int total = program->decl_count + program->prelude_decl_count;
-    int capacity = 0;
+    size_t capacity = 0;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!d) continue;
@@ -1017,10 +1022,10 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             capacity += ((const Iron_InterfaceDecl *)d)->method_count;
     }
     if (capacity == 0) return table;
+    if (capacity > INT_MAX) iron_oom_abort("borrow summary count");
     if (!iron_arena_on_free(arena, free_summary_index, table))
         iron_oom_abort("borrow summary index");
-    table->methods = (MethodEntry *)iron_arena_alloc(
-        arena, sizeof(MethodEntry) * (size_t)capacity, _Alignof(MethodEntry));
+    table->methods = BORROW_ARRAY(arena, MethodEntry, capacity);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!d) continue;

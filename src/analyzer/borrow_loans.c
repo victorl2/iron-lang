@@ -59,6 +59,7 @@
  * invent them. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/scope.h"
@@ -66,6 +67,7 @@
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -117,6 +119,7 @@ typedef struct {
     int                 n;           /* bindings; row n is the returned value */
     int                 rows, row_words;
     int                 cols, col_words;
+    size_t              state_bytes;
     int                *col_of;      /* per binding: its column, or -1 */
     int                *col_owner;   /* stb_ds: column -> binding */
     int                *payload_col; /* per binding: the column of a nullable's payload, or -1 (B3) */
@@ -203,13 +206,16 @@ static uint64_t *dang_some(const Loans *c, void *state) {
 static uint64_t *dang_all(const Loans *c, void *state) {
     return dang_some(c, state) + c->row_words;
 }
-static size_t state_words(const Loans *c) {
-    return (size_t)c->rows * (size_t)c->col_words + 2 * (size_t)c->row_words;
+size_t iron_loan_state_bytes(size_t rows, size_t col_words, size_t row_words) {
+    size_t max_words = SIZE_MAX / sizeof(uint64_t);
+    if (row_words > max_words / 2 || (rows && col_words > (max_words - 2 * row_words) / rows))
+        iron_oom_abort("borrow loan matrix");
+    return sizeof(uint64_t) * (rows * col_words + 2 * row_words);
 }
 
 static void ls_init(Iron_Flow *f, void *state) {
     Loans *c = (Loans *)iron_flow_ctx(f);
-    memset(state, 0, sizeof(uint64_t) * state_words(c));
+    memset(state, 0, c->state_bytes);
     /* What the caller's `self`, and what each pointer parameter points to,
      * carried on entry. */
     for (int row = c->n + 1; row < c->rows; row++)
@@ -218,7 +224,7 @@ static void ls_init(Iron_Flow *f, void *state) {
 
 static void ls_copy(Iron_Flow *f, void *dst, const void *src) {
     Loans *c = (Loans *)iron_flow_ctx(f);
-    memcpy(dst, src, sizeof(uint64_t) * state_words(c));
+    memcpy(dst, src, c->state_bytes);
 }
 
 static bool ls_join(Iron_Flow *f, void *dst, const void *src) {
@@ -226,7 +232,7 @@ static bool ls_join(Iron_Flow *f, void *dst, const void *src) {
     uint64_t *d = (uint64_t *)dst;
     const uint64_t *s = (const uint64_t *)src;
     size_t all_from = (size_t)c->rows * (size_t)c->col_words + (size_t)c->row_words;
-    size_t total = state_words(c);
+    size_t total = c->state_bytes / sizeof(uint64_t);
     bool changed = false;
     for (size_t i = 0; i < total; i++) {
         /* Dangling on every path only if it is on both. */
@@ -3357,8 +3363,8 @@ static void *zeroed(Iron_Arena *arena, size_t size, size_t align) {
 }
 
 static int *minus_ones(Iron_Arena *arena, int count) {
-    int *p = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)(count ? count : 1), _Alignof(int));
-    for (int i = 0; p && i < count; i++) p[i] = -1;
+    int *p = BORROW_ARRAY(arena, int, (size_t)count);
+    for (int i = 0; i < count; i++) p[i] = -1;
     return p;
 }
 
@@ -3481,26 +3487,27 @@ static void loans_run(Loans *c) {
         implicit_self = !md->is_static && recv == 0;
     }
 
-    c->rows = c->n + 1 + (c->infer ? param_count + 1 : 0);
-    c->row_words = (c->rows + 63) / 64;
-    size_t rows = (size_t)c->rows;
+    uint64_t row_count = (uint64_t)c->n + 1 + (c->infer ? (uint64_t)param_count + 1 : 0);
+    if (row_count > INT_MAX) iron_oom_abort("borrow loan rows");
+    size_t rows = (size_t)row_count;
+    c->rows = (int)rows;
+    c->row_words = c->rows / 64 + (c->rows % 64 != 0);
     c->col_of = minus_ones(arena, c->rows);
     c->pointee = minus_ones(arena, c->rows);
     c->payload_col = minus_ones(arena, c->rows);
     c->rc_col = minus_ones(arena, c->rows);
-    c->rc_state = (uint8_t *)zeroed(arena, rows, 1);
-    c->rc_field = (const char **)zeroed(arena, sizeof(void *) * rows, _Alignof(void *));
+    c->rc_state = BORROW_ARRAY(arena, uint8_t, rows);
+    c->rc_field = BORROW_ARRAY(arena, const char *, rows);
     c->param_slot = minus_ones(arena, c->rows);
     c->slot_of_row = minus_ones(arena, c->rows);
     c->acol = minus_ones(arena, c->rows);
     c->ccol = minus_ones(arena, c->rows);
-    c->kind = (uint8_t *)zeroed(arena, rows, 1);
-    c->type = (const Iron_Type **)zeroed(arena, sizeof(void *) * rows, _Alignof(void *));
-    c->pinned = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
-    c->fn_used = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
-    c->assigned = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
-    c->var_params = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
-    if (!c->fn_used || !c->var_params) return;
+    c->kind = BORROW_ARRAY(arena, uint8_t, rows);
+    c->type = BORROW_ARRAY(arena, const Iron_Type *, rows);
+    c->pinned = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
+    c->fn_used = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
+    c->assigned = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
+    c->var_params = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
     for (int i = 0; i < param_count; i++) {
         const Iron_Param *p = (const Iron_Param *)params[i];
         if (!p || p->kind != IRON_NODE_PARAM || !p->name || !p->is_var) continue;
@@ -3508,10 +3515,6 @@ static void loans_run(Loans *c) {
         int idx = iron_flow_binding_index(c->table, b);
         if (idx >= 0) set(c->var_params, idx);
     }
-    if (!c->rc_col || !c->rc_state || !c->rc_field) return;
-    if (!c->col_of || !c->pointee || !c->payload_col || !c->param_slot || !c->slot_of_row || !c->acol || !c->ccol ||
-        !c->kind || !c->type || !c->pinned)
-        return;
     for (int i = 0; i < c->n; i++) {
         const Iron_Node *d = iron_flow_binding_at(c->table, i).decl;
         c->type[i] = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->declared_type
@@ -3540,17 +3543,18 @@ static void loans_run(Loans *c) {
         arrput(c->col_slot, -1);
         arrput(c->col_addr, 0);
     }
+    if (arrlenu(c->col_owner) > INT_MAX) iron_oom_abort("borrow loan columns");
     c->cols = (int)arrlen(c->col_owner);
     if (c->cols == 0) return;
-    c->col_words = (c->cols + 63) / 64;
+    c->col_words = c->cols / 64 + (c->cols % 64 != 0);
+    c->state_bytes = iron_loan_state_bytes(rows, (size_t)c->col_words, (size_t)c->row_words);
     for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i, 0);
     if (!c->infer) find_dying_cells(c);
 
-    c->reported = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
-    c->dangle = (Dangle *)zeroed(arena, sizeof(Dangle) * rows, _Alignof(Dangle));
-    c->via = (Via *)zeroed(arena, sizeof(Via) * rows, _Alignof(Via));
-    if (!c->reported || !c->dangle || !c->via) { loans_incomplete(c); return; }
-    Iron_FlowClient client = { c, sizeof(uint64_t) * state_words(c),
+    c->reported = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
+    c->dangle = BORROW_ARRAY(arena, Dangle, rows);
+    c->via = BORROW_ARRAY(arena, Via, rows);
+    Iron_FlowClient client = { c, c->state_bytes,
                                ls_init, ls_copy, ls_join, ls_declare, ls_expr, ls_stmt,
                                ls_scope_exit, ls_closure, NULL };
     bool ok = iron_flow_run(&client, root, arena, c->cancel);

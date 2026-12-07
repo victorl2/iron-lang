@@ -4,7 +4,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
-#include "diagnostics/diagnostics.h"
+#include "analyzer/borrow_alloc.h"
 #include "vendor/stb_ds.h"
 
 #include <stdint.h>
@@ -765,18 +765,14 @@ static void free_binding_index(void *ctx) {
 
 Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena) {
     if (!root || !arena) return NULL;
-    Iron_FlowBindings *t = ARENA_ALLOC(arena, Iron_FlowBindings);
-    if (!t) return NULL;
-    t->items = NULL;
-    t->count = 0;
+    Iron_FlowBindings *t = BORROW_ARRAY(arena, Iron_FlowBindings, 1);
     Iron_FlowBinding *list = NULL;
     Iron_Visitor collect = { &list, collect_visit, NULL };
     iron_ast_walk(root, &collect);
     int n = (int)arrlen(list);
     if (n > 0) {
-        t->items = (Iron_FlowBinding *)iron_arena_alloc(arena, sizeof(*list) * (size_t)n,
-                                                        _Alignof(Iron_FlowBinding));
-        if (!t->items || !iron_arena_on_free(arena, free_binding_index, t))
+        t->items = BORROW_ARRAY(arena, Iron_FlowBinding, (size_t)n);
+        if (!iron_arena_on_free(arena, free_binding_index, t))
             iron_oom_abort("borrow binding index");
         memcpy(t->items, list, sizeof(*list) * (size_t)n);
         t->count = n;

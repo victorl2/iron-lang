@@ -35,6 +35,7 @@
  * change its stamp and is not part of a stored result (borrow_cache.h). */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
@@ -385,6 +386,8 @@ static void collect_stub_blocks(Reach *x, Iron_Program *program, Iron_Arena *are
             f.stamp = n < 0 ? IRON_BORROW_STAMP_VERIFIED : blocks[k].stamp;
             f.full = n < 0 ? false : blocks[k].full;
             if (n < 0) f.reason_message = k_blocks_unknown;
+            if (arrlenu(x->stub_units) >= (size_t)(INT_MAX - x->result->count))
+                iron_oom_abort("borrow library block count");
             int unit = x->result->count + (int)arrlen(x->stub_units);
             arrput(x->stub_units, f);
             bool key = n > 0 && (strcmp(blocks[k].block, "hash") == 0 ||
@@ -640,13 +643,9 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     count += (int)arrlen(x.stub_units);
     Iron_BorrowFunc *all = funcs;
     if (count > real) {
-        all = (Iron_BorrowFunc *)iron_arena_alloc(arena, sizeof(Iron_BorrowFunc) * (size_t)count,
-                                                  _Alignof(Iron_BorrowFunc));
-        if (!all) { all = funcs; count = real; }
-        else {
-            memcpy(all, funcs, sizeof(Iron_BorrowFunc) * (size_t)real);
-            memcpy(all + real, x.stub_units, sizeof(Iron_BorrowFunc) * (size_t)(count - real));
-        }
+        all = BORROW_ARRAY(arena, Iron_BorrowFunc, (size_t)count);
+        memcpy(all, funcs, sizeof(*all) * (size_t)real);
+        memcpy(all + real, x.stub_units, sizeof(*all) * (size_t)(count - real));
         arrsetlen(x.sites, (size_t)count);
         memset(x.sites + real, 0, sizeof(Site *) * (size_t)(count - real));
         arrsetlen(x.builtins, (size_t)count);
