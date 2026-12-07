@@ -106,6 +106,10 @@ typedef struct {
     Iron_Node **tasks;
     Iron_Block **blocks;
     Iron_Node **loops;
+    /* Lambdas around the node, and how many there were when each task
+     * began: a call in a lambda the task only builds is not made by it. */
+    int        lambdas;
+    int       *task_lambdas;
 
     WriteMap  *written;        /* globals written after initialization */
     bool       written_built;
@@ -974,6 +978,23 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
     task_name(task, who, sizeof(who));
     callee_label(callee, name, sizeof(name));
 
+    /* A function that must run on the main thread: a task never is it. A
+     * lambda the task builds may be run by the main thread later. */
+    if (s->main_thread && c->lambdas == c->task_lambdas[arrlen(c->task_lambdas) - 1] &&
+        report_once(c, callee)) {
+        in[0] = '\0';
+        if (strcmp(s->main_thread, name) != 0)
+            snprintf(in, sizeof(in), " (it calls `%s`)", s->main_thread);
+        snprintf(msg, sizeof(msg), "%s calls `%s`, which must run on the main thread%s", who,
+                 name, in);
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg,
+            "called by the task here", s->declared ? s->hint_span : none,
+            s->declared ? "its summary says so" : NULL,
+            "make the call from the main thread, and give the task only the work that does "
+            "not need it");
+    }
+
     for (int pass = 0; pass < 2; pass++) {
         bool is_write = pass == 0;
         const Iron_BorrowGlobal *set = is_write ? s->written_globals : s->read_globals;
@@ -1072,16 +1093,26 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
             report_global(c, g, node->span, true);
         }
     }
-    if (is_task(node)) arrput(c->tasks, node);
-    else if (is_loop(node)) arrput(c->loops, node);
+    if (is_task(node)) {
+        arrput(c->tasks, node);
+        arrput(c->task_lambdas, c->lambdas);
+    } else if (is_loop(node)) {
+        arrput(c->loops, node);
+    }
+    if (node->kind == IRON_NODE_LAMBDA) c->lambdas++;
     if (node->kind == IRON_NODE_BLOCK) arrput(c->blocks, (Iron_Block *)node);
     return true;
 }
 
 static void threads_post(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
-    if (is_task(node)) (void)arrpop(c->tasks);
-    else if (is_loop(node)) (void)arrpop(c->loops);
+    if (is_task(node)) {
+        (void)arrpop(c->tasks);
+        (void)arrpop(c->task_lambdas);
+    } else if (is_loop(node)) {
+        (void)arrpop(c->loops);
+    }
+    if (node->kind == IRON_NODE_LAMBDA) c->lambdas--;
     if (node->kind == IRON_NODE_BLOCK) (void)arrpop(c->blocks);
 }
 
@@ -1154,4 +1185,5 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     arrfree(c.tasks);
     arrfree(c.blocks);
     arrfree(c.loops);
+    arrfree(c.task_lambdas);
 }

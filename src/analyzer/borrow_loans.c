@@ -2626,6 +2626,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->writes_globals) own_flag(c, &c->own->writes_globals);
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+        /* A call in a closure or a task of the function's own is not made
+         * by whoever calls the function: the closure may be handed to the
+         * main thread, and the task is reported where it is started. */
+        if (k.s->main_thread && !c->own->main_thread && arrlen(c->closures) == 0) {
+            c->own->main_thread = k.s->main_thread;
+            c->own_changed = true;
+        }
         if (iron_borrow_summary_join_globals(c->own, k.s, c->keep)) c->own_changed = true;
         for (int i = 0; i < k.s->shared_type_count; i++)
             if (iron_borrow_summary_add_shared(c->own, k.s->shared_types[i], c->keep))

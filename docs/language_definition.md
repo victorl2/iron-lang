@@ -3802,6 +3802,38 @@ func main() {
 1
 ```
 
+Some functions must run on the main thread: a library that owns a window
+or a graphics context serves the thread that opened it. Such a function is
+declared `main-thread` (6.9.9), every function that calls it outside a
+closure or a task of its own is inferred to be the same, and a task, which
+is never the main thread, may not call either (`E0380`):
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+//iron:summary main-thread
+extern func paint(shade: Int)
+
+func frame() {
+    paint(7)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("renderer") {
+        frame()
+        return 0
+    }
+    await t
+}
+```
+
+The message is ``task `renderer` calls `frame`, which must run on the main
+thread (it calls `paint`)``. A lambda the task builds and hands back is not
+a call by the task. The window, input and drawing functions of `raylib`
+(9.13) are declared this way; its functions that work only on their
+arguments (decoding and filtering an `Image`, the vector math) are not, and
+a task may call them.
+
 #### 6.9.9 Summaries
 
 A call is never checked against the body of the function it calls. Each
@@ -3825,6 +3857,7 @@ given, and the caller is checked against that:
 | `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
+| `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
 
 Parameters are referred to by name, with `self` for the receiver and
@@ -4018,6 +4051,14 @@ body. It is not a proof about the program, for these reasons:
     `unload()`. Files, sockets, database connections and the other handles
     of the standard library do not have this gap: a closed one makes the
     next call fail with an error, and its memory is freed by a `drop`.
+  - State a C library keeps for all its callers without a lock, when it is
+    not tied to the main thread: in `raylib`, the buffers its text and path
+    functions format into (`Text.format_i`, `Text.to_upper`, `Files.stem`,
+    ...), its random number generator, and the table of playing sounds.
+    Two threads that use one of these at once race, and the checker says
+    nothing: a lone task that uses one is correct, and no lock the program
+    could take is visible to the checker. `main-thread` covers the window,
+    input and drawing functions.
   - In the thread rule, a second holder of the same `rc` handle that is
     not a binding made from the first by name: a field, a list element,
     an argument, a binding that is assigned again.
@@ -5286,6 +5327,14 @@ functions as `snake_case` methods on namespace objects (`Window.init`,
 `Window.should_close`, `Draw.begin`, `Draw.text`, `Input.is_key_down`, ...).
 The full binding list is `src/stdlib/raylib.iron`, and the graphics guide at
 [ironlang.dev/raylib](https://ironlang.dev/raylib/) shows complete programs.
+
+raylib is not thread-safe. Its window, input, timing and drawing functions,
+and everything that touches the graphics context (loading a `Texture`, a
+`Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread
+that opened the window: 264 of the bindings are declared `main-thread`, and
+a task that calls one is an error in a borrow-checked function (6.9.8).
+A task may decode, filter and draw into an `Image`, load a `Wave`, read
+and write files and do vector math, and hand the result to the main thread.
 
 ---
 

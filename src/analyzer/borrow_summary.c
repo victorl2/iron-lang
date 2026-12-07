@@ -135,7 +135,8 @@ bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
-        s->read_global_count || s->written_global_count || s->touches_guarded)
+        s->read_global_count || s->written_global_count || s->touches_guarded ||
+        s->main_thread)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -288,6 +289,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
+    if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
     return changed;
 }
 
@@ -390,6 +392,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
     text_globals(&t, "w", s->written_globals, s->written_global_count);
     if (s->touches_guarded) text_add(&t, "globals(guarded)");
     if (s->detaches) text_add(&t, "detaches");
+    if (s->main_thread) text_add(&t, "main-thread");
     return t.buf ? t.buf : "none";
 }
 
@@ -535,7 +538,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), "
     "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
-    "globals(r: g h), globals(w: g h), globals(guarded), detaches, none";
+    "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -731,6 +734,12 @@ static void read_item(Hint *h, const char *s, size_t len) {
     Iron_BorrowSummary *sum = h->summary;
     if (is_word(s, len, "detaches")) {
         sum->detaches = true;
+        return;
+    }
+    if (is_word(s, len, "main-thread")) {
+        char label[256];
+        decl_label(&h->shape, label, sizeof(label));
+        sum->main_thread = iron_arena_strdup(h->arena, label, strlen(label));
         return;
     }
     const char *open = memchr(s, '(', len);

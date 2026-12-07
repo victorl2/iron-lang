@@ -10,13 +10,14 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 27 in all. all_modules.iron sees the 24
-# outside raylib; raylib.iron sees raylib's 3 and those 24 less the 4 of
-# json, which it does not import (the two cannot share a file).
+# Stubs with a declared summary: 291 in all. all_modules.iron sees the 24
+# outside raylib; raylib.iron sees raylib's 267 (3 that keep a callback,
+# 264 that must run on the main thread) and those 24 less the 4 of json,
+# which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 DECLARED_ALL=24
-DECLARED_RAYLIB=23
+DECLARED_RAYLIB=287
 
 report() {
     local f="$1" out
@@ -77,10 +78,19 @@ rows="$(report "${TESTS}/integration/borrow_stdlib/raylib.iron")" || { echo "${r
 expect "${rows}" "Audio.attach_mixed_processor" "escapes(cb)"
 expect "${rows}" "AudioStream.set_callback"     "escapes(cb)"
 expect "${rows}" "AudioStream.attach_processor" "escapes(cb)"
+# The window, input and drawing calls belong to the main thread; work on
+# an image or a vector does not.
+expect "${rows}" "Window.init"      "main-thread"
+expect "${rows}" "Draw.rectangle"   "main-thread"
+expect "${rows}" "Keyboard.is_down" "main-thread"
+expect "${rows}" "Texture.load"     "main-thread"
+expect "${rows}" "Image.load"       "none"
+expect "${rows}" "Image.resize"     "none"
+expect "${rows}" "Window.get_time"  "none"
 n="$(count_declared "${rows}")"
 [ "${n}" -eq "${DECLARED_RAYLIB}" ] || {
     grep -v '"summary": "none"' <<< "${rows}" | grep '"stamp": "foreign"'
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 3 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 267 declared)"
