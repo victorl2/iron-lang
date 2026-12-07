@@ -118,6 +118,36 @@ void test_intern_deduplicates(void) {
     TEST_ASSERT_TRUE(iron_string_equals(&s1, &s2));
 }
 
+/* Interned text contributes one owning reference to its bounded page. A
+ * separate counted alias can outlive both the parser and the intern table. */
+void test_paged_intern_preserves_embedded_nul_and_aliases(void) {
+    static const char plain[] = "two strings share a parser allocation page";
+    static const char binary[] = "two strings share a parser\0allocation page";
+    IronRcPage *page = NULL;
+    Iron_String survivors[2];
+    for (int i = 0; i < 2; ++i) {
+        const char *bytes = i == 0 ? plain : binary;
+        size_t len = i == 0 ? sizeof(plain) - 1 : sizeof(binary) - 1;
+        Iron_String s;
+        char *out;
+        iron_string_alloc_paged(&s, len, &out, &page);
+        memcpy(out, bytes, len);
+        survivors[i] = s;
+        iron_string_retain(&survivors[i]);
+        Iron_String interned = iron_string_intern(s);
+        Iron_String duplicate = iron_string_intern(iron_string_from_cstr(bytes, len));
+        TEST_ASSERT_EQUAL_PTR(iron_string_cstr(&interned), iron_string_cstr(&duplicate));
+        TEST_ASSERT_EQUAL_MEMORY(bytes, iron_string_cstr(&interned), len);
+    }
+    iron_rc_page_seal(&page);
+    iron_runtime_shutdown();
+    TEST_ASSERT_EQUAL_MEMORY(plain, iron_string_cstr(&survivors[0]), sizeof(plain));
+    iron_string_release(&survivors[0]);
+    TEST_ASSERT_EQUAL_MEMORY(binary, iron_string_cstr(&survivors[1]), sizeof(binary));
+    iron_string_release(&survivors[1]);
+    iron_runtime_init(0, NULL);
+}
+
 void test_intern_different_strings(void) {
     Iron_String a = iron_string_from_literal("alpha", 5);
     Iron_String b = iron_string_from_literal("beta",  4);
@@ -235,6 +265,7 @@ int main(void) {
     RUN_TEST(test_concat_heap);
     RUN_TEST(test_intern_deduplicates);
     RUN_TEST(test_intern_different_strings);
+    RUN_TEST(test_paged_intern_preserves_embedded_nul_and_aliases);
     RUN_TEST(test_string_release_consumes_owned_but_not_interned_storage);
 
     /* Iron_Rc + Iron_Weak: legacy v1.x API removed in Phase 26 Plan 26-01.

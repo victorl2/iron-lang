@@ -301,6 +301,11 @@ void iron_rc_page_seal(IronRcPage **cursor) {
     rc_page_release(page, UINT32_MAX - page->issued);
 }
 
+void iron_page_retain(void *owner) {
+    IronRcPage *page = owner;
+    (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(page->live, 1);
+}
+
 void iron_page_release(void *page) {
     rc_page_release(page, 1);
 }

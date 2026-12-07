@@ -1227,9 +1227,11 @@ struct iron_string_heap_storage {
     uint32_t codepoint_count;
     /* Byte 23 is shared with the terminator of a full SSO payload. */
     uint8_t  _padding[IRON_STRING_SSO_MAX - sizeof(char *) - 2 * sizeof(uint32_t)];
-    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties */
+    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties, bit 4 = page-owned */
 };
 
+_Static_assert(sizeof(((struct iron_string_heap_storage *)0)->_padding) >= 1 + sizeof(uint32_t),
+               "concat metadata and the bounded-page offset must fit on every pointer width");
 _Static_assert(offsetof(struct iron_string_heap_storage, flags) == IRON_STRING_SSO_MAX,
                "heap flags must overlap the last SSO terminator on every pointer width");
 
@@ -1251,6 +1253,7 @@ typedef struct {
  * SSO string uses this byte as its NUL and therefore stays unmarked. */
 #define IRON_STRING_JSON_PLAIN 4u
 #define IRON_STRING_JSON_UTF8 8u
+#define IRON_STRING_PAGED 16u
 
 /* Iron_String API */
 Iron_String  iron_string_from_cstr(const char *cstr, size_t byte_len);
@@ -1317,6 +1320,7 @@ void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list
 void iron_rc_page_seal(IronRcPage **cursor);
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
 void iron_page_release(void *owner);
+void iron_page_retain(void *owner);
 void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage **cursor);
 void iron_rc_finish_inline_lists(void *cell, unsigned lists);
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
