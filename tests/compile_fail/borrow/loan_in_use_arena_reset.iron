@@ -1,0 +1,22 @@
+-- B1: the lambda runs during the call and resets the arena that holds the
+-- receiver, which the method goes on using.
+object Q {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func run(f: func()) {
+        f()
+        self.n += 1
+        println("{self.n}")
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    var q = heap(in: a, allow_drop_skip: true) Q(1)
+    q.run(func() {
+        a.reset()
+    })
+}

@@ -1185,6 +1185,170 @@ void test_element_lent_for_the_call_only(void) {
         "}\n");
 }
 
+#define RC_TYPES                                                             \
+    "object Wrap {\n"                                                        \
+    "    var inner: P\n"                                                     \
+    "    init(inner: P) {\n"                                                 \
+    "        self.inner = inner\n"                                           \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object Rh {\n"                                                          \
+    "    var r: rc Wrap\n"                                                      \
+    "    init(r: rc Wrap) {\n"                                                  \
+    "        self.r = r\n"                                                   \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object Two {\n"                                                         \
+    "    var a: rc Wrap\n"                                                      \
+    "    var b: rc Wrap\n"                                                      \
+    "    init(a: rc Wrap, b: rc Wrap) {\n"                                  \
+    "        self.a = a\n"                                                   \
+    "        self.b = b\n"                                                   \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "var registry: [rc Wrap] = []\n"                                            \
+    "object Leaky {\n"                                                       \
+    "    var r: rc Wrap\n"                                                      \
+    "    init(r: rc Wrap) {\n"                                                  \
+    "        self.r = r\n"                                                   \
+    "        registry.push(r)\n"                                             \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func swap(h: *var Rh) {\n"                                              \
+    "    h.r = rc Wrap(P(9))\n"                                                    \
+    "}\n"                                                                    \
+    "func look(h: *var Rh) -> Int {\n"                                       \
+    "    return h.r.inner.hp\n"                                                    \
+    "}\n"                                                                    \
+    "func stash(h: *var Rh) -> rc Wrap {\n"                                     \
+    "    return h.r\n"                                                       \
+    "}\n"
+
+void test_pointer_into_rc_object_after_its_only_handle_is_replaced(void) {
+    expect_b1(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    h.r = rc Wrap(P(9))\n"
+        "    return v.p.hp\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "handle to it");
+}
+
+void test_pointer_into_rc_object_after_a_callee_replaces_the_handle(void) {
+    expect_b1(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    swap(&h)\n"
+        "    return v.p.hp\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "handle to it");
+}
+
+void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
+    /* A second handle in a local. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val other = h.r\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    h.r = rc Wrap(P(9))\n"
+        "    return v.p.hp + other.inner.hp\n"
+        "}\n");
+    /* The callee does not replace the handle. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    val n = look(&h)\n"
+        "    return v.p.hp + n\n"
+        "}\n");
+    /* The callee may hand a second handle back. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    val other = stash(&h)\n"
+        "    h.r = rc Wrap(P(9))\n"
+        "    return v.p.hp + other.inner.hp\n"
+        "}\n");
+    /* The `init` keeps a second handle in a global. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Leaky(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    h.r = rc Wrap(P(9))\n"
+        "    return v.p.hp\n"
+        "}\n");
+    /* Two fields may hold the same handle. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    val first = rc Wrap(P(3))\n"
+        "    var h = Two(first, first)\n"
+        "    val v = Holder(&h.a.inner)\n"
+        "    h.a = rc Wrap(P(9))\n"
+        "    return v.p.hp\n"
+        "}\n");
+    /* Read before the handle is replaced. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    val n = v.p.hp\n"
+        "    h.r = rc Wrap(P(9))\n"
+        "    return n + h.r.inner.hp\n"
+        "}\n");
+}
+
+void test_interface_value_replaced_by_the_lambda_its_method_runs(void) {
+    const char *src = TYPES
+        "interface Act {\n"
+        "    func act(f: func())\n"
+        "}\n"
+        "object Small impl Act {\n"
+        "    var n: Int\n"
+        "    init(n: Int) {\n"
+        "        self.n = n\n"
+        "    }\n"
+        "    func act(f: func()) {\n"
+        "        f()\n"
+        "        self.n += 1\n"
+        "    }\n"
+        "}\n"
+        "//iron:borrow\n"
+        "func f() {\n"
+        "    var x: Act = Small(7)\n"
+        "    var y: Act = Small(8)\n"
+        "    x.act(func() {\n"
+        "        y = Small(2)\n"
+        "    })\n"
+        "    x.act(func() {\n"
+        "        x = Small(1)\n"
+        "    })\n"
+        "}\n";
+    analyze(src);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    const Iron_Diagnostic *d = first_error(IRON_ERR_BORROW_STRUCTURAL);
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_STRING(
+        "`x` is assigned by a closure that `act` runs, while that method is still running on "
+        "the value `x` held",
+        d->message);
+    /* Reported at the call that runs the closure. */
+    TEST_ASSERT_EQUAL_INT(17 + 21, (int)d->span.line);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -1237,5 +1401,9 @@ int main(void) {
     RUN_TEST(test_element_pointer_returned_by_the_call_it_was_lent_to);
     RUN_TEST(test_element_pointer_passed_on_to_another_call);
     RUN_TEST(test_element_lent_for_the_call_only);
+    RUN_TEST(test_pointer_into_rc_object_after_its_only_handle_is_replaced);
+    RUN_TEST(test_pointer_into_rc_object_after_a_callee_replaces_the_handle);
+    RUN_TEST(test_rc_object_that_may_have_another_handle_is_not_followed);
+    RUN_TEST(test_interface_value_replaced_by_the_lambda_its_method_runs);
     return UNITY_END();
 }

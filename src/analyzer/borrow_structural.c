@@ -353,6 +353,7 @@ typedef struct {
     bool               replaced;   /* the place is assigned: everything under it changes */
     bool               is_table;
     bool               whole;      /* from a summary alone: the argument itself, list or table */
+    bool               handle;     /* the place is a field that holds an `rc` handle (B1) */
     const Iron_Type   *elem;       /* ROOT_SHARED: the element type of the list */
     Iron_Span          cause;      /* where the function does it */
 } Effect;
@@ -415,7 +416,8 @@ static void call_args(const Iron_Node *call, const Iron_Node **receiver, Iron_No
 
 static bool same_effect(const Effect *a, const Effect *b) {
     if (a->root != b->root || a->global != b->global || a->depth != b->depth ||
-        a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole)
+        a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole ||
+        a->handle != b->handle)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
     for (int i = 0; i < a->depth; i++)
@@ -556,7 +558,22 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
         Place place;
         if (!as->target || as->op != IRON_TOK_ASSIGN || !place_of(as->target, &place)) return true;
-        if (is_handle(expr_type(as->target))) return true;     /* points a handle elsewhere */
+        if (is_handle(expr_type(as->target))) {
+            /* Points a handle elsewhere. A field that holds an `rc` handle
+             * lets go of its object: the loan rule asks about those
+             * (iron_borrow_call_releases); no list changes. */
+            const Iron_Type *ht = expr_type(as->target);
+            while (ht && ht->kind == IRON_TYPE_NULLABLE) ht = ht->nullable.inner;
+            if (ht && ht->kind == IRON_TYPE_RC && place.depth > 0 &&
+                effect_root(&place, w->decl, &e)) {
+                e.depth = place.depth;
+                for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
+                e.replaced = true;
+                e.handle = true;
+                add_effect(&w->found, &e);
+            }
+            return true;
+        }
         /* Only what may hold a list is of interest; a scalar field is not. */
         const Iron_Type *tt = expr_type(as->target);
         while (tt && tt->kind == IRON_TYPE_NULLABLE) tt = tt->nullable.inner;
@@ -722,7 +739,7 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
         const Effect *e = &list[i];
         uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                      (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
-                     (e->whole ? 1ull << 42 : 0);
+                     (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0);
         h = (h ^ x) * 0x100000001b3ull;
         if (e->global && e->global->name)
             for (const char *s = e->global->name; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
@@ -743,6 +760,26 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
         h = (h ^ (((uint64_t)e->cause.line << 32) | e->cause.col)) * 0x100000001b3ull;
     }
     return h;
+}
+
+/* May the callee of `call` assign the `rc` handle in field `field` of the
+ * local `root`, which it is given by reference? `cause`: where it does. */
+bool iron_borrow_call_releases(const Iron_Node *call, const Iron_Symbol *root, const char *field,
+                               Iron_Span *cause) {
+    if (!call || !root || !field) return false;
+    const Iron_Node *callee = iron_borrow_callee_of(g_effect_summaries, call);
+    if (!callee) return false;
+    const Effect *effects = effects_of(callee);
+    for (int i = 0; i < (int)arrlen(effects); i++) {
+        Place place;
+        bool table;
+        if (!effects[i].handle || !effect_place(&effects[i], call, callee, &place, &table))
+            continue;
+        if (place.root != root || place.depth != 1 || strcmp(place.path[0], field) != 0) continue;
+        if (cause) *cause = effects[i].cause;
+        return true;
+    }
+    return false;
 }
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size) {
@@ -908,6 +945,7 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
 }
 
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h) {
+    if (e->handle) return false;    /* no list changes: the loan rule's */
     if (e->replaced) return is_prefix(place, &h->place);
     return same_place(place, &h->place) && h->is_table == table;
 }

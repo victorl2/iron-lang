@@ -99,12 +99,12 @@ tests/integration/v4/regressions/ptr_narrowed_val_block_dangling.iron | dangling
 tests/integration/v4/regressions/ptr_narrowed_var_kept_by_callee.iron | stale | E0377
 tests/integration/v4/regressions/ptr_narrowed_var_receiver_field.iron | stale | E0377
 tests/integration/v4/regressions/ptr_nullable_param_escapes.iron | dangling | E0376
-tests/integration/v4/regressions/ptr_rc_field_after_last_handle.iron | stale | missed: rc-object
+tests/integration/v4/regressions/ptr_rc_field_after_last_handle.iron | stale | E0376
 tests/integration/v4/regressions/ptr_self_as_pointer_argument_stale.iron | stale | E0376
 tests/integration/v4/regressions/ptr_self_field_arena_reset.iron | stale | E0376
 tests/integration/v4/regressions/ptr_self_field_block_receiver.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_self_field_heap_freed.iron | stale | E0376
-tests/integration/v4/regressions/ptr_self_field_rc_released.iron | stale | missed: rc-object
+tests/integration/v4/regressions/ptr_self_field_rc_released.iron | stale | E0376
 tests/integration/v4/regressions/ptr_self_field_through_param_block.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_self_field_through_param_escapes.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_self_return.iron | dangling | E0376
@@ -113,7 +113,7 @@ tests/integration/v4/regressions/ptr_thread_reads_dead_frame.iron | dangling | E
 tests/integration/v4/regressions/ptr_variable_reassigned_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/receiver_arena_reset_in_method.iron | in-use | E0376
 tests/integration/v4/regressions/receiver_interface_replaced_in_method.iron | in-use | E0377
-tests/integration/v4/regressions/receiver_rc_field_released_in_method.iron | in-use | missed: rc-object
+tests/integration/v4/regressions/receiver_rc_field_released_in_method.iron | in-use | E0376
 tests/integration/v4/regressions/stack_pointer_escapes_block.iron | dangling | E0376
 tests/integration/v4/regressions/stack_pointer_escapes_object.iron | dangling | E0376
 tests/integration/v4/regressions/stale_pointer_argument.iron | stale | E0376

@@ -26,7 +26,8 @@
  * of list elements last for one loop or one call: that the list is not
  * changed meanwhile is checked on the tree (borrow_structural.c), and that
  * the pointer is not kept past the call is B1's, with one origin for every
- * element lent. */
+ * element lent. An `rc` object that one local alone holds is an origin
+ * too. */
 #ifndef IRON_BORROW_LOANS_H
 #define IRON_BORROW_LOANS_H
 
@@ -80,7 +81,8 @@ typedef enum {
     IRON_LOAN_END_RESTORE,  /* `arena.restore(point)` */
     IRON_LOAN_END_REPLACED, /* B3: the nullable it points into was set to a value that may be
                                null, or the interface variable it points into was assigned */
-    IRON_LOAN_END_CALL      /* the call a list element was lent to returned */
+    IRON_LOAN_END_CALL,     /* the call a list element was lent to returned */
+    IRON_LOAN_END_HANDLE    /* the only handle to the `rc` object it points into was replaced */
 } Iron_LoanEnd;
 
 #endif /* IRON_BORROW_LOANS_H */
