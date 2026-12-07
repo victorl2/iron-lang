@@ -609,7 +609,11 @@ void test_inline_bounded_array_subscript_preserves_snapshot(void) {
     IronLIR_ValueId snapshot = iron_lir_load(fn, entry, slot, array, sp)->id;
     iron_lir_set_index(fn, entry, slot, i, first, sp);
     IronLIR_ValueId second = iron_lir_get_index(fn, entry, snapshot, i, integer, sp)->id;
-    iron_lir_return(fn, entry, second, false, integer, sp);
+    IronLIR_ValueId aliased = iron_lir_load(fn, entry, slot, array, sp)->id;
+    fn->value_table[aliased] = fn->value_table[snapshot];
+    IronLIR_ValueId third = iron_lir_get_index(fn, entry, aliased, i, integer, sp)->id;
+    IronLIR_ValueId sum = iron_lir_binop(fn, entry, IRON_LIR_ADD, second, third, integer, sp)->id;
+    iron_lir_return(fn, entry, sum, false, integer, sp);
 
     IronLIR_OptimizeInfo info = {0};
     iron_lir_compute_use_counts(fn, &info);
@@ -617,6 +621,7 @@ void test_inline_bounded_array_subscript_preserves_snapshot(void) {
     iron_lir_compute_inline_eligible(fn, &info);
     TEST_ASSERT_GREATER_OR_EQUAL(0, (int)hmgeti(info.inline_eligible, direct));
     TEST_ASSERT_LESS_THAN(0, (int)hmgeti(info.inline_eligible, snapshot));
+    TEST_ASSERT_LESS_THAN(0, (int)hmgeti(info.inline_eligible, aliased));
     iron_lir_optimize_info_free(&info);
     iron_lir_module_destroy(mod);
     iron_arena_free(&arena);

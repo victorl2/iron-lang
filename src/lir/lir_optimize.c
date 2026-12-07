@@ -3203,6 +3203,11 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             if (in->type && in->type->kind == IRON_TYPE_ARRAY) {
                 if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
                     continue;
+                /* SSA may point this ID at an alias of the actual load.
+                 * Its phi slot can already be gone by the time C is emitted. */
+                if ((ptrdiff_t)in->id >= arrlen(fn->value_table) ||
+                    fn->value_table[in->id] != in)
+                    continue;
                 ptrdiff_t use = hmgeti(use_site_pos, in->id);
                 if (use < 0) continue;
                 IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
