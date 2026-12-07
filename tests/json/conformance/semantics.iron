@@ -782,6 +782,31 @@ func repeated_parsed_text(t: Tally) {
        survivor == body and survivor.len() == body.len(), "Unicode, embedded NUL and independently growing alias")
 }
 
+func multibyte_string_blocks(t: Tally) {
+    val e0 = String.from_byte(224)
+    val ed = String.from_byte(237)
+    val f4 = String.from_byte(244)
+    val c = String.from_byte(128)
+    val a = String.from_byte(160)
+    val lead = String.from_byte(230)
+    for boundary in [31, 32, 63, 64, 65] {
+        val prefix = "雪".repeat(24) + "x".repeat(boundary)
+        val rest = "魚".repeat(36) + "é😀"
+        val legal = prefix + e0 + a + c + ed + String.from_byte(159) + c + f4 + String.from_byte(143) + c + c
+        val valid = Json.parse("\"" + legal + "\\n" + rest + "\"")
+        ok(t, "mixed UTF-8 and escape across block {boundary}",
+           valid.error == 0 and valid.value.string_or("") == legal + "\n" + rest, "decoded bytes")
+        for invalid in [c, lead, lead + c, e0 + c + c, ed + a + c, f4 + a + c + c] {
+            val raw = "[\n\"" + prefix + invalid + "\\n" + rest + "\"]"
+            val bad = Json.parse(raw)
+            val tape = JsonDoc.vector(raw)
+            ok(t, "invalid continuation at block {boundary}", bad.error != 0 and bad.error == tape.error()
+               and bad.offset == tape.offset() and bad.line == tape.line() and bad.column == tape.column(),
+               "eager and tape syntax diagnostics")
+        }
+    }
+}
+
 func vector_stage_two(t: Tally) {
     val decimals = ["0.1", "0.1234567", "0.12345678", "0.123456789", "-12.123456789012345", "123.1234567890123456", "999.9999999999999999", "9999999999999999.31", "0.12345678e-23", "-0.0000000000000000", "5e-324", "10.0000000000000000000000001"]
     val expected: [UInt64] = [
@@ -1031,6 +1056,7 @@ func main() {
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)
+    multibyte_string_blocks(t)
     vector_stage_two(t)
     tape_word_pages(t)
     array_equality(t)

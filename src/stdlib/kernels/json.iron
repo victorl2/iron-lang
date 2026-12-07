@@ -332,6 +332,30 @@ pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
     var p = start
     var carry: UInt64 = 0
     while p < data.len() {
+        // Ordinary three-byte UTF-8 sequences need exactly two continuation
+        // lanes. Restricted leaders and mixed widths use the general checker.
+        if data.len() - p >= 64 and (carry != 0 or data[p] >= 128) {
+            val block = U8x64.load(data, p)
+            val stops = ((block < 32) | (block == 34) | (block == 92)).bits()
+            val length = stops.trailing_zeros()
+            var live: UInt64 = 0xffffffffffffffff
+            if stops != 0 { live = (UInt64(1) << length) - 1 }
+            val high = (block >= 128).bits() & live
+            val continuation = ((block & 192) == 128).bits() & live
+            val ordinary_three = (((block - 225) < 15) & (block != 237)).bits() & live
+            if (continuation | ordinary_three) == high {
+                val expected = carry | (ordinary_three << 1) | (ordinary_three << 2)
+                if ((expected ^ continuation) & live) != 0 { return -1 }
+                ascii = false
+                if stops != 0 {
+                    if (expected >> length) != 0 { return -1 }
+                    return p + length
+                }
+                carry = (ordinary_three >> 63) | (ordinary_three >> 62)
+                p += 64
+                continue
+            }
+        }
         if carry == 0 and p - start >= 64 and data.len() - p >= 128 {
             val a = U8x64.load(data, p)
             val b = U8x64.load(data, p + 64)
@@ -365,22 +389,30 @@ pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
         val high = (b >= 128).bits() & live
         if (high | carry) != 0 {
             ascii = false
-            val lead = (b >= 192).bits() & live
-            val three = (b >= 224).bits() & live
-            val four = (b >= 240).bits() & live
-            val needs = carry | (lead << 1) | (three << 2) | (four << 3)
-            if ((needs ^ (high & ~lead)) & live) != 0 or
-               ((((b == 192) | (b == 193) | (b > 244)).bits() & live) != 0) { return -1 }
-            carry = needs >> len
-            var restricted = ((b == 224) | (b == 237) | (b == 240) | (b == 244)).bits() & live
-            while restricted != 0 {
-                val offset = p + restricted.trailing_zeros()
-                val pair = data.load_u64_le_or(offset, 0)
-                val leadbyte = pair & 255
-                val tail = (pair >> 8) & 255
-                if (leadbyte == 224 and tail < 160) or (leadbyte == 237 and tail >= 160) or
-                   (leadbyte == 240 and tail < 144) or (leadbyte == 244 and tail >= 144) { return -1 }
-                restricted = restricted.clear_lowest_bit()
+            val continuation = ((b & 192) == 128).bits() & live
+            val ordinary_three = (((b - 225) < 15) & (b != 237)).bits() & live
+            if (continuation | ordinary_three) == high {
+                val expected = carry | (ordinary_three << 1) | (ordinary_three << 2)
+                if ((expected ^ continuation) & live) != 0 { return -1 }
+                carry = expected >> len
+            } else {
+                val lead = (b >= 192).bits() & live
+                val three = (b >= 224).bits() & live
+                val four = (b >= 240).bits() & live
+                val needs = carry | (lead << 1) | (three << 2) | (four << 3)
+                if ((needs ^ (high & ~lead)) & live) != 0 or
+                   ((((b == 192) | (b == 193) | (b > 244)).bits() & live) != 0) { return -1 }
+                carry = needs >> len
+                var restricted = ((b == 224) | (b == 237) | (b == 240) | (b == 244)).bits() & live
+                while restricted != 0 {
+                    val offset = p + restricted.trailing_zeros()
+                    val pair = data.load_u64_le_or(offset, 0)
+                    val leadbyte = pair & 255
+                    val tail = (pair >> 8) & 255
+                    if (leadbyte == 224 and tail < 160) or (leadbyte == 237 and tail >= 160) or
+                       (leadbyte == 240 and tail < 144) or (leadbyte == 244 and tail >= 144) { return -1 }
+                    restricted = restricted.clear_lowest_bit()
+                }
             }
         }
         p += len
