@@ -17,6 +17,7 @@
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,6 +41,16 @@ typedef struct Iron_BorrowParamSummary {
     bool        escapes;
     bool        restructures;
     bool        resets;
+    /* One bit per Iron_BorrowFact, for to_result, to_param and escapes:
+     * set when the parameter's own storage may flow there (what a pointer
+     * or view parameter points to, the receiver itself, a `var` parameter's
+     * variable), clear when only what its value carries does. In the hint
+     * syntax `a>result` is the carried form and `&a>result` the direct
+     * one; for a pointer or view parameter the plain form is already
+     * direct, since the pointer is what its value carries. */
+    uint8_t     direct;
+    /* The parameter is a pointer or a view (after any `?`). */
+    bool        pointer;
     /* Where each fact comes from, for the note of a diagnostic that depends
      * on it: the `//iron:summary` line of a declared summary (line 0 when
      * the fact does not hold). */
@@ -104,6 +115,10 @@ const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummar
 /* May the loans of slot `from` end up in something reached from slot `to`? */
 bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);
 
+/* May the parameter's own storage take part in `fact`, and not only what
+ * its value carries? */
+bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_BorrowFact fact);
+
 /* Nothing but the default. */
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s);
 
@@ -119,8 +134,41 @@ Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Aren
 bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
                               Iron_Arena *arena);
 
+/* Adds an element type to the shared lists the function may structurally
+ * change (the string is copied). True when it was not there. */
+bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena);
+
 /* The summary in the syntax of the hint, in a fixed order, `none` for the
  * default: what `--report-borrow` prints. Arena-owned. */
 const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena);
+
+/* ── Calls ───────────────────────────────────────────────────────────────── */
+
+/* The declaration a call resolves to, from what the analyzer recorded: a
+ * function, a method of the receiver's static type, or, for a call through
+ * an interface, the method's signature in the interface (whose summary is
+ * the join over the implementors). `call` is an IRON_NODE_CALL or an
+ * IRON_NODE_METHOD_CALL. NULL when the callee is not a declaration of the
+ * program: a function value, a built-in operation. */
+const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
+
+/* The method `type_name.method_name`, or the signature of that name in the
+ * interface `type_name`; NULL when there is none. */
+const Iron_Node *iron_borrow_method_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                         const char *method_name);
+
+/* The anonymous `init` of a type that takes `arg_count` arguments; NULL
+ * when the type has none (construction is then positional). */
+const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                       int arg_count);
+
+/* ── Inference ───────────────────────────────────────────────────────────── */
+
+/* Infers the summary of every function and method that has an Iron body,
+ * whatever its stamp, and the join for every interface method: a fixed
+ * point over the call graph (borrow_infer.c). Declared summaries are left
+ * as stated. */
+void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
+                                 Iron_Arena *arena, const _Atomic bool *cancel_flag);
 
 #endif /* IRON_BORROW_SUMMARY_H */

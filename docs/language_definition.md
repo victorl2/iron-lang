@@ -4281,10 +4281,23 @@ of that function, also when a deferred `free` releases what it points to,
 and a value whose type has a `drop` block may not be destroyed after a
 local it points to (declare that local first). An object counts as one
 holder: reading a field that cannot hold a pointer (`slot.count`) is not a
-use of what the object borrows. What a callee does with a pointer it is
-given, a pointer stored through another pointer, in `self` or in a global,
-and a pointer into an `rc` object are not followed yet; the run-time checks
-of section 6.4 still cover them.
+use of what the object borrows. A call is checked against the callee's
+summary, never against its body: the result of `wrap(&local)` borrows from
+`local` when `wrap` may return what it is given, `slot.set(&inner)` makes
+`slot` borrow from `inner` when `set` keeps its argument in `self`, and a
+function that resets the arena it is handed ends what was allocated in it.
+The message then names the callee and the line of it that makes it so
+(`` `Slot.set` keeps `x` in `self`, slot.iron:12 ``). A function value that
+is called is assumed to return or keep anything it is given. A local's
+address that a function leaves behind in a parameter or in a global, a
+pointer into an `rc` object, and what a closure passed to a callee does
+when it runs are not followed yet; the run-time checks of section 6.4
+still cover them.
+
+The summary of a function with an Iron body is inferred from the body, for
+the whole program at once: callees before callers, and functions that call
+each other until nothing changes. A call through an interface uses what
+any of its implementors may do.
 
 A growable list is not added to, removed from or replaced while its
 elements are borrowed (`E0377`): while a `for` loop over it runs, and while
@@ -4314,6 +4327,7 @@ the receiver, `result` for the returned value):
 | Item | Meaning |
 |------|---------|
 | `a>result`, `a>self`, `a>b` | a pointer carried by `a` may end up in the result, in the receiver, in parameter `b` |
+| `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
 | `resets(a)` | an arena reached from `a` may be reset or restored |
@@ -4400,8 +4414,8 @@ code and the part of the standard library the program uses. A stamp is
 under `//iron:noborrow`), `unverified` (it fails a rule and is not
 enforced; the first failure follows on the next line) or `foreign` (it has
 no Iron body: an `extern func` or a function of the runtime, about which
-nothing is claimed). A function that declares a summary has it on the next
-line. `--report-borrow=json` prints every function, the standard library's
+nothing is claimed). A function whose summary, declared or inferred, is
+not the default has it on the next line. `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `summary` in the syntax
 of the hint (`none` for the default). `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line

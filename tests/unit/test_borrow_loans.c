@@ -479,6 +479,163 @@ void test_function_without_borrows_is_verified(void) {
         "}\n");
 }
 
+/* ── Calls: the callee's summary ─────────────────────────────────────────── */
+
+#define CALLEES                                                              \
+    "func same(x: *P) -> *P {\n"                                             \
+    "    return x\n"                                                         \
+    "}\n"                                                                    \
+    "func hp_of(x: *P) -> Int {\n"                                           \
+    "    return x.hp\n"                                                      \
+    "}\n"                                                                    \
+    "func put(s: *var Slot, x: *P) {\n"                                      \
+    "    s.p = x\n"                                                          \
+    "}\n"                                                                    \
+    "func held(s: *Slot) -> ?*P {\n"                                         \
+    "    return s.p\n"                                                       \
+    "}\n"
+
+void test_result_of_a_call_borrows_what_the_callee_returns(void) {
+    const char *src = TYPES CALLEES
+        "//iron:borrow\n"
+        "func f() -> Int {\n"
+        "    var p: ?*P = null\n"
+        "    {\n"
+        "        val inner = P(5)\n"
+        "        p = same(&inner)\n"
+        "    }\n"
+        "    if p != null {\n"
+        "        return p.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n";
+    analyze(src);
+    const Iron_Diagnostic *d = first_error(IRON_ERR_BORROW_OUTLIVES);
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING(
+        "`p` is used after `inner`, which it borrows from, went out of scope", d->message);
+    /* The note names the callee and the line that makes it so. */
+    TEST_ASSERT_EQUAL_STRING(
+        "`same` returns a value that borrows from `x`, main.iron:19", d->label);
+}
+
+void test_a_call_that_returns_no_borrow(void) {
+    expect_verified(
+        CALLEES
+        "func f() -> Int {\n"
+        "    var total = 0\n"
+        "    {\n"
+        "        val inner = P(5)\n"
+        "        total = hp_of(&inner)\n"
+        "    }\n"
+        "    return total\n"
+        "}\n");
+}
+
+void test_callee_keeps_its_argument_in_another(void) {
+    const char *src = TYPES CALLEES
+        "//iron:borrow\n"
+        "func f() -> Int {\n"
+        "    var slot = Slot()\n"
+        "    {\n"
+        "        val inner = P(5)\n"
+        "        put(&slot, &inner)\n"
+        "    }\n"
+        "    val q = slot.p\n"
+        "    if q != null {\n"
+        "        return q.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n";
+    analyze(src);
+    const Iron_Diagnostic *d = first_error(IRON_ERR_BORROW_OUTLIVES);
+    TEST_ASSERT_NOT_NULL(d);
+    TEST_ASSERT_EQUAL_STRING(
+        "`slot` is used after `inner`, which it borrows from, went out of scope", d->message);
+    TEST_ASSERT_EQUAL_STRING("`put` keeps `x` in `s`, main.iron:25", d->label);
+}
+
+void test_what_a_value_holds_is_not_the_value(void) {
+    /* `held` returns what the slot points to, not the slot: the slot may
+     * go while the result is still good. */
+    expect_verified(
+        CALLEES
+        "func f() -> Int {\n"
+        "    val far = P(9)\n"
+        "    var keep: ?*P = null\n"
+        "    {\n"
+        "        var near = Slot()\n"
+        "        near.p = &far\n"
+        "        keep = held(&near)\n"
+        "    }\n"
+        "    if keep != null {\n"
+        "        return keep.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n");
+}
+
+void test_what_a_value_holds_ends_with_what_it_points_to(void) {
+    expect_b1(
+        CALLEES
+        "func f() -> Int {\n"
+        "    var slot = Slot()\n"
+        "    var keep: ?*P = null\n"
+        "    {\n"
+        "        val inner = P(5)\n"
+        "        slot.p = &inner\n"
+        "        keep = held(&slot)\n"
+        "    }\n"
+        "    if keep != null {\n"
+        "        return keep.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n",
+        "`keep` is used after `inner`, which it borrows from, went out of scope");
+}
+
+void test_method_gives_out_its_receiver(void) {
+    expect_b1(
+        "object Counter {\n"
+        "    var n: Int\n"
+        "    init(n: Int) {\n"
+        "        self.n = n\n"
+        "    }\n"
+        "    func handle() -> *var Int {\n"
+        "        return &self.n\n"
+        "    }\n"
+        "}\n"
+        "func f() {\n"
+        "    var h: ?*var Int = null\n"
+        "    {\n"
+        "        var c = Counter(1)\n"
+        "        h = c.handle()\n"
+        "    }\n"
+        "    if h != null {\n"
+        "        println(\"{h}\")\n"
+        "    }\n"
+        "}\n",
+        "`h` is used after `c`, which it borrows from, went out of scope");
+}
+
+void test_init_keeps_its_argument_in_the_new_value(void) {
+    expect_b1(
+        "object Keeper {\n"
+        "    val p: *P\n"
+        "    val tag: Int\n"
+        "    init(p: *P) {\n"
+        "        self.p = p\n"
+        "        self.tag = 1\n"
+        "    }\n"
+        "}\n"
+        "func f() -> Keeper {\n"
+        "    val local = P(5)\n"
+        "    return Keeper(&local)\n"
+        "}\n",
+        "the returned value borrows from `local`, which ends when the function returns");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -505,5 +662,12 @@ int main(void) {
     RUN_TEST(test_value_with_drop_declared_after_its_target);
     RUN_TEST(test_value_without_drop_may_dangle_unused);
     RUN_TEST(test_function_without_borrows_is_verified);
+    RUN_TEST(test_result_of_a_call_borrows_what_the_callee_returns);
+    RUN_TEST(test_a_call_that_returns_no_borrow);
+    RUN_TEST(test_callee_keeps_its_argument_in_another);
+    RUN_TEST(test_what_a_value_holds_is_not_the_value);
+    RUN_TEST(test_what_a_value_holds_ends_with_what_it_points_to);
+    RUN_TEST(test_method_gives_out_its_receiver);
+    RUN_TEST(test_init_keeps_its_argument_in_the_new_value);
     return UNITY_END();
 }

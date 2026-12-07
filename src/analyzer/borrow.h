@@ -95,7 +95,8 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagL
 
 /* B1: a pointer, or a value holding one, is not used or returned after the
  * storage it borrows from is gone (borrow_loans.c, model in borrow_loans.h). */
-void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Arena *arena,
+void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program,
+                            struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                             Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
 /* B3: a list is not added to, removed from or replaced while a `for` loop

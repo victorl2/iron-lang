@@ -26,21 +26,47 @@
 #ifndef IRON_BORROW_LOANS_H
 #define IRON_BORROW_LOANS_H
 
+#include "analyzer/borrow_summary.h"
+
+#include <stdatomic.h>
 #include <stdbool.h>
 
 /* What a call does with one of its arguments. The answer comes from one
- * place, call_effect() in borrow_loans.c, which is where function
- * summaries (#964) are to be connected. */
+ * place, call_effect() in borrow_loans.c: the callee's summary
+ * (borrow_summary.h), or what is known of an operation of the language
+ * itself. */
 typedef struct Iron_LoanCallEffect {
     bool to_result;     /* the result may carry what the argument borrows */
     bool to_receiver;   /* it may be stored in the receiver */
     bool escapes;       /* it may be stored in a long-lived place (B4) */
     bool restructures;  /* a list reached from it may be restructured (B3) */
     bool resets;        /* an arena reached from it may be reset or restored */
+    /* to_result also holds for the argument's own storage (the place a
+     * pointer argument points to, the receiver itself), not only for what
+     * its value carries. */
+    bool to_result_direct;
+    /* Not from a summary: the result, or the receiver, takes exactly what
+     * the argument expression carries. */
+    bool plain;
+    /* The argument is passed by reference: the receiver, a `var` or a
+     * pointer parameter. */
+    bool by_ref;
+    const Iron_Node *callee;    /* the declaration the summary is of, or NULL */
+    const char      *param_name;/* the callee's name for the argument (`self`: the receiver) */
+    Iron_Span        cause;     /* where the callee does it (line 0: not known) */
 } Iron_LoanCallEffect;
 
 /* The argument index that stands for the receiver of a method call. */
 #define IRON_LOAN_RECEIVER (-1)
+
+/* Infers the summary of one function or method from its body, with its
+ * parameters as origins, and joins what it finds into the function's entry
+ * of `summaries`, reading the entries of its callees. Reports nothing.
+ * `scratch` holds the working state; what is kept goes to `keep`. True
+ * when the entry changed. */
+bool iron_borrow_loans_infer(const Iron_Node *decl, Iron_Program *program,
+                             Iron_BorrowSummaries *summaries, Iron_Arena *keep,
+                             Iron_Arena *scratch, const _Atomic bool *cancel_flag);
 
 /* Why a borrow ended. */
 typedef enum {

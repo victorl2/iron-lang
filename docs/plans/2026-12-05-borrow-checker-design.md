@@ -315,6 +315,7 @@ readonly func view() -> View[T] {}
 | Item | Meaning |
 |---|---|
 | `a>result`, `a>self`, `a>b` | loans carried by `a` may end up in the result, in `self`, in parameter `b` |
+| `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | a loan of `a` itself (the receiver, a `var` argument) may end up there; a pointer or view parameter needs no `&`, the pointer is what it carries |
 | `escapes(a)` | `a` may be stored in a long-lived place |
 | `restructures(a)` | a list reached from `a` may be structurally changed |
 | `resets(a)` | an arena reached from `a` may be reset or restored |
