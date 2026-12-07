@@ -1375,6 +1375,7 @@ static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *posit
         size_t wrote = json_escape_bytes(p, &i, close, dst + used, &plain);
         if (!wrote) goto bad_owned;
         used += wrote;
+        if (i == close || p[i] == '\\') continue;
         size_t run = i;
         stop = json_plain_stop(bytes, i, &ascii);
         if (stop < 0 || (size_t)stop > close) goto bad_owned;

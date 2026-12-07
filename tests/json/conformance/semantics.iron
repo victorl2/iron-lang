@@ -859,6 +859,22 @@ func repeated_parsed_text(t: Tally) {
 }
 
 func multibyte_string_blocks(t: Tally) {
+    val escapes = "\\r\\n\\t\\u0000\\uD83D\\uDE00\\/"
+    val decoded = "\r\n\t" + String.from_byte(0) + "😀/"
+    for prefix in ["", "x".repeat(61)] {
+        val raw = "\"" + prefix + escapes + "\""
+        val eager = Json.parse(raw)
+        val tape = JsonDoc.vector(raw)
+        ok(t, "adjacent escapes after {prefix.byte_len()} bytes", eager.error == 0 and tape.error() == 0 and
+           eager.value.string_or("?") == prefix + decoded and eager.value.equals(tape.value()), "controls, surrogate pair and final slash")
+        for suffix in ["\\q", "\\uD800", "\\uDC00", "\\u001"] {
+            val invalid = "\"" + prefix + escapes + suffix + "\""
+            val bad = Json.parse(invalid)
+            val bad_tape = JsonDoc.vector(invalid)
+            ok(t, "invalid escape after adjacent escapes {suffix}", bad.error != 0 and bad.error == bad_tape.error() and
+               bad.offset == bad_tape.offset() and bad.line == bad_tape.line() and bad.column == bad_tape.column(), "matching error location")
+        }
+    }
     val e0 = String.from_byte(224)
     val ed = String.from_byte(237)
     val f4 = String.from_byte(244)
