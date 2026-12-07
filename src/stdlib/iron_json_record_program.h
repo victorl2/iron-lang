@@ -57,7 +57,7 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
         node->repeated_text || at >= n || layout->bytes[at++] != '{')
         return false;
     unsigned id = program->objects++;
-    program->object[id] = (JsonProgramObject){node, parent, field};
+    program->object[id] = (JsonProgramObject){.node = node, .parent = parent, .field = field};
     if (level > program->deepest)
         program->deepest = level;
     const JsonRecordNode *child = node + 1;

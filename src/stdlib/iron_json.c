@@ -2824,6 +2824,7 @@ static __attribute__((noinline)) char *compact_record_run(Compact *w, char *dst,
                     dst += 7;
                 }
                 break;
+            case Iron_JsonNode_TAG_Float:
             default:
                 goto partial;
             }
