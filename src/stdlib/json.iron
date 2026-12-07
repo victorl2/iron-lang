@@ -124,7 +124,9 @@ object JsonNative {}
 func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
 func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
+//iron:summary values>result, restructures(values)
 func JsonNative.own_array(var values: [Json]) -> Json {}
+//iron:summary keys>result, values>result, restructures(keys), restructures(values)
 func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
 
 func JsonNative.marks(data: Bytes, base: Int, var escape: UInt64,

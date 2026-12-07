@@ -42,16 +42,20 @@ nocopy object MutexGuard[T] {
 
 -- Mutex(value: T) -> Mutex[T]
 -- Constructs a Mutex[T] owning `value`, with the OS primitive initialized.
+//iron:summary value>result
 func Mutex.new[T](value: T) -> Mutex[T] {}
 
 -- m.lock() -> MutexGuard[T]   (receiver-form)
 -- Acquires the lock and returns a scoped guard whose drop releases it.
+//iron:summary &self>result
 func Mutex.lock[T]() -> MutexGuard[T] {}
 
 -- guard.get() -> T   (receiver-form)
 -- Reads the guarded value while the lock is held.
+//iron:summary self>result
 func MutexGuard.get[T]() -> T {}
 
 -- guard.set(value: T)   (receiver-form)
 -- Writes the guarded value while the lock is held.
+//iron:summary value>self
 func MutexGuard.set[T](value: T) {}
