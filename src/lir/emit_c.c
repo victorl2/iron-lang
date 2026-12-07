@@ -1556,6 +1556,12 @@ static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             iron_strbuf_appendf(sb, ")%s.data.%s)", vi_null ? ".value" : "", vi_impl);
             return;
         }
+        if (emit_is_optional_unwrap(fn, uw) && uw->cast.target_type->kind == IRON_TYPE_RC) {
+            /* The optional stores the rc handle. Its value already points to
+             * the object, including when the optional is a field or capture. */
+            emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, 0);
+            return;
+        }
         if (emit_is_optional_unwrap(fn, uw) &&
             emit_vid_is_storage_path(fn, uw->cast.value)) {
             iron_strbuf_appendf(sb, "&((*");
@@ -1801,6 +1807,7 @@ static const char *emit_self_gen(IronLIR_Func *fn) {
  * local slot and a temporary already hold one that outlives the call. */
 static bool emit_rc_receiver_needs_pin(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
     Iron_Type *t = emit_get_value_type(fn, v);
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (depth > 16 || !t || t->kind != IRON_TYPE_RC) return false;
     IronLIR_Instr *d = emit_def_instr(fn, v);
     if (!d) return false;                                  /* a parameter */
