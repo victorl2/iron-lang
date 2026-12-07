@@ -223,6 +223,38 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
 
+    /* A function whose turn never came (the budget, a cancelled run) has a
+     * summary that may lack facts, and so has every function that reads
+     * it: whoever calls it, and whoever calls through an interface
+     * signature it implements. */
+    int *work = NULL;
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].queued) s->incomplete = true;
+        x.nodes[i].visited = s && s->incomplete;
+        if (x.nodes[i].visited) arrput(work, i);
+    }
+    while (arrlen(work) > 0) {
+        int at = arrpop(work);
+        for (int k = 0; k < (int)arrlen(x.nodes[at].sigs); k++) {
+            int sig = node_of(&x, x.nodes[at].sigs[k]);
+            if (sig < 0 || x.nodes[sig].visited) continue;
+            x.nodes[sig].visited = true;
+            arrput(work, sig);
+        }
+        for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++) {
+            int caller = x.nodes[at].callers[k];
+            if (x.nodes[caller].visited) continue;
+            x.nodes[caller].visited = true;
+            arrput(work, caller);
+        }
+    }
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].visited) s->incomplete = true;
+    }
+    arrfree(work);
+
     arrfree(order);
     arrfree(queue);
     for (int i = 0; i < (int)arrlen(x.nodes); i++) {
