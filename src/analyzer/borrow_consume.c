@@ -96,6 +96,7 @@ typedef struct {
     NodeSet           *unwrapped;   /* the `b` of `b.unwrap()` */
     NodeSet           *arg_lambdas; /* lambdas written as a call argument */
     NodeSet           *callees;     /* identifiers in callee position */
+    Iron_Node        **pending;     /* stb_ds: spawns whose body is analyzed on its own */
     NodeIndex         *holder_of;   /* lambda -> the binding it was given to */
     NodeNode          *stmt_of;     /* consuming node -> the statement it is in */
     uint64_t          *escapes;     /* per binding: used other than by calling it */
@@ -325,13 +326,34 @@ static bool mentions(const Iron_Node *e, Iron_FlowBinding binding) {
     return m.found;
 }
 
+/* A built-in observation cannot replace a slot of its receiver. Any
+ * nested calls in the arguments have already run through cs_expr. */
+static bool reads_local_list(const Consume *c, const Iron_Node *by, Iron_FlowBinding root) {
+    if (!by || by->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)by;
+    if (!mc->object || mc->object->kind != IRON_NODE_IDENT || !mc->method ||
+        !iron_flow_binding_eq(iron_flow_ident_binding(mc->object), root)) return false;
+    const Iron_Type *t = ((const Iron_Ident *)mc->object)->resolved_type;
+    if (!t || t->kind != IRON_TYPE_ARRAY || !c->summaries ||
+        iron_borrow_method_decl(c->summaries, "__Array", mc->method)) return false;
+    static const char *const reads[] = { "len", "is_empty", "capacity", "get", "get_unchecked",
+                                         "contains", "copy", NULL };
+    for (int i = 0; reads[i]; i++)
+        if (strcmp(mc->method, reads[i]) == 0) return true;
+    return false;
+}
+
 /* Other code may have given the slots a new value: `by` is the call that
  * ran or the place that was written (NULL: anything). A slot inside a
- * local of its own changes only through code that names the local. */
+ * local of its own changes only through code that names the local, and
+ * not through a call that cannot write it. */
 static void forget_slots(Consume *c, void *state, const Iron_Node *by) {
-    for (int i = 0; i < (int)arrlen(c->slots); i++)
-        if (!by || !c->slots[i].local || mentions(by, c->slots[i].place.root))
+    for (int i = 0; i < (int)arrlen(c->slots); i++) {
+        Iron_FlowBinding root = c->slots[i].place.root;
+        if (!by || !c->slots[i].local ||
+            (mentions(by, root) && !reads_local_list(c, by, root)))
             forget(c, state, c->locals + i);
+    }
 }
 
 /* `root` got a new value, and with it everything under it and every
@@ -647,7 +669,12 @@ static Iron_FlowClosureAction cs_closure(Iron_Flow *f, void *state, Iron_Node *n
     BodyCtx b = { f, state, n, kind == IRON_FLOW_CLOSURE_SPAWN };
     Iron_Visitor v = { &b, body_visit, NULL };
     if (body) iron_ast_walk(body, &v);
-    return kind == IRON_FLOW_CLOSURE_SPAWN ? IRON_FLOW_CLOSURE_SKIP : IRON_FLOW_CLOSURE_INLINE;
+    if (kind != IRON_FLOW_CLOSURE_SPAWN) return IRON_FLOW_CLOSURE_INLINE;
+    /* What the task does with its own bindings is followed afterwards, as
+     * a body of its own that knows nothing of the code around it. */
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (iron_flow_final(f)) arrput(c->pending, n);
+    return IRON_FLOW_CLOSURE_SKIP;
 }
 
 /* One walk before the analysis: what is consumed and in which statement,
@@ -712,6 +739,7 @@ static void consume_free(Consume *c) {
     hmfree(c->unwrapped);
     hmfree(c->arg_lambdas);
     hmfree(c->callees);
+    arrfree(c->pending);
     hmfree(c->holder_of);
     hmfree(c->stmt_of);
     hmfree(c->spawn_decl);
@@ -899,7 +927,13 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
                                    NULL, cs_closure, NULL };
-        if (!iron_flow_run(&client, root, arena, cancel_flag)) fn->incomplete = true;
+        bool ok = iron_flow_run(&client, root, arena, cancel_flag);
+        /* A spawned body runs on its own thread: what it frees, awaits and
+         * then uses of its own is checked from a clean state. Analyzing
+         * one may find more. */
+        for (int i = 0; ok && i < (int)arrlen(c.pending); i++)
+            ok = iron_flow_run(&client, c.pending[i], arena, cancel_flag);
+        if (!ok) fn->incomplete = true;
     }
     if (c.live_failed) fn->incomplete = true;
     consume_free(&c);

@@ -16,6 +16,12 @@ count=0
 for f in "${TESTS}"/integration/borrow_accept/*.iron; do
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" || { echo "${out}"; fail "rejected: ${f}"; }
     grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "borrow diagnostic in: ${f}"; }
+    if [[ "${f##*/}" == review_*.iron ]]; then
+        expected="$(sed -n 's/^-- output: //p' "${f}")"
+        [ -n "${expected}" ] || fail "missing expected output: ${f}"
+        actual="$("${IRONC}" run "${f}")" || fail "unchecked run failed: ${f}"
+        [ "${actual}" = "${expected}" ] || fail "${f}: expected [${expected}], got [${actual}]"
+    fi
     count=$((count + 1))
 done
 [ "${count}" -gt 0 ] || fail "no accepting fixtures found"

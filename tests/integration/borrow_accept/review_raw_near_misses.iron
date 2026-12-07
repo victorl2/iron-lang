@@ -1,3 +1,4 @@
+-- output: 7
 -- A checked pointer nested two fields deep stays checked.
 object Item { val n: Int }
 object Packet { val data: *Item }
