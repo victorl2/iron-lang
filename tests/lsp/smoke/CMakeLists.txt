@@ -288,6 +288,22 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
             TIMEOUT 60
             ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
 
+        # The borrow checker in the editor (#972): related information,
+        # stamp and summary in hover, completion of the hints.
+        add_test(
+            NAME lsp_borrow_check
+            COMMAND ${Python3_EXECUTABLE} -m pytest
+                ${CMAKE_CURRENT_SOURCE_DIR}/test_borrow_check.py
+                --lsp-binary=$<TARGET_FILE:ironls>
+                --no-header
+                -p no:cacheprovider
+                -v
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(lsp_borrow_check PROPERTIES
+            LABELS "smoke;lsp_smoke"
+            TIMEOUT 60
+            ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
+
         # Phase 25 Plan 25-03 closeout: PTR-02/03 (E0289) + PTR-05 (E0294) +
         # UNCK-06 (E0295) publishDiagnostics regression-anchor smoke. NOT a
         # Wave 0 RED gate — by the time this test runs, Plans 25-01/02 have

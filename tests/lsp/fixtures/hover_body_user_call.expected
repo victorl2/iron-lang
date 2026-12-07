@@ -1,3 +1,5 @@
 ```iron
 func area(w: Int, h: Int) -> Int
 ```
+
+borrow check: verified (fully)

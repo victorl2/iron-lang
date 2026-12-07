@@ -1,0 +1,132 @@
+# Borrow checking: invariants
+
+What a `verified` stamp says about a function (manual 6.9), and which part
+of the implementation keeps each part of it. The design, with the reasons
+for what was left out, is `docs/plans/2026-12-05-borrow-checker-design.md`.
+
+## The guarantee
+
+A function stamped `verified` does not, in its own body, do any of the
+following, as far as the flows listed under "Not followed" allow:
+
+1. obtain raw memory or call C directly (B5, `E0374`);
+2. use a binding after it was freed, awaited or taken (B2, `E0375`);
+3. use or return a value that borrows from storage that has ended, or
+   leave one in storage of its caller (B1, `E0376`);
+4. change a list, a map or a set, itself or through a function it calls,
+   while it is iterated or one of its elements is held by a call (B3,
+   `E0377`);
+5. store a value that borrows from a local in a global or an `rc` object
+   (B4, `E0378`);
+6. share with another thread a value that is not safe to share, or reach a
+   mutable global from a task without a lock (B7, `E0379`, `E0380`).
+
+It says nothing about what the function calls, beyond the callee's
+summary, and nothing about foreign or vouched code. *Fully verified*
+(`Iron_BorrowFunc.fully_verified`, computed by `borrow_reach.c` after the
+rules on every build) adds that no Iron function reachable through calls is
+unverified; `strict` reports the first call out of strict code that breaks
+it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
+is never cached and does not change the caller's stamp. The checker never
+removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
+stamp says.
+
+## I1. Analysis and enforcement are separate
+
+Every unit (function, method, test block, global initializer) is analyzed
+on every build, whatever the settings. `borrow_config.c` resolves one
+enforcement per unit (hint, object hint, command line, manifest, off), and
+`iron_borrow_violation_labeled` in `borrow.c` is the only place that turns
+a violation into a diagnostic: it does so only for an enforced unit, and
+otherwise records the first violation with the stamp. A rule never looks at
+the enforcement, so a function's stamp does not depend on the flags it was
+built with, apart from `vouched`.
+
+## I2. A rule reports through one door
+
+Rules (`borrow_raw.c`, `borrow_consume.c`, `borrow_loans.c`,
+`borrow_structural.c`, `borrow_threads.c`) are called from `run_rules()`
+in `borrow.c` and report only through `iron_borrow_violation[_labeled]`.
+This is what lets the cache replay a function's violations without running
+the rules, and what keeps `ironc check` and the language server identical.
+
+## I3. One traversal order
+
+The rules that follow values through a function are clients of
+`borrow_flow.c`. The engine owns the order of evaluation, the joins at
+branches, the loop fixed points, and the exits of a block: deferred
+statements run at every exit, then the block's locals end in reverse order
+of declaration, on fall-through, `return`, `break` and `continue`. A rule
+that walked the tree on its own would have to get these right again.
+A client must not report while `iron_flow_final()` is false: the state of
+a loop body is not final until the fixed point is reached.
+
+## I4. A call is read through the callee's summary only
+
+`borrow_loans.c` reads a call through `call_effect`, which reads the
+callee's entry in the summaries table (`borrow_summary.c`): declared with
+`//iron:summary` or inferred by `borrow_infer.c`. Built-in methods with
+no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
+the rules themselves; `borrow_builtins.c` holds their summaries as a table
+that no rule reads yet. A declaration of a library stub carries the stamp
+and summary its library's build wrote (`borrow_stub.c`); no rule runs on
+it. B3 is the exception to "summary only", and both of its readings of a
+callee's body are part of the cache key: whether the callee only calls a
+function parameter (`iron_borrow_param_only_called`), and which lists the
+callee changes, as paths from its parameters, receiver and globals
+(`borrow_structural.c`).
+
+Inference runs the same loan analysis as B1 with the parameters as
+origins, callees before callers, recursion groups until nothing changes.
+Summaries only grow during that fixed point, which is why it terminates.
+
+## I5. Silence over a guess
+
+Where a rule cannot decide, it does not report. A report on a correct
+program is a bug; a missed report is a documented gap, and the run-time
+check still catches it. The gaps are listed below and in the manual
+(6.9.12). This is tested, not scanned by hand:
+
+| Gate | What it holds |
+|---|---|
+| `tests/integration/borrow_corpora.py` (`test_borrow_corpora`) | every `.iron` file under `tests/` and `examples/` under `--borrow-check=on`: the trap corpus (`borrow_corpora/traps.txt`: each fixture written to show a memory error, with the codes reported or the reason it is missed) and the acceptance corpus (`rejections.txt`: every correct program that is rejected, with its class). A changed report fails until the manifests are regenerated with `--update` |
+| `tests/integration/borrow_stdlib_gate.py` (`test_borrow_stdlib_gate`) | no standard library function unverified, verified counts per module not below `borrow_stdlib/baseline.txt`, the vouched list pinned, every module covered |
+| `tests/integration/borrow_cache_corpus.sh` | I6 |
+| `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
+| `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included |
+| `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict` |
+
+## I6. The cache changes nothing
+
+A cached result is the list of a function's violations, keyed on
+everything the rules read (`borrow_cache.c`; the inputs are listed in
+`docs/compiler_architecture.md`). Replaying it goes through the same door
+as I2, under the current enforcement. `tests/integration/
+borrow_cache_corpus.sh` requires identical reports and diagnostics
+uncached, cold and warm for every borrow fixture. A change to a rule, to
+the summary format or to what a rule reads must bump
+`IRON_BORROW_RULES_VERSION`.
+
+## Not followed
+
+The gaps, by rule; each is covered by a run-time check.
+
+| Rule | Not followed |
+|---|---|
+| B1 | pointers into `rc` objects; what a closure passed to a callee does when it runs, unless it is written at the call; a pointer into the value of a narrowed `var` kept by a callee; a pointer to a captured `val` taken inside the lambda, and to a captured `var` after its cell is gone; a `drop` value in a list destroyed after a local it points to |
+| B2 | handles that are not local identifiers (`await jobs[i]`); a callee that keeps a lambda it was given |
+| B3 | a pointer to a list element that a callee keeps past the call; lists reached through a pointer stored in an object or through a function value whose body is not known |
+| B4 | a lambda that stores its own parameter in a global, seen from the caller; a `var` parameter left holding `&local` at return |
+| B7 | a second binding of the same `rc` handle; closures, interface values and generic values count as safe to share |
+| reach | calls the compiler inserts (`drop`, `copy`, `to_string()` in an interpolation, operator methods) |
+
+## The editor
+
+The language server runs the same pass (in-memory cache, no disk). A
+violation's second location is sent as `relatedInformation`
+(`src/lsp/facade/diagnostics.c`), hover on a function shows its stamp, `(fully)` when it is fully verified,
+and, when it is not the default, its summary (`src/lsp/facade/hover.c`, read
+from the analysis through `IronLsp_CompileRequest.borrow_out`), the
+`//iron:` completions include `borrow`, `noborrow` and `summary`, and
+`E0374` has a quick fix that inserts `//iron:noborrow`
+(`quickfix_borrow_raw.c`).

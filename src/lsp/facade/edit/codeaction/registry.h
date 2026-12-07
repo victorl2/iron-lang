@@ -225,6 +225,12 @@ void ilsp_quickfix_unused_var_alloc(const Iron_Diagnostic *, struct IronLsp_Docu
  * is_preferred = true (mechanical fix). */
 void ilsp_quickfix_amp_on_rc(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 
+/* Borrow checker, B5: code 374 / IRON_ERR_BORROW_RAW_MEMORY.
+ * Single-action quickfix: insert `//iron:noborrow` above the enclosing
+ * function or method. Not preferred: vouching for a function is a
+ * decision. No action when the function carries `//iron:borrow`. */
+void ilsp_quickfix_borrow_raw(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
+
 /* Phase 34 Plan 34-04 (LSP-10): code 820 / IRON_ERR_READONLY_MEMORY.
  * Two-action quickfix — only memory-model code with semantic ambiguity:
  *   variant 0 "Remove 'readonly'": deletes the `readonly ` token from
