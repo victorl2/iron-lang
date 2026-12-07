@@ -1,6 +1,7 @@
 #include "cli/check.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -18,21 +19,36 @@ static char *check_read_file(const char *path) {
         return NULL;
     }
     if (fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
         fprintf(stderr, "error: cannot seek '%s': %s\n", path, strerror(errno));
-        return NULL;
-    }
-    long size = ftell(f);
-    rewind(f);
-    char *buf = (char *)malloc((size_t)(size + 1));
-    if (!buf) {
         fclose(f);
-        fprintf(stderr, "error: out of memory reading '%s'\n", path);
         return NULL;
     }
-    size_t read = fread(buf, 1, (size_t)size, f);
+    long measured = ftell(f);
+    if (measured < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "error: cannot measure or rewind '%s': %s\n", path, strerror(errno));
+        fclose(f);
+        return NULL;
+    }
+    if ((uintmax_t)measured >= SIZE_MAX) {
+        fprintf(stderr, "error: file '%s' is too large\n", path);
+        fclose(f);
+        return NULL;
+    }
+    size_t size = (size_t)measured;
+    char *buf = malloc(size + 1);
+    if (!buf) {
+        fprintf(stderr, "error: out of memory reading '%s'\n", path);
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1, size, f) != size) {
+        fprintf(stderr, "error: cannot read complete source file '%s'\n", path);
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
     fclose(f);
-    buf[read] = '\0';
+    buf[size] = '\0';
     return buf;
 }
 
