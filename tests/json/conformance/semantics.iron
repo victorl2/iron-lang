@@ -284,6 +284,25 @@ func parsed_page_ownership(t: Tally) {
     ok(t, "moved lists grow independently", values[1].to_string() == "[1,2,3]" and keys.len() == 3, "mutable after page release")
 }
 
+func variable_numeric_rows(t: Tally) {
+    val long_row = "[123.456789012345678, -456.123456789012345]"
+    val inputs = "[" + (long_row + ",").repeat(64) + "[1, -0.0], [ 8.5, 17 ], " +
+                 "[-9223372036854775808,6.25e-4], [true,1], [9,10]]"
+    val tree = parsed(inputs)
+    val short = tree.at(64)
+    val precise = tree.at(66)
+    ok(t, "mixed-width numeric rows", tree.len() == 69 and short.at(0).int_or(0) == 1 and
+       short.at(1).float_or(1.0).to_bits() == 0x8000000000000000 and tree.at(65).at(1).int_or(0) == 17 and
+       precise.at(0).to_string() == "-9223372036854775808" and precise.at(1).float_or(0.0) == 0.000625,
+       "integers, negative zero, exponent and whitespace")
+    tree.at(1).set_at(1, Json.int(8))
+    ok(t, "mixed-width numeric row independence", tree.at(0).at(1).is_float() and tree.at(1).at(1).int_or(0) == 8
+       and tree.at(67).at(0).bool_or(false), "unrelated rows and mixed following values survive")
+    val bad = Json.parse("[" + long_row + ",[1,2],[3,04],[5,6]]")
+    ok(t, "mixed-width numeric row diagnostics", bad.error != 0 and bad.offset > long_row.byte_len(),
+       "later malformed integer follows a valid pair")
+}
+
 func repeated_parsed_text(t: Tally) {
     val body = ("a\"b\\c∫" + String.from_byte(0)).repeat(60)
     val spelling = Json.str(body).to_string()
@@ -542,6 +561,7 @@ func main() {
     duplicate_keys(t)
     parsed_container_ownership(t)
     parsed_page_ownership(t)
+    variable_numeric_rows(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

@@ -1680,6 +1680,32 @@ object JsonTreeReader {
         return JsonNative.pooled_pair(self.storage, ka, a, kb, b)
     }
 
+    // Consecutive numeric rows can be consumed by their enclosing array.
+    // Check the whole pair and outer comma on a private cursor before
+    // publishing its independently owned cell. Mixed input resumes normally.
+    func pair_run(text: String, bytes: Bytes, var values: [Json]) {
+        val n = bytes.len()
+        var p = self.pos
+        while n - p > 5 and bytes[p] == 91 {
+            val first = Json.skip_space(bytes, p + 1)
+            if first >= n or (bytes[first] != 45 and (bytes[first] < 48 or bytes[first] > 57)) { break }
+            var end = first
+            val (ka, a) = self.number(text, bytes, first, end)
+            val boundary = Json.skip_space(bytes, end)
+            if ka < 0 or boundary >= n or bytes[boundary] != 44 { break }
+            val second = Json.skip_space(bytes, boundary + 1)
+            if second >= n or (bytes[second] != 45 and (bytes[second] < 48 or bytes[second] > 57)) { break }
+            val (kb, b) = self.number(text, bytes, second, end)
+            val close = Json.skip_space(bytes, end)
+            if kb < 0 or close >= n or bytes[close] != 93 { break }
+            val comma = Json.skip_space(bytes, close + 1)
+            if comma >= n or bytes[comma] != 44 { break }
+            values.push(JsonNative.pooled_pair(self.storage, ka, a, kb, b))
+            p = Json.skip_space(bytes, comma + 1)
+        }
+        self.pos = p
+    }
+
     // Read the shape of a plain finite decimal without converting it.
     // Only layouts whose significands fit in UInt64 are reusable.
     func row_field(bytes: Bytes, base: Int, var pos: Int) -> JsonRowNumber {
@@ -1797,7 +1823,8 @@ object JsonTreeReader {
                 val end = self.pos
                 if not self.separator(bytes, 93) { break }
                 if bytes[start] == 91 and self.pos < n and bytes[self.pos] == 91 {
-                    self.numeric_rows(bytes, start, end, values)
+                    if end - start > 24 { self.pair_run(text, bytes, values) }
+                    else { self.numeric_rows(bytes, start, end, values) }
                 }
             }
         }
