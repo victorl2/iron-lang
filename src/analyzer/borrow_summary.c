@@ -499,6 +499,26 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
     return fa->field;
 }
 
+/* The runtime target of a regular call or an explicit object initializer.
+ * Positional construction and desugared outer nodes have no such target. */
+const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *callee = iron_borrow_callee_of(table, n);
+    if (callee || !table || !n) return callee;
+    if (n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
+        if (!ce->desugared && ce->type_name)
+            return iron_borrow_init_decl(table, ce->type_name, ce->arg_count);
+    } else if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee ||
+            ce->callee->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->name)
+            return iron_borrow_init_decl(table, sym->name, ce->arg_count);
+    }
+    return NULL;
+}
+
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call) {
     if (!table || !call) return NULL;
     if (call->kind == IRON_NODE_CALL) {

@@ -1,0 +1,32 @@
+-- output: 1 7
+-- output: 7
+-- output: 4
+-- output: 9
+func join_writer() {
+    var n = 0
+    val t = spawn("writer") {
+        n = 7
+        return 1
+    }
+    defer println("{n}")
+    println("{await t} {n}")
+}
+
+object Item { val n: Int }
+
+var initial = 9
+func read_value(value: Int) -> Int { return value }
+
+func main() {
+    join_writer()
+    val t = spawn("worker") {
+        val x = Item(4)
+        val ch = Channel[*Item](1)
+        ch.send(&x)
+        val p: *Item = ch.recv()
+        return p.n
+    }
+    println("{await t}")
+    val reader = spawn("reader") { return read_value(initial) }
+    println("{await reader}")
+}

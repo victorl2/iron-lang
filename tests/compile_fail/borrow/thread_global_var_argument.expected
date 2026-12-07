@@ -1,0 +1,1 @@
+error[E0380]: task `writer` writes the global `count` without a lock

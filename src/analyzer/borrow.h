@@ -218,7 +218,8 @@ bool iron_borrow_call_releases(const Iron_Node *call, const struct Iron_Symbol *
                                const char *field, Iron_Span *cause, bool *kept);
 /* B7: a hash of every write of a global by a function or a method, with its
  * position and the writer's name (borrow_threads.c). */
-uint64_t iron_borrow_global_writes_hash(Iron_Program *program);
+uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
+                                       const struct Iron_BorrowSummaries *summaries);
 
 /* A global every thread may use as it is: a `Mutex`, an `RWLock`, a
  * `Channel`, an `Arena`, an atomic. `global_decl` is its declaration. */
