@@ -3195,9 +3195,27 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 }
             }
 
-            /* Skip array-typed values — companion _len and .items/.count access
-             * requires a named variable declaration */
-            if (in->type && in->type->kind == IRON_TYPE_ARRAY) continue;
+            /* Most array representations have a named length or backing store.
+             * A fixed array or bounded vector stores its length and elements
+             * together. Reading one element can use its local directly when
+             * the receiver cannot change before the subscript below. */
+            bool indexed_bvec_load = false;
+            if (in->type && in->type->kind == IRON_TYPE_ARRAY) {
+                if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
+                    continue;
+                ptrdiff_t use = hmgeti(use_site_pos, in->id);
+                if (use < 0) continue;
+                IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
+                if (user->kind != IRON_LIR_GET_INDEX || user->index.array != in->id)
+                    continue;
+                IronLIR_ValueId local = in->load.ptr;
+                if (local >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
+                IronLIR_Instr *slot = fn->value_table[local];
+                if (!slot || slot->kind != IRON_LIR_ALLOCA ||
+                    slot->alloca.global_name || slot->alloca.is_boxed)
+                    continue;
+                indexed_bvec_load = true;
+            }
 
             /* Skip ordering hazard: if any memory-mutating instruction exists
              * between this value's definition (ii) and its use site within the
@@ -3217,7 +3235,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
 
             bool eligible = false;
-            if (instr_is_inline_expressible(in->kind)) {
+            if (indexed_bvec_load || instr_is_inline_expressible(in->kind)) {
                 eligible = true;
                 /* GET_INDEX/GET_FIELD: if the object/array operand is a function
                  * parameter (not in value_table), emit_expr_to_buf's inline path
@@ -5610,7 +5628,7 @@ bool run_pointer_check_elimination(IronLIR_Module *module,
 typedef struct {
     int checks_total;   /* checked-shape accesses at entry */
     int elided_t1;      /* Tier-1 dominator-redundant elisions */
-    int elided_t2;      /* Tier-2 loop range elisions */
+    int elided_t2;      /* Guarded view and loop range elisions */
     int hoisted_t3;     /* Tier-3 preheader-hoisted checks */
 } BoundsElisionStat;
 
@@ -6121,6 +6139,82 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
     return elided;
 }
 
+/* Constant and masked 64-bit indices have a nonnegative upper bound. Only
+ * equal-width signed/unsigned casts preserve it here; a narrowing conversion
+ * could turn a positive value into a negative subscript. */
+static bool bce_mask_upper_bound(IronLIR_Func *fn, IronLIR_ValueId id, int64_t *upper) {
+    IronLIR_Instr *d = t2_def(fn, id);
+    while (d && d->type && (d->type->kind == IRON_TYPE_INT || d->type->kind == IRON_TYPE_UINT64)) {
+        if (d->kind != IRON_LIR_CAST) break;
+        d = t2_def(fn, d->cast.value);
+    }
+    if (!d || !d->type || (d->type->kind != IRON_TYPE_INT && d->type->kind != IRON_TYPE_UINT64))
+        return false;
+    if (d->kind == IRON_LIR_CONST_INT) {
+        *upper = d->const_int.value;
+        return *upper >= 0;
+    }
+    if (d->kind != IRON_LIR_BAND) return false;
+    if (!t2_const(fn, d->binop.right, upper) && !t2_const(fn, d->binop.left, upper)) return false;
+    return *upper >= 0;
+}
+
+/* A materialized view is a pointer/length pair with an immutable length.
+ * Once one branch established that length, an in-range masked subscript in
+ * its dominated region needs no second check. A direct index < length guard
+ * also suffices when that same SSA index is known to be nonnegative. */
+static int bce_elide_guarded_views(IronLIR_Func *fn, IronLIR_DomEntry *idom) {
+    int elided = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *head = fn->blocks[bi];
+        IronLIR_Instr *branch = head->instr_count ? head->instrs[head->instr_count - 1] : NULL;
+        if (!branch || branch->kind != IRON_LIR_BRANCH) continue;
+        IronLIR_Instr *test = t2_def(fn, branch->branch.cond);
+        if (!test) continue;
+        bool exact = test->kind == IRON_LIR_EQ || test->kind == IRON_LIR_NEQ;
+        if (!exact && test->kind != IRON_LIR_LT && test->kind != IRON_LIR_GTE) continue;
+        IronLIR_ValueId len = exact ? test->binop.left : test->binop.right;
+        int64_t length = 0;
+        if (exact && !t2_const(fn, test->binop.right, &length)) {
+            if (!t2_const(fn, test->binop.left, &length)) continue;
+            len = test->binop.right;
+        }
+        if (exact && length <= 0) continue;
+        IronLIR_Instr *field = t2_def(fn, len);
+        if (!field || field->kind != IRON_LIR_GET_FIELD || !field->field.field ||
+            strcmp(field->field.field, "len") != 0) continue;
+        IronLIR_ValueId view = field->field.object;
+        Iron_Type *type = bce_value_type(fn, view);
+        if (!type || type->kind != IRON_TYPE_VIEW) continue;
+        IronLIR_Instr *origin = t2_def(fn, view);
+        if (origin ? origin->kind != IRON_LIR_CALL
+                   : !bce_is_param_value(fn, view) || (fn->param_is_var && fn->param_is_var[view - 1]))
+            continue;
+        bool true_edge = test->kind == IRON_LIR_EQ || test->kind == IRON_LIR_LT;
+        IronLIR_BlockId next = true_edge ? branch->branch.then_block : branch->branch.else_block;
+        IronLIR_Block *guarded = find_block(fn, next);
+        if (!guarded || guarded == fn->blocks[0] || arrlen(guarded->preds) != 1 ||
+            branch->branch.then_block == branch->branch.else_block)
+            continue;
+        for (int ai = 0; ai < fn->block_count; ai++) {
+            IronLIR_Block *block = fn->blocks[ai];
+            if (block != guarded && !dominates(idom, next, block->id)) continue;
+            for (int j = 0; j < block->instr_count; j++) {
+                IronLIR_Instr *access = block->instrs[j];
+                if ((access->kind != IRON_LIR_GET_INDEX && access->kind != IRON_LIR_SET_INDEX) ||
+                    access->index.bounds_elide || access->index.bounds_unchecked || access->index.array != view)
+                    continue;
+                int64_t upper;
+                if (!bce_mask_upper_bound(fn, access->index.index, &upper)) continue;
+                if (exact ? upper >= length : access->index.index != test->binop.left) continue;
+                access->index.bounds_elide = true;
+                elided++;
+            }
+        }
+    }
+    return elided;
+}
+
 static bool run_bounds_check_elimination(IronLIR_Module *module,
                                          BoundsElisionStat *stat) {
     if (stat) memset(stat, 0, sizeof(*stat));
@@ -6141,6 +6235,12 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
                     if (bce_checked_shape(fn, blk->instrs[ii])) stat->checks_total++;
                 }
             }
+        }
+
+        int guarded_views = bce_elide_guarded_views(fn, idom);
+        if (guarded_views) {
+            any_changed = true;
+            if (stat) stat->elided_t2 += guarded_views;
         }
 
         /* ── Tier 1: dominator-redundant checks ──────────────────────────── */

@@ -74,15 +74,25 @@
 #define iron_t_simd_zero(T) ((T){0})
 #else
 #define IRON_SIMD_AT(v, i) ((v)[i])
-#define iron_t_simd_splat(T, x) ((T)(x))
+/* Initializing from a scalar broadcasts on every Clang target. An explicit
+ * vector cast on PowerPC instead puts the scalar in lane zero. */
+#define iron_t_simd_splat(T, x) __extension__ ({ T _out; \
+    _out = (__typeof__(_out[0]))(x); _out; })
 #define iron_t_simd_zero(T) ((T)0)
 #endif
 #define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof(IRON_SIMD_AT(v, 0))))
 #define iron_t_simd_iota(T) __extension__ ({ T _v; for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { IRON_SIMD_AT(_v, _j) = _j; } \
     _v; })
+/* A full-vector load or store needs one complete block. The unsigned offset
+ * also rejects negative indices and matches bounded unsigned scan loops. */
+#define IRON_SIMD_CHECK_FULL(view, index, value) do { \
+    int64_t _lanes = IRON_SIMD_LANES(value); \
+    if ((view).len < _lanes || (uint64_t)(index) > (uint64_t)((view).len - _lanes)) \
+        iron_panic_index_oob(IRON_SITE, (index), (view).len); \
+} while (0)
 #define iron_t_simd_load(T, view, index) __extension__ ({ \
     __auto_type _b = (view); int64_t _i = (index); T _v; \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    IRON_SIMD_CHECK_FULL(_b, _i, _v); \
     __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); _v; })
 /* Fixed-size memcpy becomes an unaligned vector load on complete blocks.
  * Only a partial block needs to materialize the fill and copy a runtime
@@ -99,7 +109,7 @@
     } _v; })
 #define iron_simd_store(value, view, index) do { \
     __auto_type _v = (value); __auto_type _b = (view); int64_t _i = (index); \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    IRON_SIMD_CHECK_FULL(_b, _i, _v); \
     __builtin_memcpy(_b.ptr + _i, &_v, sizeof(_v)); } while (0)
 #define iron_simd_lane(value, index) __extension__ ({ \
     __auto_type _v = (value); int64_t _i = (index); \
@@ -262,6 +272,29 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #endif
 #define iron_t_simd_from_array(T, ...) __extension__ ({ __auto_type _src = (__VA_ARGS__); T _out; __builtin_memcpy(&_out, _src.data, sizeof(_out)); _out; })
 #define iron_t_simd_to_array(T, a) __extension__ ({ __auto_type _src = (a); T _out = {.len = IRON_SIMD_LANES(_src)}; __builtin_memcpy(_out.data, &_src, sizeof(_src)); _out; })
+/* A packed Clang boolean vector stores lane zero in the low bit on the
+ * little-endian native targets. Keep the two words in lane order when
+ * crossing 64 lanes. The scalar and wasm representations below use the
+ * explicit lane mapping. */
+#if defined(__clang__) && !defined(IRON_SIMD_SCALAR) && !defined(__wasm__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define iron_t_simd_from_bits(T, b) __extension__ ({ \
+    uint64_t _bits = (b); T _out; \
+    typedef _Bool _Packed __attribute__((ext_vector_type(IRON_SIMD_LANES(_out)))); \
+    _Packed _packed; __builtin_memcpy(&_packed, &_bits, sizeof(_packed)); \
+    -__builtin_convertvector(_packed, __typeof__(_out)); })
+#define iron_t_simd_from_bits_pair(T, ...) __extension__ ({ \
+    __auto_type _p = (__VA_ARGS__); uint64_t _words[2] = {_p.v0, _p.v1}; \
+    typedef _Bool _Packed __attribute__((ext_vector_type(128))); \
+    _Packed _packed; __builtin_memcpy(&_packed, _words, sizeof(_packed)); \
+    -__builtin_convertvector(_packed, T); })
+#define iron_t_simd_bits_pair(T, a) __extension__ ({ \
+    __auto_type _src = (a); \
+    typedef __typeof__(IRON_SIMD_AT(_src, 0)) _Half __attribute__((ext_vector_type(64))); \
+    _Half _low, _high; \
+    __builtin_memcpy(&_low, &_src, sizeof(_low)); \
+    __builtin_memcpy(&_high, (const uint8_t *)&_src + sizeof(_low), sizeof(_high)); \
+    (T){iron_simd_bits(_low), iron_simd_bits(_high)}; })
+#else
 #define iron_t_simd_from_bits(T, b) __extension__ ({ uint64_t _bits = (b); T _out; \
     for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) IRON_SIMD_AT(_out, _i) = -((_bits >> _i) & 1u); _out; })
 #define iron_t_simd_from_bits_pair(T, ...) __extension__ ({ __auto_type _p = (__VA_ARGS__); T _out; \
@@ -271,15 +304,25 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
         _out.v0 |= (uint64_t)(IRON_SIMD_AT(_src, _i) != 0) << _i; \
         _out.v1 |= (uint64_t)(IRON_SIMD_AT(_src, _i + 64) != 0) << _i; \
     } _out; })
+#endif
 #define iron_simd_blend(a, b, m) iron_simd_select(m, a, b)
 #define iron_simd_min(a, b) IRON_SIMD_ZIP(a, b, __builtin_elementwise_min(_x, _y))
 #define iron_simd_max(a, b) IRON_SIMD_ZIP(a, b, __builtin_elementwise_max(_x, _y))
 #define iron_simd_abs(a) IRON_SIMD_MAP(__typeof__(a), a, _Generic((_x), float: __builtin_fabsf((float)_x), double: __builtin_fabs((double)_x), default: (_x < 0 ? -_x : _x)))
 #define iron_simd_reverse(a) IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_AT(_in, IRON_SIMD_LANES(_in) - 1 - _i))
-#define iron_t_simd_low(T, a) IRON_SIMD_MAP(T, a, _x)
-#define iron_t_simd_high(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_AT(_in, _i + IRON_SIMD_LANES(_out)))
-#define iron_simd_prev(a, k, before) __extension__ ({ __auto_type _before = (before); int _n = (k); \
-    IRON_SIMD_MAP(__typeof__(a), a, (_i < _n ? IRON_SIMD_AT(_before, IRON_SIMD_LANES(_before) - _n + _i) : IRON_SIMD_AT(_in, _i - _n))); })
+#define iron_t_simd_low(T, value) __extension__ ({ \
+    __auto_type _src = (value); T _out; \
+    __builtin_memcpy(&_out, &_src, sizeof(_out)); _out; })
+#define iron_t_simd_high(T, value) __extension__ ({ \
+    __auto_type _src = (value); T _out; \
+    __builtin_memcpy(&_out, (const uint8_t *)&_src + sizeof(_out), sizeof(_out)); _out; })
+/* The analyzer checks the constant lane count. Copy the two contiguous
+ * pieces so wide vectors lower to native shuffles or extracts. */
+#define iron_simd_prev(a, k, before) __extension__ ({ \
+    __auto_type _before = (before); __auto_type _now = (a); __typeof__(_now) _out; \
+    size_t _bytes = (size_t)(k) * sizeof(IRON_SIMD_AT(_now, 0)); \
+    __builtin_memcpy(&_out, (const uint8_t *)&_before + sizeof(_before) - _bytes, _bytes); \
+    __builtin_memcpy((uint8_t *)&_out + _bytes, &_now, sizeof(_out) - _bytes); _out; })
 #define IRON_SIMD_REDUCE(a, expr) __extension__ ({ __auto_type _r = (a); \
     for (int _width = 1; _width < IRON_SIMD_LANES(_r); _width *= 2) { \
         for (int _i = 0; _i < IRON_SIMD_LANES(_r); _i += 2 * _width) { \
@@ -289,9 +332,16 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_reduce_add(a) IRON_SIMD_REDUCE(a, _x + _y)
 #define iron_simd_reduce_min(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_min(_x, _y))
 #define iron_simd_reduce_max(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_max(_x, _y))
+#ifdef IRON_SIMD_SCALAR
 #define iron_simd_reduce_and(a) IRON_SIMD_REDUCE(a, _x & _y)
 #define iron_simd_reduce_or(a) IRON_SIMD_REDUCE(a, _x | _y)
 #define iron_simd_reduce_xor(a) IRON_SIMD_REDUCE(a, _x ^ _y)
+#else
+/* These associative integer reductions can fold whole native registers. */
+#define iron_simd_reduce_and(a) __builtin_reduce_and(a)
+#define iron_simd_reduce_or(a) __builtin_reduce_or(a)
+#define iron_simd_reduce_xor(a) __builtin_reduce_xor(a)
+#endif
 #define IRON_SIMD_SHL(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((uint64_t)(x) << (y)) : 0)
 /* Two individually valid shifts give sign fill for a signed lane and zero
  * for an unsigned lane when the requested count reaches its width. */

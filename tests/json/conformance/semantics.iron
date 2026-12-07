@@ -1109,6 +1109,127 @@ func large(t: Tally) {
     ok(t, "16 MB string", sback.error == 0 and sback.value.string_or("") == long, "a long string with escapes")
 }
 
+func repeated_validation(t: Tally) {
+    val key = "\"label\":\"" + "x".repeat(86) + "\""
+    val item = "\{" + key + ",\"child\":[true, false]}"
+    val prefix = "[" + (item + ",").repeat(1400)
+    val depth = JsonLimits(3, -1)
+    ok(t, "repeated containers", Json.validate_with(prefix + item + "]", depth), "equal siblings")
+    ok(t, "repeated container depth", not Json.validate_with(prefix + "[" + item + "]]", depth),
+       "the same bytes at a deeper level exceed the limit")
+    ok(t, "repeated container tail", not Json.validate(prefix + item + ",]"), "comma after the final replay")
+    val different = "\{" + key + ",\"child\":[true, 1e999]}"
+    ok(t, "repeated container differs", not Json.validate(prefix + different + "]"), "late nonfinite number")
+    ok(t, "repeated container key", not Json.validate(prefix + "\{" + item + ":0}]"),
+       "a previously valid object cannot be an object key")
+    ok(t, "repeated document integers and literals", Json.validate(prefix + "false,0,true,123,null]") and
+       Json.validate(prefix + "-0.5e1,true]"), "complete literals, integers and a fractional exponent")
+    ok(t, "repeated document malformed atoms", not Json.validate(prefix + "true0]") and
+       not Json.validate(prefix + "nullfalse]") and not Json.validate(prefix + "01,null]") and
+       not Json.validate(prefix + "false:\"x\"]"), "atom spelling, delimiter and leading zero")
+}
+
+func repeated_span_validation(t: Tally) {
+    val key = "\"description\":\"" + "a".repeat(900) + "\","
+    val tail = "\"name\":\"hello\\u0065\",\"child\":[true,42],\"extra\":null"
+    val item = "\{" + key + tail + "}"
+    val prefix = "[" + (item + ",").repeat(150)
+    ok(t, "repeated member spans", Json.validate_with(prefix + item + "]", JsonLimits(3, -1)),
+       "shared member sequences and string contents")
+    ok(t, "changed span escape", not Json.validate(prefix + "\{" + key + "\"name\":\"hello\\u006x\"}]") and
+       not Json.validate(prefix + "\{" + key + "\"name\":\"hello\\uD83D\\uFFFF\"}]"),
+       "invalid digits and a malformed surrogate after a matching prefix")
+    ok(t, "changed span grammar", not Json.validate(prefix + "\{" + key + "\"name\":1,}]") and
+       not Json.validate(prefix + "\{" + key + "\"name\":1e999}]"),
+       "trailing comma and a nonfinite replacement")
+    val sample = "\{\"payload\":\"" + "x".repeat(1500) + "\",\"id\":12345,\"escaped\":\"" +
+                 "b".repeat(96) + "\\u0065" + "q".repeat(96) + "\",\"tags\":[1,2,true],\"ok\":false}"
+    val flat_prefix = "[" + (sample + ",").repeat(150)
+    val spaces = " ".repeat(80)
+    val member = flat_prefix + "\{\"name\":\"" + "y".repeat(98) + "\","
+    val spaced = member + "\"next\"" + spaces + ":" + spaces + "\"value\"}]"
+    ok(t, "flat object member punctuation",
+       Json.reuse_strategy(spaced.bytes()) == JsonBlockGrammar.RepeatedSpans and Json.validate(spaced) and
+       not Json.validate(member + "\"next\"" + spaces + "\"value\"}]") and
+       not Json.validate(member + "\"next\":" + spaces + ",\"other\":\"value\"}]"),
+       "a string key still takes a colon and a value across block boundaries")
+    ok(t, "flat object boundary",
+       not Json.validate(member + "\"number\":0" + spaces + "42}]") and
+       not Json.validate(flat_prefix + sample + "]" + spaces + ",\"key\":\"value\"") and
+       not Json.validate(member + "42:\"value\"}]"),
+       "spaces end a number, only strings are keys, and the root ends the document")
+    val before_escape = "\{\"long\":\"" + "k".repeat(591) + "\",\"a\":12345,\"b\":true,\"s\":\"" + "v".repeat(355)
+    val after_escape = "zzétext" + "q".repeat(45) + "\",\"n\":false}"
+    val row = before_escape + "\\u0065" + after_escape
+    val invalid_row = before_escape + "\\u00X5" + after_escape
+    val separator = ",\n   "
+    val following = separator + (row + separator).repeat(150) + row + "]"
+    ok(t, "Unicode escape across a replay checkpoint",
+       Json.validate("[  " + row + separator + row + following) and
+       not Json.validate("[  " + row + separator + invalid_row + following),
+       "a long ASCII string cannot carry unchecked hex digits into a resumed block")
+    -- Exercise block carries at a known byte offset, including a fallback
+    -- from the common three-byte case to a restricted or escaped character.
+    val utf8_tail = "x".repeat(70) + "\"]"
+    val continuation = String.from_byte(128)
+    val bad_surrogate = String.from_byte(237) + String.from_byte(160) + continuation
+    val slash = String.from_byte(92)
+    val quote = String.from_byte(34)
+    for lane in [60, 61, 62, 63, 64, 65] {
+        val head = "[\"" + "a".repeat(lane - 2)
+        val normal = head + "中é中😀\\n" + utf8_tail
+        val missing = head + String.from_byte(228) + continuation + "x" + utf8_tail
+        val stray = head + "中" + continuation + utf8_tail
+        val restricted = head + "中" + bad_surrogate + utf8_tail
+        ok(t, "three-byte UTF-8 at {lane}",
+           json_validate_blocks_impl(normal, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(missing, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(stray, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(restricted, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           "ordinary leads, split continuations, an escape and a restricted lead")
+        val common = head + slash + quote + "中" + slash + "r" + slash + "t" + utf8_tail
+        val odd_run = head + slash.repeat(3) + quote + "中" + utf8_tail
+        val closed = head + slash.repeat(2) + quote + "x" + utf8_tail
+        val unknown = head + slash + "q" + utf8_tail
+        ok(t, "escaped quote and UTF-8 at {lane}",
+           json_validate_blocks_impl(common, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(odd_run, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(closed, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(unknown, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           "a carried backslash preserves quote parity and checks its escaped byte")
+    }
+    ok(t, "repeated document UTF-8", Json.validate(member + "\"next\":\"中😀é中\"}]") and
+       not Json.validate(member + "\"next\":\"中" + bad_surrogate + "\"}]"),
+       "the public validator checks UTF-8 in a final object member")
+    val matched = "a".repeat(512)
+    for lane in [128, 159, 160, 191, 192, 223, 224, 255, 256, 287, 288, 319, 320] {
+        val changed = "a".repeat(lane) + "b" + "a".repeat(511 - lane)
+        ok(t, "span difference at {lane}", json_matching_prefix(matched.bytes(), changed.bytes(), 0) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 1) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 17) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 31) == lane,
+           "the first unequal byte selects the last reusable checkpoint")
+    }
+    val nested = "[".repeat(63) + "false" + "]".repeat(63)
+    ok(t, "span fallback at depth 64", Json.validate_with(prefix + nested + "]", JsonLimits(64, -1)) and
+       not Json.validate_with(prefix + nested + "]", JsonLimits(63, -1)),
+       "the general stack preserves exact depth limits")
+}
+
+func object_string_validation(t: Tally) {
+    val prefix = "\{" + "\"k\":\"abc\",".repeat(1100) + "\"end\":"
+    val nested = "\{\"x\":".repeat(64) + "\"\\u0041\"" + "}".repeat(64)
+    val complete = prefix + nested + "}"
+    ok(t, "string object depth", Json.validate_with(complete, JsonLimits(65, -1)) and
+       not Json.validate_with(complete, JsonLimits(64, -1)), "exact depth across a 64-byte block")
+    ok(t, "string object trailing root", not Json.validate(complete + " ".repeat(67) + "\{}"),
+       "only one top-level value")
+    ok(t, "string object malformed", not Json.validate(prefix + "\{\"x\":\"v\",}}") and
+       not Json.validate(prefix + "\"\\uD800\"}"), "object grammar and an unpaired surrogate")
+    ok(t, "string object general values", Json.validate(prefix + "[1,false,\{}]}") and
+       not Json.validate(prefix + "[1e999]}"), "check every type when the last value changes")
+}
+
 func reader(t: Tally) {
     var r = JsonReader("\{\"id\": 7, \"tags\": [\"a\", 2, null], \"x\": \{\"y\": [1, \{\"z\": 1}]}, \"f\": 1.5}")
     var id = 0
@@ -1177,6 +1298,9 @@ func main() {
     writer_boundaries(t)
     multibyte_string_blocks(t)
     vector_stage_two(t)
+    repeated_validation(t)
+    repeated_span_validation(t)
+    object_string_validation(t)
     tape_word_pages(t)
     array_equality(t)
     limits(t)

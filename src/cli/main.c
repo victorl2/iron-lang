@@ -217,7 +217,6 @@ static int ironc_main(int argc, char **argv) {
             test_build = true;
         } else if (strcmp(argv[i], "--emit-c") == 0) {
             emit_c = true;
-            debug_build = true;
         } else if (strcmp(argv[i], "--force-comptime") == 0) {
             force_comptime = true;
         } else if (strcmp(argv[i], "--dump-ir-passes") == 0) {
