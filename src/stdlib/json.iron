@@ -133,6 +133,7 @@ func JsonNative.object_records(storage: rc JsonBuildContext?, bytes: Bytes, star
                                depth: Int, obj: rc JsonObject, var closed: Bool) -> Int {}
 func JsonNative.array_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
                               depth: Int, var values: [Json], var closed: Bool) -> Int {}
+func JsonNative.context_shape(storage: rc JsonBuildContext?, base: Int, slot: Int) -> rc JsonObject? {}
 func JsonNative.start_shape(storage: rc JsonBuildContext?, slot: Int) -> rc JsonObject? {}
 func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: Json) {}
 func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
@@ -1360,6 +1361,11 @@ object JsonRowNumber {
 // first unconsumed byte. The enclosing production consumes delimiters and space.
 object JsonTreeReader {
     var storage: rc JsonBuildContext?
+    // Carry the surrounding field through intervening arrays. It only selects
+    // a possible layout; shaped() checks each key against the actual input.
+    var enclosing_key: Int
+    var replaced_shapes: UInt64
+    var mixed_shapes: UInt64
     var pos: Int
     var ok: Bool
     // Open objects share construction buffers. Closing a nested object takes
@@ -1369,6 +1375,9 @@ object JsonTreeReader {
 
     init() {
         self.storage = null
+        self.enclosing_key = 0
+        self.replaced_shapes = 0
+        self.mixed_shapes = 0
         self.pos = 0
         self.ok = true
         self.keys = []
@@ -1800,6 +1809,7 @@ object JsonTreeReader {
     }
 
     func array(text: String, bytes: Bytes, remaining: Int) -> Json {
+        val scope = self.enclosing_key
         var values: [Json] = []
         var record_misses = 0
         val n = bytes.len()
@@ -1818,6 +1828,7 @@ object JsonTreeReader {
                    (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
                     self.numeric_run(text, bytes, values)
                 } else {
+                    self.enclosing_key = scope
                     values.push(self.value(text, bytes, remaining))
                 }
                 val end = self.pos
@@ -1858,9 +1869,11 @@ object JsonTreeReader {
     func wide_members(text: String, bytes: Bytes, remaining: Int, obj: rc JsonObject) -> Json {
         var record_misses = 0
         while true {
+            val key_at = self.pos
             obj.keys.push(self.key(bytes))
             if not self.ok { return Json.null() }
             val start = self.pos
+            self.enclosing_key = key_at
             obj.values.push(self.value(text, bytes, remaining))
             if not self.separator(bytes, 125) { break }
             if bytes[start] == 123 and obj.values.len() >= 32 and record_misses < 3 and self.storage != null {
@@ -1875,20 +1888,47 @@ object JsonTreeReader {
         return Json(JsonNode.Obj(obj))
     }
 
+    // After two replacements, the first key and depth do not distinguish
+    // the objects in this slot. Learn separate shapes for enclosing fields.
+    //iron:inline
+    func replaced_shape(slot: Int) {
+        if slot >= 0 and slot < 32 {
+            val bit = UInt64(1) << slot
+            self.mixed_shapes |= self.replaced_shapes & bit
+            self.replaced_shapes |= bit
+        }
+    }
+
+    // A collision only selects a candidate. The parser verifies every key.
+    //iron:inline
+    func field_word(bytes: Bytes, quote: Int) -> UInt64 {
+        if quote < 0 or bytes.len() - quote < 9 { return 0 }
+        val word = bytes.load_u64_le_or(quote + 1, 0)
+        val q = word ^ 0x2222222222222222
+        val end = ((q - 0x0101010101010101) & ~q & 0x8080808080808080).trailing_zeros() >> 3
+        if end == 8 { return word }
+        return word & ((UInt64(1) << (end * 8)) - 1)
+    }
+
     // A matching earlier object supplies decoded keys and the destination
     // sizes. Its key list is copied into independent storage. Check every
     // spelling and delimiter before reusing a key.
     func shaped(text: String, bytes: Bytes, remaining: Int, o: rc JsonObject, slot: Int) -> Json {
         val count = o.keys.len()
         for i in range(count) {
+            val key_at = self.pos
             val end = JsonNative.key_end(bytes, self.pos, o, i)
             if end < 0 {
                 JsonNative.shorter_shape(o, i)
                 val result = self.wide_members(text, bytes, remaining, o)
-                if self.ok { JsonNative.remember_shape(self.storage, slot, result) }
+                if self.ok {
+                    self.replaced_shape(slot)
+                    JsonNative.remember_shape(self.storage, slot, result)
+                }
                 return result
             }
             self.pos = end
+            self.enclosing_key = key_at
             o.values.push(self.value(text, bytes, remaining))
             if not self.separator(bytes, 125) {
                 if not self.ok { return Json.null() }
@@ -1897,7 +1937,10 @@ object JsonTreeReader {
             }
         }
         val result = self.wide_members(text, bytes, remaining, o)
-        if self.ok { JsonNative.remember_shape(self.storage, slot, result) }
+        if self.ok {
+            self.replaced_shape(slot)
+            JsonNative.remember_shape(self.storage, slot, result)
+        }
         return result
     }
 
@@ -1910,13 +1953,24 @@ object JsonTreeReader {
         if self.storage != null and self.pos < bytes.len() {
             val w = bytes.load_u64_le_or(self.pos, 0) & 0xffffffff
             slot = Int(((w * 11400714819323198485) >> 59) ^ UInt64(remaining & 31))
-            val candidate = JsonNative.start_shape(self.storage, slot)
-            if candidate != null { return self.shaped(text, bytes, remaining, candidate, slot) }
+            if (self.mixed_shapes & (UInt64(1) << slot)) == 0 {
+                val candidate = JsonNative.start_shape(self.storage, slot)
+                if candidate != null { return self.shaped(text, bytes, remaining, candidate, slot) }
+            } else {
+                val base = slot
+                val first = self.field_word(bytes, self.pos) * 11400714819323198485
+                val parent = self.field_word(bytes, self.enclosing_key) * 1609587929392839161
+                slot = 32 + Int(((first ^ parent) >> 57) ^ UInt64(remaining & 31))
+                val candidate = JsonNative.context_shape(self.storage, base, slot)
+                if candidate != null { return self.shaped(text, bytes, remaining, candidate, slot) }
+            }
         }
         val base = self.members.len()
         while true {
+            val key_at = self.pos
             self.keys.push(self.key(bytes))
             if not self.ok { return Json.null() }
+            self.enclosing_key = key_at
             self.members.push(self.value(text, bytes, remaining))
             if not self.separator(bytes, 125) { break }
             // A wide member list grows in its own allocation. Even a large

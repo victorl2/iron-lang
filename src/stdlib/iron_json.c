@@ -161,13 +161,16 @@ typedef struct {
     Iron_String decoded;
 } JsonOwnedText;
 
+enum { JSON_SHAPE_SLOTS = 32, JSON_CONTEXT_SLOTS = 128 };
+
 enum { JSON_TEXT_FIRST = 16, JSON_TEXT_MAX = 4096, JSON_TEXT_MIN_INPUT = 128 * 1024 };
 
 typedef struct {
     Iron_JsonBuildContext exposed;
     IronRcPage *page;
     const void *thread;
-    Iron_JsonObject *shapes[32];
+    Iron_JsonObject *shapes[JSON_SHAPE_SLOTS];
+    Iron_JsonObject **context_shapes;
     Iron_String source;
     JsonOwnedText *texts;
     uint16_t *text_index;
@@ -184,8 +187,13 @@ static void json_drop_builder(void *ptr) {
     free(state->texts);
     free(state->text_index);
     json_drop_string(&state->source);
-    for (size_t i = 0; i < 32; ++i)
+    for (size_t i = 0; i < JSON_SHAPE_SLOTS; ++i)
         if (state->shapes[i]) iron_rc_release(state->shapes[i]);
+    if (state->context_shapes) {
+        for (size_t i = 0; i < JSON_CONTEXT_SLOTS; ++i)
+            if (state->context_shapes[i]) iron_rc_release(state->context_shapes[i]);
+        free(state->context_shapes);
+    }
 }
 
 Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input) {
@@ -364,10 +372,9 @@ static Iron_JsonObject *json_packed_object(IronRcPage **page, size_t n) {
     return obj;
 }
 
-Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_JsonBuildContext_ handle, int64_t slot) {
-    JsonBuilder *state = json_builder(handle);
-    if (!state || (uint64_t)slot >= 32 || !state->shapes[slot]) return (Iron_Optional_Iron_JsonObject_){0};
-    const Iron_List_Iron_String *keys = &state->shapes[slot]->keys;
+static Iron_Optional_Iron_JsonObject_ json_start_shape(JsonBuilder *state, const Iron_JsonObject *source) {
+    if (!source) return (Iron_Optional_Iron_JsonObject_){0};
+    const Iron_List_Iron_String *keys = &source->keys;
     if (keys->count < 1 || keys->count > 64) return (Iron_Optional_Iron_JsonObject_){0};
     Iron_JsonObject *out = json_packed_object(&state->page, (size_t)keys->count);
     out->values.count = 0;
@@ -377,14 +384,43 @@ Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_Js
     return (Iron_Optional_Iron_JsonObject_){.value = out, .has_value = true};
 }
 
+Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_JsonBuildContext_ handle, int64_t slot) {
+    JsonBuilder *state = json_builder(handle);
+    if (!state || (uint64_t)slot >= JSON_SHAPE_SLOTS) return (Iron_Optional_Iron_JsonObject_){0};
+    return json_start_shape(state, state->shapes[slot]);
+}
+
+/* The enclosing key and first member select a contextual candidate.
+ * Until that context has a representative, use the ordinary candidate. */
+Iron_Optional_Iron_JsonObject_ Iron_jsonnative_context_shape(Iron_Optional_Iron_JsonBuildContext_ handle,
+        int64_t base, int64_t slot) {
+    JsonBuilder *state = json_builder(handle);
+    if (!state || (uint64_t)base >= JSON_SHAPE_SLOTS || slot < JSON_SHAPE_SLOTS ||
+        slot >= JSON_SHAPE_SLOTS + JSON_CONTEXT_SLOTS) return (Iron_Optional_Iron_JsonObject_){0};
+    Iron_JsonObject *source = state->shapes[base];
+    if (state->context_shapes && state->context_shapes[slot - JSON_SHAPE_SLOTS])
+        source = state->context_shapes[slot - JSON_SHAPE_SLOTS];
+    return json_start_shape(state, source);
+}
+
 void Iron_jsonnative_remember_shape(Iron_Optional_Iron_JsonBuildContext_ handle, int64_t slot, Iron_Json value) {
     JsonBuilder *state = json_builder(handle);
-    if (!state || (uint64_t)slot >= 32 || value.node.tag != Iron_JsonNode_TAG_Obj) return;
+    if (!state || (uint64_t)slot >= JSON_SHAPE_SLOTS + JSON_CONTEXT_SLOTS || value.node.tag != Iron_JsonNode_TAG_Obj) return;
     Iron_JsonObject *obj = value.node.data.Obj._0;
     if (obj->keys.count < 1 || obj->keys.count > 64) return;
+    Iron_JsonObject **target;
+    if (slot < JSON_SHAPE_SLOTS) {
+        target = &state->shapes[slot];
+    } else {
+        if (!state->context_shapes) {
+            state->context_shapes = calloc(JSON_CONTEXT_SLOTS, sizeof(*state->context_shapes));
+            if (!state->context_shapes) return;
+        }
+        target = &state->context_shapes[slot - JSON_SHAPE_SLOTS];
+    }
     iron_rc_retain(obj);
-    if (state->shapes[slot]) iron_rc_release(state->shapes[slot]);
-    state->shapes[slot] = obj;
+    if (*target) iron_rc_release(*target);
+    *target = obj;
 }
 
 void Iron_jsonnative_shorter_shape(Iron_JsonObject *obj, int64_t count) {

@@ -340,6 +340,28 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func contextual_objects(t: Tally) {
+    val left = "\{\"identifier\":1,\"city\":\"Recife\",\"city\":\"Lima\"}"
+    val right = "\{\"identifier\":2,\"point\":\{\"x\":-0.0},\"name\":\"right\"}"
+    val wrapper = "\{\"area\":[" + left + "],\"artist\":[" + right + "]}"
+    val prefix = "[" + ("0," + wrapper + ",").repeat(75)
+    val changed = "\{\"area\":[\{\"identifier\":3,\"extra\":false}],\"artist\":[" + left + "]}"
+    val root = parsed(prefix + changed + "]")
+    val a = root.at(143).get("area").at(0)
+    val b = root.at(143).get("artist").at(0)
+    ok(t, "contextual object layouts retain order and type", a.len() == 3 and a.get("city").string_or("") == "Lima"
+       and b.get("point").get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+       "same starting key and depth in different array fields")
+    a.set("city", Json.str("changed"))
+    ok(t, "contextual object layouts own their fields", root.at(145).get("area").at(0).get("city").string_or("") == "Lima"
+       and b.get("name").string_or("") == "right", "mutating one occurrence preserves its siblings")
+    ok(t, "contextual object layouts validate unexpected keys", root.at(150).get("area").at(0).get("identifier").int_or(0) == 3
+       and root.at(150).get("artist").at(0).get("city").string_or("") == "Lima", "a different shape under the same field")
+    val bad = Json.parse(prefix + "\{\"area\":[\{\"identifier\" 4}]}]")
+    ok(t, "contextual layouts preserve diagnostic offsets", bad.error != 0 and bad.offset >= prefix.byte_len(),
+       "malformed punctuation in the final child")
+}
+
 func repeated_flat_records(t: Tally) {
     val name = "repeated field with independent ownership"
     val shared = "long text with a newline\n, an escaped quote \" and Unicode ∫ ".repeat(18)
@@ -666,6 +688,7 @@ func main() {
     parsed_integer_batches(t)
     nested_numeric_runs(t)
     learned_records(t)
+    contextual_objects(t)
     repeated_flat_records(t)
     repeated_parsed_text(t)
     numbers(t)
