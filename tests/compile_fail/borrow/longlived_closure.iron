@@ -1,0 +1,23 @@
+-- B4: a closure that holds a pointer to a local, kept in a global list.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+var hooks: [func() -> Int] = []
+
+//iron:borrow
+func install() {
+    val x = P(1)
+    val p = &x
+    hooks.push(func() -> Int {
+        return p.hp
+    })
+}
+
+func main() {
+    install()
+    println("{hooks.len()}")
+}

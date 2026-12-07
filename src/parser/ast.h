@@ -208,6 +208,7 @@ typedef struct {
 /* Compiler hints recorded from `//iron:<hint>` directives (manual 1.2):
  * code-generation facts that never change what a program does.
  *   IRON_HINT_INLINE / NOINLINE / COLD   on a func or method (hints field)
+ *   IRON_HINT_BORROW / NOBORROW          on a func, method or object
  *   align                                on an object, field, val or var:
  *                                        the alignment in bytes, or
  *                                        IRON_ALIGN_CACHELINE; 0 = none */
@@ -215,6 +216,11 @@ enum {
     IRON_HINT_INLINE   = 1u << 0,
     IRON_HINT_NOINLINE = 1u << 1,
     IRON_HINT_COLD     = 1u << 2,
+    /* Borrow-check enforcement, on a func, a method or an object
+     * (analyzer/borrow_config.h). Unlike the hints above these can make the
+     * compiler reject a program; an accepted one behaves the same without. */
+    IRON_HINT_BORROW   = 1u << 3,
+    IRON_HINT_NOBORROW = 1u << 4,
 };
 
 enum {
@@ -337,6 +343,9 @@ typedef struct Iron_ObjectDecl {
      * implements_names still holds them. The visibility check of an
      * interface named in an `impl` list reads where it was written (#842). */
     int           patch_implements_count;
+    /* IRON_HINT_BORROW / IRON_HINT_NOBORROW above the object: the default
+     * for the methods and blocks declared in its body. */
+    uint8_t       hints;
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -425,6 +434,11 @@ typedef struct {
     /* `static func` in an interface body: a function of the implementing
      * type, called as `T.f(args)` (no receiver). */
     bool               is_static;
+    /* A hash of the declaration's tokens, set by the parser: kinds and
+     * texts, comments and layout left out. 0 when the parser could not tell
+     * which tokens are the declaration's. The borrow checker's result cache
+     * keys on it (analyzer/borrow_cache.h). */
+    uint64_t           token_hash;
 } Iron_FuncDecl;
 
 typedef struct {
@@ -520,6 +534,7 @@ typedef struct {
      * receiver. is_receiver_form is true (it was declared in a body) but
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
+    uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
 } Iron_MethodDecl;
 
 /* Number of leading entries of md->params that are the receiver: 1 for a

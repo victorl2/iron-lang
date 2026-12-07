@@ -55,6 +55,7 @@ nocopy object Box[T] {
 -- Allocates value on the heap and returns an owning Box[T].
 -- Wraps iron_heap_alloc (Phase 19 substrate) via Iron_Box_<T>_new generated helper.
 -- Emit: compiler-builtin dispatch in typecheck.c; Iron_Box_<T>_new in emit_ensure_box.
+//iron:summary value>result
 func Box.new[T](value: T) -> Box[T] {}
 
 -- Box.null() -> Box[T]
@@ -73,6 +74,7 @@ func Box.null[T]() -> Box[T] {}
 -- binds the receiver implicitly through the `boxed.m()` call site + the by-name
 -- dispatch / emit_ensure_box synthesis. The compiler intercepts the method by
 -- name (unwrap/free/is_null) on Box[T] values, so no surface self is needed.
+//iron:summary &self>result
 func Box.unwrap[T]() -> *var unchecked T {}
 
 -- Box.free()   (receiver-form: boxed.free(), or associated Box.free(b))

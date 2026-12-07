@@ -1,0 +1,357 @@
+# Borrow checking: invariants
+
+What a `verified` stamp says about a function (manual 6.9), and which part
+of the implementation keeps each part of it. The design, with the reasons
+for what was left out, is `docs/plans/2026-12-05-borrow-checker-design.md`.
+
+## The guarantee
+
+A function stamped `verified` does not, in its own body, do any of the
+following, as far as the flows listed under "Not followed" allow:
+
+1. obtain raw memory or call C directly (B5, `E0374`);
+2. use a binding after it was freed, awaited or taken (B2, `E0375`);
+3. use or return a value that borrows from storage that has ended, or
+   leave one in storage of its caller (B1, `E0376`);
+4. change a list, a map or a set, itself or through a function it calls,
+   while it is iterated or one of its elements is held by a call (B3,
+   `E0377`);
+5. store a value that borrows from a local in a global or an `rc` object
+   (B4, `E0378`);
+6. share with another thread a value that is not safe to share, or reach a
+   mutable global from a task without a lock (B7, `E0379`, `E0380`).
+
+It says nothing about what the function calls, beyond the callee's
+summary, and nothing about foreign or vouched code. *Fully verified*
+(`Iron_BorrowFunc.fully_verified`, computed by `borrow_reach.c` after the
+rules on every build) adds that no Iron function reachable through calls is
+unverified; `strict` reports the first call out of strict code that breaks
+it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
+is never cached and does not change the caller's stamp. Calls the compiler
+inserts are edges too. `to_string()` of an interpolation and a deferred
+call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
+Map or Set key have no node: a unit gets one edge to each such block of
+every type one of its expressions has (`type_units`, through fields,
+elements, payloads and handles), anchored at the first expression of that
+type. A new inserted call (an operator method, an iterator protocol) needs
+an edge there. The report's foreign boundary is the set of bodiless
+functions reached from the package, built-in functions included
+(`Iron_BorrowResult.foreign`), and each function's own bodiless callees
+(`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
+view or a function on the default summary is marked `assumed`
+(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing. The checker never
+removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
+stamp says.
+
+## I1. Analysis and enforcement are separate
+
+Every unit (function, method, test block, global initializer) is analyzed
+on every build, whatever the settings. `borrow_config.c` resolves one
+enforcement per unit (hint, object hint, command line, manifest, off), and
+`iron_borrow_violation_labeled` in `borrow.c` is the only place that turns
+a violation into a diagnostic: it does so only for an enforced unit, and
+otherwise records the first violation with the stamp. A rule never looks at
+the enforcement, so a function's stamp does not depend on the flags it was
+built with, apart from `vouched`.
+
+## I2. A rule reports through one door
+
+Rules (`borrow_raw.c`, `borrow_consume.c`, `borrow_loans.c`,
+`borrow_structural.c`, `borrow_threads.c`) are called from `run_rules()`
+in `borrow.c` and report only through `iron_borrow_violation[_labeled]`.
+This is what lets the cache replay a function's violations without running
+the rules, and what keeps `ironc check` and the language server identical.
+
+One bug gets one report. Where two rules could both report a store, the
+more specific one does, and the other stays silent:
+
+| Store | Reported as | Not as | Pinned by |
+|---|---|---|---|
+| a view kept in a field, a global or an `rc` object | `E0369`, on every build | `E0378` (`report_long` returns for a view and for an object with a view field) | `longlived_stored_view`, and every `E0369` fixture in `borrow_corpus.sh` |
+| a pointer to a local sent on a channel, also when the channel is a global or outlives the local | `E0379` (B7) | `E0378`, `E0376` | `longlived_channel_send`, `thread_send_pointer`, `longlived_global_channel_send`, `longlived_channel_outlives_local` |
+| a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
+| a list given a second owner, a `nocopy` value captured | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh` |
+
+The loan rule does not follow a channel as the holder of a pointer or a
+view sent on it when the thread rule reports that send
+(`iron_borrow_send_crosses_threads`). So a channel that is itself a global
+(`longlived_global_channel_send`) and a channel that outlives the local
+whose address it was sent (`longlived_channel_outlives_local`) are `E0379`
+only, not also `E0378` or `E0376`. A channel that never leaves its thread
+is not reported by B7 and is followed like any other holder.
+
+## I3. One traversal order
+
+The rules that follow values through a function are clients of
+`borrow_flow.c`. The engine owns the order of evaluation, the joins at
+branches, the loop fixed points, and the exits of a block: deferred
+statements run at every exit, then the block's locals end in reverse order
+of declaration, on fall-through, `return`, `break` and `continue`. A rule
+that walked the tree on its own would have to get these right again.
+A client must not report while `iron_flow_final()` is false: the state of
+a loop body is not final until the fixed point is reached.
+
+## I4. A call is read through the callee's summary only
+
+`borrow_loans.c` reads a call through `call_effect`, which reads the
+callee's entry in the summaries table (`borrow_summary.c`): declared with
+`//iron:summary` or inferred by `borrow_infer.c`. Three facts
+beyond the flows are part of the summary's text as well, so they survive a
+library stub: for a
+parameter that holds a function, whether the body may call it and which
+other parameters it may use afterwards (`calls(f: a b)`, read off the body
+by `borrow_callorder.c`, read by B1 at a call that is given a lambda);
+whether a self-guarding global is reached (`globals(guarded)`, read by the
+`rc` rule: a place a second handle could be put); and whether a pointer to
+a list element was left in a parameter's storage (`stale(a)`, recorded by
+`settle_elements` and `report_long` in inference, applied by `apply_call`
+as a "may" dangle of the argument's row). Two more are per parameter:
+`writes(a)`, a field of what the parameter is rooted at may be assigned
+(recorded at an assignment and handed up through calls by `own_writes`;
+`iron_borrow_summary_writes_slot` reads it, so a method called on a global,
+or a function given `&global`, writes the global for B7), and `result>a`,
+the result stands for the parameter (declared only: a lock guard and its
+lock; `lent_from` in `borrow_loans.c` makes a store into the guard a store
+into the lock, or into a global lock as B4). A store by a call is added to
+what the destination held, except under `replaces(a>b)`: read off a method
+whose last statement on every path assigns a parameter to the only field
+of the receiver that can hold a borrow, and which neither reads that field
+nor mentions `self` as a whole before (`iron_borrow_replaces_infer`), or
+declared (`MutexGuard.set`, `RWWriteGuard.set`). `apply_call` then replaces
+the loans of a local named whole (`whole_local`), and of the lock a guard
+stands for, and the receiver is not a use of what it held
+(`classify_ident`), as with an assignment to the local. It is a fact of one
+body, so it is not joined into an interface signature, and a summary
+being inferred never drops a loan. Stub format 3 carries it with
+`writes(a)` and `result>a`. A call resolves to a
+function, a method of the receiver's type, the `init` of a constructed
+type or, for a type of the runtime, its `new` stub (`Mutex(v)`), and for a
+list to a method the library declares (`func [T].map`). A pointer passed
+to a parameter of a generic type is the value itself: what the summary
+says the value carries includes what the pointer points to. Built-in methods with
+no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
+the rules themselves; `borrow_builtins.c` holds their summaries as a table
+that no rule reads yet. A declaration of a library stub carries the stamp
+and summary its library's build wrote (`borrow_stub.c`); no rule runs on
+it. B3 is the exception to "summary only", and both of its readings of a
+callee's body are part of the cache key: whether the callee only calls a
+function parameter (`iron_borrow_param_only_called`), and which lists the
+callee changes, as paths from its parameters, receiver and globals
+(`borrow_structural.c`).
+
+Inference runs the same loan analysis as B1 with the parameters as
+origins, callees before callers, recursion groups until nothing changes.
+Summaries only grow during that fixed point, which is why it terminates.
+
+A summary also carries the globals the function may read and may write, as
+two sets of declarations sorted by name (`read_globals`,
+`written_globals`), each entry with the function whose body touches the
+global; `--report-borrow` prints them as `globals(r: g h)` and
+`globals(w: g h)`. A global that guards itself (a lock, a channel, an
+atomic) is never listed. A call adds the callee's sets to the caller's, so
+the set of a function covers everything it can reach through calls that
+have a summary. The flags `reads_globals` and `writes_globals` are what a
+declared `globals(r|w|rw)` states: globals the summary cannot name. B7
+reads all of it for a call made by a task (`check_call_globals` in
+`borrow_threads.c`): a written global is `E0380`, a read one is `E0380`
+when some function writes it (the program-wide scan `build_written`, whose
+hash is in the key of every function that starts a task). The names and
+the touching function are part of the summary's signature in the cache
+key.
+
+`main_thread` is the label of the function that must run on the main
+thread, NULL for one that runs anywhere. A stub declares it
+(`main-thread`), and a function takes it from a callee it calls outside a
+closure or a spawn of its own: a lambda may be handed to the main thread,
+and a task is reported where it is started. B7 reports a call by a task
+to either, once per called function, and not a call in a lambda the task
+only builds. The label is in the report, so it is in the summary's
+signature. raylib's 264 window, input and drawing stubs carry it; the
+classification, and what it leaves out, are in
+[BORROW-STDLIB-STUBS.md](BORROW-STDLIB-STUBS.md#raylib-and-threads).
+
+## I5. Silence over a guess
+
+Where a rule cannot decide, it does not report. A report on a correct
+program is a bug; a missed report is a documented gap, and the run-time
+check still catches it. The gaps are listed below and in the manual
+(6.9.12). This is tested, not scanned by hand:
+
+| Gate | What it holds |
+|---|---|
+| `tests/integration/borrow_corpora.py` (`test_borrow_corpora`) | every `.iron` file under `tests/` and `examples/` under `--borrow-check=on`: the trap corpus (`borrow_corpora/traps.txt`: each fixture written to show a memory error, with the codes reported or the reason it is missed) and the acceptance corpus (`rejections.txt`: every correct program that is rejected, with its class). A changed report fails until the manifests are regenerated with `--update` |
+| `tests/integration/borrow_stdlib_gate.py` (`test_borrow_stdlib_gate`) | no standard library function unverified, verified counts per module not below `borrow_stdlib/baseline.txt`, the vouched list pinned, every module covered |
+| `tests/integration/borrow_stdlib_summaries.sh` and `tests/compile_fail/borrow/stdlib/` | the declared summaries of the runtime stubs: their number and text, and one rejected program per declaration. The review behind them is `docs/dev/BORROW-STDLIB-STUBS.md` |
+| `tests/integration/borrow_tsan.sh` (`test_borrow_tsan`, and a step of `tsan.yml`) | every thread fixture B7 accepts, built with the thread sanitizer and run: no report. Skipped where the C compiler has no usable libtsan |
+| `tests/integration/borrow_cache_corpus.sh` | I6 |
+| `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
+| `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
+| `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict` |
+
+## I6. The cache changes nothing
+
+A cached result is the list of a function's violations, keyed on
+everything the rules read (`borrow_cache.c`; the inputs are listed in
+`docs/compiler_architecture.md`). Replaying it goes through the same door
+as I2, under the current enforcement. `tests/integration/
+borrow_cache_corpus.sh` requires identical reports and diagnostics
+uncached, cold and warm for every borrow fixture. A change to a rule, to
+the summary format or to what a rule reads must bump
+`IRON_BORROW_RULES_VERSION`.
+
+## Cost
+
+`scripts/bench_borrow_check.py build/ironc --markdown` measures the pass
+on a fixed corpus: the two standard-library fixtures (every module
+imported) and every program under `examples/`. Times are milliseconds,
+medians of 15 runs of `ironc check` with a release build on Linux x86-64
+(24 cores, load average about 2 while it ran). The pass columns are the
+CPU time of the borrow pass alone, summary inference included; "check" is
+the wall time of the whole process. "Table" says whether the program is
+large enough to keep stored results (below).
+
+| Program | Functions | Table | Check, off | Pass, no cache | Pass, cold | Pass, warm |
+|---|---|---|---|---|---|---|
+| `borrow_stdlib/all_modules.iron` | 388 | yes | 36.3 | 5.82 | 6.87 | 3.49 |
+| `borrow_stdlib/raylib.iron` | 34 | no | 15.6 | 0.53 | 0.54 | 0.53 |
+| `examples/http_crud/client.iron` | 14 | no | 5.9 | 0.23 | 0.23 | 0.23 |
+| `examples/http_crud/client_verify.iron` | 14 | no | 3.9 | 0.19 | 0.27 | 0.20 |
+| `examples/http_crud/server.iron` | 32 | no | 7.6 | 0.43 | 0.43 | 0.44 |
+| `examples/model_viewer/model_viewer.iron` | 34 | no | 16.0 | 0.65 | 0.65 | 0.65 |
+| `examples/networking/file_operations.iron` | 5 | no | 2.9 | 0.21 | 0.21 | 0.21 |
+| `examples/networking/http_keep_alive.iron` | 18 | no | 3.9 | 0.36 | 0.36 | 0.26 |
+| `examples/networking/https_client.iron` | 17 | no | 3.4 | 0.27 | 0.31 | 0.32 |
+| `examples/networking/https_server.iron` | 17 | no | 3.5 | 0.27 | 0.27 | 0.28 |
+| `examples/networking/rest_server.iron` | 18 | no | 4.1 | 0.28 | 0.30 | 0.32 |
+| `examples/networking/websocket_client.iron` | 17 | no | 4.0 | 0.26 | 0.32 | 0.34 |
+| `examples/networking/websocket_echo_secure_server.iron` | 18 | no | 4.1 | 0.33 | 0.33 | 0.46 |
+| `examples/networking/websocket_echo_server.iron` | 18 | no | 4.0 | 0.38 | 0.31 | 0.33 |
+| `examples/pong/pong.iron` | 34 | no | 27.9 | 0.75 | 0.74 | 0.75 |
+| `examples/post_fx/post_fx.iron` | 34 | no | 16.6 | 0.71 | 0.72 | 0.71 |
+| `examples/raylib_showcase/raylib_showcase.iron` | 34 | no | 16.5 | 0.82 | 0.82 | 0.81 |
+| `examples/rotating_cube/rotating_cube.iron` | 34 | no | 15.1 | 0.61 | 0.62 | 0.61 |
+| all 18 | | | 191.4 | 13.09 | 14.30 | 10.94 |
+
+What the numbers say:
+
+- The pass is 6.8% of an unchecked `check` over the corpus, and under
+  1 ms on every example.
+- The stored results pay where they are used: 5.82 ms to 3.49 ms warm on
+  the standard-library fixture, and 1.18 times the uncached pass on the
+  first run, when the keys are made and the table is written.
+- A program of fewer than 64 functions (`IRON_BORROW_CACHE_MIN_FUNCS`)
+  keeps no table, so its three pass columns are the same run: every
+  example is one.
+
+Where the time of the large fixture goes, from the breakdown
+`IRON_BORROW_TRACE=1` prints after the totals (milliseconds):
+
+| | Summaries | Keys | Rules | Table read | Table write | Reach |
+|---|---|---|---|---|---|---|
+| no cache | 1.6 | 0 | 3.3 | 0 | 0 | 0.5 |
+| cold | 1.6 | 0.8 | 3.4 | 0.02 | 0.13 | 0.4 |
+| warm | 1.6 | 0.8 | 0.02 | 0.05 | 0 | 0.4 |
+
+The stored results save the rules and nothing else: summaries are inferred
+on every build, since the keys read them. A key costs about a quarter of
+running the rules on its function, and opening, reading and writing the
+file a fixed tenth of a millisecond. On `examples/pong/pong.iron` that was
+0.17 ms of keys and 0.09 ms of writing against 0.17 ms of rules, so a
+table made the first run slower and no later run faster; before the
+threshold a cold cache cost 1.6 times no cache over this corpus. The
+threshold is where the saving is clear of the fixed cost, and it applies
+to the table on disk only: the language server's table has no file.
+
+`test_borrow_cost` runs the script in the test suite with wide limits
+(the uncached pass at most half of the unchecked check over the corpus, no
+single pass over 250 ms, the warm pass at most 1.25 times and the cold
+pass at most 1.75 times the uncached one), so it fails on a rule that
+becomes quadratic, or on stored results that stop paying, and not on a
+loaded machine.
+
+## Nothing set changes nothing
+
+With no flag, manifest key or hint the compiler must behave as it did
+before the checker existed. `scripts/compare_compiler_output.sh OLD NEW
+CORPUS OUT` runs two compiler builds over every `.iron` file under
+`tests/` and `examples/` of a tree and compares the output and exit status
+of `check`, and the C that `build --emit-c` writes for each file the old
+compiler accepts. Against `main` at 4e8bf0f3, over `main`'s 2,291 files:
+
+| | Files |
+|---|---|
+| accepted, C byte-identical | 1,705 |
+| rejected, diagnostics byte-identical | 585 |
+| different | 1 |
+
+The one difference is `tests/integration/diagnostics/iron_hints.iron`,
+whose `W0617` help text lists the known hints and so now names `borrow`,
+`noborrow` and `summary`. The comparison was run twice: with both
+compilers reading `main`'s standard library, and with each reading its
+own, ignoring the path and line number of standard-library sites in the C
+(`NORMALISE=1`). The second matters because the hints and comments added
+to `src/stdlib` move later lines down, which changes the line a run-time
+error in the library reports and nothing else: the diff of `src/stdlib`
+against `main` is 39 added lines, every one a `//iron:` hint or a comment,
+so no library function was rewritten and no benchmark can move.
+
+## Not followed
+
+The gaps, by rule; each is covered by a run-time check.
+
+| Rule | Not followed |
+|---|---|
+| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
+| B1, the other way | a store by a call is added to what the destination held unless the callee is shown to replace it (`replaces(a>b)`). A setter that assigns on one path only, that does something after the assignment, that reads the field first, whose object has a second field that can hold a pointer, or that is called through a pointer, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
+| B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
+| B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
+| B4 | a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
+| B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's text buffers, random generator and table of playing sounds: a lone task that uses them is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
+| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+
+## What closing the remaining gaps would take
+
+Each row of the table above that is still open, with what the checker
+would have to know, where that knowledge could come from, the risk of
+rejecting a correct program, and a rough size. "Annotation" means a new
+`//iron:` hint or summary item; none of these needs lifetime syntax.
+
+| Gap | What must be known | Where it could come from | Risk of a false rejection | Size |
+|---|---|---|---|---|
+| A closure a callee keeps and runs later (B1, B3, B4) | *when* the kept closure runs: which later call of the keeper calls it | a summary item per method, "calls the function kept in `self`" (`calls(self.cb)`), inferred from the body like `calls(f)`; the caller then applies the closure's effects at that later call. The keeper is already known (`f>self`, used by B2). | low for a keeper that is a local; a keeper stored in a list or passed on loses track and must stay silent | medium: one summary item, a table from keeper to the lambdas it may hold, about 300 lines in `borrow_loans.c` and `borrow_callorder.c` |
+| A closure read from a field, a parameter or a list and called (B1) | which lambda the function value is | nothing local: the value may be any closure of its type. A whole-program pass could list the lambdas that reach a field, but one unknown writer makes the set open | high unless every writer of the place is seen; an interface instead of a function value gives the checker the implementors | large, and it changes the "one function at a time, callee summaries only" structure (I4) |
+| A lambda that stores its own parameter in a global, passed to a callee (B4) | what the callee passes to the function it is given: a pointer to its own local, to an element, to a parameter | a summary item for function-typed parameters, "calls `f` with a pointer that ends with the call" (`calls(f: &local)`), inferred where the callee calls it; the lambda's own summary already says its parameter escapes | none when both sides are inferred from bodies | medium: lambdas need summaries of their own (today only declarations have one), about 250 lines |
+| An `rc` object with more than one handle (B1, B7) | that every handle is gone | the handles are values that can be anywhere, so only two shapes are decidable: all holders are locals of one function (a counted set of rows instead of one column), and a handle received as a parameter, which can never be shown to be the last. The first is an extension of `rc_candidate`; the second needs the caller to promise uniqueness, which Iron has no way to say. A `unique rc` type, or a `//iron:summary unique(a)`, would be a language decision | low for the set-of-locals form; the parameter form cannot be done without the promise | set of locals: medium, about 200 lines; unique handles: a language change |
+| A pointer into a narrowed `var` after it was assigned a non-null value (B3) | nothing: the storage holds the new value, so the pointer is valid and reads the new value | this is not a memory error; it stays out by design | – | – |
+| A pointer to a captured `val` kept by the enclosing function; a captured `var` whose cell ends before the function (B1) | the life of the closure's own copy or cell | the closure value would have to be an origin: one column per lambda that captures, ended where the closure value dies. The flow engine can do this when the closure is held by a local; a closure that escapes has no end to follow | low | medium: about 200 lines, mostly in `scan_visit` and `ls_scope_exit` |
+| A `drop` value reached through an `rc` handle or a pointer (B1) | when the object is destroyed | the same knowledge as "every handle is gone", above | – | follows from the `rc` row |
+| A `drop` value in a generic container (`Box[T]`, `Map[K, V]`) (B1) | that the container drops what it holds, in which order | the instantiated element types, which the type of the binding has (`object.elem`); the order is the container's and is in C | low | small: extend `type_has_drop` to the type arguments, about 30 lines, once it is confirmed against the runtime that every library container drops its elements |
+| A guard kept in a `var`, a field, or passed to a function (B1) | which lock the guard belongs to | `result>a` is already declared on `lock()`; the relation is only followed for a `val` and for the call itself. A guard passed on would need "this parameter is a guard of that one" in the callee's summary | low | small for `var` (the guard may be one of several locks: a set), medium for parameters |
+| A handle at an index with a call, a field or a division; a handle returned by a call (B2) | that two index expressions are equal, or which handle a call returns | value numbering for pure expressions (fields of locals not written in between, calls of functions whose summary says they read no global and write nothing); for a returned handle, a summary item "returns the handle in `a[i]`" | low for fields; calls need a purity fact the summaries do not have | small for fields (about 60 lines in `index_known`), medium with purity |
+| A lambda kept by a function value, or by a function without a body and without a summary (B2) | what the unknown callee does with it | only a declaration: `//iron:summary` on the extern function. A function value's type would have to carry a summary, which is lifetime syntax by another name | – | no change proposed; `--report-borrow=json` now lists the bodiless functions that are taken on trust (`"summary": "assumed"`) |
+| An interface variable replaced during one of its methods, other than by a closure the method runs (B3) | that the method, or something it calls, assigns the variable | the variable is a global or is reached through a pointer the method holds: a summary item "assigns the interface variable it is called on" is `writes(self)` when the receiver is the variable's own storage. For a global it is `globals(w: g)` already; the missing step is to compare the global written with the receiver of the running call | low | small: about 50 lines in `borrow_structural.c` |
+| Lists reached through a pointer stored in an object, or through a function value (B3) | which list the stored pointer points to | the loan state has it for locals (the row of the object carries the column of the list); the structural pass works on paths, not on the loan state. Moving B3's "changed while borrowed" check onto the loan state would cover it | low | medium: B3 and B1 would share one state, a refactor of `borrow_structural.c` |
+| A second holder of an `rc` handle that is a field, an element or an argument (B7) | that two expressions are the same handle | the same as the `rc` row: only decidable for locals | low | follows from the `rc` row |
+| A global written through a pointer to it that was stored first (B7) | which global the stored pointer points to | a points-to fact per stored pointer; B4 already forbids storing a pointer to a *local* in a long-lived place, so the pointer can only be to another global or to heap storage. A summary item "`a` may point to the global `g`" would be needed for each place it is stored in | medium: any imprecision here reports a race that is not one | large |
+| A read through a callee declared `globals(r)` without names (B7) | which globals | the declaration: write `globals(r: g h)`. Nothing to infer | – | none: a documentation matter |
+| Closures, interface values and generic values counted as safe to share (B7) | what the value captures or contains | for a closure written in the same function the captures are known and are already checked; for a function value, an interface value or a `T`, the static type says nothing. A `sendable` bound on type parameters and on function types would be a language change | – | a language change |
+| Resources of a C library ended by a call (a raylib `Image` after `unload()`) | that the call ends the value | a summary item `consumes(a)` read by B2. It was left out because the standard library's own handles are plain values that are copied freely, so "used after it was consumed" would reject programs that use a copy. It is sound only for a type that cannot be copied: declaring the raylib resource types `nocopy` first makes `consumes(self)` exact | none once the type is `nocopy`; making it `nocopy` rejects programs that copy an `Image` today | small for the rule (about 80 lines in `borrow_consume.c`), plus the decision on the raylib types |
+| Strict mode: types of a format 1 stub; over-counting of `drop` and `copy` in formats 2 and 3 | the blocks of each type | rebuild the library with the current compiler (format 3). Exact stamps per block instead of the join need the stub to list each type's fields' types, which it does | none: over-counting only makes "fully verified" harder to get | small |
+| Foreign code (C, `//iron:noborrow` bodies, declared summaries) | what the code does | outside the language. `--report-borrow=json` names every bodiless function the package reaches and marks those whose default summary is an assumption | – | – |
+
+Three of these are decisions and not work: unique `rc` handles, a
+`sendable` bound, and `nocopy` for C resources. The rest are extensions of
+what is there, and each can be judged the way the others were: write the
+program, see it fail at run time, add the rule, and let the trap and
+acceptance corpora say whether anything correct is now rejected.
+
+## The editor
+
+The language server runs the same pass (in-memory cache, no disk). A
+violation's second location is sent as `relatedInformation`
+(`src/lsp/facade/diagnostics.c`), hover on a function shows its stamp, `(fully)` when it is fully verified,
+and, when it is not the default, its summary (`src/lsp/facade/hover.c`, read
+from the analysis through `IronLsp_CompileRequest.borrow_out`), the
+`//iron:` completions include `borrow`, `noborrow` and `summary`, and
+`E0374` has a quick fix that inserts `//iron:noborrow`
+(`quickfix_borrow_raw.c`).

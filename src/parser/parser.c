@@ -502,6 +502,69 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` it is for");
             continue;
         }
+        uint8_t bhint = (vl == 6 && memcmp(v, "borrow", 6) == 0) ? IRON_HINT_BORROW
+                      : (vl == 8 && memcmp(v, "noborrow", 8) == 0) ? IRON_HINT_NOBORROW : 0;
+        if (bhint) {
+            /* On a patch the hint would be ambiguous: its methods are
+             * flattened next to the target's, so each takes its own. */
+            uint8_t *hp = n->kind == IRON_NODE_FUNC_DECL ? &((Iron_FuncDecl *)n)->hints
+                        : n->kind == IRON_NODE_METHOD_DECL ? &((Iron_MethodDecl *)n)->hints
+                        : (n->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)n)->is_patch)
+                              ? &((Iron_ObjectDecl *)n)->hints
+                        : NULL;
+            if (hp && !dirs[i].trailing) {
+                bool had_both = (*hp & IRON_HINT_BORROW) && (*hp & IRON_HINT_NOBORROW);
+                *hp |= bhint;
+                if (!had_both && (*hp & IRON_HINT_BORROW) && (*hp & IRON_HINT_NOBORROW))
+                    iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
+                                   IRON_ERR_BORROW_CONFIG, sp,
+                                   "`//iron:borrow` and `//iron:noborrow` contradict each other",
+                                   "keep one of them");
+                continue;
+            }
+            if (p->quiet_hints) continue;
+            snprintf(msg, sizeof(msg),
+                     "`//iron:%.*s` applies to a function, a method or an object", (int)vl, v);
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
+                           IRON_WARN_UNKNOWN_IRON_HINT, sp,
+                           iron_arena_strdup(p->arena, msg, strlen(msg)),
+                           "move it directly above the `func` or `object` it is for");
+            continue;
+        }
+        if (vl >= 7 && memcmp(v, "summary", 7) == 0 &&
+            (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
+            /* A declared borrow-check summary. The text stays in the
+             * declaration's directives; iron_borrow_summaries_build reads
+             * and validates it, since that needs to know whether the
+             * function has an Iron body. */
+            if (!dirs[i].trailing &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           dirs[i].trailing
+                               ? "`//iron:summary` must be above the function it describes"
+                               : "`//iron:summary` applies to a function or method with no Iron body",
+                           "move it directly above an `extern func` or a stub declaration");
+            continue;
+        }
+        if (vl >= 5 && memcmp(v, "stamp", 5) == 0 &&
+            (vl == 5 || v[5] == ' ' || v[5] == '\t')) {
+            /* The stamp a library's build recorded in its stub. Like a
+             * summary it stays in the directives: iron_borrow_stub_check
+             * validates it, since only a stub may carry one. */
+            if (!dirs[i].trailing &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
+                 n->kind == IRON_NODE_OBJECT_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           dirs[i].trailing
+                               ? "`//iron:stamp` must be above the function it describes"
+                               : "`//iron:stamp` applies to a function, a method or an object of a library stub",
+                           "the compiler writes it in the `.iron-stub` of a library");
+            continue;
+        }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {
             const char *av = v + 6;
             size_t al = vl - 6;
@@ -537,7 +600,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, align=N, target=LEVEL, multiversion=LEVEL,...");
+                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, summary, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 
@@ -7443,6 +7506,97 @@ static Iron_Node *iron_parse_decl_impl(Iron_Parser *p, bool is_private, bool is_
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
+/* ── Token hash of a function or method ──────────────────────────────────── */
+
+static bool tok_before(const Iron_Token *t, uint32_t line, uint32_t col) {
+    return t->line < line || (t->line == line && t->col < col);
+}
+
+/* The first token of [lo, hi) at or after (line, col). One top-level
+ * declaration lies in one file, so its tokens are in position order. */
+static int tok_lower_bound(const Iron_Parser *p, int lo, int hi, uint32_t line, uint32_t col) {
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (tok_before(&p->tokens[mid], line, col)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* Records on a function or method the hash of its own tokens: what it
+ * says, not where or how it is laid out. Comments are not tokens. Runs of
+ * newlines count as one, since a newline can end a statement.
+ *
+ * `d` was produced by the top-level declaration whose tokens are
+ * [first, end). A method written in an object's body gets the part its
+ * span and its body's cover; a declaration with no usable span (a
+ * synthesized `init`) gets the whole range, which holds everything it was
+ * made from. */
+static void iron_set_token_hash(Iron_Parser *p, Iron_Node *d, int first, int end) {
+    if (!d) return;
+    uint64_t *slot;
+    Iron_Node *body;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        slot = &((Iron_FuncDecl *)d)->token_hash;
+        body = ((Iron_FuncDecl *)d)->body;
+    } else if (d->kind == IRON_NODE_METHOD_DECL) {
+        slot = &((Iron_MethodDecl *)d)->token_hash;
+        body = ((Iron_MethodDecl *)d)->body;
+    } else {
+        return;
+    }
+    if (end > p->token_count) end = p->token_count;
+    if (first < 0 || first >= end) return;
+
+    int lo = first, hi = end;
+    Iron_Span sp = d->span;
+    uint32_t end_line = sp.end_line, end_col = sp.end_col;
+    if (body && (body->span.end_line > end_line ||
+                 (body->span.end_line == end_line && body->span.end_col > end_col))) {
+        end_line = body->span.end_line;
+        end_col = body->span.end_col;
+    }
+    if (sp.line > 0 && end_line >= sp.line) {
+        int a = tok_lower_bound(p, first, end, sp.line, sp.col);
+        int b = tok_lower_bound(p, first, end, end_line, end_col);
+        /* The body must lie inside, or the span is not the declaration's
+         * extent and the whole range is used. */
+        bool body_inside = !body || body->span.line == 0 ||
+                           body->span.line > sp.line ||
+                           (body->span.line == sp.line && body->span.col >= sp.col);
+        if (a < b && body_inside) {
+            lo = a;
+            hi = b;
+        }
+    }
+
+    uint64_t h = 0xcbf29ce484222325ull;
+    bool pending_newline = false, any = false;
+    for (int i = lo; i < hi; i++) {
+        const Iron_Token *t = &p->tokens[i];
+        if (t->kind == IRON_TOK_NEWLINE) { pending_newline = any; continue; }
+        if (pending_newline) { h = (h ^ 0x0a) * 0x100000001b3ull; pending_newline = false; }
+        any = true;
+        h = (h ^ (uint64_t)t->kind) * 0x100000001b3ull;
+        if (t->value) {
+            size_t n = t->value_len ? t->value_len : strlen(t->value);
+            for (size_t k = 0; k < n; k++)
+                h = (h ^ (unsigned char)t->value[k]) * 0x100000001b3ull;
+        }
+        h = (h ^ 0xff) * 0x100000001b3ull;
+    }
+    /* The range is the whole declaration for a method without a span of
+     * its own: tell two such methods of one object apart. */
+    if (lo == first && hi == end && d->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
+        const char *name = m->is_drop ? "drop" : m->is_copy ? "copy"
+                         : m->method_name ? m->method_name : "";
+        for (const char *c = name; *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
+        h = (h ^ (uint64_t)(m->is_init ? 2 : 1)) * 0x100000001b3ull;
+    }
+    *slot = h ? h : 1;
+}
+
 Iron_Node *iron_parse(Iron_Parser *p) {
     Iron_Token *start = iron_current(p);
     iron_skip_newlines(p);
@@ -7615,11 +7769,13 @@ Iron_Node *iron_parse(Iron_Parser *p) {
                                        is_nocopy, &extra_decls);
         arrput(decls, d);
         decl_count++;
+        iron_set_token_hash(p, d, decl_start, p->pos);
         /* Phase 82: flush any in-block methods synthesized during this decl
          * so they live at top level right after their enclosing ObjectDecl. */
         for (int i = 0; i < (int)arrlen(extra_decls); i++) {
             arrput(decls, extra_decls[i]);
             decl_count++;
+            iron_set_token_hash(p, extra_decls[i], decl_start, p->pos);
         }
         if (arrlen(extra_decls) > 0) arrsetlen(extra_decls, 0);
         iron_skip_newlines(p);

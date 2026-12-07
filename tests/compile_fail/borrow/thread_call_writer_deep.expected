@@ -1,0 +1,1 @@
+error[E0380]: task `worker` calls `handle`, which writes the global `served` (in `count_one`) without a lock

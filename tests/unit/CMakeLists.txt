@@ -543,6 +543,88 @@ target_link_libraries(test_toml_iron_field unity)
 add_test(NAME test_toml_iron_field COMMAND test_toml_iron_field)
 set_tests_properties(test_toml_iron_field PROPERTIES LABELS "unit")
 
+# Borrow-check enforcement switches (#955)
+add_executable(test_toml_borrow_check
+    test_toml_borrow_check.c
+    ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/fmt/options.c
+)
+target_include_directories(test_toml_borrow_check PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(test_toml_borrow_check unity)
+add_test(NAME test_toml_borrow_check COMMAND test_toml_borrow_check)
+set_tests_properties(test_toml_borrow_check PROPERTIES LABELS "unit")
+
+# Borrow-check stamps and --report-borrow (#956)
+add_executable(test_borrow_stamps test_borrow_stamps.c)
+target_link_libraries(test_borrow_stamps iron_compiler unity)
+add_test(NAME test_borrow_stamps COMMAND test_borrow_stamps)
+set_tests_properties(test_borrow_stamps PROPERTIES LABELS "unit")
+
+# Borrow-check dataflow engine (#958)
+add_executable(test_borrow_flow test_borrow_flow.c)
+target_link_libraries(test_borrow_flow iron_compiler unity)
+add_test(NAME test_borrow_flow COMMAND test_borrow_flow)
+set_tests_properties(test_borrow_flow PROPERTIES LABELS "unit")
+
+# Borrow check: B2 (#960)
+add_executable(test_borrow_consume test_borrow_consume.c)
+target_link_libraries(test_borrow_consume iron_compiler unity)
+add_test(NAME test_borrow_consume COMMAND test_borrow_consume)
+set_tests_properties(test_borrow_consume PROPERTIES LABELS "unit")
+
+# Borrow check: loans and B1 (#961)
+add_executable(test_borrow_loans test_borrow_loans.c)
+target_link_libraries(test_borrow_loans iron_compiler unity)
+add_test(NAME test_borrow_loans COMMAND test_borrow_loans)
+set_tests_properties(test_borrow_loans PROPERTIES LABELS "unit")
+
+# Borrow check: B3 (#962)
+add_executable(test_borrow_structural test_borrow_structural.c)
+target_link_libraries(test_borrow_structural iron_compiler unity)
+add_test(NAME test_borrow_structural COMMAND test_borrow_structural)
+set_tests_properties(test_borrow_structural PROPERTIES LABELS "unit")
+# Borrow check: B7, threads (#967)
+add_executable(test_borrow_threads test_borrow_threads.c)
+target_link_libraries(test_borrow_threads iron_compiler unity)
+add_test(NAME test_borrow_threads COMMAND test_borrow_threads)
+set_tests_properties(test_borrow_threads PROPERTIES LABELS "unit")
+
+# Borrow check: summaries (#964)
+add_executable(test_borrow_summary test_borrow_summary.c)
+target_link_libraries(test_borrow_summary iron_compiler unity)
+add_test(NAME test_borrow_summary COMMAND test_borrow_summary)
+set_tests_properties(test_borrow_summary PROPERTIES LABELS "unit")
+
+# Borrow check: summaries of the built-in methods (#969)
+add_executable(test_borrow_builtins test_borrow_builtins.c)
+target_link_libraries(test_borrow_builtins iron_compiler unity)
+add_test(NAME test_borrow_builtins COMMAND test_borrow_builtins)
+set_tests_properties(test_borrow_builtins PROPERTIES LABELS "unit")
+# Borrow check: the result cache (#959)
+add_executable(test_borrow_cache test_borrow_cache.c)
+target_link_libraries(test_borrow_cache iron_compiler unity)
+add_test(NAME test_borrow_cache COMMAND test_borrow_cache)
+set_tests_properties(test_borrow_cache PROPERTIES LABELS "unit")
+
+# Borrow check: stamps and summaries in library stubs (#965)
+add_executable(test_borrow_stub test_borrow_stub.c)
+target_link_libraries(test_borrow_stub iron_compiler unity)
+add_test(NAME test_borrow_stub COMMAND test_borrow_stub)
+set_tests_properties(test_borrow_stub PROPERTIES LABELS "unit")
+
+# Borrow check: fully verified and strict mode (#966)
+add_executable(test_borrow_reach test_borrow_reach.c)
+target_link_libraries(test_borrow_reach iron_compiler unity)
+add_test(NAME test_borrow_reach COMMAND test_borrow_reach)
+set_tests_properties(test_borrow_reach PROPERTIES LABELS "unit")
+
+add_executable(test_borrow_config test_borrow_config.c)
+target_link_libraries(test_borrow_config iron_compiler unity)
+add_test(NAME test_borrow_config COMMAND test_borrow_config)
+set_tests_properties(test_borrow_config PROPERTIES LABELS "unit")
+
 # Phase 97 HELP-04: central help registry tests
 add_executable(test_help_registry
     test_help_registry.c
@@ -855,6 +937,7 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_amp_rc.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
         # Phase 34 Plan 34-04 (LSP-10): two-action readonly-memory handler.
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/compile.c

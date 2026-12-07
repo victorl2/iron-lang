@@ -1,0 +1,15 @@
+-- B3: an element passed to a `var` parameter is written back when the call
+-- returns, so it is borrowed for the call.
+func touch(var x: Int, f: func()) {
+    f()
+    x += 1
+}
+
+//iron:borrow
+func main() {
+    var xs = [1, 2, 3]
+    touch(xs[0], func() {
+        xs.pop()
+    })
+    println("{xs.len()}")
+}

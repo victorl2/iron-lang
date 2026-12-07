@@ -1,0 +1,25 @@
+-- B7: the rc handle is a field of the captured value.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+object Holder {
+    val counter: rc Counter
+}
+
+func touch(h: Holder) {
+    h.counter.n = h.counter.n + 1
+}
+
+//iron:borrow
+func main() {
+    val h = Holder(rc Counter())
+    spawn("worker") {
+        touch(h)
+        return 0
+    }
+    touch(h)
+}

@@ -1,0 +1,10 @@
+// A stamp is what the compiler found for a library function, written in the
+// library's stub. In source code the stamp comes from checking the body.
+//iron:stamp verified
+func keep(a: Int) -> Int {
+    return a
+}
+
+func main() {
+    println("{keep(1)}")
+}

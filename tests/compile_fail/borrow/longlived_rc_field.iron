@@ -1,0 +1,26 @@
+-- B4: a pointer to a local stored in a field of an `rc` object, which any
+-- other handle keeps alive.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func attach(h: rc Hub) {
+    val x = P(1)
+    h.p = &x
+}
+
+func main() {
+    val h = rc Hub()
+    attach(h)
+}

@@ -1,0 +1,1 @@
+error[E0379]: task `reader` captures `p`, which cannot cross threads: it is a checked pointer (`*P`)

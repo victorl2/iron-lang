@@ -1,0 +1,1 @@
+error[E0380]: task `worker` calls `step`, which reads the global `verbose` (in `log`), which is written without a lock

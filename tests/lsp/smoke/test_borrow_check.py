@@ -1,0 +1,144 @@
+"""The borrow checker in the editor: its diagnostics carry the second
+location as related information, hover on a function shows its stamp and
+summary, and the `//iron:` hints complete."""
+from __future__ import annotations
+
+import asyncio
+import pytest
+from lsprotocol import types
+
+_USE_AFTER_FREE = (
+    "object Buffer {\n"
+    "    val id: Int\n"
+    "}\n"
+    "\n"
+    "//iron:borrow\n"
+    "func main() {\n"
+    "    val buf = heap Buffer(99)\n"
+    "    free buf\n"
+    "    println(\"{buf.id}\")\n"
+    "}\n"
+)
+
+_STAMPS = (
+    "//iron:summary name>result\n"
+    "extern func getenv(name: String) -> String\n"
+    "\n"
+    "func plain() -> Int {\n"
+    "    return 1\n"
+    "}\n"
+    "\n"
+    "//iron:noborrow\n"
+    "func vouched() -> String {\n"
+    "    return getenv(\"HOME\")\n"
+    "}\n"
+    "\n"
+    "func raw() -> String {\n"
+    "    return getenv(\"HOME\")\n"
+    "}\n"
+    "\n"
+    "func main() {\n"
+    "    println(\"{plain()} {vouched().len()} {raw().len()}\")\n"
+    "}\n"
+)
+
+
+async def _open(client, uri, text):
+    client.text_document_did_open(
+        types.DidOpenTextDocumentParams(
+            text_document=types.TextDocumentItem(
+                uri=uri, language_id="iron", version=1, text=text,
+            ),
+        ),
+    )
+    await asyncio.wait_for(
+        client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
+        timeout=5.0,
+    )
+
+
+async def _hover(client, uri, line, character):
+    res = await asyncio.wait_for(
+        client.text_document_hover_async(
+            types.HoverParams(
+                text_document=types.TextDocumentIdentifier(uri=uri),
+                position=types.Position(line=line, character=character),
+            ),
+        ),
+        timeout=5.0,
+    )
+    assert res is not None, f"no hover at {line}:{character}"
+    contents = res.contents
+    return contents.value if hasattr(contents, "value") else str(contents)
+
+
+async def _complete(client, uri, line, character):
+    res = await asyncio.wait_for(
+        client.text_document_completion_async(
+            types.CompletionParams(
+                text_document=types.TextDocumentIdentifier(uri=uri),
+                position=types.Position(line=line, character=character),
+            ),
+        ),
+        timeout=5.0,
+    )
+    items = res.items if hasattr(res, "items") else (res or [])
+    return [i.label for i in items]
+
+
+@pytest.mark.asyncio
+async def test_freed_here_is_related_information(client, tmp_path):
+    uri = (tmp_path / "use_after_free.iron").as_uri()
+    await _open(client, uri, _USE_AFTER_FREE)
+    diags = [d for d in client.diagnostics.get(uri, []) if str(d.code).endswith("375")]
+    assert len(diags) == 1, f"expected one E0375, got {client.diagnostics.get(uri, [])!r}"
+    d = diags[0]
+    assert "`buf` is used after it was freed" in d.message, d.message
+    # the use, on line 9
+    assert d.range.start.line == 8, d.range
+    rel = [r for r in (d.related_information or []) if "freed here" in r.message]
+    assert rel, d.related_information
+    # `free buf`, on line 8, in the same document
+    assert rel[0].location.uri == uri, rel[0].location
+    assert rel[0].location.range.start.line == 7, rel[0].location.range
+
+
+@pytest.mark.asyncio
+async def test_hover_shows_stamp_and_summary(client, tmp_path):
+    uri = (tmp_path / "stamps.iron").as_uri()
+    await _open(client, uri, _STAMPS)
+    # no borrow diagnostics: nothing here is enforced
+    assert not [d for d in client.diagnostics.get(uri, []) if "E037" in str(d.code)]
+
+    foreign = await _hover(client, uri, 1, 14)      # getenv
+    assert "borrow check: foreign" in foreign, foreign
+    assert "summary: name>result" in foreign, foreign
+
+    plain = await _hover(client, uri, 3, 6)         # plain
+    assert "borrow check: verified" in plain, plain
+    assert "summary:" not in plain, plain
+
+    vouched = await _hover(client, uri, 8, 6)       # vouched
+    assert "borrow check: vouched" in vouched, vouched
+
+    raw = await _hover(client, uri, 12, 6)          # raw: calls C directly
+    assert "borrow check: unverified" in raw, raw
+
+    # a call shows the callee's stamp too
+    call = await _hover(client, uri, 17, 16)        # plain() in main
+    assert "borrow check: verified" in call, call
+
+
+@pytest.mark.asyncio
+async def test_hints_complete(client, tmp_path):
+    text = "//iron:\nfunc main() {}\n"
+    uri = (tmp_path / "hints.iron").as_uri()
+    await _open(client, uri, text)
+    labels = await _complete(client, uri, 0, 7)
+    for name in ("borrow", "noborrow", "summary ", "inline"):
+        assert name in labels, labels
+
+    text2 = "//iron:nob\nfunc main() {}\n"
+    uri2 = (tmp_path / "hints_prefix.iron").as_uri()
+    await _open(client, uri2, text2)
+    assert await _complete(client, uri2, 0, 10) == ["noborrow"]

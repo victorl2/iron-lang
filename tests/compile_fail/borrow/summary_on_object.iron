@@ -1,0 +1,7 @@
+// The hint describes a function, not a type.
+//iron:summary none
+object Cell {
+    val x: Int
+}
+
+func main() {}

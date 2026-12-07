@@ -1,0 +1,1 @@
+error[E0376]: `s` may be used after `inner`, which it borrows from, went out of scope

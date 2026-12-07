@@ -1,0 +1,18 @@
+-- B2: freed on one branch, used after the `if`.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func show(done: Bool) {
+    val buf = heap Buffer(99)
+    if done {
+        free buf
+    }
+    println("{buf.id}")
+    leak buf
+}
+
+func main() {
+    show(true)
+}

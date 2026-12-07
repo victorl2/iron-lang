@@ -125,8 +125,14 @@ object JsonWriter {
 object JsonBuildContext { val reserved: Int }
 object JsonNative {}
 func JsonNative.builder(input: String) -> rc JsonBuildContext {}
+-- Takes the keys and values out of the four arguments, which are left
+-- empty, and returns them as the members of one object.
+//iron:summary k1>result, v1>result, k2>result, v2>result
 func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
 func JsonNative.prepare_members(var keys: [String], var values: [Json]) {}
+-- Moves the last `count` entries of both lists into the object it returns:
+-- the lists get shorter, or are taken over whole.
+//iron:summary keys>result, values>result, restructures(keys), restructures(values)
 func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.empty_array(storage: rc JsonBuildContext?) -> Json {}
@@ -151,7 +157,9 @@ func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1:
 func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
 func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.pooled_object(storage: rc JsonBuildContext?, var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
+//iron:summary values>result, restructures(values)
 func JsonNative.own_array(var values: [Json]) -> Json {}
+//iron:summary keys>result, values>result, restructures(keys), restructures(values)
 func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
 
 func JsonNative.marks(data: Bytes, base: Int, var escape: UInt64,

@@ -6,6 +6,7 @@
 #include <errno.h>
 
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -39,7 +40,7 @@ static char *check_read_file(const char *path) {
 /* ── Check: lex + parse + analyze, no codegen ────────────────────────────── */
 
 int iron_check(const char *source_path, bool verbose, bool strict_v3,
-               IronBuildTarget target) {
+               int report_borrow, IronBuildTarget target) {
     /* Phase 9 D-11 (Option A): the strict_v3 flag is now threaded into
      * iron_analyze_buffer via the IronAnalysisMode enum. CLI mode keeps
      * the legacy strict-v3 grammar enforcement; CLI_LENIENT honors
@@ -77,6 +78,10 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
      * markers, as the lexer did) */
     iron_diag_set_user_start_line((uint32_t)stdlib_prepended_lines + 1);
     iron_diag_print_all(&diags, source);
+
+    /* `--report-borrow`: on standard output, apart from the diagnostics. */
+    if (report_borrow && result.borrow)
+        iron_borrow_report(result.borrow, stdout, report_borrow == 2);
 
     /* 5. Verbose: print analysis summary */
     if (verbose) {

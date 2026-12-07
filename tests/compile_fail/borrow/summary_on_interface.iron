@@ -1,0 +1,7 @@
+// An interface call takes the summaries of the implementors.
+interface Shape {
+    //iron:summary self>result
+    func area() -> Int
+}
+
+func main() {}

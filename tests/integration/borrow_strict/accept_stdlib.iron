@@ -1,0 +1,15 @@
+-- Strict accepts calls into the standard library: none of its functions is
+-- unverified, and its runtime functions are outside the claim.
+import math
+import string
+import list
+import json
+
+func main() {
+    val xs = [3, 1, 2]
+    val ys = xs.map(func(x: Int) -> Int {
+        return x * 2
+    })
+    val doc = Json.parse("[1, 2, 3]")
+    println("{ys.len()} {Math.floor(2.5)} {"abc".upper()} {doc.value.len()}")
+}

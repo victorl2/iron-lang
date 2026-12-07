@@ -1,0 +1,1 @@
+error[E0378]: cannot pass a closure that borrows from `gain` to `AudioStream.attach_processor`, which keeps it in a place that outlives the call

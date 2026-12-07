@@ -51,6 +51,10 @@ bool ilsp_package_source_root(const char *path, char *root, size_t cap);
 typedef struct IronLsp_CompileRequest {
     int32_t       version;
     _Atomic bool *cancel_flag;   /* NULL means never cancel */
+    /* When set, receives the borrow checker's result of this analysis
+     * (analyzer/borrow.h; owned by the arena, NULL when the pass did not
+     * run). Hover reads a function's stamp and summary from it. */
+    struct Iron_BorrowResult **borrow_out;
 } IronLsp_CompileRequest;
 
 /* Full facade: compile + translate + publishDiagnostics enqueue. */

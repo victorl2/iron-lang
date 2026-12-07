@@ -1,0 +1,8 @@
+-- B2: a Box unwrapped after `free()`. (The unwrap is also E0374 here.)
+//iron:borrow
+func main() {
+    val boxed = Box(41)
+    boxed.free()
+    val p = boxed.unwrap()
+    println("{p}")
+}

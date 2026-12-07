@@ -1,0 +1,123 @@
+-- B2: task handles, `take()` and frees outside local bindings that stay
+-- within the rule.
+object Buffer {
+    val id: Int
+}
+
+object Holder {
+    var cell: Box[Int]
+    init(value: Int) {
+        self.cell = Box(value)
+    }
+
+    func refill(value: Int) {
+        self.cell = Box(value)
+    }
+
+    func swap(value: Int) -> Bool {
+        self.cell.free()
+        self.cell = Box(value)
+        return self.cell.is_null()
+    }
+
+    func swap_through_call(value: Int) -> Bool {
+        self.cell.free()
+        self.refill(value)
+        return self.cell.is_null()
+    }
+}
+
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+func awaited_once() -> Int {
+    val h = spawn("once") {
+        return 1
+    }
+    val ready = peek(h)
+    val result = await h
+    if ready {
+        return result
+    }
+    return 0
+}
+
+func moved_then_awaited() -> Int {
+    val h = spawn("moved") {
+        return 2
+    }
+    val other = h.take()
+    return await other
+}
+
+func stored_handles() -> Int {
+    var jobs: [Task[Int]] = []
+    for i in range(3) {
+        val h = spawn("job") {
+            return 1
+        }
+        jobs.push(h.take())
+    }
+    var total = 0
+    while jobs.len() > 0 {
+        total += await jobs.pop()
+    }
+    return total
+}
+
+func list_take_leaves_it_usable() -> Int {
+    var xs = [1, 2, 3]
+    val moved = xs.take()
+    xs.push(4)
+    return xs.len() + moved.len()
+}
+
+func freed_after_the_task_ended() -> Int {
+    val buf = heap Buffer(5)
+    val task = spawn("reader") {
+        return buf.id
+    }
+    val id = await task
+    free buf
+    return id
+}
+
+func field_box_replaced() -> Bool {
+    var holder = Holder(1)
+    holder.cell.free()
+    holder.cell = Box(2)
+    val first = holder.cell.is_null()
+    holder.cell.free()
+    holder.refill(3)
+    return first or holder.cell.is_null()
+}
+
+-- A freed Box is null: testing it and freeing it again are defined.
+func box_after_free() -> Bool {
+    val boxed = Box(41)
+    boxed.free()
+    val empty = boxed.is_null()
+    boxed.free()
+    return empty
+}
+
+//iron:noborrow
+func box_refilled() -> Int {
+    var boxed = Box(1)
+    boxed.free()
+    boxed = Box(2)
+    val p = boxed.unwrap()
+    println("{p}")
+    return 2
+}
+
+func main() {
+    println("{box_after_free()} {box_refilled()}")
+
+    println("{awaited_once()} {moved_then_awaited()} {stored_handles()}")
+    println("{list_take_leaves_it_usable()} {freed_after_the_task_ended()}")
+    println("{field_box_replaced()}")
+    var holder = Holder(4)
+    println("{holder.swap(5)} {holder.swap_through_call(6)}")
+}

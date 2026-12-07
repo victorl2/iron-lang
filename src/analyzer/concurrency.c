@@ -11,6 +11,7 @@
  */
 
 #include "analyzer/concurrency.h"
+#include "analyzer/borrow_config.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 
@@ -56,6 +57,10 @@ typedef struct {
      * parallel for (for a nested one, to the enclosing iteration): they are
      * outer variables to its body. */
     int           local_floor;
+
+    /* The function being walked is borrow-checked: a captured `var` that
+     * races is E0379 there (borrow_threads.c), which replaces W0604. */
+    bool          race_is_error;
 } ConcurrencyCtx;
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -759,7 +764,7 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
             collect_spawn_refs(ctx, ss->body);
 
             /* Emit warnings for each outer write */
-            int cur_writes = arrlen(ctx->spawn_writes);
+            int cur_writes = ctx->race_is_error ? saved_write_count : arrlen(ctx->spawn_writes);
             for (int w = saved_write_count; w < cur_writes; w++) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
@@ -775,7 +780,7 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
              * overwrite it before await. Warn at capture time, just as for a
              * write capture. Skip names already reported as task writes. */
             for (int r = saved_mutable_read_count;
-                 r < arrlen(ctx->spawn_mutable_reads); r++) {
+                 !ctx->race_is_error && r < arrlen(ctx->spawn_mutable_reads); r++) {
                 const char *name = ctx->spawn_mutable_reads[r];
                 if (name_in_range(ctx->spawn_writes, saved_write_count, name))
                     continue;
@@ -1159,6 +1164,8 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
         if (iron_cancel_requested(cancel_flag)) break;
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
+        Iron_BorrowEnforcement enforcement = iron_borrow_enforcement(program, decl);
+        ctx.race_is_error = enforcement.mode != IRON_BORROW_OFF && !enforcement.vouched;
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;

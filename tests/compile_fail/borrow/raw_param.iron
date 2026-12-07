@@ -1,0 +1,8 @@
+// B5: a parameter that holds an unchecked pointer.
+//iron:borrow
+func show(p: *unchecked Int) {
+    println("{p}")
+}
+
+func main() {
+}

@@ -34,4 +34,21 @@ void iron_print_ast_to_file(Iron_Node *root, const IronFmtOptions *opts, FILE *o
 int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
                          const char *pkg_name, const char *pkg_version);
 
+/* What the borrow checker found for the library's functions, for the stub
+ * to carry (analyzer/borrow_stub.h supplies one). `emit` writes the hint
+ * lines of one function, method or object, each starting with `indent`
+ * and ending in a newline; it writes nothing for a declaration it knows nothing of. */
+typedef struct Iron_StubBorrow {
+    int   version;   /* written as `-- iron-stub-borrow: <version>` */
+    void *ctx;
+    void (*emit)(void *ctx, const Iron_Node *decl, const char *indent, FILE *out);
+} Iron_StubBorrow;
+
+/* The same, with the stamp and summary of every function above its
+ * signature and the format version on the second line. NULL `borrow` is
+ * iron_print_pub_stubs. */
+int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
+                                const char *pkg_name, const char *pkg_version,
+                                const Iron_StubBorrow *borrow);
+
 #endif /* IRON_PRINTER_H */

@@ -14281,10 +14281,15 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
                    "drop body cannot be marked 'readonly': drop changes self",
                    "remove `readonly`: a drop body releases what self owns");
     }
+    /* An init of a runtime or library stub has its body elsewhere (see
+     * check_missing_return_body): it assigns no field here. */
+    bool stub_init = md->is_init && md->body && md->body->kind == IRON_NODE_BLOCK &&
+                     ((Iron_Block *)md->body)->stmt_count == 0 &&
+                     iron_stdlib_origin_is_stub_file(md->span.filename);
     if (md->is_init) {
         ctx->unassigned_fields = NULL;
         sh_new_strdup(ctx->unassigned_fields);
-        if (md->type_name) {
+        if (md->type_name && !stub_init) {
             Iron_Symbol *type_sym = iron_scope_lookup(ctx->global_scope, md->type_name);
             if (type_sym && type_sym->sym_kind == IRON_SYM_TYPE &&
                 type_sym->decl_node &&

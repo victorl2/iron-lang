@@ -1,0 +1,12 @@
+-- B2: freed in a loop body that runs more than once.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    for i in range(3) {
+        free buf
+    }
+}

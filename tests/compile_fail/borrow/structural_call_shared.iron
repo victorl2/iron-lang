@@ -1,0 +1,22 @@
+-- B3: the callee clears a list behind an `rc` handle it reads from a field.
+-- The loop runs over a list behind an `rc` handle of the same element type,
+-- which may be the same list (here it is).
+object Log {
+    val lines: rc [Int]
+    init(lines: rc [Int]) {
+        self.lines = lines
+    }
+    func reset() {
+        self.lines.clear()
+    }
+}
+
+//iron:borrow
+func main() {
+    val r: rc [Int] = rc [1, 2, 3]
+    var log = Log(r)
+    for x in r {
+        println("{x}")
+        log.reset()
+    }
+}

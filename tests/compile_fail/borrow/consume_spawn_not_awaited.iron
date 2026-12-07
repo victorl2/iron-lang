@@ -1,0 +1,14 @@
+-- B2: a heap value freed while the task that reads it may still run.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(1)
+    val task = spawn("reader") {
+        return buf.id
+    }
+    free buf
+    println("{await task}")
+}

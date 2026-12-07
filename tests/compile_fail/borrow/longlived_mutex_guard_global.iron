@@ -1,0 +1,20 @@
+-- B4: a guard of a global lock stores a pointer to a local in the global.
+object P {
+    val hp: Int
+}
+
+val origin = P(0)
+val cell = Mutex(&origin)
+
+//iron:borrow
+func put() {
+    val inner = P(8)
+    val g = cell.lock()
+    g.set(&inner)
+}
+
+func main() {
+    put()
+    val back: *P = cell.lock().get()
+    println("{back.hp}")
+}

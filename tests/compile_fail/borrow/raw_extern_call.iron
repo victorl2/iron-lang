@@ -1,0 +1,7 @@
+// B5: a direct call to C.
+extern func getpid() -> Int32
+
+//iron:borrow
+func main() {
+    println("{getpid()}")
+}
