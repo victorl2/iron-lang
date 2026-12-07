@@ -1,0 +1,31 @@
+-- B1: `h.r` holds the only handle to the object, so assigning it frees what
+-- `v` points into.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(&self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: rc P
+    init(r: rc P) {
+        self.r = r
+    }
+}
+
+//iron:borrow
+func main() {
+    var h = H(rc P(3))
+    val v = V(&h.r.hp)
+    println("{v.p}")
+    h.r = rc P(9)
+    println("{v.p}")
+}

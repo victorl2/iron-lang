@@ -1,0 +1,29 @@
+-- B1: the pointer comes from a method run on the object behind the handle.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(&self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: rc P
+    init(r: rc P) {
+        self.r = r
+    }
+}
+
+//iron:borrow
+func main() {
+    var h = H(rc P(4))
+    val v = h.r.view()
+    h.r = rc P(5)
+    println("{v.p}")
+}
