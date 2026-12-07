@@ -35,38 +35,50 @@ static void json_stream_refill(JsonObjectStream *stream, size_t start) {
     Iron_View_uint8_t bytes = {(uint8_t *)stream->bytes + begin, (int64_t)length};
     Iron_View_uint64_t marks = {stream->marks, (int64_t)words};
     Iron_json_stream_string_stops(bytes, marks);
-    stream->marks[words] = UINT64_MAX;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    for (size_t i = 0; i < words; ++i) stream->marks[i] = __builtin_bswap64(stream->marks[i]);
+#endif
+    stream->marks[words] = stream->marks[words + 1] = UINT64_MAX;
     stream->window_begin = begin;
     stream->window_end = begin + length;
 }
 
-/* Read eight mask bytes starting at the byte containing this position.
- * The first 57 candidates then need one load, even across a 64-byte block.
- * The all-marked sentinel bounds both the vector tail and the fallback. */
-static inline size_t json_stream_span(JsonObjectStream *stream, size_t start) {
+/* The bitmap uses ascending byte order on every host. An unaligned read
+ * covers 57 or more positions from any input byte. Two marked sentinel
+ * words also cover a final unaligned read starting in the last mask. */
+static inline uint64_t json_stream_mask_word(const uint8_t *at) {
+    uint64_t word;
+    memcpy(&word, at, sizeof(word));
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    word = __builtin_bswap64(word);
+#endif
+    return word;
+}
+
+static inline size_t json_stream_mask_offset(JsonObjectStream *stream, size_t start) {
     size_t offset = start - stream->window_begin;
     if (offset >= stream->window_end - stream->window_begin) {
         json_stream_refill(stream, start);
         offset = start - stream->window_begin;
     }
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-    size_t word = offset >> 6;
-    uint64_t bits = stream->marks[word] & (UINT64_MAX << (offset & 63));
-    while (!bits) bits = stream->marks[++word];
-    return 64 * word + (unsigned)__builtin_ctzll(bits) - offset;
-#else
-    const uint8_t *mask = (const uint8_t *)stream->marks + (offset >> 3);
-    uint64_t bits;
-    memcpy(&bits, mask, sizeof(bits));
-    bits >>= offset & 7;
-    if (bits) return (unsigned)__builtin_ctzll(bits);
-    size_t length = 56 - (offset & 7);
-    for (mask += 7; ; mask += 8) {
-        memcpy(&bits, mask, sizeof(bits));
-        if (bits) return length + (unsigned)__builtin_ctzll(bits);
-        length += 64;
+    return offset;
+}
+
+static inline size_t json_stream_following_mark(const uint8_t *mask, size_t base) {
+    for (;;) {
+        uint64_t word = json_stream_mask_word(mask);
+        if (word) return base + (unsigned)__builtin_ctzll(word);
+        mask += sizeof(word);
+        base += 64;
     }
-#endif
+}
+
+static inline size_t json_stream_span(JsonObjectStream *stream, size_t start) {
+    size_t offset = json_stream_mask_offset(stream, start);
+    const uint8_t *mask = (const uint8_t *)stream->marks + (offset >> 3);
+    uint64_t bits = json_stream_mask_word(mask) >> (offset & 7);
+    if (bits) return (unsigned)__builtin_ctzll(bits);
+    return json_stream_following_mark(mask + sizeof(bits), 64 - (offset & 7));
 }
 
 static inline size_t json_stream_stop(JsonObjectStream *stream, size_t start) {
@@ -252,7 +264,12 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
     unsigned strings = 0;
     bool at_delimiter = false;
     while (fields < capacity && n - p >= 32) {
-        size_t key = p + 1, length = json_stream_span(stream, key), close = key + length;
+        size_t key = p + 1;
+        size_t offset = json_stream_mask_offset(stream, key);
+        const uint8_t *mask = (const uint8_t *)stream->marks + (offset >> 3);
+        uint64_t marks = json_stream_mask_word(mask) >> (offset & 7);
+        if (!marks) break;
+        size_t length = (unsigned)__builtin_ctzll(marks), close = key + length;
         if (length > IRON_STRING_SSO_MAX || close >= stream->window_end) break;
         uint32_t delimiter;
         memcpy(&delimiter, s + close, sizeof(delimiter));
@@ -267,8 +284,14 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
         if (kind == '"') {
             size_t first = value + 1;
             if (n - first < sizeof(node->data.Str._0.sso.data)) break;
-            size_t bytes = json_stream_span(stream, first);
-            end = first + bytes;
+            /* The verified punctuation places the value's opening quote
+             * three bytes after the closing key quote. Both fit in this
+             * word for an inline key. The next stop terminates plain text. */
+            uint64_t after = marks & (marks - 1);
+            after &= after - 1;
+            end = after ? key + (unsigned)__builtin_ctzll(after)
+                        : json_stream_following_mark(mask + sizeof(marks), key + 64 - (offset & 7));
+            size_t bytes = end - first;
             if (end >= stream->window_end || s[end] != '"') break;
             Iron_String *out = &node->data.Str._0;
             if (bytes <= IRON_STRING_SSO_MAX) {
@@ -525,7 +548,7 @@ int64_t Iron_jsonnative_object_sequence(Iron_Optional_Iron_JsonBuildContext_ han
     if (!builder || start < 0 || start >= data.len || depth < 1 || depth > 32) return start;
     size_t blocks = ((size_t)data.len - ((size_t)start & ~(size_t)63) + 63) / 64;
     if (blocks > JSON_STREAM_BLOCKS) blocks = JSON_STREAM_BLOCKS;
-    uint64_t *marks = malloc((blocks + 1) * sizeof(*marks));
+    uint64_t *marks = malloc((blocks + 2) * sizeof(*marks));
     if (!marks) return start;
     JsonObjectStream stream = {.handle = handle, .builder = builder, .data = data, .bytes = data.ptr,
                                .length = (size_t)data.len, .marks = marks, .mark_capacity = blocks,

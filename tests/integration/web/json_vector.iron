@@ -143,12 +143,28 @@ func parses_root_object_stream() -> Bool {
            Json.parse_with(edges, JsonLimits(2, -1)).error != 0
 }
 
+func parses_record_quote_positions() -> Bool {
+    val key = "abcdefghijklmno"
+    for padding in [0, 3, 7] {
+        val start = "[" + " ".repeat(2048 + padding) + "\{\"" + key + "\": \""
+        for width in [0, 23, 38, 57, 64, 131] {
+            val value = "z".repeat(width)
+            val tail = "\", \"next\": true}]"
+            val parsed = Json.parse(start + value + tail)
+            if parsed.error != 0 or parsed.value.at(0).get(key).string_or("?") != value or
+               not parsed.value.at(0).get("next").bool_or(false) { return false }
+            if Json.parse(start + value + "\\q" + tail).error == 0 { return false }
+        }
+    }
+    return true
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096) and parses_root_object_stream() and parses_decimal_rows() and parses_decimal_row_boundaries() and
+             releases_reparented_parses(4096) and parses_root_object_stream() and parses_record_quote_positions() and parses_decimal_rows() and parses_decimal_row_boundaries() and
              retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
              retained_decimal_rows().at(1).at(2).int_or(0) == 3
     val invalid = Json.validate("[1,]")
