@@ -75,6 +75,12 @@ At merge a helper that saved and restored an arena appeared to reset
 the entire arena. Restore summaries now name the save point. A caller
 ends only loans allocated after that known point.
 
+At merge B7 treated a deferred read as a read at registration, missed a
+read to the left of an await in the same interpolation, and treated a
+worker’s private channel as shared. B7 now follows expression evaluation
+and scope exits and resolves the thread that owns a local channel. It also
+counts writeback through a `var` argument as a write to the caller’s global.
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed

@@ -3701,6 +3701,12 @@ func main() {
 
 #### 6.9.8 A task shares only what is safe to share
 
+A deferred access takes place when its scope exits. In a string
+interpolation the expressions run from left to right, so a read before an
+await can overlap the task. A channel created and used only inside one
+worker stays local to that worker. Passing a global as a `var` argument
+in a task counts as a write to that global.
+
 What a task (the body of a `spawn` or of a parallel `for`, section 7.1)
 shares with other threads must be safe to share (`E0379`).
 

@@ -1043,7 +1043,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
      * the write: a function that starts a task depends on all of them. */
     if (k->cur_has_task) {
         if (!k->global_writes_known) {
-            k->global_writes = iron_borrow_global_writes_hash(k->program);
+            k->global_writes = iron_borrow_global_writes_hash(k->program, k->summaries);
             k->global_writes_known = true;
         }
         k->h = mix(k->h, k->global_writes);

@@ -429,29 +429,9 @@ typedef struct {
 
 static Callee callee_of(Loans *c, const Iron_Node *call) {
     Callee k = { NULL, NULL, false };
-    if (!c->summaries || !call) return k;
-    if (call->kind == IRON_NODE_CONSTRUCT) {
-        const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)call;
-        if (ce->desugared || !ce->type_name) return k;
-        k.decl = iron_borrow_init_decl(c->summaries, ce->type_name, ce->arg_count);
-        k.ctor = true;
-    } else {
-        k.decl = iron_borrow_callee_of(c->summaries, call);
-        if (!k.decl && call->kind == IRON_NODE_CALL) {
-            const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
-            if (!ce->desugared && !ce->is_primitive_cast && ce->callee &&
-                ce->callee->kind == IRON_NODE_IDENT) {
-                const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
-                if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->name) {
-                    k.decl = iron_borrow_init_decl(c->summaries, sym->name, ce->arg_count);
-                    k.ctor = true;
-                }
-            }
-        }
-        if (k.decl && k.decl->kind == IRON_NODE_METHOD_DECL &&
-            ((const Iron_MethodDecl *)k.decl)->is_init)
-            k.ctor = true;
-    }
+    k.decl = iron_borrow_call_target(c->summaries, call);
+    k.ctor = k.decl && k.decl->kind == IRON_NODE_METHOD_DECL &&
+             ((const Iron_MethodDecl *)k.decl)->is_init;
     k.s = k.decl ? iron_borrow_summary_of(c->summaries, k.decl) : NULL;
     if (!k.s) k.decl = NULL;
     return k;
@@ -2822,6 +2802,9 @@ static void scan_call(Loans *c, Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL) {
         args = ((Iron_CallExpr *)n)->args;
         argc = ((Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)n)->args;
+        argc = ((const Iron_ConstructExpr *)n)->arg_count;
     } else {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
         recv = mc->object;
@@ -2878,6 +2861,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
         int slot = x ? arg_slot(&k, a, &param) : -1;
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
+        if (c->infer && param && param->is_var && is_global_var(c, root_of(x)))
+            own_global(c, root_of(x), true);
         if (c->infer && p->stale) {
             /* What the callee left in the argument, it left in what this
              * function was given. */
@@ -3377,6 +3362,9 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             break;
         }
+        case IRON_NODE_CONSTRUCT:
+            scan_call(c, n);
+            break;
         case IRON_NODE_CALL:
         case IRON_NODE_METHOD_CALL: {
             Iron_Node **args;

@@ -108,7 +108,8 @@ static void expect_verified(const char *body) {
     snprintf(src, sizeof(src), "%s%s", TYPES, body);
     Iron_BorrowResult *res = analyze(src);
     Iron_BorrowFunc *f = find(res, "f");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, body);
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].level == IRON_DIAG_ERROR) TEST_FAIL_MESSAGE(diags.items[i].message);
     TEST_ASSERT_EQUAL_STRING_MESSAGE(NULL, f->reason_message, body);
     TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_BORROW_STAMP_VERIFIED, f->stamp, body);
 }
@@ -606,8 +607,74 @@ void test_the_other_binding_used_after_the_await(void) {
                     "}\n");
 }
 
+void test_deferred_read_and_join_in_interpolation(void) {
+    expect_verified(
+        "func f() { var n = 0\n"
+        " val t = spawn(\"writer\") { n = 7\n return 1 }\n"
+        " defer println(\"{n}\")\n println(\"{await t} {n}\")\n}\n");
+}
+
+void test_read_in_interpolation_before_join(void) {
+    expect_b7(
+        "func f() { var n = 0\n"
+        " val t = spawn(\"writer\") { n = 7\n return 1 }\n"
+        " println(\"{n} {await t}\")\n}\n", IRON_ERR_BORROW_NOT_SENDABLE,
+        "task `writer` writes the `var` `n` while the code that started it may use it");
+}
+
+void test_global_var_argument_in_task(void) {
+    expect_b7(
+        "var count = 0\nfunc set_one(var x: Int) { x = 1 }\n"
+        "func f() { val t = spawn(\"writer\") { set_one(count)\n return 1 }\n await t\n}\n",
+        IRON_ERR_BORROW_GLOBAL_RACE, "task `writer` writes the global `count` without a lock");
+}
+
+void test_worker_owns_its_local_channel(void) {
+    expect_verified(
+        "nocopy object Channel[T] {}\n"
+        "func f() -> Int {\n    val t = spawn(\"worker\") {\n"
+        "        val c = Channel[*P](1)\n        val x = P(4)\n"
+        "        c.send(&x)\n        return x.hp\n    }\n    return await t\n}\n");
+}
+
+void test_defer_in_inner_block_reads_before_join(void) {
+    expect_b7(
+        "func f() { var n = 0\n"
+        " val t = spawn(\"worker\") { n = 1\n return 1 }\n"
+        " { defer println(\"{n}\") }\n await t\n}\n",
+        IRON_ERR_BORROW_NOT_SENDABLE,
+        "task `worker` writes the `var` `n` while the code that started it may use it");
+}
+
+void test_helper_writes_global_through_var_argument(void) {
+    Iron_BorrowResult *res = analyze(
+        "var counter = 0\nfunc set_one(var value: Int) { value = 1 }\n"
+        "func bump() { set_one(counter) }\n"
+        "func f() { val t = spawn(\"worker\") { bump()\n return 1 }\n await t\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    Iron_BorrowFunc *f = find(res, "f");
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_GLOBAL_RACE, f->reason_code);
+    TEST_ASSERT_NOT_NULL(strstr(f->reason_message, "writes the global `counter`"));
+}
+
+void test_initializer_writes_global_through_var_argument(void) {
+    expect_b7(
+        "var counter = 0\nobject Bump { val n: Int\n"
+        " init(var value: Int) { value = 1\n self.n = value }\n}\n"
+        "func f() { val t = spawn(\"worker\") { val b = Bump(counter)\n return b.n }\n"
+        " await t\n}\n",
+        IRON_ERR_BORROW_GLOBAL_RACE, "task `worker` writes the global `counter` without a lock");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_initializer_writes_global_through_var_argument);
+    RUN_TEST(test_helper_writes_global_through_var_argument);
+    RUN_TEST(test_defer_in_inner_block_reads_before_join);
+    RUN_TEST(test_worker_owns_its_local_channel);
+    RUN_TEST(test_global_var_argument_in_task);
+    RUN_TEST(test_read_in_interpolation_before_join);
+    RUN_TEST(test_deferred_read_and_join_in_interpolation);
     RUN_TEST(test_pointer_captured_by_a_task_that_is_not_awaited);
     RUN_TEST(test_read_only_pointer_is_fine_when_the_task_is_awaited);
     RUN_TEST(test_await_in_a_branch_is_not_a_sure_await);
