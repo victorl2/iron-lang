@@ -789,13 +789,15 @@ object JsonValidatedSpans {
         if UInt64(pos) > UInt64(data.len()) { return (0, UInt64(0)) }
         val here = data.slice(pos, data.len())
         if here.len() < 136 { return (0, UInt64(0)) }
-        // Choose the slot from two separate blocks. The first word and
-        // the marked container stack form the tag while the table is read.
+        // Mix words from three cache lines to select the candidate. Two
+        // interleaved samples form an independent tag with the actual stack.
         val first = here.load_u64_le_or(0, 0)
-        val words = here.load_u64_le_or(64, 0) ^ here.load_u64_le_or(128, 0)
-        val mixed = words ^ (words << 21) ^ (words << 42) ^ (words << 8)
-        val slot = Int(mixed >> 53) & 2047
-        val signature = start_state | ((first ^ (mixed >> 25)) & 0xffff0000)
+        val middle = here.load_u64_le_or(64, 0)
+        val last_word = here.load_u64_le_or(128, 0)
+        val words = first ^ middle.rotate_left(7) ^ last_word.rotate_left(14)
+        val slot = Int((words * UInt64(0x60bee2bee120fc15)) >> 53) & 2047
+        val fingerprint = here.load_u64_le_or(32, 0) ^ here.load_u64_le_or(96, 0)
+        val signature = start_state | ((fingerprint & 65535) << 16)
         // Every transferred byte must compare equal, and the source interval
         // must end before this one. The root marker makes a live tag nonzero.
         val old = origins[slot]
@@ -997,10 +999,23 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         var escaped: UInt64 = 0
         if (pending | non_ascii_or_slash) != 0 {
             // E1..EF (except ED) accepts every pair of continuation bytes.
-            // Other leads and escapes use their full range and surrogate checks.
+            // Restricted UTF-8 leads use the full range checks below.
             val continuation = ((block & 192) == 128).bits()
             val ordinary_three = (((block - 225) < 15) & (block != 237)).bits()
-            if checked_spans and escape_carry == 0 and (continuation | ordinary_three) == non_ascii_or_slash {
+            val other = non_ascii_or_slash ^ (continuation | ordinary_three)
+            var ordinary = checked_spans and escape_carry == 0 and other == 0
+            if checked_spans and not ordinary {
+                // An isolated backslash escapes the following byte, including
+                // lane zero after a trailing backslash in the previous block.
+                val escaped_bytes = (other << 1) | escape_carry
+                val simple = raw_quotes | (block == 110).bits() | (block == 114).bits() | (block == 116).bits()
+                if (escaped_bytes & ~simple) == 0 and other == (block == 92).bits() {
+                    ordinary = true
+                    escaped = escaped_bytes
+                    escape_carry = other >> 63
+                }
+            }
+            if ordinary {
                 val needed = utf8_carry | (ordinary_three << 1) | (ordinary_three << 2)
                 if continuation != needed { return 0 }
                 utf8_carry = (ordinary_three >> 63) | (ordinary_three >> 62)

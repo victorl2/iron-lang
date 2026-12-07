@@ -466,6 +466,8 @@ func repeated_span_validation(t: Tally) {
     val utf8_tail = "x".repeat(70) + "\"]"
     val continuation = String.from_byte(128)
     val bad_surrogate = String.from_byte(237) + String.from_byte(160) + continuation
+    val slash = String.from_byte(92)
+    val quote = String.from_byte(34)
     for lane in [60, 61, 62, 63, 64, 65] {
         val head = "[\"" + "a".repeat(lane - 2)
         val normal = head + "中é中😀\\n" + utf8_tail
@@ -478,6 +480,16 @@ func repeated_span_validation(t: Tally) {
            json_validate_blocks_impl(stray, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
            json_validate_blocks_impl(restricted, 3, JsonBlockGrammar.RepeatedSpans) == 0,
            "ordinary leads, split continuations, an escape and a restricted lead")
+        val common = head + slash + quote + "中" + slash + "r" + slash + "t" + utf8_tail
+        val odd_run = head + slash.repeat(3) + quote + "中" + utf8_tail
+        val closed = head + slash.repeat(2) + quote + "x" + utf8_tail
+        val unknown = head + slash + "q" + utf8_tail
+        ok(t, "escaped quote and UTF-8 at {lane}",
+           json_validate_blocks_impl(common, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(odd_run, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(closed, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(unknown, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           "a carried backslash preserves quote parity and checks its escaped byte")
     }
     ok(t, "repeated document UTF-8", Json.validate(member + "\"next\":\"中😀é中\"}]") and
        not Json.validate(member + "\"next\":\"中" + bad_surrogate + "\"}]"),
