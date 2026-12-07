@@ -2,6 +2,7 @@
 -- output: 7
 -- output: 4
 -- output: 9
+-- output: 5
 func join_writer() {
     var n = 0
     val t = spawn("writer") {
@@ -17,6 +18,16 @@ object Item { val n: Int }
 var initial = 9
 func read_value(value: Int) -> Int { return value }
 
+func invoke_after(f: func(), result: Int) { f() }
+func ignore(f: func()) {}
+func joined_callback() {
+    var n = 0
+    val t = spawn("callback") { n = 5
+        return 0 }
+    ignore(func() { println("{n}") })
+    invoke_after(func() { println("{n}") }, await t)
+}
+
 func main() {
     join_writer()
     val t = spawn("worker") {
@@ -29,4 +40,5 @@ func main() {
     println("{await t}")
     val reader = spawn("reader") { return read_value(initial) }
     println("{await reader}")
+    joined_callback()
 }

@@ -392,39 +392,51 @@ static const Iron_Node *written_place(const Iron_Node *node) {
  * parameter is written back. Use the same enumeration for the rule, the
  * program-wide writer index, and its cache key. */
 typedef struct {
-    const Iron_Node *direct;
+    const Iron_Node *decl;
     Iron_Node **params, **args;
-    int index, count;
-} Writes;
+    int first, count;
+} CallArgs;
 
-static Writes writes_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
-    Writes w = { .direct = written_place(n) };
+static CallArgs call_args(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    CallArgs args = { 0 };
     const Iron_Node *d = iron_borrow_call_target(table, n);
-    if (!d) return w;
+    if (!d) return args;
+    args.decl = d;
     int argc;
     if (n->kind == IRON_NODE_CALL) {
-        w.args = ((const Iron_CallExpr *)n)->args;
+        args.args = ((const Iron_CallExpr *)n)->args;
         argc = ((const Iron_CallExpr *)n)->arg_count;
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
-        w.args = ((const Iron_MethodCallExpr *)n)->args;
+        args.args = ((const Iron_MethodCallExpr *)n)->args;
         argc = ((const Iron_MethodCallExpr *)n)->arg_count;
     } else {
-        w.args = ((const Iron_ConstructExpr *)n)->args;
+        args.args = ((const Iron_ConstructExpr *)n)->args;
         argc = ((const Iron_ConstructExpr *)n)->arg_count;
     }
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fn = (const Iron_FuncDecl *)d;
-        w.params = fn->params;
-        w.count = fn->param_count;
+        args.params = fn->params;
+        args.count = fn->param_count;
     } else {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         int recv = iron_method_recv_count(md);
-        if (md->param_count <= recv) return w;
-        w.params = md->params + recv;
-        w.count = md->param_count - recv;
+        if (md->param_count <= recv) return args;
+        args.first = recv;
+        args.params = md->params + recv;
+        args.count = md->param_count - recv;
     }
-    if (w.count > argc) w.count = argc;
-    return w;
+    if (args.count > argc) args.count = argc;
+    return args;
+}
+
+typedef struct {
+    const Iron_Node *direct;
+    CallArgs call;
+    int index;
+} Writes;
+
+static Writes writes_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    return (Writes){ written_place(n), call_args(table, n), 0 };
 }
 
 static const Iron_Node *next_write(Writes *w) {
@@ -433,10 +445,10 @@ static const Iron_Node *next_write(Writes *w) {
         w->direct = NULL;
         return n;
     }
-    while (w->index < w->count) {
+    while (w->index < w->call.count) {
         int i = w->index++;
-        const Iron_Param *p = (const Iron_Param *)w->params[i];
-        if (p && p->kind == IRON_NODE_PARAM && p->is_var && w->args[i]) return w->args[i];
+        const Iron_Param *p = (const Iron_Param *)w->call.params[i];
+        if (p && p->kind == IRON_NODE_PARAM && p->is_var && w->call.args[i]) return w->call.args[i];
     }
     return NULL;
 }
@@ -581,11 +593,13 @@ static void report_global(Ctx *c, const Iron_Node *g, Iron_Span span, bool is_wr
 /* Follow one spawn (or a send) in the flow of the body that executes it.
  * The bit is set at the operation, cleared at the matching join, and
  * unioned across paths. Defers and argument evaluation come from flow. */
-typedef struct {
+typedef struct Window {
+    const struct Window *parent;
+    const Iron_Node *root;
     Ctx *c;
     const Iron_Node *start;
     const Iron_Symbol *sym;
-    bool writes_only, outstanding;
+    bool writes_only, outstanding, active_on_entry;
     const Iron_Node *found;
 } Window;
 
@@ -599,7 +613,7 @@ static bool matches(Window *w, const Iron_Ident *id) {
 
 static void window_init(Iron_Flow *f, void *state) {
     Window *w = iron_flow_ctx(f);
-    *(bool *)state = !w->start; /* inspecting the worker itself */
+    *(bool *)state = w->active_on_entry;
 }
 
 static void window_copy(Iron_Flow *f, void *dst, const void *src) {
@@ -612,6 +626,41 @@ static bool window_join(Iron_Flow *f, void *dst, const void *src) {
     if (*(bool *)dst || !*(const bool *)src) return false;
     *(bool *)dst = true;
     return true;
+}
+
+static Window run_window(Window w, Iron_Node *root);
+
+static Iron_Node *lambda_value(Iron_Node *n) {
+    Iron_FlowBinding b = iron_flow_ident_binding(n);
+    if (b.decl && b.decl->kind == IRON_NODE_VAL_DECL) n = ((const Iron_ValDecl *)b.decl)->init;
+    return n && n->kind == IRON_NODE_LAMBDA ? n : NULL;
+}
+
+/* At invocation the arguments have finished evaluating. A lambda in an
+ * unused parameter never runs. A callback that reaches the matching join
+ * uses the same handle identity and execution order as its caller. */
+static void body_access(Window *w, Iron_Node *body) {
+    if (!body || w->found) return;
+    for (const Window *frame = w; frame; frame = frame->parent)
+        if (frame->root == body) return;
+    Window nested = *w;
+    nested.active_on_entry = true;
+    nested.parent = w;
+    w->found = run_window(nested, body).found;
+}
+
+static void callback_access(Window *w, Iron_Node *call, const CallArgs *actuals) {
+    if (call->kind == IRON_NODE_CALL) {
+        Iron_Node *body = lambda_value(((Iron_CallExpr *)call)->callee);
+        if (body) { body_access(w, body); return; }
+    }
+    if (!actuals->decl) return;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(w->c->summaries, actuals->decl);
+    for (int i = 0; i < actuals->count && !w->found; i++) {
+        int slot = iron_borrow_summary_slot(s, actuals->decl, actuals->first + i);
+        if (iron_borrow_summary_param(s, slot)->calls)
+            body_access(w, lambda_value(actuals->args[i]));
+    }
 }
 
 static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
@@ -633,6 +682,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     const Iron_Node *place;
     while (!w->found && (place = next_write(&writes)))
         if (matches(w, place_root(place))) w->found = n;
+    if (!w->found) callback_access(w, n, &writes.call);
 }
 
 static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
@@ -649,8 +699,12 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
     if (n != w->start && *(bool *)state && w->sym && !w->found && iron_flow_final(f) &&
         kind == IRON_FLOW_CLOSURE_SPAWN) {
         const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
-        for (int i = 0; i < sp->capture_count; i++)
-            if (!w->writes_only && sp->captures[i].sym == w->sym) w->found = n;
+        for (int i = 0; i < sp->capture_count; i++) {
+            if (sp->captures[i].sym != w->sym) continue;
+            if (w->writes_only) body_access(w, n);
+            else w->found = n;
+            break;
+        }
     }
     return IRON_FLOW_CLOSURE_SKIP;
 }
@@ -660,17 +714,24 @@ static void window_exit(Iron_Flow *f, const void *state) {
     w->outstanding = *(const bool *)state;
 }
 
-static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
-                     const Iron_Symbol *sym, bool writes_only) {
-    Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only };
+static Window run_window(Window w, Iron_Node *root) {
+    Ctx *c = w.c;
     Iron_FlowClient client = { &w, sizeof(bool), window_init, window_copy, window_join,
         window_declare, window_node, window_node, NULL, window_closure, window_exit };
     if (!root)
         root = arrlen(c->scopes) ? c->scopes[arrlen(c->scopes) - 1] : (Iron_Node *)c->fn->decl;
+    w.root = root;
     Iron_Arena scratch = iron_arena_create(8192);
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
     return w;
+}
+
+static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
+                     const Iron_Symbol *sym, bool writes_only) {
+    Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
+                 .active_on_entry = !start };
+    return run_window(w, root);
 }
 
 /* ── Other bindings of one handle ────────────────────────────────────────── */

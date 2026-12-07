@@ -1,0 +1,9 @@
+func call_now(f: func()) { f() }
+//iron:borrow
+func main() {
+    var n = 0
+    val t = spawn("writer") { n = 1
+        return 0 }
+    call_now(func() { println("{n}") })
+    await t
+}

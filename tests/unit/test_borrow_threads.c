@@ -666,8 +666,16 @@ void test_initializer_writes_global_through_var_argument(void) {
         IRON_ERR_BORROW_GLOBAL_RACE, "task `worker` writes the global `counter` without a lock");
 }
 
+void test_invoked_callback_access_is_after_its_arguments(void) {
+    expect_verified(
+        "func invoke(cb: func(), result: Int) { cb() }\n"
+        "func f() { var n = 0\n val t = spawn(\"w\") { n = 4\n return 0 }\n"
+        " invoke(func() { println(\"{n}\") }, await t)\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_invoked_callback_access_is_after_its_arguments);
     RUN_TEST(test_initializer_writes_global_through_var_argument);
     RUN_TEST(test_helper_writes_global_through_var_argument);
     RUN_TEST(test_defer_in_inner_block_reads_before_join);
