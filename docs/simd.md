@@ -211,6 +211,30 @@ CPU target boundaries.
 
 ## Parsing JSON
 
+Use `Json.parse(text)` for a mutable tree. The eager reader selects its
+SIMD kernels automatically for supported inputs and CPUs. Check the result
+before accessing `value`. Changes through a child handle appear in the
+parent's compact output.
+
+```iron
+import json
+
+func main() {
+    val result = Json.parse("[[1.0,0],[2.5,3]]")
+    if result.error != 0 {
+        println(result.error_message)
+        return
+    }
+    val first = result.value.at(0)
+    first.set_at(1, Json.int(7))
+    println(result.value.to_string())
+}
+```
+
+```output
+[[1.0,7],[2.5,3]]
+```
+
 Import `json` and call `JsonDoc.vector(text)` to use the vector parser. Check
 `doc.error()` before reading from the document. Use `doc.get(key)` or
 `doc.at(index)` to read a field from the tape. Call `doc.value()` when you

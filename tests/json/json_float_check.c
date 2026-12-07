@@ -37,7 +37,7 @@ static double scan_number(const char *text) {
     j.len = strlen(text);
     j.max_depth = 8;
     double d = NAN;
-    if (js_number(&j) && j.pos == j.len) {
+    if (js_number(&j, NULL) && j.pos == j.len) {
         if (j.ops[0] == IRON_JSON_OP_INT) d = (double)j.ops[1];
         else d = j.fl[0];
     }
