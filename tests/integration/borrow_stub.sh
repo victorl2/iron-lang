@@ -81,6 +81,18 @@ pub func broken() -> Int {
 pub func leans() -> Int {
     return broken() + 1
 }
+
+var served = 0
+
+-- Counts in a global of the library, which its stub does not declare.
+pub func count() -> Int {
+    served = served + 1
+    return served
+}
+
+pub func served_so_far() -> Int {
+    return served
+}
 IRON
 }
 STUB=target/shapes.iron-stub
@@ -111,6 +123,9 @@ expect_above "pub func trusted(" "//iron:noborrow" "//iron:stamp vouched full"
 # `full` is only for a function that reaches no unverified code.
 expect_above "pub func broken(" "//iron:stamp unverified"
 expect_above "pub func leans(" "" "//iron:stamp verified"
+# The globals a function touches, by name: the consumer cannot see them.
+expect_above "pub func count(" "//iron:stamp verified full" "//iron:summary globals(r: served), globals(w: served)"
+expect_above "pub func served_so_far(" "//iron:stamp verified full" "//iron:summary globals(r: served)"
 cp "${STUB}" ../first.stub
 rm -rf target
 iron build > build.log 2>&1 || { cat build.log; fail "second library build"; }
@@ -184,6 +199,34 @@ grep -q '`Slot.set` keeps `x` in `self`, shapes.iron-stub:' <<< "${out}" \
     || { echo "${out}"; fail "kept: the library method is not named"; }
 stub_kept="$(errors <<< "${out}")"
 
+# A task that calls a library function which writes a global of the
+# library: the stub names the global. A reader of it is not reported, since
+# nothing in the consumer says who writes it.
+cat > racing.iron <<'IRON'
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        return count()
+    }
+    println("{await t}")
+}
+IRON
+cat > reading.iron <<'IRON'
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        return served_so_far()
+    }
+    println("{await t}")
+}
+IRON
+pack lib/target/shapes.iron-stub racing.iron
+out="$(check)" && { echo "${out}"; fail "a task that writes a library global through a call is accepted"; }
+grep -qF 'error[E0380]: task `worker` calls `count`, which writes the global `served` without a lock' <<< "${out}" \
+    || { echo "${out}"; fail "racing: no E0380 naming the global"; }
+pack lib/target/shapes.iron-stub reading.iron
+out="$(check)" || { echo "${out}"; fail "a task that reads a library global through a call is rejected"; }
+
 # The same errors as when the library's source is part of the program.
 for case in result kept; do
     cat lib/src/lib.iron "${case}.iron" > vendored.iron
@@ -203,10 +246,10 @@ has '"name": "trusted", "stamp": "vouched", "library": true, "full": true'
 has '"name": "leans", "stamp": "verified", "library": true, "full": false'
 has '"name": "broken", "stamp": "unverified", "library": true, "full": false'
 has '"name": "Slot.set", "stamp": "verified", "library": true, "full": true, "enforcement": "off", "summary": "x>self"'
-has '"library": {"verified": 9, "vouched": 1, "unverified": 1, "foreign": 0}'
+has '"library": {"verified": 11, "vouched": 1, "unverified": 1, "foreign": 0}'
 grep -qF '"group": "package", "file": "app.iron"' <<< "${json}" || fail "report: main is not in the package group"
 text="$(check --report-borrow)"
-grep -q '^libraries: 9 verified, 1 vouched, 1 unverified, 0 foreign$' <<< "${text}" \
+grep -q '^libraries: 11 verified, 1 vouched, 1 unverified, 0 foreign$' <<< "${text}" \
     || { echo "${text}"; fail "report: no library totals"; }
 
 # ── Strict (#966) ────────────────────────────────────────────────────────
@@ -273,7 +316,7 @@ for case in good result kept; do
 done
 json="$(check --report-borrow=json)"
 has '"name": "stronger", "stamp": "foreign", "enforcement": "off", "summary": "none"'
-has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 11}'
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 13}'
 
 # ── A stub of a newer format ─────────────────────────────────────────────
 sed 's/^-- iron-stub-borrow: 1$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > newer.stub
@@ -283,7 +326,7 @@ out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"
-has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 11}'
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 13}'
 
 # ── The cache follows the stub ───────────────────────────────────────────
 CACHE="${WORK}/cache"

@@ -63,6 +63,16 @@ typedef struct Iron_BorrowParamSummary {
     Iron_Span   cause[IRON_BORROW_FACT_COUNT];
 } Iron_BorrowParamSummary;
 
+/* A global a function may touch: named by its declaration when the program
+ * has it, by name alone when a `//iron:summary` of a library names one the
+ * program cannot see. `in` is the function that touches it itself, which a
+ * caller's summary keeps as it is handed up (NULL when not known). */
+typedef struct Iron_BorrowGlobal {
+    const char      *name;
+    const Iron_Node *decl;
+    const char      *in;
+} Iron_BorrowGlobal;
+
 typedef struct Iron_BorrowSummary {
     /* One slot per parameter. Slot 0 is the receiver when has_self; the
      * declared parameters follow in order. The receiver is a slot whether
@@ -77,9 +87,24 @@ typedef struct Iron_BorrowSummary {
      * a global) it may structurally change, as written, sorted. */
     const char             **shared_types;
     int                      shared_type_count;
-    bool                     reads_globals;   /* reads a mutable global */
-    bool                     writes_globals;  /* writes one */
+    /* The globals it may read and may write, itself or through what it
+     * calls, sorted by name. Only globals with no lock of their own are
+     * listed: a `Mutex`, a `Channel` or an atomic synchronizes its users
+     * (iron_borrow_global_is_guarded). */
+    const Iron_BorrowGlobal *read_globals;
+    int                      read_global_count;
+    const Iron_BorrowGlobal *written_globals;
+    int                      written_global_count;
+    /* It may read, or write, mutable globals the summary cannot name: what
+     * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
+     * every caller. */
+    bool                     reads_globals;
+    bool                     writes_globals;
     bool                     detaches;        /* starts a task it does not await */
+    /* It touches, itself or through what it calls, a global that
+     * synchronizes its users and so is in neither list above. Not part of
+     * the text: only B1's "one local alone holds the handle" reads it. */
+    bool                     touches_guarded;
     /* Stated by `//iron:summary` (hint_span is its first line); false for
      * the default. */
     bool                     declared;
@@ -125,6 +150,10 @@ bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);
  * its value carries? */
 bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_BorrowFact fact);
 
+/* May a call write what the slot's argument is rooted at: a list reached
+ * from it changes structurally, or another argument is stored into it? */
+bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot);
+
 /* Nothing but the default. */
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s);
 
@@ -143,6 +172,17 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
 /* Adds an element type to the shared lists the function may structurally
  * change (the string is copied). True when it was not there. */
 bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena);
+
+/* Adds a global to the ones the function may read (or write); `toucher`
+ * is the function whose body does it. A global that guards itself is not
+ * added. True when it was not there. */
+bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                    bool write, const Iron_Node *toucher, Iron_Arena *arena);
+
+/* dst comes to list the globals of src as well (a call: what the callee
+ * touches, its caller does). True when dst changed. */
+bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                                      Iron_Arena *arena);
 
 /* The summary in the syntax of the hint, in a fixed order, `none` for the
  * default: what `--report-borrow` prints. Arena-owned. */
