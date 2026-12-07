@@ -1,6 +1,7 @@
 """Check the actual release JSON scan functions, including stdlib-only accesses."""
 
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,27 @@ with tempfile.TemporaryDirectory() as directory:
         if run.returncode or "--report-bounds-checks: 0 bounds checks left" not in run.stderr:
             sys.exit(run.stderr)
     emitted = (work / ".iron-build" / "scan.c").read_text()
+    # Vector loads, filled word loads and slices also check their bounds in
+    # runtime macros. Inspect each dispatched clone after Clang expands them.
+    objdump = shutil.which("objdump") or shutil.which("llvm-objdump")
+    if not objdump:
+        sys.exit("objdump or llvm-objdump is required to inspect the native JSON scanner")
+    assembly = subprocess.check_output([objdump, "-d", work / "scan"], text=True)
+
+native_functions = {"validate_blocks", "validate_blocks_impl", "validate_string_bytes", "matching_prefix"}
+checked = set()
+current = None
+for line in assembly.splitlines():
+    label = re.fullmatch(r"\s*[0-9a-fA-F]+ <([^>]+)>:", line)
+    if label:
+        symbol = re.fullmatch(r"_?iron__simd_Iron_json_(\w+)_(?:base|\d+)", label[1])
+        current = symbol[1] if symbol and symbol[1] in native_functions else None
+        if current:
+            checked.add(current)
+    elif current and re.search(r"<_?iron_panic_(?:index_oob|view_range)(?:@plt)?>", line):
+        sys.exit(f"native bounds panic in {current}: {line.strip()}")
+if checked != native_functions:
+    sys.exit(f"missing native scanner functions: {sorted(native_functions - checked)}")
 
 # --report-bounds-checks excludes stdlib modules. Check emitted subscripts
 # directly so an unchanged importing application cannot accidentally pass.
@@ -38,7 +60,7 @@ functions = (
     ("json", ("ascii_run", "ascii_stop", "utf8_run", "utf8_width", "string_end",
               "simple_string_tail", "plain_hex_quad", "validate_blocks", "validate_blocks_impl",
               "validate_string_bytes", "reuse_strategy", "validated_match",
-              "object_strings_worthwhile", "string_object_depth", "complete_word_atoms")),
+              "object_strings_worthwhile", "string_object_depth", "complete_word_atoms", "matching_prefix")),
     ("jsonvalidatedcontainers", ("find", "remember")),
     ("jsonvalidatedspans", ("remember_state", "match_span")),
 )

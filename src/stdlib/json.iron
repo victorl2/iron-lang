@@ -327,11 +327,19 @@ func Json.next_token_mask(tokens: UInt64, generates: UInt64, carry: UInt64) -> U
 // The block grammar checks which punctuation can follow the literal.
 //iron:inline
 func Json.complete_word_atoms(data: Bytes, base: Int, atoms: UInt64, starts: UInt64, others: UInt64) -> Bool {
+    if others == 0 { return true }
+    val n = data.len()
+    if UInt64(base) > UInt64(n) { return false }
+    val rest = data.slice(base, n)
+    if rest.len() < 64 { return false }
+    // The complete literal must end in this block. A final partial block
+    // uses the ordinary atom validator.
+    val window = rest.slice(0, 64)
     var remaining = others
     while remaining != 0 {
         val bit = remaining & (UInt64(0) - remaining)
         if (starts & bit) == 0 { return false }
-        val word = data.load_u64_le_or(base + remaining.trailing_zeros(), UInt8(32))
+        val word = window.load_u64_le_or(remaining.trailing_zeros() & 63, UInt8(32))
         val four = word & 0xffffffff
         var end = bit << 4
         if four != 0x65757274 and four != 0x6c6c756e {
@@ -348,6 +356,7 @@ func Json.complete_word_atoms(data: Bytes, base: Int, atoms: UInt64, starts: UIn
 //iron:inline
 func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
     // The space fill also supplies the delimiter at the end of the document.
+    if UInt64(p) >= UInt64(data.len()) { return false }
     val word = data.load_u64_le_or(p, UInt8(32))
     val c = word & 255
     var delimiter: UInt64 = 0
@@ -357,8 +366,7 @@ func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
         delimiter = (word >> (length * 8)) & 255
     } elif c == 45 or (c >= 48 and c <= 57) {
         val end = Json.number_end(text, p)
-        if end < 0 { return false }
-        if end == data.len() { return true }
+        if UInt64(end) >= UInt64(data.len()) { return end == data.len() }
         delimiter = UInt64(data[end])
     } else { return false }
     return delimiter == 44 or delimiter == 93 or delimiter == 125 or Json.is_space(Int(delimiter))
@@ -368,7 +376,7 @@ func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
 // require the paired-escape check in Json.escape_codepoint.
 //iron:inline
 func Json.plain_hex_quad(data: Bytes, start: Int) -> Bool {
-    if data.len() - start < 4 { return false }
+    if UInt64(start) >= UInt64(data.len()) or data.len() - start < 4 { return false }
     val word = data.load_u64_le_or(start, 0) & 0xffffffff
     val high: UInt64 = 0x80808080
     if (word & high) != 0 { return false }
@@ -390,6 +398,7 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
                                 var escape_carry: UInt64, var utf8_carry: UInt64, var last_unicode: Int,
                                 var escaped: UInt64) -> Bool {
     val n = data.len()
+    if UInt64(base) >= UInt64(n) { return false }
     val block = U8x64.load_or(data, base, UInt8(32))
     val slashes = (block == 92).bits()
     escaped = escape_carry
@@ -433,11 +442,14 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
         // E0, ED, F0 and F4 have restricted first continuation bytes.
         var restricted = ((block == 224) | (block == 237) | (block == 240) | (block == 244)).bits()
         while restricted != 0 {
-            val offset = base + restricted.trailing_zeros()
-            // The filling load provides a zero tail for a truncated sequence.
-            val pair = data.load_u64_le_or(offset, 0)
-            val first = pair & 255
-            val tail = (pair >> 8) & 255
+            val lane = restricted.trailing_zeros() & 63
+            val first = block[lane]
+            var tail = UInt64(block[(lane + 1) & 63])
+            if lane == 63 {
+                val next = base + 64
+                if UInt64(next) >= UInt64(n) { return false }
+                tail = data.load_u64_le_or(next, 0) & 255
+            }
             if (first == 224 and tail < 160) or (first == 237 and tail >= 160) or
                (first == 240 and tail < 144) or (first == 244 and tail >= 144) { return false }
             restricted = restricted.clear_lowest_bit()
@@ -453,7 +465,9 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
 func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) -> Int {
     val n = data.len()
     var base = start
-    while n - base > 64 {
+    if n <= 64 { return base }
+    val last = UInt64(n - 64)
+    while UInt64(base) < last {
         val chunk = U8x64.load(data, base)
         var stops = ((chunk - 32 >= 96) | (chunk == 92) | (chunk == 34)).bits()
         while stops != 0 {
@@ -493,28 +507,33 @@ func Json.reuse_strategy(data: Bytes) -> JsonBlockGrammar {
     var first = U32x16.zero()
     var second = U32x16.zero()
     val window = 2048
-    val last = n - window - 128
+    val sampled = window + 128
+    val last = n - sampled
     val step = last / 16
     var matches = 0
     var start = 0
-    while start < last {
-        var offset = start
-        while offset < start + window {
-            val sample = U8x64.load(data, offset)
+    while UInt64(start) < UInt64(last) {
+        val rest = data.slice(start, n)
+        if rest.len() < sampled { break }
+        val sample_window = rest.slice(0, sampled)
+        var offset = 0
+        while UInt64(offset) < UInt64(window) {
+            val sample = U8x64.load(sample_window, offset)
             var opens = ((sample | 32) == 123).bits()
             while opens != 0 {
-                val at = offset + opens.trailing_zeros()
-                val body = U8x64.load(data, at)
+                val local = (offset + opens.trailing_zeros()) & (window - 1)
+                val at = start + local
+                val body = U8x64.load(sample_window, local)
                 val open = ((body | 32) == 123).bits() & ~UInt64(1)
                 val close = ((body | 32) == 125).bits()
                 val shape = open | close
                 // Ignore short containers that cannot provide a reusable block.
                 if ((shape & (UInt64(0) - shape)) & close) == 0 {
-                    val word = data.load_u64_le_or(at + 16, 0) ^ data.load_u64_le_or(at + 43, 0)
+                    val word = sample_window.load_u64_le_or(local + 16, 0) ^ sample_window.load_u64_le_or(local + 43, 0)
                     val slot = Int((word * UInt64(0x60bee2bee120fc15)) >> 59) & 31
                     var previous = Int(first[slot & 15])
                     if slot >= 16 { previous = Int(second[slot & 15]) }
-                    if previous != 0 and (U8x64.load(data, previous - 1) == body).all() {
+                    if UInt64(previous - 1) <= UInt64(n - 64) and (U8x64.load(data, previous - 1) == body).all() {
                         matches += 1
                         if matches == 8 {
                             // Eight matches within the first 8 KiB indicate frequent
@@ -559,10 +578,12 @@ object JsonValidatedContainers {
     readonly func find(data: Bytes, start: Int) -> (Int, UInt64) {
         val links = self.links.view()
         if links.len() != 4096 { return (-1, UInt64(0)) }
-        val a = data.load_u64_le_or(start, 0)
-        val b = data.load_u64_le_or(start + 8, 0)
-        var slot = Int(((a ^ b.rotate_left(13)) * UInt64(0x60bee2bee120fc15)) >> 56)
+        if UInt64(start) > UInt64(data.len()) { return (-1, UInt64(0)) }
         val body = data.slice(start, data.len())
+        if body.len() < 16 { return (-1, UInt64(0)) }
+        val a = body.load_u64_le_or(0, 0)
+        val b = body.load_u64_le_or(8, 0)
+        var slot = Int(((a ^ b.rotate_left(13)) * UInt64(0x60bee2bee120fc15)) >> 56)
         var entry = links[slot & 4095]
         while (entry & 1) != 0 {
             val node = Int(entry >> 18) & 4080
@@ -629,9 +650,13 @@ object JsonValidatedContainers {
 //iron:inline
 func Json.validated_match(data: Bytes, start: Int, depth: Int, entry: UInt64) -> Int {
     val length = Int((entry >> 1) & 65535)
-    if length < 64 or length > data.len() - start or depth > Int((entry >> 17) & 15) { return 0 }
+    if length < 64 or depth > Int((entry >> 17) & 15) { return 0 }
     val previous = Int(entry >> 21)
-    if data.slice(start, start + length).equals(data.slice(previous, previous + length)) { return length }
+    if UInt64(start) > UInt64(data.len()) or UInt64(previous) >= UInt64(start) { return 0 }
+    val here = data.slice(start, data.len())
+    val prior = data.slice(previous, start)
+    if length <= here.len() and length <= prior.len() and
+       here.slice(0, length).equals(prior.slice(0, length)) { return length }
     return 0
 }
 
@@ -642,16 +667,17 @@ func Json.object_strings_worthwhile(data: Bytes) -> Bool {
     val n = data.len()
     if n < 8192 { return false }
     val start = Json.skip_space(data, 0)
-    if start == n or (data.load_u64_le_or(start, 0) & 255) != 123 { return false }
+    if UInt64(start) >= UInt64(n) or (data.load_u64_le_or(start, 0) & 255) != 123 { return false }
     val step = (n - 128) / 8
     var offset = 0
     var hits = 0
     for i in range(8) {
+        if UInt64(offset) > UInt64(n - 64) { return false }
         val sample = U8x64.load(data, offset)
         var pairs = (sample == 34).bits() & ((sample == 58).bits() >> 1)
         while pairs != 0 {
             val value = Json.skip_space(data, offset + pairs.trailing_zeros() + 2)
-            if value >= n { return false }
+            if UInt64(value) >= UInt64(n) { return false }
             val c = data.load_u64_le_or(value, 0) & 255
             if c != 34 and c != 123 { return false }
             hits += 1
@@ -731,10 +757,13 @@ object JsonValidatedSpans {
         val ends = self.endpoints.view()
         if origins.len() != 2048 { return (0, UInt64(0)) }
         if ends.len() != 4096 { return (0, UInt64(0)) }
-        if data.len() - pos < 128 { return (0, UInt64(0)) }
-        val a = data.load_u64_le_or(pos + 4, 0)
-        val b = data.load_u64_le_or(pos + 24, 0)
-        val c = data.load_u64_le_or(pos + 51, 0)
+        if UInt64(pos) > UInt64(data.len()) { return (0, UInt64(0)) }
+        val here = data.slice(pos, data.len())
+        if here.len() < 136 { return (0, UInt64(0)) }
+        // Sample one word in each of the first three 64-byte blocks.
+        val a = here.load_u64_le_or(0, 0)
+        val b = here.load_u64_le_or(64, 0)
+        val c = here.load_u64_le_or(128, 0)
         val hash = a ^ b.rotate_left(11) ^ c.rotate_left(22) ^ start_state.rotate_left(37)
         val key = Int((hash * UInt64(0x60bee2bee120fc15)) >> 53)
         // The hash only selects a candidate. Every transferred byte must
@@ -743,20 +772,14 @@ object JsonValidatedSpans {
         origins[key & 2047] = (UInt64(pos) << 32) | start_state
         if old == 0 or (old & 0xffffffff) != start_state { return (0, UInt64(0)) }
         val previous = Int(old >> 32)
-        var limit = pos - previous
-        if limit > data.len() - pos { limit = data.len() - pos }
-        if limit < 128 or not (U8x64.load(data, previous) == U8x64.load(data, pos)).all() { return (0, UInt64(0)) }
-        var same = 64
-        while limit - same >= 64 {
-            val lhs = U8x64.load(data, previous + same)
-            val rhs = U8x64.load(data, pos + same)
-            val diff = (lhs != rhs).bits()
-            if diff != 0 {
-                same += diff.trailing_zeros()
-                break
-            }
-            same += 64
-        }
+        if UInt64(previous) >= UInt64(pos) { return (0, UInt64(0)) }
+        val prior = data.slice(previous, pos)
+        var limit = prior.len()
+        if UInt64(limit) > UInt64(here.len()) { limit = here.len() }
+        if limit < 128 { return (0, UInt64(0)) }
+        val left = prior.slice(0, limit)
+        val right = here.slice(0, limit)
+        val same = json_matching_prefix(left, right)
         if same < 128 { return (0, UInt64(0)) }
         val last = previous + same
         var i = 0
@@ -770,6 +793,29 @@ object JsonValidatedSpans {
         }
         return (0, UInt64(0))
     }
+}
+
+// A span can reuse a parser checkpoint only after a 128-byte match. A short
+// final tail can be left for the caller to validate at its next checkpoint.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
+    if left.len() != right.len() or left.len() < 128 { return 0 }
+    if (U8x128.load(left, 0) != U8x128.load(right, 0)).any() { return 0 }
+    var same = 128
+    val final = left.len() - 64
+    while UInt64(same) <= UInt64(final) {
+        val diff = (U8x64.load(left, same) != U8x64.load(right, same)).bits()
+        if diff != 0 { return same + diff.trailing_zeros() }
+        same += 64
+    }
+    val tail = left.len() - 32
+    while UInt64(same) <= UInt64(tail) {
+        val diff = (U8x32.load(left, same) != U8x32.load(right, same)).bits()
+        if diff != 0 { return same + diff.trailing_zeros() }
+        same += 32
+    }
+    return same
 }
 
 // Validate both the bytes and the JSON grammar in 64-byte blocks. Strings
@@ -826,7 +872,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
     var grammar: UInt64 = 1
     var last_unicode = -1
     var base = 0
-    while base < n {
+    while UInt64(base) < UInt64(n) {
         // An escape may have validated four hex digits ahead of this block.
         // Keep endpoints only after that lookahead and any pending UTF-8.
         if checked_spans and parents < 65536 and (escape_carry | utf8_carry | atom_carry) == 0 and last_unicode <= base - 5 {
@@ -1024,7 +1070,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         val tokens = values | closes | colons | commas
         val block_start = base
         base = next_base
-        if range_mask == 0xffffffffffffffff and string_carry == 0 and block[63] == 32 and base < n {
+        if range_mask == 0xffffffffffffffff and string_carry == 0 and block[63] == 32 and UInt64(base) < UInt64(n) {
             if Target.has(CpuFeature.Avx2) {
                 // One AVX2 comparison skips an indentation run. The sentinel
                 // caps the advance at 32 even when every lane is a space.
@@ -1083,11 +1129,11 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
 func Json.skip_space(data: Bytes, start: Int) -> Int {
     var p = start
     val n = data.len()
-    while p < n {
+    while UInt64(p) < UInt64(n) {
         val w = data[p]
         if w != 32 and w != 10 and w != 13 and w != 9 { break }
         p += 1
-        if n - p >= 8 and data[p] == 32 {
+        if UInt64(p) < UInt64(n) and n - p >= 8 and data[p] == 32 {
             val diff = data.load_u64_le_or(p, 0) ^ 0x2020202020202020
             if diff == 0 { p += 8 }
             else { p += diff.trailing_zeros() >> 3 }

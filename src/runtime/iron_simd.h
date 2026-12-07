@@ -80,9 +80,16 @@
 #define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof(IRON_SIMD_AT(v, 0))))
 #define iron_t_simd_iota(T) __extension__ ({ T _v; for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { IRON_SIMD_AT(_v, _j) = _j; } \
     _v; })
+/* A full-vector load or store needs one complete block. The unsigned offset
+ * also rejects negative indices and matches bounded unsigned scan loops. */
+#define IRON_SIMD_CHECK_FULL(view, index, value) do { \
+    int64_t _lanes = IRON_SIMD_LANES(value); \
+    if ((view).len < _lanes || (uint64_t)(index) > (uint64_t)((view).len - _lanes)) \
+        iron_panic_index_oob(IRON_SITE, (index), (view).len); \
+} while (0)
 #define iron_t_simd_load(T, view, index) __extension__ ({ \
     __auto_type _b = (view); int64_t _i = (index); T _v; \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    IRON_SIMD_CHECK_FULL(_b, _i, _v); \
     __builtin_memcpy(&_v, _b.ptr + _i, sizeof(_v)); _v; })
 /* Fixed-size memcpy becomes an unaligned vector load on complete blocks.
  * Only a partial block needs to materialize the fill and copy a runtime
@@ -99,7 +106,7 @@
     } _v; })
 #define iron_simd_store(value, view, index) do { \
     __auto_type _v = (value); __auto_type _b = (view); int64_t _i = (index); \
-    if (_i < 0 || _i > _b.len - IRON_SIMD_LANES(_v)) iron_panic_index_oob(IRON_SITE, _i, _b.len); \
+    IRON_SIMD_CHECK_FULL(_b, _i, _v); \
     __builtin_memcpy(_b.ptr + _i, &_v, sizeof(_v)); } while (0)
 #define iron_simd_lane(value, index) __extension__ ({ \
     __auto_type _v = (value); int64_t _i = (index); \
