@@ -2,7 +2,7 @@
  * (docs/plans/2026-12-05-borrow-checker-design.md, "Model").
  *
  * Internal to the borrow checker: borrow_loans.c implements the model and
- * B1 on it; B3 and B4 are further checks on the same state.
+ * B1, B4 and the nullable part of B3 on it.
  *
  * The model, per function:
  *

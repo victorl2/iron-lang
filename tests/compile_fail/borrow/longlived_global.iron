@@ -1,0 +1,19 @@
+-- B4: a pointer to a local stored in a global, which outlives it.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+var saved: ?*P = null
+
+//iron:borrow
+func remember() {
+    val x = P(1)
+    saved = &x
+}
+
+func main() {
+    remember()
+}
