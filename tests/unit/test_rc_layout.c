@@ -187,6 +187,68 @@ void test_string_page_survives_seal_and_concat(void) {
     iron_string_release(&suffix);
 }
 
+static unsigned leaf_finishes;
+
+static size_t finish_positive_leaves(void *last, size_t stride, size_t count) {
+    size_t n = 0;
+    for (uintptr_t address = (uintptr_t)last; n < count; address -= stride) {
+        if (*(int *)address < 0) break;
+        ++n;
+    }
+    leaf_finishes += (unsigned)n;
+    return n;
+}
+
+void test_leaf_run_stops_at_alias_generation_and_changed_payload(void) {
+    IronRcPage *page = NULL;
+    int *cells[12];
+    leaf_finishes = 0;
+    g_probe_drop_count = 0;
+    for (int i = 0; i < 12; ++i) {
+        void *items;
+        cells[i] = iron_rc_page_alloc_with_list(&page, sizeof(int), 24, 1, finish_one_inline_list, &items);
+        *cells[i] = i;
+    }
+    size_t stride = (uintptr_t)cells[1] - (uintptr_t)cells[0];
+    uint64_t gen = iron_rc_ptr_gen(cells[7]);
+    iron_rc_retain(cells[4]);
+    *cells[3] = -1;
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_EQUAL_UINT(4, iron_rc_release_leaf_run(cells[11], 12, stride, 1, finish_one_inline_list, finish_positive_leaves));
+    iron_rc_release(cells[7]);
+    TEST_ASSERT_FALSE(iron_gen_live(gen));
+    TEST_ASSERT_EQUAL_UINT(2, iron_rc_release_leaf_run(cells[6], 7, stride, 1, finish_one_inline_list, finish_positive_leaves));
+    iron_rc_release(cells[4]);
+    TEST_ASSERT_EQUAL_INT(4, *cells[4]);
+    TEST_ASSERT_EQUAL_UINT(0, iron_rc_release_leaf_run(cells[3], 4, stride, 1, finish_one_inline_list, finish_positive_leaves));
+    iron_rc_release(cells[3]);
+    TEST_ASSERT_EQUAL_UINT(3, iron_rc_release_leaf_run(cells[2], 3, stride, 1, finish_one_inline_list, finish_positive_leaves));
+    TEST_ASSERT_EQUAL_UINT(9, leaf_finishes);
+    iron_rc_release(cells[4]);
+    TEST_ASSERT_EQUAL_INT(3, g_probe_drop_count);
+}
+
+void test_leaf_run_preserves_published_weak_handles(void) {
+    IronRcPage *page = NULL;
+    int *cells[4];
+    for (int i = 0; i < 4; ++i) {
+        void *items;
+        cells[i] = iron_rc_page_alloc_with_list(&page, sizeof(int), 24, 1, finish_one_inline_list, &items);
+        *cells[i] = i;
+    }
+    void *weak = iron_rc_downgrade(cells[1]);
+    size_t stride = (uintptr_t)cells[1] - (uintptr_t)cells[0];
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_EQUAL_UINT(0, iron_rc_release_leaf_run(cells[3], 4, stride, 1, finish_one_inline_list, finish_positive_leaves));
+    void *alias = iron_rc_upgrade(weak);
+    TEST_ASSERT_EQUAL_PTR(cells[1], alias);
+    for (int i = 0; i < 4; ++i) iron_rc_release(cells[i]);
+    TEST_ASSERT_EQUAL_INT(1, *(int *)alias);
+    iron_rc_release(alias);
+    TEST_ASSERT_NULL(iron_rc_upgrade(weak));
+    iron_weak_rc_release(weak);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_iron_rc_header_size_24_bytes);
@@ -199,5 +261,7 @@ int main(void) {
     RUN_TEST(test_paged_cells_have_independent_weak_and_list_lifetimes);
     RUN_TEST(test_partial_page_release_before_seal);
     RUN_TEST(test_string_page_survives_seal_and_concat);
+    RUN_TEST(test_leaf_run_stops_at_alias_generation_and_changed_payload);
+    RUN_TEST(test_leaf_run_preserves_published_weak_handles);
     return UNITY_END();
 }

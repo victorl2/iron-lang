@@ -291,6 +291,54 @@ static void rc_page_release(IronRcPage *page, uint64_t count) {
     }
 }
 
+/* The caller owns one strong reference to every consecutive cell, beginning
+ * at last and going backwards by stride. It checked each actual pointer in
+ * its parent list before entering here. The callback handles a prefix whose
+ * current payloads have no further cleanup beyond their owned inline lists.
+ * A shared cell, weak handle or checked pointer keeps its ordinary release. */
+size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
+                                void (*drop)(void *), IronRcFinishLeaves finish) {
+    if (!last || !finish || count < 2 || stride < IRON_RC_HEADER_TOTAL_SIZE) return 0;
+    Iron_RcHeader *header = iron_rc_header_of(last);
+    if (header->drop_fn != drop) return 0;
+    IronRcPage *page = rc_page_of(last, header);
+    if (!page) return 0;
+
+    /* The allocation containing last is live for the whole walk. At most
+     * this many of the caller's verified addresses can be on the same page. */
+    uintptr_t first = (uintptr_t)page->storage + 8 + IRON_RC_HEADER_TOTAL_SIZE;
+    size_t available = ((uintptr_t)last - first) / stride + 1;
+    if (count > available) count = available;
+    size_t n = 0;
+    for (uintptr_t address = (uintptr_t)last; n < count; address -= stride) {
+        void *cell = (void *)address;
+        Iron_RcHeader *rch = iron_rc_header_of(cell);
+        IronAllocHdr *allocation = (IronAllocHdr *)cell - 1;
+        if (rch->drop_fn != drop || rc_page_of(cell, rch) != page ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) != 1 ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->weak_count) != 1 + (uint64_t)inline_lists ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(allocation->gen)) break;
+        IRON_HB_AFTER(&rch->refcount);
+        ++n;
+    }
+    /* Read the monotone flag after all strong-count acquires. A previous
+     * holder's downgrade was sequenced before its release. With no published
+     * weak reference there is no route to upgrade any of these sole owners. */
+    if (!n || IRON_ATOMIC_U64_LOAD_ACQUIRE(page->exposed_weak)) return 0;
+    size_t done = finish(last, stride, n);
+    if (done > n) iron_oom_abort("invalid packed leaf release count");
+    if (done) {
+        /* No checked pointer can observe these cells and every weak credit
+         * belongs to the retiring payload. Only the backing page is shared. */
+        for (size_t i = 0; i < done; ++i) {
+            IRON_RC_COUNT_BUMP_RELEASE();
+            iron_rc_leak_track_free();
+        }
+        rc_page_release(page, done);
+    }
+    return done;
+}
+
 void iron_rc_page_seal(IronRcPage **cursor) {
     if (!*cursor) return;
     IronRcPage *page = *cursor;

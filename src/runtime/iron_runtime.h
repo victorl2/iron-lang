@@ -1318,6 +1318,13 @@ typedef struct IronRcPage IronRcPage;
 void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
                                   unsigned lists, void (*drop)(void *), void **items);
 void iron_rc_page_seal(IronRcPage **cursor);
+/* Retire consecutive sole owners on one page. The caller has independently
+ * checked the supplied strong references and their addresses. finish returns
+ * how many payloads, in descending address order, it finished in place. It
+ * must not publish any of the cells or revisit one it reports as finished. */
+typedef size_t (*IronRcFinishLeaves)(void *last, size_t stride, size_t count);
+size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
+                                void (*drop)(void *), IronRcFinishLeaves finish);
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
 void iron_page_release(void *owner);
 void iron_page_retain(void *owner);

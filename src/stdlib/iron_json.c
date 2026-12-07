@@ -74,6 +74,37 @@ static inline void json_drop_string(Iron_String *s) {
     if (s->heap.flags & 1u) iron_string_release(s);
 }
 
+static void json_drop_pair(void *p);
+
+static size_t json_finish_scalar_pairs(void *last, size_t stride, size_t count) {
+    const size_t offset = (sizeof(Iron___RcList__Json) + sizeof(void *) + 7) & ~(size_t)7;
+    size_t i = 0;
+    for (uintptr_t address = (uintptr_t)last; i < count; address -= stride) {
+        Iron___RcList__Json *cell = (void *)address;
+        Iron_Json *items = (void *)(address + offset);
+        if (cell->items.items != items || cell->items.count != 2 || cell->items.storage_align != IRON_LIST_PACKED ||
+            items[0].node.tag >= Iron_JsonNode_TAG_Str || items[1].node.tag >= Iron_JsonNode_TAG_Str) break;
+        ++i;
+    }
+    return i;
+}
+
+/* Public list edits can retain, reorder or replace any child. Check the
+ * actual pointers before asking the runtime to retire a same-page prefix. */
+static size_t json_release_pair_run(const Iron_Json *last, size_t count) {
+    if (last[-1].node.tag != Iron_JsonNode_TAG_Arr) return 0;
+    uintptr_t address = (uintptr_t)last->node.data.Arr._0;
+    uintptr_t previous = (uintptr_t)last[-1].node.data.Arr._0;
+    if (previous >= address) return 0;
+    size_t stride = address - previous;
+    if (stride > 4096) return 0;
+    if (count > 32) count = 32;
+    size_t n = 2;
+    while (n < count && last[-(ptrdiff_t)n].node.tag == Iron_JsonNode_TAG_Arr &&
+           (uintptr_t)last[-(ptrdiff_t)n].node.data.Arr._0 == address - n * stride) ++n;
+    return iron_rc_release_leaf_run(last->node.data.Arr._0, n, stride, 1, json_drop_pair, json_finish_scalar_pairs);
+}
+
 static void json_drop_children(Iron_List_Iron_Json list) {
     if (!list.items) return;
     if (json_dropping) {
@@ -97,6 +128,14 @@ static void json_drop_children(Iron_List_Iron_Json list) {
             IRON_LIST_FREE(Iron_Json, top->storage_align, top->items);
             s.count--;
             continue;
+        }
+        Iron_Json *last = &top->items[top->count - 1];
+        if (last->node.tag == Iron_JsonNode_TAG_Arr && top->count >= 2) {
+            size_t done = json_release_pair_run(last, (size_t)top->count);
+            if (done) {
+                top->count -= (int64_t)done;
+                continue;
+            }
         }
         Iron_JsonNode *node = &top->items[--top->count].node;
         switch (node->tag) {

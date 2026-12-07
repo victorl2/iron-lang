@@ -49,6 +49,17 @@ func releases_reparented_parses(depth: Int) -> Bool {
     return root.len() == 2
 }
 
+func retained_decimal_rows() -> Json {
+    val row = "[12.345678901234567,0.000000000000000001]"
+    val tree = Json.parse("[" + (row + ",").repeat(130) + row + "]").value
+    val first = tree.at(23)
+    val second = tree.at(71)
+    first.set_at(0, Json.str("retained child"))
+    tree.at(44).set_at(1, Json.str("released through ordinary drop"))
+    second.push(Json.int(3))
+    return Json.array_of([first, second])
+}
+
 func parses_decimal_rows() -> Bool {
     val sample = "[12.345678901234567,-0.000000000000000000],[-6.25,0.000000000000000001],"
     val rows = sample.repeat(56)
@@ -68,7 +79,9 @@ func main() {
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096) and parses_decimal_rows()
+             releases_reparented_parses(4096) and parses_decimal_rows() and
+             retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
+             retained_decimal_rows().at(1).at(2).int_or(0) == 3
     val invalid = Json.validate("[1,]")
     println("{ok} {invalid}")
 }
