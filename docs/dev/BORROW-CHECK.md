@@ -47,10 +47,13 @@ stamp says.
 
 Every unit (function, method, test block, global initializer) is analyzed
 on every build, whatever the settings. `borrow_config.c` resolves one
-enforcement per unit (hint, object hint, command line, manifest, off), and
+enforcement per unit (hint, object hint, command line, manifest, off).
+Package test blocks and standalone test programs receive the same policy, and
 `iron_borrow_violation_labeled` in `borrow.c` is the only place that turns
 a violation into a diagnostic: it does so only for an enforced unit, and
-otherwise records the first violation with the stamp. A rule never looks at
+otherwise records the first violation with the stamp. Binding indices follow
+AST traversal order. Simultaneous failures on return through multiple `var`
+parameters are visited in parameter order. A rule never looks at
 the enforcement, so a function's stamp does not depend on the flags it was
 built with, apart from `vouched`.
 
@@ -100,7 +103,8 @@ beyond the flows are part of the summary's text as well, so they survive a
 library stub: for a
 parameter that holds a function, whether the body may call it and which
 other parameters it may use afterwards (`calls(f: a b)`, read off the body
-by `borrow_callorder.c`, read by B1 at a call that is given a lambda);
+by `borrow_callorder.c`, read by B1 at a call that is given a lambda, with
+any callback slot and the first 64 slots available for later uses);
 whether a self-guarding global is reached (`globals(guarded)`, read by the
 `rc` rule: a place a second handle could be put); and whether a pointer to
 a list element was left in a parameter's storage (`stale(a)`, recorded by
@@ -188,6 +192,17 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict` |
 
+## I5a. No result is not a clean result
+
+A rule that stops before the end of a function (the flow engine's limit
+of 256 passes over one loop, an
+allocation that fails) has proved nothing. It sets
+`Iron_BorrowFunc.incomplete`, or `Iron_BorrowSummary.incomplete` while a
+summary is inferred; inference hands the latter to every caller and
+through interface signatures. Such a function is `unverified` unless
+vouched, is never stored in or read from the cache, and is not an error
+(I5). `test_borrow_loans` holds both forms.
+
 ## I6. The cache changes nothing
 
 A cached result is the list of a function's violations, keyed on
@@ -199,7 +214,17 @@ uncached, cold and warm for every borrow fixture. A change to a rule, to
 the summary format or to what a rule reads must bump
 `IRON_BORROW_RULES_VERSION`.
 
+A type hashed for a key is followed 256 levels deep, well past what any
+rule follows; a program with a deeper one is not cached at all rather
+than keyed on part of a type.
+
 ## Cost
+
+The pass follows the size of the program, not its shape: the call graph
+is walked with explicit stacks (cache keys, B3's effects), what the
+members of a recursive group share in their keys is hashed once per
+group, and `tests/integration/borrow_scale.sh` holds a chain of 100000
+calls, a ring of 3000 functions and 20 nested loops to that.
 
 `scripts/bench_borrow_check.py build/ironc --markdown` measures the pass
 on a fixed corpus: the two standard-library fixtures (every module
@@ -301,7 +326,7 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
+| B1 | later uses of callback arguments beyond the first 64 slots; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
 | B1, the other way | a store by a call is added to what the destination held unless the callee is shown to replace it (`replaces(a>b)`). A setter that assigns on one path only, that does something after the assignment, that reads the field first, whose object has a second field that can hold a pointer, or that is called through a pointer, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |

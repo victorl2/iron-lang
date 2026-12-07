@@ -204,14 +204,12 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     int *order = NULL, *queue = NULL;
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
-    for (int i = 0; i < (int)arrlen(order); i++) enqueue(&x, &queue, order[i]);
-
-    /* Each run adds at least one fact or ends the function's turn, so this
-     * ends on its own; the bound is for a defect, not for the design. */
-    long budget = 64L * (long)arrlen(x.nodes) + 1024;
-    for (int head = 0; head < (int)arrlen(queue) && budget-- > 0; head++) {
+    /* Pop callees first on the initial walk. Only pending nodes occupy
+     * the worklist. Each revisit follows growth in a finite set of facts. */
+    for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
+    while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
-        int at = queue[head];
+        int at = arrpop(queue);
         x.nodes[at].queued = false;
         Iron_Arena scratch = iron_arena_create(32 * 1024);
         bool changed = iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
@@ -222,6 +220,38 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++)
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
+
+    /* A function whose turn never came (a cancelled run) has a
+     * summary that may lack facts, and so has every function that reads
+     * it: whoever calls it, and whoever calls through an interface
+     * signature it implements. */
+    int *work = NULL;
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].queued) s->incomplete = true;
+        x.nodes[i].visited = s && s->incomplete;
+        if (x.nodes[i].visited) arrput(work, i);
+    }
+    while (arrlen(work) > 0) {
+        int at = arrpop(work);
+        for (int k = 0; k < (int)arrlen(x.nodes[at].sigs); k++) {
+            int sig = node_of(&x, x.nodes[at].sigs[k]);
+            if (sig < 0 || x.nodes[sig].visited) continue;
+            x.nodes[sig].visited = true;
+            arrput(work, sig);
+        }
+        for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++) {
+            int caller = x.nodes[at].callers[k];
+            if (x.nodes[caller].visited) continue;
+            x.nodes[caller].visited = true;
+            arrput(work, caller);
+        }
+    }
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].visited) s->incomplete = true;
+    }
+    arrfree(work);
 
     arrfree(order);
     arrfree(queue);

@@ -3036,13 +3036,23 @@ four stamps:
 | `foreign` | it has no Iron body: an `extern func`, a function of the runtime, or a function of a library stub that records no stamp. Nothing is claimed about it |
 
 A function that breaks a rule where the checker is turned on does not get a
-stamp: the program does not compile. A function of a library used through
+stamp: the program does not compile.
+
+A function the checker could not finish analyzing is `unverified` too, and
+so is every function that calls it: a loop that needs more passes than the
+checker allows is the one case in practice. Recursive summaries are revisited
+until their facts stop growing. That is not an error under
+`on`, since nothing was found; the report says "the analysis did not
+finish", and `strict` reports a call that reaches it (6.9.10). A function of a library used through
 its stub has the stamp the library's own build gave it (6.9.11).
 
 `verified` is a statement about the function's own body. What it calls is
 taken at its summary (6.9.9), and a `vouched` or `foreign` callee is
 trusted. A verified function is *fully verified* when nothing it can reach
 through calls is unverified either (6.9.10).
+
+The package borrow setting and command-line override apply to both test blocks
+and standalone `test_*.iron` programs run by `iron test`.
 
 `iron check --report-borrow` prints, on standard output, one line for each
 function of the package and of its vendored code: its stamp, its name and
@@ -3051,7 +3061,8 @@ Under a function follow, each on a line of its own, where they apply: the
 first failure of an `unverified` function, the summary when it is not the
 default, and, for a verified function that is not fully verified, the
 shortest chain of calls to a function that is not verified with that
-function's first failure. Then come the totals for the package, the
+function's first failure. When several `var` parameters carry expired loans
+at return, their declaration order determines which is reported first. Then come the totals for the package, the
 vendored code and the part of the standard library the program uses, how
 many of the verified functions of each are fully verified, and the foreign
 boundary: how many functions of the runtime (built-in functions such as
@@ -3854,7 +3865,7 @@ given, and the caller is checked against that:
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
-| `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
+| `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
 | `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |

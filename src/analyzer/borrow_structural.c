@@ -742,55 +742,111 @@ static Effect *compute_effects(const Iron_Node *decl) {
     return w.found;
 }
 
-/* The effects of a function or method declaration (stb_ds array, owned by
- * the table). Functions that call each other are computed to a fixed
- * point, so the answer does not depend on which one is asked first. */
-static const Effect *effects_in_pass(const Iron_Node *decl) {
-    ptrdiff_t at = hmgeti(g_effects, decl);
-    if (at >= 0 && g_effects[at].open) g_cycle = true;
-    if (at >= 0 && (g_effects[at].final || g_effects[at].open ||
-                    g_effects[at].generation == g_generation))
-        return g_effects[at].effects;
-    if (at < 0) {
-        EffectSlot slot = { decl, NULL, 0, false, false };
-        hmputs(g_effects, slot);
-    }
-    at = hmgeti(g_effects, decl);
-    g_effects[at].open = true;
-    g_effects[at].generation = g_generation;
-    Effect *found = compute_effects(decl);
-    at = hmgeti(g_effects, decl);       /* the table may have moved */
-    if (arrlen(found) != arrlen(g_effects[at].effects)) g_grew = true;
-    arrfree(g_effects[at].effects);
-    g_effects[at].effects = found;
-    g_effects[at].open = false;
-    return found;
+/* The same effects as the pass before found, flags included? */
+static bool effects_stable(const Effect *before, const Effect *now) {
+    if (arrlen(before) != arrlen(now)) return false;
+    for (int i = 0; i < (int)arrlen(now); i++)
+        if (!same_effect(&before[i], &now[i]) || before[i].kept != now[i].kept) return false;
+    return true;
 }
 
-static const Effect *effects_of(const Iron_Node *decl) {
-    if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL))
-        return NULL;
-    ptrdiff_t at = hmgeti(g_effects, decl);
-    if (at >= 0 && (g_effects[at].final || g_effects[at].open)) return g_effects[at].effects;
-    /* Inside a pass already: part of the same fixed point. */
-    static _Thread_local int depth;
-    if (depth > 0) return effects_in_pass(decl);
-    depth++;
-    int first = ++g_generation;
-    g_cycle = false;
-    for (int pass = 0; pass < 16; pass++) {
-        if (pass > 0) g_generation++;
-        g_grew = false;
-        effects_in_pass(decl);
-        /* No function was reached while it was being computed: one pass
-         * saw everything. */
-        if (!g_cycle || (!g_grew && pass > 0)) break;
+static bool effect_decl(const Iron_Node *decl) {
+    return decl && (decl->kind == IRON_NODE_FUNC_DECL || decl->kind == IRON_NODE_METHOD_DECL);
+}
+
+static bool callees_visit(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_Node ***out = (const Iron_Node ***)v->ctx;
+    const Iron_Node *callee = iron_borrow_callee_of(g_effect_summaries, n);
+    if (effect_decl(callee)) arrput(*out, callee);
+    return true;
+}
+
+/* What `decl` calls (stb_ds array, the caller's to free). */
+static const Iron_Node **callees_of(const Iron_Node *decl) {
+    const Iron_Node **out = NULL;
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv, &body);
+    if (!body || iron_borrow_decl_is_foreign(decl)) return NULL;
+    Iron_Visitor v = { &out, callees_visit, NULL };
+    iron_ast_walk(body, &v);
+    return out;
+}
+
+static void effect_slot_open(const Iron_Node *decl) {
+    EffectSlot slot = { decl, NULL, 0, true, false };
+    hmputs(g_effects, slot);
+}
+
+/* Every function `root` reaches whose effects are not known yet, callees
+ * first (stb_ds array). The search keeps its own stack: a chain of calls
+ * as long as the program must not be as deep in the compiler's. */
+static const Iron_Node **effect_order(const Iron_Node *root) {
+    typedef struct { const Iron_Node *decl; const Iron_Node **callees; int next; } Frame;
+    Frame *stack = NULL;
+    const Iron_Node **order = NULL;
+    effect_slot_open(root);
+    Frame first = { root, callees_of(root), 0 };
+    arrput(stack, first);
+    while (arrlen(stack) > 0) {
+        Frame *top = &stack[arrlen(stack) - 1];
+        if (top->next < (int)arrlen(top->callees)) {
+            const Iron_Node *w = top->callees[top->next++];
+            ptrdiff_t at = hmgeti(g_effects, w);
+            if (at >= 0 && (g_effects[at].final || g_effects[at].open)) continue;
+            effect_slot_open(w);
+            Frame f = { w, callees_of(w), 0 };
+            arrput(stack, f);
+            continue;
+        }
+        arrput(order, top->decl);
+        arrfree(top->callees);
+        (void)arrpop(stack);
     }
-    for (int i = 0; i < (int)hmlen(g_effects); i++)
-        if (g_effects[i].generation >= first) g_effects[i].final = true;
-    depth--;
-    ptrdiff_t done = hmgeti(g_effects, decl);
-    return done >= 0 ? g_effects[done].effects : NULL;
+    arrfree(stack);
+    return order;
+}
+
+/* The effects of a function or method declaration (stb_ds array, owned by
+ * the table). The functions it reaches are computed callees first, and
+ * again until none changes, so functions that call each other get the
+ * same answer whichever is asked first. */
+static const Effect *effects_of(const Iron_Node *decl) {
+    if (!effect_decl(decl)) return NULL;
+    ptrdiff_t at = hmgeti(g_effects, decl);
+    /* Final, or read from inside a pass: what is there now. A function a
+     * pass has not reached yet makes that pass not the last one. */
+    if (at >= 0 && (g_effects[at].final || g_effects[at].open)) {
+        if (!g_effects[at].final && g_effects[at].generation != g_generation) g_cycle = true;
+        return g_effects[at].effects;
+    }
+    const Iron_Node **order = effect_order(decl);
+    /* Effects only grow from one pass to the next and a function has at
+     * most EFFECTS_MAX of them, so this ends. */
+    for (int pass = 0;; pass++) {
+        g_generation++;
+        g_grew = false;
+        g_cycle = false;
+        for (int i = 0; i < (int)arrlen(order); i++) {
+            Effect *found = compute_effects(order[i]);
+            ptrdiff_t slot = hmgeti(g_effects, order[i]);
+            if (!effects_stable(g_effects[slot].effects, found)) g_grew = true;
+            arrfree(g_effects[slot].effects);
+            g_effects[slot].effects = found;
+            g_effects[slot].generation = g_generation;
+        }
+        /* Every function read was computed earlier in this pass: one pass
+         * saw everything. */
+        if ((pass == 0 && !g_cycle) || (pass > 0 && !g_grew)) break;
+    }
+    for (int i = 0; i < (int)arrlen(order); i++) {
+        ptrdiff_t slot = hmgeti(g_effects, order[i]);
+        g_effects[slot].open = false;
+        g_effects[slot].final = true;
+    }
+    arrfree(order);
+    at = hmgeti(g_effects, decl);
+    return at >= 0 ? g_effects[at].effects : NULL;
 }
 
 uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {

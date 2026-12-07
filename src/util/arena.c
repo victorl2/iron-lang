@@ -7,8 +7,7 @@
 /* Allocate a new chunk with at least `min_capacity` usable bytes. */
 static Iron_ArenaChunk *arena_new_chunk(size_t min_capacity, size_t default_chunk_size) {
     size_t cap = default_chunk_size > min_capacity ? default_chunk_size : min_capacity;
-    /* Double until large enough (for single large allocations). */
-    while (cap < min_capacity) cap *= 2;
+    if (cap > SIZE_MAX - offsetof(Iron_ArenaChunk, data)) return NULL;
     size_t alloc_size = offsetof(Iron_ArenaChunk, data) + cap;
     Iron_ArenaChunk *chunk = (Iron_ArenaChunk *)malloc(alloc_size);
     if (!chunk) return NULL;
@@ -49,21 +48,21 @@ void *iron_arena_alloc(Iron_Arena *a, size_t size, size_t align) {
     if (!chunk) return NULL;
 
     /* Align up within current chunk */
+    if (!align || (align & (align - 1)) || chunk->used > SIZE_MAX - (align - 1))
+        return NULL;
     size_t aligned = (chunk->used + align - 1) & ~(align - 1);
-    size_t new_used = aligned + size;
 
-    if (new_used > chunk->capacity) {
-        /* Current chunk is full — allocate a new one and prepend as head */
+    if (aligned > chunk->capacity || size > chunk->capacity - aligned) {
+        if (size > SIZE_MAX - align) return NULL;
         Iron_ArenaChunk *new_chunk = arena_new_chunk(size + align, a->chunk_size);
         if (!new_chunk) return NULL;
         new_chunk->next = chunk;
         a->head         = new_chunk;
         chunk           = new_chunk;
-        aligned         = (chunk->used + align - 1) & ~(align - 1);
-        new_used        = aligned + size;
+        aligned         = 0;
     }
 
-    chunk->used = new_used;
+    chunk->used = aligned + size;
     void *ptr = chunk->data + aligned;
     memset(ptr, 0, size);
 

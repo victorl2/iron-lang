@@ -4,6 +4,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
+#include "analyzer/borrow_alloc.h"
 #include "vendor/stb_ds.h"
 
 #include <stdint.h>
@@ -307,16 +308,26 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
 
 static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     St head = st_dup(f, s);
+    St out = st_new(f);
     f->quiet++;
     for (int pass = 0;; pass++) {
         if (pass >= FLOW_MAX_PASSES || cancelled(f->cancel)) { f->failed = true; break; }
-        St out = st_new(f), back = st_new(f);
+        St back = st_new(f);
+        out = st_new(f);
         loop_pass(f, n, &head, &out, &back);
         if (f->failed || !st_join(f, &head, &back)) break;
     }
     f->quiet--;
-    St out = st_new(f), back = st_new(f);
-    if (!f->failed) loop_pass(f, n, &head, &out, &back);
+    /* The last pass ran from the state the loop settles on. Inside an
+     * enclosing loop's quiet pass a pass more would do the same again,
+     * and with every level of nesting doing so the body of the innermost
+     * loop would be walked 2^depth times. Only the outermost loop walks
+     * once more, to report. */
+    if (!f->failed && f->quiet == 0) {
+        St back = st_new(f);
+        out = st_new(f);
+        loop_pass(f, n, &head, &out, &back);
+    }
     *s = out;
 }
 
@@ -668,8 +679,11 @@ bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *a
 
 typedef struct { const Iron_Node *key; uint64_t *value; } AfterSet;
 
+typedef struct { const Iron_Node *key; int value; } BindingIndex;
+
 struct Iron_FlowBindings {
-    Iron_FlowBinding *items;    /* arena; sorted by decl, so one decl's are adjacent */
+    Iron_FlowBinding *items;    /* traversal order, names of one declaration adjacent */
+    BindingIndex     *first;
     int               count;
 };
 
@@ -744,34 +758,28 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static void free_binding_index(void *ctx) {
+    Iron_FlowBindings *t = ctx;
+    hmfree(t->first);
+}
+
 Iron_FlowBindings *iron_flow_bindings(Iron_Node *root, Iron_Arena *arena) {
     if (!root || !arena) return NULL;
-    Iron_FlowBindings *t = ARENA_ALLOC(arena, Iron_FlowBindings);
-    if (!t) return NULL;
-    t->items = NULL;
-    t->count = 0;
+    Iron_FlowBindings *t = BORROW_ARRAY(arena, Iron_FlowBindings, 1);
     Iron_FlowBinding *list = NULL;
     Iron_Visitor collect = { &list, collect_visit, NULL };
     iron_ast_walk(root, &collect);
     int n = (int)arrlen(list);
     if (n > 0) {
-        t->items = (Iron_FlowBinding *)iron_arena_alloc(arena, sizeof(*list) * (size_t)n,
-                                                        _Alignof(Iron_FlowBinding));
-        if (t->items) {
-            /* Sorted by declaration, names of one declaration in the order
-             * they were found: a stable insertion sort (a function has few
-             * bindings, and they arrive nearly in address order). */
-            for (int k = 0; k < n; k++) {
-                Iron_FlowBinding cur = list[k];
-                int at = k - 1;
-                while (at >= 0 && t->items[at].decl > cur.decl) {
-                    t->items[at + 1] = t->items[at];
-                    at--;
-                }
-                t->items[at + 1] = cur;
-            }
-            t->count = n;
-        }
+        t->items = BORROW_ARRAY(arena, Iron_FlowBinding, (size_t)n);
+        if (!iron_arena_on_free(arena, free_binding_index, t))
+            iron_oom_abort("borrow binding index");
+        memcpy(t->items, list, sizeof(*list) * (size_t)n);
+        t->count = n;
+        /* A shared AST node can be visited twice. Keep its first group. */
+        for (int i = n - 1; i >= 0; i--)
+            if (i == 0 || list[i].decl != list[i - 1].decl)
+                hmput(t->first, list[i].decl, i);
     }
     arrfree(list);
     return t;
@@ -785,14 +793,13 @@ Iron_FlowBinding iron_flow_binding_at(const Iron_FlowBindings *t, int index) {
 }
 
 int iron_flow_binding_index(const Iron_FlowBindings *t, Iron_FlowBinding b) {
-    if (!t || !b.decl) return -1;
-    int lo = 0, hi = t->count;
-    while (lo < hi) {            /* first item whose decl is not below b.decl */
-        int mid = lo + (hi - lo) / 2;
-        if (t->items[mid].decl < b.decl) lo = mid + 1;
-        else hi = mid;
-    }
-    for (int i = lo; i < t->count && t->items[i].decl == b.decl; i++)
+    if (!t || !t->first || !b.decl) return -1;
+    /* The table is populated before use. A missing key returns -1. */
+    ptrdiff_t slot;
+    BindingIndex *index = t->first;
+    (void)hmgeti_ts(index, b.decl, slot);
+    if (slot < 0) return -1;
+    for (int i = t->first[slot].value; i < t->count && t->items[i].decl == b.decl; i++)
         if (iron_flow_binding_eq(t->items[i], b)) return i;
     return -1;
 }

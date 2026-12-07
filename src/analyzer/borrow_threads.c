@@ -95,7 +95,7 @@ typedef struct {
     const Iron_BorrowSummaries *summaries;
     Iron_Arena                 *arena;
     Iron_DiagList              *diags;
-    DeclMemo  *sendable;       /* objects found sendable, or being looked at */
+    DeclMemo  *sendable;       /* objects the question in progress has entered */
     DeclMemo  *frozen;         /* objects found frozen, or being looked at */
     /* A read-only pointer is let through: the task is over before the code
      * that started it goes on (a sure `await`, a parallel `for`). */
@@ -219,8 +219,8 @@ static bool part_of_object(Ctx *c, const Iron_Type *t, Part *out, int depth) {
     if (t->object.elem && part_of(c, t->object.elem, out, depth + 1)) return true;
     if (t->object.elem2 && part_of(c, t->object.elem2, out, depth + 1)) return true;
 
-    /* A type that reaches itself is sendable as far as this visit goes;
-     * what it reaches otherwise decides. */
+    /* A type the question has entered already adds nothing: had it held a
+     * part that is not sendable, the question would have ended there. */
     if (hmgeti(c->sendable, od) >= 0) return false;
     hmput(c->sendable, od, 1);
     for (int i = 0; i < od->field_count; i++) {
@@ -229,10 +229,7 @@ static bool part_of_object(Ctx *c, const Iron_Type *t, Part *out, int depth) {
         int at = out->depth;
         if (at < PATH_MAX_FIELDS) out->fields[at] = f->name;
         out->depth = at + 1;
-        if (part_of(c, f->resolved_type, out, depth + 1)) {
-            (void)hmdel(c->sendable, od);
-            return true;
-        }
+        if (part_of(c, f->resolved_type, out, depth + 1)) return true;
         out->depth = at;
     }
     return false;
@@ -277,7 +274,13 @@ static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth) {
 
 static bool not_sendable(Ctx *c, const Iron_Type *t, Part *out) {
     memset(out, 0, sizeof(*out));
-    return part_of(c, t, out, 0);
+    bool bad = part_of(c, t, out, 0);
+    /* What was entered belongs to this question alone. The answer for an
+     * object depends on whether the task is awaited (a read-only pointer
+     * is then let through) and, inside a cycle, on where the walk came in:
+     * neither holds for the next question. */
+    hmfree(c->sendable);
+    return bad;
 }
 
 /* "its field `a.b` is a checked pointer (`*Int`)" */
