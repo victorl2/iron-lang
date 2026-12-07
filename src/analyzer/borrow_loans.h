@@ -23,8 +23,10 @@
  * `var` passed by reference where it is known not to be null), which ends
  * when the binding is assigned a value that may be null; and the value an
  * interface `var` holds, which ends at any assignment. The borrows
- * of list elements last for one loop or one call and are checked on the
- * tree (borrow_structural.c). */
+ * of list elements last for one loop or one call: that the list is not
+ * changed meanwhile is checked on the tree (borrow_structural.c), and that
+ * the pointer is not kept past the call is B1's, with one origin for every
+ * element lent. */
 #ifndef IRON_BORROW_LOANS_H
 #define IRON_BORROW_LOANS_H
 
@@ -76,8 +78,9 @@ typedef enum {
     IRON_LOAN_END_FREE,     /* `free` */
     IRON_LOAN_END_RESET,    /* `arena.reset()` */
     IRON_LOAN_END_RESTORE,  /* `arena.restore(point)` */
-    IRON_LOAN_END_REPLACED  /* B3: the nullable it points into was set to a value that may be
+    IRON_LOAN_END_REPLACED, /* B3: the nullable it points into was set to a value that may be
                                null, or the interface variable it points into was assigned */
+    IRON_LOAN_END_CALL      /* the call a list element was lent to returned */
 } Iron_LoanEnd;
 
 #endif /* IRON_BORROW_LOANS_H */

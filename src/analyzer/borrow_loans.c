@@ -44,8 +44,12 @@
  * stored in storage of the caller (what a pointer parameter points to,
  * `self`) is B1's, E0376. Both are store_outside().
  *
- * What is not followed, and so not reported: an element of a growable list
- * (B3), a task (B7). A use of a field that cannot hold a borrow
+ * Two origins are not bindings. An element of a growable list is lent to
+ * one call (manual 6.4): its address borrows from one column that ends
+ * when that call returns, so a row that still holds it then is dangling
+ * (settle_elements).
+ *
+ * What is not followed, and so not reported: an `rc` object, a task (B7). A use of a field that cannot hold a borrow
  * (`slot.count`) is not a use of the borrow, and a store into a field
  * forgets that the aggregate was dangling: both lose reports rather than
  * invent them. */
@@ -109,6 +113,9 @@ typedef struct {
     int                *col_of;      /* per binding: its column, or -1 */
     int                *col_owner;   /* stb_ds: column -> binding */
     int                *payload_col; /* per binding: the column of a nullable's payload, or -1 (B3) */
+    int                 elem_col;    /* the column of a list element lent to a call, or -1 */
+    bool                elems;       /* place_loans: the address is what is asked for */
+    const char         *elem_list;   /* the list of the element last lent */
     uint8_t            *kind;        /* per binding: OriginKind */
     const Iron_Type   **type;        /* per binding, NULL when not known */
     uint64_t           *pinned;      /* per binding: a closure mentions it */
@@ -554,6 +561,15 @@ static int place_root(const Loans *c, const Iron_Node *place, bool *through, boo
     return binding_of(c, e);
 }
 
+/* Is indexing a value of this type reading an element of a growable list:
+ * the list itself, or a pointer or an `rc` handle to one? */
+static bool is_element_step(const Iron_Type *t) {
+    t = strip(t);
+    if (t && t->kind == IRON_TYPE_PTR) t = strip(t->ptr.pointee);
+    else if (t && t->kind == IRON_TYPE_RC) t = strip(t->rc.inner);
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
+}
+
 /* The storage `place` names, as a set of origins: the address of it, or a
  * view of it, borrows from these. */
 static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t *out) {
@@ -565,10 +581,27 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
                                    : ((const Iron_IndexExpr *)e)->object;
         const Iron_Type *t = obj ? strip(expr_type(obj)) : NULL;
         if (!t) return;
+        if (e->kind == IRON_NODE_INDEX && is_element_step(t)) {
+            /* An element of a growable list is lent for one call (manual
+             * 6.4): its address borrows from that call, whatever the list
+             * is and wherever it lives. */
+            if (c->elems && c->elem_col >= 0) {
+                const Iron_Node *root = obj;
+                while (root && (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX))
+                    root = root->kind == IRON_NODE_FIELD_ACCESS
+                               ? ((const Iron_FieldAccess *)root)->object
+                               : ((const Iron_IndexExpr *)root)->object;
+                c->elem_list = obj->kind == IRON_NODE_FIELD_ACCESS
+                                   ? ((const Iron_FieldAccess *)obj)->field
+                               : root && root->kind == IRON_NODE_IDENT
+                                   ? ((const Iron_Ident *)root)->name : NULL;
+                set(out, c->elem_col);
+            }
+            return;
+        }
         if (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW) {
             through = true;
         } else if (e->kind == IRON_NODE_INDEX) {
-            /* An element of a growable list lives in the list's buffer (B3). */
             if (t->kind != IRON_TYPE_ARRAY || t->array.size < 0) return;
         } else if (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE) {
             return;         /* an `rc` object, an interface value: not followed */
@@ -642,7 +675,9 @@ static bool arg_sets(Loans *c, void *state, const Iron_Node *e, bool by_ref, Arg
         for (int col = 0; col < c->cols && o->row_count < 8; col++)
             if (test(o->own, col) && follows(c, col)) o->rows[o->row_count++] = c->col_owner[col];
     } else if (by_ref && !(t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC))) {
+        c->elems = true;
         place_loans(c, state, e, o->own);
+        c->elems = false;
         int narrowed = narrowed_var(c, e);
         if (narrowed >= 0 && c->payload_col[narrowed] >= 0) set(o->own, c->payload_col[narrowed]);
         loans_of(c, state, e, o->carried, depth + 1);
@@ -667,6 +702,13 @@ static void result_loans(Loans *c, void *state, const Iron_Node *call, int arg,
     if (rt && !can_carry(rt, 0)) return;
     ArgSets a;
     if (!arg_sets(c, state, expr, e.by_ref, &a, depth)) return;
+    /* An unchecked pointer is B5's: where it points is not known here (the
+     * storage of a `Box` in a list is not in the list's buffer). */
+    const Iron_Type *st = strip(rt);
+    if (c->elem_col >= 0 && st && st->kind == IRON_TYPE_PTR && st->ptr.is_unchecked) {
+        clear(a.carried, c->elem_col);
+        clear(a.own, c->elem_col);
+    }
     or_into(c, out, a.carried);
     if (e.to_result_direct) or_into(c, out, a.own);
     c->last_via = (Via){ e.callee, e.cause, IRON_BORROW_FACT_TO_RESULT, e.param_name, NULL };
@@ -713,7 +755,11 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
         }
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
-            if (u->op == (Iron_OpKind)IRON_TOK_AMP) place_loans(c, state, u->operand, out);
+            if (u->op == (Iron_OpKind)IRON_TOK_AMP) {
+                c->elems = true;
+                place_loans(c, state, u->operand, out);
+                c->elems = false;
+            }
             break;
         }
         case IRON_NODE_METHOD_CALL: {
@@ -930,6 +976,15 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                           at, msg, NULL, d->where, label, hint);
             return;
+        case IRON_LOAN_END_CALL:
+            snprintf(msg, sizeof(msg),
+                     "`%s` %s after the call that lent it a pointer to an element of %s returned",
+                     name, verb, o);
+            snprintf(label, sizeof(label), "the element is borrowed for this call only");
+            snprintf(hint, sizeof(hint),
+                     "a pointer to an element of a growable list is valid during the call it is "
+                     "passed to and stale afterwards: keep the index, or a copy of the value");
+            break;
         case IRON_LOAN_END_SCOPE:
         default:
             if (by_drop) {
@@ -993,6 +1048,33 @@ static void end_origin(Loans *c, void *state, int col, Iron_Span where, Iron_Loa
         c->dangle[row].why = why;
         c->dangle[row].by = c->ending_by;
         c->dangle[row].swapped = c->ending_swapped;
+    }
+}
+
+/* A pointer to a list element is good for the call it was passed to. A
+ * row that holds one once that call is over (the callee kept it there, or
+ * it was the call's result) is dangling from then on. `where` is the call,
+ * or the expression it is part of. */
+static void settle_elements(Loans *c, void *state, Iron_Span where) {
+    int col = c->elem_col;
+    if (col < 0) return;
+    const char *origin = "a list";
+    if (c->elem_list) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "`%s`", c->elem_list);
+        origin = iron_arena_strdup(c->arena, buf, strlen(buf));
+    }
+    for (int row = 0; row < c->rows; row++) {
+        uint64_t *loans = row_loans(c, state, row);
+        if (!test(loans, col)) continue;
+        clear(loans, col);
+        if (row >= c->n) continue;   /* the result, storage of the caller: not read here */
+        set(dang_some(c, state), row);
+        set(dang_all(c, state), row);
+        c->dangle[row].where = where;
+        c->dangle[row].origin = origin;
+        c->dangle[row].why = IRON_LOAN_END_CALL;
+        c->dangle[row].by.callee = NULL;
     }
 }
 
@@ -1162,6 +1244,34 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
     /* A view kept anywhere is E0369 on every build. */
     const Iron_Type *vt = value ? strip(expr_type(value)) : NULL;
     if (vt && vt->kind == IRON_TYPE_VIEW) return;
+    if (c->elem_col >= 0 && test(loans, c->elem_col)) {
+        /* B1: an element is lent for one call, and this place outlives it. */
+        char into[200], emsg[400];
+        if (kind == LONG_CALLER && dest && strcmp(dest, "self") == 0)
+            snprintf(into, sizeof(into), "`self`");
+        else if (kind == LONG_CALLER)
+            snprintf(into, sizeof(into), "what `%s` points to", dest ? dest : "?");
+        else if (kind == LONG_GLOBAL && dest)
+            snprintf(into, sizeof(into), "the global `%s`", dest);
+        else if (kind == LONG_GLOBAL)
+            snprintf(into, sizeof(into), "a place that outlives the call");
+        else
+            snprintf(into, sizeof(into), "an `rc` object");
+        if (c->elem_list)
+            snprintf(emsg, sizeof(emsg),
+                     "a pointer to an element of `%s` is kept in %s, which outlives the call the "
+                     "element was lent to", c->elem_list, into);
+        else
+            snprintf(emsg, sizeof(emsg),
+                     "a pointer to an element of a list is kept in %s, which outlives the call "
+                     "the element was lent to", into);
+        Iron_Span none;
+        memset(&none, 0, sizeof(none));
+        emit(c, at, emsg, "the element is borrowed for this call only", none, NULL,
+             "a pointer to an element of a growable list is valid during the call it is passed "
+             "to and stale afterwards: keep the index, or a copy of the value");
+        return;
+    }
     int origin = local_origin(c, loans, kind == LONG_CALLER);
     if (origin < 0) return;
     const char *o = row_name(c, origin);
@@ -1284,6 +1394,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
         loans_of(c, state, from, loans, 0);
     rebind(c, state, idx, loans);
     c->via[idx] = c->last_via;
+    if (from) settle_elements(c, state, from->span);
 }
 
 /* The root of `place` when every step to it stays inside the root's own
@@ -1686,7 +1797,61 @@ static void foreign_restore(Loans *c, Iron_Flow *f, void *state, int arena, int 
          "point from this one");
 }
 
+static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e);
+
+/* `f(g(&xs[i]))` where `g` returns the pointer it was given: the element
+ * was lent to `g`, so what `f` receives is stale already. */
+static void stale_args(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
+    if (c->elem_col < 0 || c->infer || !iron_flow_final(f)) return;
+    Iron_Node **args;
+    int argc;
+    if (e->kind == IRON_NODE_CALL) {
+        if (((Iron_CallExpr *)e)->desugared) return;
+        args = ((Iron_CallExpr *)e)->args;
+        argc = ((Iron_CallExpr *)e)->arg_count;
+    } else {
+        args = ((Iron_MethodCallExpr *)e)->args;
+        argc = ((Iron_MethodCallExpr *)e)->arg_count;
+    }
+    for (int i = 0; i < argc; i++) {
+        const Iron_Node *x = args[i];
+        if (!x || (x->kind != IRON_NODE_CALL && x->kind != IRON_NODE_METHOD_CALL)) continue;
+        const Iron_Type *t = strip(expr_type(x));
+        if (!t || t->kind != IRON_TYPE_PTR || t->ptr.is_unchecked) continue;
+        if (hmgeti(c->queued, x) >= 0) continue;
+        uint64_t *held = scratch(c);
+        if (!held) return;
+        loans_of(c, state, x, held, 0);
+        if (!test(held, c->elem_col)) continue;
+        hmput(c->queued, x, 1);
+        char msg[320];
+        if (c->elem_list)
+            snprintf(msg, sizeof(msg),
+                     "the pointer this call returns points to an element of `%s`, which was "
+                     "lent to that call only", c->elem_list);
+        else
+            snprintf(msg, sizeof(msg),
+                     "the pointer this call returns points to an element of a list, which was "
+                     "lent to that call only");
+        Iron_Span none;
+        memset(&none, 0, sizeof(none));
+        emit(c, x->span, msg, "the element is borrowed for this call only", none, NULL,
+             "a pointer to an element of a growable list is valid during the call it is passed "
+             "to and stale afterwards: pass the element itself, or a copy of the value");
+    }
+}
+
 static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
+    Loans *c = (Loans *)iron_flow_ctx(f);
+    if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL) {
+        stale_args(c, f, state, e);
+    }
+    ls_expr_inner(f, state, e);
+    if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL)
+        settle_elements(c, state, e->span);
+}
+
+static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (e->kind == IRON_NODE_IDENT) {
         use(f, state, binding_of(c, e), e);
@@ -1742,7 +1907,18 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     apply_call(f, state, e);
 }
 
+static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n);
+
 static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
+    Loans *c = (Loans *)iron_flow_ctx(f);
+    ls_stmt_inner(f, state, n);
+    const Iron_Node *value = n->kind == IRON_NODE_ASSIGN   ? ((Iron_AssignStmt *)n)->value
+                           : n->kind == IRON_NODE_RETURN ? ((Iron_ReturnStmt *)n)->value
+                                                         : NULL;
+    if (value) settle_elements(c, state, value->span);
+}
+
+static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (n->kind == IRON_NODE_ASSIGN) {
         Iron_AssignStmt *a = (Iron_AssignStmt *)n;
@@ -2330,6 +2506,18 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             break;
         }
+        case IRON_NODE_INDEX: {
+            /* An element that may be lent to a call: one column stands for
+             * every such borrow, since none outlives its statement. */
+            const Iron_Node *obj = ((Iron_IndexExpr *)n)->object;
+            if (c->elem_col < 0 && !c->infer && obj && is_element_step(expr_type(obj))) {
+                c->elem_col = (int)arrlen(c->col_owner);
+                arrput(c->col_owner, -1);
+                arrput(c->col_slot, -1);
+                arrput(c->col_addr, 0);
+            }
+            break;
+        }
         case IRON_NODE_RETURN:
             /* Marked so that a summary does not take a closure's `return`
              * for the function's. */
@@ -2580,6 +2768,7 @@ static void loans_run(Loans *c) {
     Iron_Node *root = c->root;
     Iron_Arena *arena = c->arena;
     c->self_row = -1;
+    c->elem_col = -1;
     c->table = iron_flow_bindings(root, arena);
     if (!c->table) return;
     c->n = iron_flow_binding_count(c->table);
