@@ -74,7 +74,10 @@
 #define iron_t_simd_zero(T) ((T){0})
 #else
 #define IRON_SIMD_AT(v, i) ((v)[i])
-#define iron_t_simd_splat(T, x) ((T)(x))
+/* Initializing from a scalar broadcasts on every Clang target. An explicit
+ * vector cast on PowerPC instead puts the scalar in lane zero. */
+#define iron_t_simd_splat(T, x) __extension__ ({ T _out; \
+    _out = (__typeof__(_out[0]))(x); _out; })
 #define iron_t_simd_zero(T) ((T)0)
 #endif
 #define IRON_SIMD_LANES(v) ((int64_t)(sizeof(v) / sizeof(IRON_SIMD_AT(v, 0))))
