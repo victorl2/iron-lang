@@ -323,6 +323,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_summary.c
+    src/analyzer/borrow_infer.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c

@@ -120,6 +120,7 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
 
     int total = program->decl_count + program->prelude_decl_count;
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
+    iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
     int units = 0;
     for (int i = 0; i < total; i++)
         if (decl_is_unit(program->decls[i])) units++;
@@ -148,7 +149,7 @@ Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
         if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) continue;
         iron_borrow_rule_raw(fn, arena, diags);
         iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
-        iron_borrow_rule_loans(fn, program, arena, diags, cancel_flag);
+        iron_borrow_rule_loans(fn, program, result->summaries, arena, diags, cancel_flag);
         iron_borrow_rule_structural(fn, program, arena, diags);
     }
     return result;
@@ -271,7 +272,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         if (f->enforcement.mode != IRON_BORROW_OFF)
             fprintf(out, "  [%s]", iron_borrow_mode_name(f->enforcement.mode));
         fputc('\n', out);
-        if (f->summary_declared)
+        if (f->summary_declared || (f->summary && strcmp(f->summary, "none") != 0))
             fprintf(out, "            summary: %s\n", f->summary ? f->summary : "none");
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,

@@ -1,0 +1,1 @@
+error[E0376]: `h` is used after `c`, which it borrows from, went out of scope
