@@ -1777,15 +1777,21 @@ static int store_rows(Loans *c, void *state, const Iron_Node *place, int *rows, 
     return count;
 }
 
-/* An arena the callee resets or restores: what was allocated in it is gone. */
+/* A reset of the arena ends its arena column. Restoring a known save
+ * point ends only the allocations tagged with that point's column. */
 static void reset_by_call(Loans *c, void *state, const Iron_Node *arg, const Iron_Node *call,
                           const Callee *k, const Iron_BorrowParamSummary *p) {
     if (arg && arg->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_TOK_AMP)
         arg = ((const Iron_UnaryExpr *)arg)->operand;
-    if (!arg || arg->kind != IRON_NODE_IDENT || !is_arena_type(expr_type(arg))) return;
+    if (!arg || arg->kind != IRON_NODE_IDENT) return;
     int idx = binding_of(c, arg);
     if (idx < 0 || idx >= c->n || c->col_of[idx] < 0) return;
+    if (c->kind[idx] == KIND_MARK) {
+        end_origin(c, state, c->col_of[idx], call->span, IRON_LOAN_END_RESTORE);
+        return;
+    }
+    if (!is_arena_type(expr_type(arg))) return;
     c->ending_by = (Via){ k->decl, p->cause[IRON_BORROW_FACT_RESETS], IRON_BORROW_FACT_RESETS,
                           p->name, NULL };
     end_origin(c, state, c->col_of[idx], call->span, IRON_LOAN_END_RESET);
@@ -2833,7 +2839,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
                     if (is_global_var(c, root_of(recv))) own_global(c, root_of(recv), true);
                 }
             } else if (is_arena_type(expr_type(recv)) && mc->method &&
-                       (strcmp(mc->method, "reset") == 0 || strcmp(mc->method, "restore") == 0)) {
+                       strcmp(mc->method, "reset") == 0) {
                 int slot = root_slot(c, recv, &shared);
                 if (slot >= 0) fact(c, slot, IRON_BORROW_FACT_RESETS, -1, false, n->span);
             }
@@ -2916,7 +2922,14 @@ static void scan_call(Loans *c, Iron_Node *n) {
             int to = root_slot(c, x, &shared);
             if (to >= 0 && p->restructures)
                 fact(c, to, IRON_BORROW_FACT_RESTRUCTURES, -1, false, n->span);
-            if (to >= 0 && p->resets) fact(c, to, IRON_BORROW_FACT_RESETS, -1, false, n->span);
+            if (p->resets) {
+                /* ArenaSave is passed by value. Only an incoming save
+                 * point can rewind storage allocated before this call. */
+                int idx = binding_of(c, x);
+                if (idx >= 0 && idx < c->n && c->param_slot[idx] >= 0)
+                    to = c->param_slot[idx];
+                if (to >= 0) fact(c, to, IRON_BORROW_FACT_RESETS, -1, false, n->span);
+            }
         }
     }
 }
@@ -3478,7 +3491,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 int holder = iron_flow_binding_index(c->table, hb);
                 if (holder >= 0) hmput(c->held_by, init, holder);
             }
-            if (!name || arena_call(c, init, "save") < 0) break;
+            if (n->kind != IRON_NODE_VAL_DECL || !name || arena_call(c, init, "save") < 0) break;
             Iron_FlowBinding b = { n, name };
             int idx = iron_flow_binding_index(c->table, b);
             if (idx < 0) break;

@@ -1,0 +1,18 @@
+object Item { val n: Int }
+
+func checkpoint(a: *var Arena) {
+    val mark = a.save()
+    a.restore(mark)
+}
+
+func rewind(a: *var Arena, mark: ArenaSave) { a.restore(mark) }
+//iron:borrow
+func main() {
+    var a = Arena(4096)
+    val older = a.save()
+    val item = heap(in: a) Item(3)
+    val p: *Item = &item
+    checkpoint(&a)
+    rewind(&a, older)
+    println("{p.n}")
+}

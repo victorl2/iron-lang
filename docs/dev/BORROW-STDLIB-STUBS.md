@@ -82,7 +82,7 @@ check (or the memory error) the declaration stands for.
 | `RWReadGuard.get`, `RWWriteGuard.get` `self>result` | `rwlock_read_guard_get`, `rwlock_write_guard_get` |
 | `RWWriteGuard.set` `value>self` | `rwlock_write_guard_set` |
 | `Box.new` `value>result` | `box_new` |
-| `Arena.reset`, `Arena.restore` `resets(self)` | `arena_reset`, `arena_restore` |
+| `Arena.reset` `resets(self)`, `Arena.restore` `resets(point)` | `arena_reset`, `arena_restore` |
 | `JsonNative.own_array` | `json_own_array` |
 | `JsonNative.own_object` | `json_own_object` |
 | `JsonNative.take_object` | `json_take_object` |
