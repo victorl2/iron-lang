@@ -340,6 +340,28 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func early_record_map(t: Tally) {
+    val text = "owned map value ".repeat(12)
+    val row = "\{\"text\":\"{text}\",\"items\":[1,2]}"
+    val first = "\{" + ("\"same\":" + row + ",").repeat(9)
+    val padding = " ".repeat(131072)
+    val source = first + "\"same\":\{\"different\":true},\"scalar\":-0.0,\"last\":" + row + "}" + padding
+    val doc = parsed(source)
+    val first_row = doc.value_at(0).get("items")
+    first_row.push(Json.int(9))
+    ok(t, "large maps preserve independently owned duplicate entries after a shape change",
+       doc.len() == 12 and doc.key_at(8) == "same" and doc.get("same").get("different").bool_or(false) and
+       doc.value_at(8).get("items").len() == 2 and doc.get("last").get("items").len() == 2 and
+       first_row.at(2).int_or(0) == 9 and doc.get("scalar").float_or(1.0).to_bits() == (UInt64(1) << 63),
+       "record, changed object and scalar entries in insertion order")
+    val invalid = first + "\n\"same\":\{\"text\":\"bad\",\"items\":[0,]}}" + padding
+    val bad = Json.parse(invalid)
+    val tape = JsonDoc.vector(invalid)
+    ok(t, "large maps preserve diagnostics after switching to direct member storage",
+       bad.error != 0 and bad.error == tape.error() and bad.offset == tape.offset() and
+       bad.line == tape.line() and bad.column == tape.column(), "malformed nested list after nine entries")
+}
+
 func flat_record_arrays(t: Tally) {
     val a = "\{\"v\":9071,\"empty\":[]}"
     val b = "\{\"v\":-2,\"empty\":[]}"
@@ -975,6 +997,7 @@ func main() {
     parsed_integer_batches(t)
     nested_numeric_runs(t)
     learned_records(t)
+    early_record_map(t)
     record_scalars(t)
     compiled_records(t)
     compiled_string_arrays(t)

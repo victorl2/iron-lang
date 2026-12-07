@@ -1952,7 +1952,8 @@ object JsonTreeReader {
             self.enclosing_key = key_at
             obj.values.push(self.value(text, bytes, remaining, false))
             if not self.separator(bytes, 125) { break }
-            if bytes[start] == 123 and obj.values.len() >= 32 and record_misses < 3 and self.storage != null {
+            if bytes[start] == 123 and record_misses < 3 and self.storage != null and
+               (obj.values.len() >= 32 or (obj.values.len() >= 8 and bytes.len() >= 131072 and self.pos - start >= 128)) {
                 val before = self.pos
                 var closed = false
                 self.pos = JsonNative.object_records(self.storage, bytes, start, self.pos, remaining, obj, closed)
@@ -2046,13 +2047,18 @@ object JsonTreeReader {
             val key_at = self.pos
             self.keys.push(self.key(bytes))
             if not self.ok { return Json.null() }
+            val value_at = self.pos
             self.enclosing_key = key_at
             self.members.push(self.value(text, bytes, remaining, false))
             if not self.separator(bytes, 125) { break }
-            // A wide member list grows in its own allocation. Even a large
-            // subtree then needs at most 128 staging slots per open object.
-            if self.members.len() - base == 128 {
-                val obj = JsonNative.pooled_object(self.storage, self.keys, self.members, 128, true)
+            // A map of large object records can start reading its values
+            // into their final lists early. A changed shape follows the
+            // ordinary member grammar. Other maps bound staging at 128.
+            val staged = self.members.len() - base
+            if staged == 128 or (staged == 8 and bytes.len() >= 131072 and self.pos - value_at >= 128 and
+               self.members[base].is_object() and self.members[base + 1].is_object() and
+               self.members[base + 7].is_object() and self.members[base].len() == self.members[base + 7].len()) {
+                val obj = JsonNative.pooled_object(self.storage, self.keys, self.members, staged, true)
                 return self.wide_members(text, bytes, remaining, obj)
             }
         }
