@@ -313,6 +313,80 @@ void test_handle_in_a_field_or_an_element(void) {
     expect_verified(res, "list_changed");
 }
 
+/* ── Computed indices ────────────────────────────────────────────────────── */
+
+static const char *INDEX_SRC =
+    "object Cfg {\n"                                  /* 1 */
+    "    val at: Int\n"
+    "}\n"
+    "func start() -> Task[Int] {\n"                   /* 4 */
+    "    val h = spawn(\"job\") { return 1 }\n"
+    "    return h.take()\n"
+    "}\n"
+    "func peek(task: *Task[Int]) -> Bool {\n"         /* 8 */
+    "    return true\n"
+    "}\n"
+    "func one() -> Int {\n"                           /* 11 */
+    "    return 1\n"
+    "}\n"
+    "func same_sum() -> Bool {\n"                     /* 14 */
+    "    val jobs = [start(), start()]\n"
+    "    val i = 0\n"
+    "    val a = await jobs[i + 1]\n"
+    "    return peek(jobs[i + 1])\n"                  /* 18 */
+    "}\n"
+    "func same_product() -> Bool {\n"                 /* 20 */
+    "    val jobs = [start(), start(), start()]\n"
+    "    val i = 1\n"
+    "    val n = 2\n"
+    "    val a = await jobs[i * n - 1]\n"
+    "    return peek(jobs[i * n - 1])\n"              /* 25 */
+    "}\n"
+    "func other_sum() -> Bool {\n"                    /* 27 */
+    "    val jobs = [start(), start(), start()]\n"
+    "    val i = 0\n"
+    "    val a = await jobs[i + 1]\n"
+    "    return peek(jobs[i + 2])\n"
+    "}\n"
+    "func binding_assigned_between() -> Bool {\n"     /* 33 */
+    "    val jobs = [start(), start(), start()]\n"
+    "    var i = 0\n"
+    "    val a = await jobs[i + 1]\n"
+    "    i = i + 1\n"
+    "    return peek(jobs[i + 1])\n"
+    "}\n"
+    "func division() -> Bool {\n"                     /* 40 */
+    "    val jobs = [start(), start()]\n"
+    "    val i = 2\n"
+    "    val a = await jobs[i / 2]\n"
+    "    return peek(jobs[i / 2])\n"
+    "}\n"
+    "func call_index() -> Bool {\n"                   /* 46 */
+    "    val jobs = [start(), start()]\n"
+    "    val a = await jobs[one()]\n"
+    "    return peek(jobs[one()])\n"
+    "}\n"
+    "func field_index() -> Bool {\n"                  /* 51 */
+    "    val jobs = [start(), start()]\n"
+    "    val cfg = Cfg(1)\n"
+    "    val a = await jobs[cfg.at]\n"
+    "    return peek(jobs[cfg.at])\n"
+    "}\n";
+
+void test_handle_in_an_element_with_a_computed_index(void) {
+    Iron_BorrowResult *res = analyze(INDEX_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_reason(res, "same_sum", 18, "`jobs[i + 1]` is used after it was awaited");
+    expect_reason(res, "same_product", 25, "`jobs[i * n - 1]` is used after it was awaited");
+    /* A different index, or one whose binding was assigned in between. */
+    expect_verified(res, "other_sum");
+    expect_verified(res, "binding_assigned_between");
+    /* Division, a call and a field are not followed. */
+    expect_verified(res, "division");
+    expect_verified(res, "call_index");
+    expect_verified(res, "field_index");
+}
+
 static const char *KEPT_SRC =
     "object Buffer {\n"                               /* 1 */
     "    val id: Int\n"
@@ -383,6 +457,7 @@ int main(void) {
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);
     RUN_TEST(test_handle_in_a_field_or_an_element);
+    RUN_TEST(test_handle_in_an_element_with_a_computed_index);
     RUN_TEST(test_lambda_a_callee_keeps);
     return UNITY_END();
 }
