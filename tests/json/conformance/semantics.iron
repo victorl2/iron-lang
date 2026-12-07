@@ -1295,20 +1295,20 @@ func repeated_span_validation(t: Tally) {
         val stray = head + "中" + continuation + utf8_tail
         val restricted = head + "中" + bad_surrogate + utf8_tail
         ok(t, "three-byte UTF-8 at {lane}",
-           json_validate_blocks_impl(normal, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
-           json_validate_blocks_impl(missing, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
-           json_validate_blocks_impl(stray, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
-           json_validate_blocks_impl(restricted, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           json_validate_repeated_spans(normal, 3) == 1 and
+           json_validate_repeated_spans(missing, 3) == 0 and
+           json_validate_repeated_spans(stray, 3) == 0 and
+           json_validate_repeated_spans(restricted, 3) == 0,
            "ordinary leads, split continuations, an escape and a restricted lead")
         val common = head + slash + quote + "中" + slash + "r" + slash + "t" + utf8_tail
         val odd_run = head + slash.repeat(3) + quote + "中" + utf8_tail
         val closed = head + slash.repeat(2) + quote + "x" + utf8_tail
         val unknown = head + slash + "q" + utf8_tail
         ok(t, "escaped quote and UTF-8 at {lane}",
-           json_validate_blocks_impl(common, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
-           json_validate_blocks_impl(odd_run, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
-           json_validate_blocks_impl(closed, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
-           json_validate_blocks_impl(unknown, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           json_validate_repeated_spans(common, 3) == 1 and
+           json_validate_repeated_spans(odd_run, 3) == 1 and
+           json_validate_repeated_spans(closed, 3) == 0 and
+           json_validate_repeated_spans(unknown, 3) == 0,
            "a carried backslash preserves quote parity and checks its escaped byte")
     }
     ok(t, "repeated document UTF-8", Json.validate(member + "\"next\":\"中😀é中\"}]") and
@@ -1322,6 +1322,22 @@ func repeated_span_validation(t: Tally) {
            json_matching_prefix(matched.bytes(), changed.bytes(), 17) == lane and
            json_matching_prefix(matched.bytes(), changed.bytes(), 31) == lane,
            "the first unequal byte selects the last reusable checkpoint")
+    }
+    for size in [63, 64, 8191, 8192] {
+        for depth in [1, 2, 62, 63, 64, 65] {
+            val opens = "[".repeat(depth)
+            val closes = "]".repeat(depth)
+            val padding = size - 4 - 2 * depth
+            if padding >= 0 {
+                val body = opens + " ".repeat(padding)
+                ok(t, "validator nesting at {size}/{depth}",
+                   Json.validate_with(body + "null" + closes, JsonLimits(depth, -1)) and
+                   Json.validate_with(body + "null" + closes, JsonLimits(depth - 1, -1)) == (depth == 1) and
+                   not Json.validate(body + "null}" + "]".repeat(depth - 1)) and
+                   not Json.validate(body + "nulX" + closes),
+                   "exact depth, mismatched close and incomplete literal")
+            }
+        }
     }
     val nested = "[".repeat(63) + "false" + "]".repeat(63)
     ok(t, "span fallback at depth 64", Json.validate_with(prefix + nested + "]", JsonLimits(64, -1)) and
