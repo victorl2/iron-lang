@@ -1515,6 +1515,93 @@ void test_interface_value_replaced_by_the_lambda_its_method_runs(void) {
     TEST_ASSERT_EQUAL_INT(17 + 21, (int)d->span.line);
 }
 
+/* ── An analysis that does not finish proves nothing ─────────────────────── */
+
+/* `steps` pointers, each assigned from the one before it in an order that
+ * moves a loan one binding per pass of the loop. */
+static char *chain_source(int steps) {
+    size_t cap = 1024 + (size_t)steps * 96;
+    char *src = (char *)malloc(cap);
+    size_t n = (size_t)snprintf(src, cap, TYPES "func f() -> Int {\n    var safe = P(1)\n    var k = 0\n"
+                                          "    var p0: *P = &safe\n");
+    for (int i = 1; i <= steps; i++)
+        n += (size_t)snprintf(src + n, cap - n, "    var p%d: *P = &safe\n", i);
+    n += (size_t)snprintf(src + n, cap - n, "    {\n        var t = P(5)\n        p0 = &t\n");
+    n += (size_t)snprintf(src + n, cap - n, "        while k < 3 {\n");
+    for (int i = steps; i >= 1; i--)
+        n += (size_t)snprintf(src + n, cap - n, "            p%d = p%d\n", i, i - 1);
+    n += (size_t)snprintf(src + n, cap - n, "            k += 1\n        }\n    }\n");
+    n += (size_t)snprintf(src + n, cap - n, "    return p%d.hp\n}\n", steps);
+    return src;
+}
+
+void test_loop_within_the_pass_limit_is_analyzed_to_the_end(void) {
+    char *src = chain_source(40);
+    Iron_BorrowFunc *f = find(analyze(src), "f");
+    TEST_ASSERT_FALSE(f->incomplete);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, f->stamp);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_OUTLIVES, f->reason_code);
+    free(src);
+}
+
+/* The flow engine gives up after a fixed number of passes over a loop. The
+ * function then has no result: it is unverified, not verified with nothing
+ * found, and it is not an error. */
+void test_loop_past_the_pass_limit_leaves_the_function_unverified(void) {
+    char *src = chain_source(300);
+    Iron_BorrowFunc *f = find(analyze(src), "f");
+    TEST_ASSERT_TRUE(f->incomplete);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, f->stamp);
+    TEST_ASSERT_EQUAL_INT(0, f->violations);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    free(src);
+}
+
+/* The same limit while a summary is inferred: the summary may lack what
+ * the loop would have carried, so its function and whoever calls it are
+ * unverified too. */
+void test_summary_that_did_not_finish_taints_its_callers(void) {
+    const char *callee = TYPES
+        "func carry(a: *P, b: *P) -> *P {\n"
+        "    var k = 0\n"
+        "    var p0: *P = b\n";
+    size_t cap = 2048 + 300 * 96;
+    char *src = (char *)malloc(cap);
+    size_t n = (size_t)snprintf(src, cap, "%s", callee);
+    for (int i = 1; i <= 300; i++)
+        n += (size_t)snprintf(src + n, cap - n, "    var p%d: *P = b\n", i);
+    n += (size_t)snprintf(src + n, cap - n, "    p0 = a\n    while k < 3 {\n");
+    for (int i = 300; i >= 1; i--)
+        n += (size_t)snprintf(src + n, cap - n, "        p%d = p%d\n", i, i - 1);
+    n += (size_t)snprintf(src + n, cap - n, "        k += 1\n    }\n    return p300\n}\n");
+    n += (size_t)snprintf(src + n, cap - n,
+        "func f() -> Int {\n"
+        "    var safe = P(1)\n"
+        "    var q: *P = &safe\n"
+        "    {\n"
+        "        var t = P(5)\n"
+        "        q = carry(&t, &safe)\n"
+        "    }\n"
+        "    return q.hp\n"
+        "}\n"
+        "func outer() -> Int {\n"
+        "    return f()\n"
+        "}\n"
+        "func apart() -> Int {\n"
+        "    return 1\n"
+        "}\n");
+    Iron_BorrowResult *res = analyze(src);
+    TEST_ASSERT_TRUE(find(res, "carry")->incomplete);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, find(res, "carry")->stamp);
+    TEST_ASSERT_TRUE(find(res, "f")->incomplete);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_UNVERIFIED, find(res, "f")->stamp);
+    TEST_ASSERT_TRUE(find(res, "outer")->incomplete);
+    TEST_ASSERT_FALSE(find(res, "apart")->incomplete);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, find(res, "apart")->stamp);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    free(src);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -1577,5 +1664,8 @@ int main(void) {
     RUN_TEST(test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported);
     RUN_TEST(test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle);
     RUN_TEST(test_interface_value_replaced_by_the_lambda_its_method_runs);
+    RUN_TEST(test_loop_within_the_pass_limit_is_analyzed_to_the_end);
+    RUN_TEST(test_loop_past_the_pass_limit_leaves_the_function_unverified);
+    RUN_TEST(test_summary_that_did_not_finish_taints_its_callers);
     return UNITY_END();
 }

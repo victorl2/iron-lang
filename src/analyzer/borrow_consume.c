@@ -102,6 +102,7 @@ typedef struct {
     const Iron_Node  **parents;     /* stb_ds stack, while scanning */
     Iron_Node         *root;
     Iron_FlowLiveness *live;        /* computed when first needed */
+    bool               live_failed; /* it could not be computed: nothing is proved */
     const _Atomic bool *cancel;
     const Iron_BorrowSummaries *summaries;
     NodeNode          *lambda_call; /* a lambda written as an argument -> the call */
@@ -476,7 +477,10 @@ static bool keeper_alive(Consume *c, const Iron_Node *keeper, const Iron_Node *p
     Iron_FlowBinding b = iron_flow_ident_binding(e);
     if (iron_flow_binding_index(c->table, b) < 0 || !b.decl || b.decl->kind == IRON_NODE_PARAM)
         return true;
-    if (!c->live) c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+    if (!c->live) {
+        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+        if (!c->live) c->live_failed = true;
+    }
     return iron_flow_live_after(c->live, point, b);
 }
 
@@ -508,7 +512,10 @@ static bool may_run_later(Iron_Flow *f, void *state, const Iron_Node *closure,
     /* A lambda's own binding that is used other than to call it has passed
      * the lambda on. A value that holds one is alive while it is used. */
     if (!in_result && test(c->escapes, holder)) return true;
-    if (!c->live) c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+    if (!c->live) {
+        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+        if (!c->live) c->live_failed = true;
+    }
     return iron_flow_live_after(c->live, point, iron_flow_binding_at(c->table, holder));
 }
 
@@ -892,7 +899,8 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
                                    NULL, cs_closure, NULL };
-        (void)iron_flow_run(&client, root, arena, cancel_flag);
+        if (!iron_flow_run(&client, root, arena, cancel_flag)) fn->incomplete = true;
     }
+    if (c.live_failed) fn->incomplete = true;
     consume_free(&c);
 }

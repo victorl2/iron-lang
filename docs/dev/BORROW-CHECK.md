@@ -188,6 +188,17 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict` |
 
+## I5a. No result is not a clean result
+
+A rule that stops before the end of a function (the flow engine's limit
+of 256 passes over one loop, the work budget of summary inference, an
+allocation that fails) has proved nothing. It sets
+`Iron_BorrowFunc.incomplete`, or `Iron_BorrowSummary.incomplete` while a
+summary is inferred; inference hands the latter to every caller and
+through interface signatures. Such a function is `unverified` unless
+vouched, is never stored in or read from the cache, and is not an error
+(I5). `test_borrow_loans` holds both forms.
+
 ## I6. The cache changes nothing
 
 A cached result is the list of a function's violations, keyed on

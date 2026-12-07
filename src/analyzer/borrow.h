@@ -55,6 +55,12 @@ typedef struct {
      * first one is kept: for a function that is not enforced it is the
      * only place it is recorded. */
     int                    violations;
+    /* A rule could not finish on this function (the loop limit of the flow
+     * engine, memory), or its summary or one it depends on is not complete
+     * (borrow_summary.h). Nothing was proved: the function is unverified
+     * unless vouched, whatever violations were or were not found, and its
+     * result is never cached. Not an error by itself. */
+    bool                   incomplete;
     int                    reason_code;     /* 0 when there is none */
     Iron_Span              reason_span;
     const char            *reason_message;

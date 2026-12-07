@@ -3036,7 +3036,13 @@ four stamps:
 | `foreign` | it has no Iron body: an `extern func`, a function of the runtime, or a function of a library stub that records no stamp. Nothing is claimed about it |
 
 A function that breaks a rule where the checker is turned on does not get a
-stamp: the program does not compile. A function of a library used through
+stamp: the program does not compile.
+
+A function the checker could not finish analyzing is `unverified` too, and
+so is every function that calls it: a loop that needs more passes than the
+checker allows is the one case in practice. That is not an error under
+`on`, since nothing was found; the report says "the analysis did not
+finish", and `strict` reports a call that reaches it (6.9.10). A function of a library used through
 its stub has the stamp the library's own build gave it (6.9.11).
 
 `verified` is a statement about the function's own body. What it calls is

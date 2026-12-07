@@ -190,7 +190,11 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     Iron_BorrowFunc *fn = &result->funcs[u];
     /* No body: a library function keeps the stamp its stub recorded. */
     if (fn->stamp == IRON_BORROW_STAMP_FOREIGN || fn->library) return;
-    bool cacheable = cache && keys && iron_borrow_keys_cacheable(keys, u);
+    /* A summary that may lack facts proves nothing about the function it
+     * belongs to, nor about a function that calls it. */
+    const Iron_BorrowSummary *own = iron_borrow_summary_of(result->summaries, fn->decl);
+    if (own && own->incomplete) fn->incomplete = true;
+    bool cacheable = !fn->incomplete && cache && keys && iron_borrow_keys_cacheable(keys, u);
     uint64_t key = 0;
     if (cacheable) {
         key = iron_borrow_key(keys, u);
@@ -208,6 +212,10 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     }
     run_rules(fn, program, result->summaries, arena, diags, cancel_flag);
     result->analyzed++;
+    if (fn->incomplete) {
+        if (!fn->enforcement.vouched) fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
+        return;
+    }
     /* A rule that was cancelled stopped early: its result is not one. */
     if (cacheable && !cancel_requested(cancel_flag) && fn->log->count == fn->violations) {
         uint64_t layout = fn->log->count ? iron_borrow_key_layout(keys, u) : 0;
@@ -420,6 +428,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             } else {
                 fputs("null", out);
             }
+            if (f->incomplete) fputs(", \"incomplete\": true", out);
             fprintf(out, ", \"fully_verified\": %s", f->fully_verified ? "true" : "false");
             if (f->unverified_path) {
                 fputs(", \"unverified_path\": ", out);
@@ -495,6 +504,9 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");
+        if (f->incomplete)
+            fputs("            the analysis did not finish: nothing is proved about this function\n",
+                  out);
         if (f->unverified_path)
             fprintf(out, "            not fully verified: reaches %s\n", f->unverified_path);
     }

@@ -3448,6 +3448,13 @@ static bool flow_needed(const Loans *c) {
     return c->has_target && (slots & (slots - 1)) != 0;
 }
 
+/* The analysis stopped before its end: what it found, or did not find, is
+ * not a result. */
+static void loans_incomplete(Loans *c) {
+    if (c->infer) { if (c->own) c->own->incomplete = true; }
+    else if (c->fn) c->fn->incomplete = true;
+}
+
 static void loans_run(Loans *c) {
     Iron_Node *root = c->root;
     Iron_Arena *arena = c->arena;
@@ -3540,7 +3547,7 @@ static void loans_run(Loans *c) {
     c->reported = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
     c->dangle = (Dangle *)zeroed(arena, sizeof(Dangle) * rows, _Alignof(Dangle));
     c->via = (Via *)zeroed(arena, sizeof(Via) * rows, _Alignof(Via));
-    if (!c->reported || !c->dangle || !c->via) return;
+    if (!c->reported || !c->dangle || !c->via) { loans_incomplete(c); return; }
     Iron_FlowClient client = { c, sizeof(uint64_t) * state_words(c),
                                ls_init, ls_copy, ls_join, ls_declare, ls_expr, ls_stmt,
                                ls_scope_exit, ls_closure, NULL };
@@ -3552,6 +3559,7 @@ static void loans_run(Loans *c) {
         c->cur_return = NULL;
         ok = iron_flow_run(&client, c->pending[i], arena, c->cancel);
     }
+    if (!ok) loans_incomplete(c);
 }
 
 void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program,
