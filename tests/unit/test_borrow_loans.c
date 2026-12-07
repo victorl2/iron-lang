@@ -773,6 +773,327 @@ void test_long_lived_near_misses(void) {
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, f->stamp);
 }
 
+/* ── Closures, cells, narrowed variables (#961, round five) ──────────────── */
+
+#define CLOSURE_TYPES                                                        \
+    "object FB {\n"                                                          \
+    "    val g: func()\n"                                                    \
+    "}\n"
+
+void test_var_parameter_left_pointing_to_a_local(void) {
+    expect_code(
+        "func f(var out: ?*P) {\n"
+        "    var x = P(1)\n"
+        "    out = &x\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "the `var` parameter `out` still borrows from `x` when the function returns, and its "
+        "final value is the caller's");
+    expect_code(
+        "func f(var out: ?*P, c: Bool) {\n"
+        "    if c {\n"
+        "        var x = P(1)\n"
+        "        out = &x\n"
+        "    }\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "the `var` parameter `out` may still borrow from `x` when the function returns, and its "
+        "final value is the caller's");
+    expect_verified(
+        "func f(var out: ?*P, from: *P) -> Int {\n"
+        "    var x = P(1)\n"
+        "    out = &x\n"
+        "    val n = x.hp\n"
+        "    out = from\n"
+        "    return n\n"
+        "}\n");
+}
+
+void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
+    expect_code(
+        "func f(s: *var Slot) {\n"
+        "    var x = P(5)\n"
+        "    val g = func() {\n"
+        "        x.hp += 1\n"
+        "    }\n"
+        "    g()\n"
+        "    s.p = &x\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "a value that borrows from `x` is stored in what `s` points to, which outlives `x`: no "
+        "closure that captured `x` outlives the function");
+    /* Stored from inside the closure, which is only ever called. */
+    expect_code(
+        "func f(s: *var Slot) {\n"
+        "    var x = P(5)\n"
+        "    val g = func() {\n"
+        "        x.hp += 1\n"
+        "        s.p = &x\n"
+        "    }\n"
+        "    g()\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "a value that borrows from `x` is stored in what `s` points to, which outlives `x`: no "
+        "closure that captured `x` outlives the function");
+    /* The closure is returned: the cell lives on with it. */
+    expect_verified(
+        CLOSURE_TYPES
+        "func f(s: *var Slot) -> FB {\n"
+        "    var x = P(5)\n"
+        "    s.p = &x\n"
+        "    val g = func() {\n"
+        "        x.hp += 1\n"
+        "    }\n"
+        "    return FB(g)\n"
+        "}\n");
+    /* A closure that calls it is returned. */
+    expect_verified(
+        CLOSURE_TYPES
+        "func f(s: *var Slot) -> FB {\n"
+        "    var x = P(5)\n"
+        "    s.p = &x\n"
+        "    val g = func() {\n"
+        "        x.hp += 1\n"
+        "    }\n"
+        "    val outer = func() {\n"
+        "        g()\n"
+        "    }\n"
+        "    return FB(outer)\n"
+        "}\n");
+}
+
+void test_address_of_a_copy_a_closure_captured(void) {
+    expect_code(
+        CLOSURE_TYPES
+        "func f(s: *var Slot) -> FB {\n"
+        "    val x = P(5)\n"
+        "    val g = func() {\n"
+        "        s.p = &x\n"
+        "    }\n"
+        "    return FB(g)\n"
+        "}\n",
+        IRON_ERR_BORROW_OUTLIVES,
+        "a pointer to `x` taken in a closure that captured it by value points to the closure's "
+        "own copy, which ends when the closure returns, and is stored in what `s` points to, "
+        "which outlives it");
+    /* A `val` a closure copied is still a local of its block. */
+    expect_b1(
+        "func f(s: *var Slot) -> Int {\n"
+        "    var r: ?*P = null\n"
+        "    if s.uses > 0 {\n"
+        "        val x = P(5)\n"
+        "        val g = func() -> Int {\n"
+        "            return x.hp\n"
+        "        }\n"
+        "        r = &x\n"
+        "        s.uses = g()\n"
+        "    }\n"
+        "    val q = r\n"
+        "    return s.uses\n"
+        "}\n",
+        "`r` may be used after `x`, which it borrows from, went out of scope");
+    expect_verified(
+        "func f() -> Int {\n"
+        "    val x = P(5)\n"
+        "    var total = 0\n"
+        "    val g = func() {\n"
+        "        val p = &x\n"
+        "        total += p.hp\n"
+        "    }\n"
+        "    g()\n"
+        "    return total\n"
+        "}\n");
+}
+
+#define GUARD_TYPES                                                          \
+    "object Guard {\n"                                                       \
+    "    var c: ?*P\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.c = null\n"                                                \
+    "    }\n"                                                                \
+    "    drop {\n"                                                           \
+    "        val q = self.c\n"                                               \
+    "    }\n"                                                                \
+    "}\n"
+
+void test_list_of_values_with_drop_declared_before_their_target(void) {
+    expect_b1(
+        GUARD_TYPES
+        "func f() {\n"
+        "    var gs: [Guard] = []\n"
+        "    gs.push(Guard())\n"
+        "    var c = P(4)\n"
+        "    gs[0].c = &c\n"
+        "}\n",
+        "`gs` still borrows from `c` when its `drop` block runs, and `c` is destroyed first");
+    expect_verified(
+        GUARD_TYPES
+        "func f() {\n"
+        "    var c = P(4)\n"
+        "    var gs: [Guard] = []\n"
+        "    gs.push(Guard())\n"
+        "    gs[0].c = &c\n"
+        "}\n");
+}
+
+#define NARROW_TYPES                                                         \
+    "object HB {\n"                                                          \
+    "    var p: ?*P\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.p = null\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func hold(h: *var HB, p: *P) {\n"                                       \
+    "    h.p = p\n"                                                          \
+    "}\n"                                                                    \
+    "func view(h: *var HB, p: *P) -> Int {\n"                                \
+    "    return p.hp\n"                                                      \
+    "}\n"
+
+void test_narrowed_variable_kept_by_a_callee(void) {
+    expect_code(
+        NARROW_TYPES
+        "func f() -> Int {\n"
+        "    var hub = HB()\n"
+        "    var o: P? = P(3)\n"
+        "    if o != null {\n"
+        "        hold(&hub, o)\n"
+        "    }\n"
+        "    o = null\n"
+        "    val q = hub.p\n"
+        "    return 0\n"
+        "}\n",
+        IRON_ERR_BORROW_STRUCTURAL,
+        "`hub` is used after `o`, which it points into, was set to a value that may be null");
+    expect_verified(
+        NARROW_TYPES
+        "func f() -> Int {\n"
+        "    var hub = HB()\n"
+        "    var o: P? = P(3)\n"
+        "    var n = 0\n"
+        "    if o != null {\n"
+        "        n = view(&hub, o)\n"
+        "        hold(&hub, o)\n"
+        "        val q = hub.p\n"
+        "    }\n"
+        "    o = null\n"
+        "    return n\n"
+        "}\n");
+}
+
+#define SHAPE_TYPES                                                          \
+    "interface Shape {\n"                                                    \
+    "    func area() -> Int\n"                                               \
+    "    func act(g: func())\n"                                              \
+    "}\n"                                                                    \
+    "object Sq impl Shape {\n"                                               \
+    "    var s: Int\n"                                                       \
+    "    init(s: Int) {\n"                                                   \
+    "        self.s = s\n"                                                   \
+    "    }\n"                                                                \
+    "    func area() -> Int {\n"                                             \
+    "        return self.s\n"                                                \
+    "    }\n"                                                                \
+    "    func act(g: func()) {\n"                                            \
+    "        g()\n"                                                          \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object Ci impl Shape {\n"                                               \
+    "    var r: Int\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.r = 1\n"                                                   \
+    "    }\n"                                                                \
+    "    func area() -> Int {\n"                                             \
+    "        return 3\n"                                                     \
+    "    }\n"                                                                \
+    "    func act(g: func()) {\n"                                            \
+    "        self.r += 1\n"                                                  \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "object HQ {\n"                                                          \
+    "    var p: ?*Sq\n"                                                      \
+    "    init() {\n"                                                         \
+    "        self.p = null\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func keep_sq(h: *var HQ, p: *Sq) {\n"                                   \
+    "    h.p = p\n"                                                          \
+    "}\n"
+
+void test_interface_variable_replaced_under_a_pointer_or_a_method(void) {
+    expect_code(
+        SHAPE_TYPES
+        "func f() -> Int {\n"
+        "    var hub = HQ()\n"
+        "    var sh: Shape = Sq(4)\n"
+        "    if sh is Sq {\n"
+        "        keep_sq(&hub, sh)\n"
+        "    }\n"
+        "    sh = Ci()\n"
+        "    val q = hub.p\n"
+        "    return 0\n"
+        "}\n",
+        IRON_ERR_BORROW_STRUCTURAL,
+        "`hub` is used after `sh`, which it points into, was assigned another value");
+    /* Some implementor runs the closure, which assigns the receiver. */
+    expect_code(
+        SHAPE_TYPES
+        "func pick() -> Shape {\n"
+        "    return Sq(1)\n"
+        "}\n"
+        "func f() {\n"
+        "    var x: Shape = pick()\n"
+        "    x.act(func() {\n"
+        "        x = Ci()\n"
+        "    })\n"
+        "}\n",
+        IRON_ERR_BORROW_STRUCTURAL,
+        "`x` is assigned by a closure that `act` runs, while that method is still running on "
+        "the value `x` held");
+    /* Another variable is assigned. */
+    expect_verified(
+        SHAPE_TYPES
+        "func pick() -> Shape {\n"
+        "    return Sq(1)\n"
+        "}\n"
+        "func f() {\n"
+        "    var x: Shape = pick()\n"
+        "    var y: Shape = pick()\n"
+        "    x.act(func() {\n"
+        "        y = Ci()\n"
+        "    })\n"
+        "}\n");
+}
+
+void test_lambda_stores_its_parameter_in_a_global(void) {
+    expect_code(
+        "var kept: ?*P = null\n"
+        "func f() -> Int {\n"
+        "    val keep = func(p: *P) {\n"
+        "        kept = p\n"
+        "    }\n"
+        "    var x = P(1)\n"
+        "    keep(&x)\n"
+        "    return x.hp\n"
+        "}\n",
+        IRON_ERR_BORROW_LONG_LIVED,
+        "cannot store a value that borrows from `x` in the global `kept`, which outlives it");
+    expect_verified(
+        "var kept: ?*P = null\n"
+        "var home = P(9)\n"
+        "func f() -> Int {\n"
+        "    val keep = func(p: *P) {\n"
+        "        kept = p\n"
+        "    }\n"
+        "    val look = func(p: *P) -> Int {\n"
+        "        return p.hp\n"
+        "    }\n"
+        "    var x = P(1)\n"
+        "    keep(&home)\n"
+        "    return look(&x)\n"
+        "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -813,5 +1134,12 @@ int main(void) {
     RUN_TEST(test_local_stored_in_what_a_parameter_points_to);
     RUN_TEST(test_callee_stores_a_local_in_what_a_parameter_points_to);
     RUN_TEST(test_long_lived_near_misses);
+    RUN_TEST(test_var_parameter_left_pointing_to_a_local);
+    RUN_TEST(test_cell_that_no_closure_keeps_ends_with_the_function);
+    RUN_TEST(test_address_of_a_copy_a_closure_captured);
+    RUN_TEST(test_list_of_values_with_drop_declared_before_their_target);
+    RUN_TEST(test_narrowed_variable_kept_by_a_callee);
+    RUN_TEST(test_interface_variable_replaced_under_a_pointer_or_a_method);
+    RUN_TEST(test_lambda_stores_its_parameter_in_a_global);
     return UNITY_END();
 }

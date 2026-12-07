@@ -185,6 +185,13 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_ast_walk(x.nodes[i].body, &edges);
     }
 
+    /* When each function calls the functions it is given: read off the
+     * body once, nothing in it depends on another summary. */
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (x.nodes[i].body)
+            iron_borrow_call_order_infer(x.nodes[i].decl,
+                                         iron_borrow_summary_mut(table, x.nodes[i].decl));
+
     /* What is declared, or default, is known from the start. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++) join_sigs(&x, i, arena, NULL);
 

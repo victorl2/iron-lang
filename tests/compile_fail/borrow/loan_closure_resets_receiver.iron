@@ -1,0 +1,19 @@
+-- B1: a method runs a closure that resets the arena its receiver lives in.
+object Q {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func run(f: func()) {
+        f()
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    var q = heap(in: a, allow_drop_skip: true) Q(1)
+    q.run(func() {
+        a.reset()
+    })
+}

@@ -10,15 +10,25 @@
  * `push` and patterns. They end when
  *
  *   - the block of a local ends (a parameter never ends; a `var` a closure
- *     mentions lives in a cell the closure keeps alive, so it is not
- *     ended either);
+ *     captures lives in a cell the closure keeps alive, so it is not ended
+ *     there: it ends with the function when no closure that shares it is
+ *     kept past it, find_dying_cells());
  *   - a `heap` binding is freed;
  *   - an arena is reset, restored to a save point taken before the value
  *     was allocated, or itself ends.
  *
  * B1 reports the next use of a binding whose borrow has ended, a value
- * that is returned while it borrows from a local, and a value with a
- * `drop` block that is destroyed after what it borrows from.
+ * that is returned while it borrows from a local, a `var` parameter that
+ * still does when the function returns, and a value with a `drop` block
+ * (or a list of them) that is destroyed after what it borrows from.
+ *
+ * A closure that a call runs is part of the call: a lambda written as an
+ * argument is followed in place, one held by a `val` has its arena resets
+ * and restores applied where the `val` is called or passed
+ * (closure_args()). What the callee still holds of its other arguments is
+ * then checked against what the closure ended; the callee's summary says
+ * whether it calls the function it is given and what it uses afterwards
+ * (borrow_callorder.c).
  *
  * A call applies the callee's summary (borrow_summary.h) to its arguments:
  * call_effect() and apply_call(). The same analysis infers the summary of
@@ -80,6 +90,7 @@ typedef struct {
     const char  *origin;
     Iron_LoanEnd why;
     Via          by;
+    bool         swapped;   /* REPLACED: an interface value was assigned, not a null */
 } Dangle;
 
 enum { NONUSE_WRITE = 1, NONUSE_PLAIN_READ = 2 };
@@ -139,6 +150,18 @@ typedef struct {
     const char *const  *drop_types;
     int                 drop_count;
     bool                drops_known;
+    /* Closures and the locals they capture. */
+    NodeSet            *copy_addr;   /* `&x` in a lambda that captured `x` by value */
+    NodeNode           *lambda_call; /* a lambda written as an argument -> the call */
+    NodeIndex          *held_by;     /* a lambda -> the `val` it initializes */
+    NodeSet            *callee_ids;  /* identifiers in callee position */
+    uint64_t           *fn_used;     /* per binding: mentioned other than to call it */
+    struct CellUse { int idx; const Iron_Node *closure; } *cell_uses;   /* stb_ds */
+    uint64_t           *cell_dies;   /* per binding: a captured `var` whose cell ends with the frame */
+    struct LambdaEnd { const Iron_Node *lambda; const Iron_Node *node; } *lambda_ends; /* stb_ds:
+                                        a reset or a restore written in a lambda */
+    uint64_t           *var_params;  /* per binding: a `var` parameter of the function */
+    bool                ending_swapped;
     /* While scanning. */
     const Iron_Node   **parents;
     const Iron_Node   **arenas;
@@ -565,6 +588,37 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
     }
 }
 
+/* The type a `var` binding was declared with, or NULL. */
+static const Iron_Type *var_decl_type(const Loans *c, int idx) {
+    if (idx < 0 || idx >= c->n) return NULL;
+    const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+    if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        return vd->declared_type ? vd->declared_type : (vd->init ? expr_type(vd->init) : NULL);
+    }
+    if (d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var)
+        return ((const Iron_Param *)d)->resolved_type;
+    return NULL;
+}
+
+/* B3: `o` where a `var o: T?` is known not to be null, or `sh` where a
+ * `var sh: Shape` is known to hold one implementor. Passed by reference,
+ * it is a pointer to the value the variable holds now, which the next
+ * assignment replaces. The binding, or -1. */
+static int narrowed_var(const Loans *c, const Iron_Node *x) {
+    if (!x || x->kind != IRON_NODE_IDENT) return -1;
+    int idx = binding_of(c, x);
+    const Iron_Type *dt = var_decl_type(c, idx);
+    const Iron_Type *et = expr_type(x);
+    if (!dt || !et) return -1;
+    const Iron_Type *inner = strip(dt);
+    if (inner && inner->kind == IRON_TYPE_INTERFACE) {
+        const Iron_Type *now = strip(et);
+        return now && now->kind == IRON_TYPE_OBJECT ? idx : -1;
+    }
+    return dt->kind == IRON_TYPE_NULLABLE && et->kind != IRON_TYPE_NULLABLE ? idx : -1;
+}
+
 /* An argument as the callee's summary sees it. */
 typedef struct {
     uint64_t *own;      /* its own storage: what a pointer points to, the receiver itself */
@@ -589,6 +643,8 @@ static bool arg_sets(Loans *c, void *state, const Iron_Node *e, bool by_ref, Arg
             if (test(o->own, col) && follows(c, col)) o->rows[o->row_count++] = c->col_owner[col];
     } else if (by_ref && !(t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC))) {
         place_loans(c, state, e, o->own);
+        int narrowed = narrowed_var(c, e);
+        if (narrowed >= 0 && c->payload_col[narrowed] >= 0) set(o->own, c->payload_col[narrowed]);
         loans_of(c, state, e, o->carried, depth + 1);
         o->row_count = store_rows(c, state, e, o->rows, 8);
     } else {
@@ -859,9 +915,14 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             break;
         case IRON_LOAN_END_REPLACED:
             /* B3: the storage is still there, what it held is not. */
-            snprintf(msg, sizeof(msg),
-                     "`%s` %s after `%s`, which it points into, was set to a value that may be "
-                     "null", name, verb, o);
+            if (d->swapped)
+                snprintf(msg, sizeof(msg),
+                         "`%s` %s after `%s`, which it points into, was assigned another value",
+                         name, verb, o);
+            else
+                snprintf(msg, sizeof(msg),
+                         "`%s` %s after `%s`, which it points into, was set to a value that may "
+                         "be null", name, verb, o);
             snprintf(label, sizeof(label), "`%s` is assigned here", o);
             snprintf(hint, sizeof(hint),
                      "take the address again after the assignment, or keep a copy of the value "
@@ -931,6 +992,7 @@ static void end_origin(Loans *c, void *state, int col, Iron_Span where, Iron_Loa
         c->dangle[row].origin = name;
         c->dangle[row].why = why;
         c->dangle[row].by = c->ending_by;
+        c->dangle[row].swapped = c->ending_swapped;
     }
 }
 
@@ -1084,7 +1146,8 @@ static int local_origin(const Loans *c, const uint64_t *loans, bool ends) {
         if (!test(loans, col) || c->col_slot[col] >= 0) continue;
         int owner = c->col_owner[col];
         if (owner < 0 || owner >= c->n || c->kind[owner] == KIND_PARAM) continue;
-        if (ends && test(c->pinned, owner)) continue;
+        if (ends && test(c->pinned, owner) && !(c->cell_dies && test(c->cell_dies, owner)))
+            continue;
         return owner;
     }
     return -1;
@@ -1103,7 +1166,7 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
     if (origin < 0) return;
     const char *o = row_name(c, origin);
     const char *what = value && value->kind == IRON_NODE_LAMBDA ? "a closure" : "a value";
-    char msg[400], label[400], decl[160], where[320];
+    char msg[640], label[400], decl[160], where[320];
     const char *caret = NULL;
     snprintf(decl, sizeof(decl), "`%s` is declared here", o);
     Iron_Span origin_span = iron_flow_binding_at(c->table, origin).decl->span;
@@ -1119,7 +1182,23 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
         caret = iron_arena_strdup(c->arena, label, strlen(label));
     }
     if (kind == LONG_CALLER) {
-        if (dest && strcmp(dest, "self") == 0)
+        bool cell = c->cell_dies && test(c->cell_dies, origin);
+        if (value && hmgeti(c->copy_addr, value) >= 0)
+            snprintf(msg, sizeof(msg),
+                     "a pointer to `%s` taken in a closure that captured it by value points to "
+                     "the closure's own copy, which ends when the closure returns, and is stored "
+                     "in %s%s%s, which outlives it", o,
+                     dest && strcmp(dest, "self") == 0 ? "`self`" : "what `",
+                     dest && strcmp(dest, "self") == 0 ? "" : (dest ? dest : "?"),
+                     dest && strcmp(dest, "self") == 0 ? "" : "` points to");
+        else if (cell)
+            snprintf(msg, sizeof(msg),
+                     "%s that borrows from `%s` is stored in %s%s%s, which outlives `%s`: no "
+                     "closure that captured `%s` outlives the function", what, o,
+                     dest && strcmp(dest, "self") == 0 ? "`self`" : "what `",
+                     dest && strcmp(dest, "self") == 0 ? "" : (dest ? dest : "?"),
+                     dest && strcmp(dest, "self") == 0 ? "" : "` points to", o, o);
+        else if (dest && strcmp(dest, "self") == 0)
             snprintf(msg, sizeof(msg),
                      "%s that borrows from `%s` is stored in `self`, which outlives `%s`", what,
                      o, o);
@@ -1254,6 +1333,233 @@ static void reset_by_call(Loans *c, void *state, const Iron_Node *arg, const Iro
     c->ending_by.callee = NULL;
 }
 
+/* ── Closures a call runs ────────────────────────────────────────────────── */
+
+/* The lambda a `val` was declared with, when `x` names such a `val`: the
+ * binding cannot hold anything else. */
+static const Iron_Node *held_lambda(const Loans *c, const Iron_Node *x) {
+    int idx = binding_of(c, x);
+    if (idx < 0 || idx >= c->n) return NULL;
+    const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+    if (d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->binding_count > 0) return NULL;
+    const Iron_Node *init = ((const Iron_ValDecl *)d)->init;
+    return init && init->kind == IRON_NODE_LAMBDA ? init : NULL;
+}
+
+/* The lambda runs now and was not followed in place: what it resets or
+ * restores of this function is gone. */
+static void apply_lambda_ends(Loans *c, void *state, const Iron_Node *lambda) {
+    for (int i = 0; i < (int)arrlen(c->lambda_ends); i++) {
+        if (c->lambda_ends[i].lambda != lambda) continue;
+        const Iron_Node *n = c->lambda_ends[i].node;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        int arena = arena_call(c, n, "reset");
+        if (arena >= 0) {
+            if (arena < c->n && c->col_of[arena] >= 0)
+                end_origin(c, state, c->col_of[arena], n->span, IRON_LOAN_END_RESET);
+        } else if (arena_call(c, n, "restore") >= 0) {
+            int mark = mc->arg_count == 1 ? binding_of(c, mc->args[0]) : -1;
+            if (mark >= 0 && mark < c->n && c->kind[mark] == KIND_MARK && c->col_of[mark] >= 0)
+                end_origin(c, state, c->col_of[mark], n->span, IRON_LOAN_END_RESTORE);
+        }
+    }
+}
+
+static bool span_within(Iron_Span a, Iron_Span b) {
+    if (a.line == 0) return false;
+    if (a.line < b.line || (a.line == b.line && a.col < b.col)) return false;
+    if (a.line > b.end_line || (a.line == b.end_line && a.col > b.end_col)) return false;
+    return true;
+}
+
+typedef struct {
+    const Loans     *c;
+    Iron_FlowBinding binding;   /* assigned to: lambda_assigns */
+    const Iron_Node *param;     /* stored in a global: param_to_global */
+    const Iron_Node *found;
+    const char      *name;
+    int              nested;
+} LambdaScan;
+
+static bool lambda_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    LambdaScan *x = (LambdaScan *)v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested++;
+    if (x->found || x->nested > 0) return true;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)n;
+        if (!a->target || a->op != IRON_TOK_ASSIGN) return true;
+        if (x->binding.decl) {
+            if (a->target->kind == IRON_NODE_IDENT &&
+                iron_flow_binding_eq(iron_flow_ident_binding(a->target), x->binding))
+                x->found = n;
+        } else if (a->value && a->value->kind == IRON_NODE_IDENT) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)a->value)->resolved_sym;
+            const Iron_Node *root = root_of(a->target);
+            if (sym && sym->decl_node == x->param && is_global_var(x->c, root)) {
+                x->found = n;
+                x->name = ((const Iron_Ident *)root)->name;
+            }
+        }
+    } else if (n->kind == IRON_NODE_METHOD_CALL && !x->binding.decl) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *rt = mc->object ? strip(expr_type(mc->object)) : NULL;
+        if (!rt || rt->kind != IRON_TYPE_ARRAY || !mc->method || mc->arg_count < 1 ||
+            (strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0))
+            return true;
+        const Iron_Node *arg = mc->args[mc->arg_count - 1];
+        const Iron_Node *root = root_of(mc->object);
+        const Iron_Symbol *sym = arg && arg->kind == IRON_NODE_IDENT
+                                     ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
+        if (sym && sym->decl_node == x->param && is_global_var(x->c, root)) {
+            x->found = n;
+            x->name = ((const Iron_Ident *)root)->name;
+        }
+    }
+    return true;
+}
+
+static void lambda_scan_leave(Iron_Visitor *v, Iron_Node *n) {
+    LambdaScan *x = (LambdaScan *)v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
+}
+
+/* Where the body of `lambda` assigns `binding` as a whole, or NULL. */
+static const Iron_Node *lambda_assigns(const Loans *c, const Iron_Node *lambda,
+                                       Iron_FlowBinding binding) {
+    LambdaScan x = { c, binding, NULL, NULL, NULL, 0 };
+    Iron_Visitor v = { &x, lambda_scan_visit, lambda_scan_leave };
+    Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    if (body) iron_ast_walk(body, &v);
+    return x.found;
+}
+
+/* The global the body of `lambda` stores its parameter `param` in, or NULL. */
+static const char *param_to_global(const Loans *c, const Iron_Node *lambda,
+                                   const Iron_Node *param, Iron_Span *where) {
+    Iron_FlowBinding none = { NULL, NULL };
+    LambdaScan x = { c, none, param, NULL, NULL, 0 };
+    Iron_Visitor v = { &x, lambda_scan_visit, lambda_scan_leave };
+    Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    if (body && param) iron_ast_walk(body, &v);
+    if (x.found) *where = x.found->span;
+    return x.found ? x.name : NULL;
+}
+
+/* Argument `x` of a call that runs `lambda` while it holds `x`: has the
+ * lambda ended what `x` is, or lives in? */
+static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Callee *k,
+                         const Iron_Node *lambda, const Iron_Node *x, bool receiver,
+                         const Iron_Param *param, int slot,
+                         const Iron_BorrowParamSummary *fn_param) {
+    const Iron_Node *place = x;
+    if (place->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_TOK_AMP)
+        place = ((const Iron_UnaryExpr *)place)->operand;
+    bool through, aggregates;
+    int row = place ? place_root(c, place, &through, &aggregates) : -1;
+    if (row < 0 || row >= c->n) return;
+    const char *callee = decl_name(c, k->decl);
+    char msg[400], label[160];
+
+    /* An interface value is pinned while one of its methods runs. */
+    const Iron_Type *xt = strip(var_decl_type(c, row));
+    if (receiver && x->kind == IRON_NODE_IDENT && xt && xt->kind == IRON_TYPE_INTERFACE) {
+        const Iron_Node *assign = lambda_assigns(c, lambda, iron_flow_binding_at(c->table, row));
+        if (!assign || !claim(c, row)) return;
+        snprintf(msg, sizeof(msg),
+                 "`%s` is assigned by a closure that `%s` runs, while that method is still "
+                 "running on the value `%s` held", row_name(c, row), callee, row_name(c, row));
+        snprintf(label, sizeof(label), "`%s` is assigned here", row_name(c, row));
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                      call->span, msg, NULL, assign->span, label,
+                                      "assign it after the call, or let the method return the "
+                                      "new value");
+        return;
+    }
+
+    /* What the lambda ended: the arena or the save point `x` depends on. */
+    if (!test(dang_some(c, state), row)) return;
+    const Dangle *d = &c->dangle[row];
+    if (d->why != IRON_LOAN_END_RESET && d->why != IRON_LOAN_END_RESTORE) return;
+    if (!span_within(d->where, lambda->span)) return;
+    Iron_LoanEnd why = d->why;
+    Iron_Span where = d->where;
+    const char *o = d->origin ? d->origin : "?";
+    /* The value itself is the receiver or a `var` argument: it is pinned
+     * for the call. A pointer to it is the callee's to use or not. */
+    bool is_value = !through && c->kind[row] == KIND_ARENA_VALUE;
+    bool pinned = is_value && (receiver || (param && param->is_var));
+    bool used = slot >= 0 && slot < IRON_BORROW_SUMMARY_MAX_SLOTS &&
+                ((fn_param->then_uses >> slot) & 1u);
+    if (!pinned && !used) return;
+    if (!claim(c, row)) return;
+    char what[200];
+    if (why == IRON_LOAN_END_RESET) {
+        snprintf(what, sizeof(what), "resets the arena `%s`, which holds its storage", o);
+        snprintf(label, sizeof(label), "`%s` is reset here", o);
+    } else {
+        snprintf(what, sizeof(what), "restores its arena to `%s`, a save point taken before it",
+                 o);
+        snprintf(label, sizeof(label), "restored to `%s` here", o);
+    }
+    if (pinned)
+        snprintf(msg, sizeof(msg),
+                 "`%s` is in use by the call to `%s` when a closure that `%s` runs %s",
+                 row_name(c, row), callee, callee, what);
+    else
+        snprintf(msg, sizeof(msg),
+                 "`%s` uses `%s` after it ran the closure it is given, which %s", callee,
+                 row_name(c, row), what);
+    emit(c, call->span, msg, NULL, where, label,
+         "do it after the call, or have the closure leave what the call still uses alone");
+}
+
+/* The closures a call runs before it returns: a lambda written as an
+ * argument was followed in place, one passed by the name of its `val` (or
+ * called by it) is applied here. Then what the callee still holds of its
+ * other arguments is checked against what the closure ended. */
+static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *k,
+                         const Iron_Node *recv, Iron_Node **args, int argc) {
+    Loans *c = (Loans *)iron_flow_ctx(f);
+    if (c->infer) return;
+    if (!k->decl) {
+        const Iron_Node *fv = e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->callee : NULL;
+        const Iron_Node *lambda = fv && is_fn_value_call(e) ? held_lambda(c, fv) : NULL;
+        if (!lambda) return;
+        apply_lambda_ends(c, state, lambda);
+        /* B4: what the lambda does with its own parameters. */
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
+        for (int i = 0; i < argc && i < le->param_count && iron_flow_final(f); i++) {
+            Iron_Span where;
+            const char *global = param_to_global(c, lambda, le->params[i], &where);
+            uint64_t *given = global ? scratch(c) : NULL;
+            if (!given) continue;
+            loans_of(c, state, args[i], given, 0);
+            report_long(c, f, given, LONG_GLOBAL, global, args[i], args[i]->span, NULL);
+        }
+        return;
+    }
+    for (int i = 0; i < argc; i++) {
+        if (!args[i]) continue;
+        const Iron_Node *lambda = args[i]->kind == IRON_NODE_LAMBDA ? args[i]
+                                                                    : held_lambda(c, args[i]);
+        const Iron_Param *fp;
+        int fslot = lambda ? arg_slot(k, i, &fp) : -1;
+        if (fslot < 0) continue;
+        const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k->s, fslot);
+        if (!p->calls) continue;
+        if (lambda != args[i]) apply_lambda_ends(c, state, lambda);
+        if (!iron_flow_final(f)) continue;
+        for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
+            const Iron_Node *x = a < 0 ? recv : args[a];
+            if (!x || a == i) continue;
+            const Iron_Param *param;
+            int slot = arg_slot(k, a, &param);
+            check_in_use(c, state, e, k, lambda, x, a < 0, param, slot, p);
+        }
+    }
+}
+
 /* Applies the callee's summary to the arguments of a call: what it keeps
  * in another argument or in its receiver, what it lets escape, the arenas
  * it resets. (What the result carries is loans_of's.) */
@@ -1272,6 +1578,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
         argc = ((Iron_MethodCallExpr *)e)->arg_count;
     }
     Callee k = callee_of(c, e);
+    closure_args(f, state, e, &k, recv, args, argc);
     if (!k.decl) {
         /* A function value may keep what it is given anywhere. One that is
          * a parameter is the caller's: it knows what it passed. */
@@ -1340,6 +1647,45 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
     }
 }
 
+/* A local that is an arena of its own: declared with `Arena(...)`, so no
+ * other binding names the same arena. */
+static bool own_arena(const Loans *c, int idx) {
+    if (idx < 0 || idx >= c->n || c->kind[idx] != KIND_STACK) return false;
+    const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+    const Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                          : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+    if (!init || (init->kind != IRON_NODE_CALL && init->kind != IRON_NODE_CONSTRUCT)) return false;
+    const Iron_Type *t = strip(expr_type(init));
+    return t && t->kind == IRON_TYPE_OBJECT && is_arena_type(t);
+}
+
+/* `b.restore(m)` where `m` is a save point of another arena: a save point
+ * belongs to the arena that took it. Reported only when both arenas are
+ * locals of their own and `m` can hold no save point of `b`. */
+static void foreign_restore(Loans *c, Iron_Flow *f, void *state, int arena, int mark,
+                            const Iron_Node *at) {
+    if (c->infer || !iron_flow_final(f) || !own_arena(c, arena)) return;
+    if (test(dang_some(c, state), mark)) return;
+    const uint64_t *held = row_loans(c, state, mark);
+    int from = -1;
+    for (int col = 0; col < c->cols; col++) {
+        if (!test(held, col)) continue;
+        int owner = c->col_owner[col];
+        if (owner == arena || !own_arena(c, owner) || col != c->col_of[owner]) return;
+        from = owner;
+    }
+    if (from < 0 || !claim(c, mark)) return;
+    char msg[320], label[160];
+    snprintf(msg, sizeof(msg),
+             "the arena `%s` is restored to `%s`, a save point of the arena `%s`",
+             row_name(c, arena), row_name(c, mark), row_name(c, from));
+    snprintf(label, sizeof(label), "`%s` is taken from `%s` here", row_name(c, mark),
+             row_name(c, from));
+    emit(c, at->span, msg, NULL, iron_flow_binding_at(c->table, mark).decl->span, label,
+         "a save point belongs to the arena that took it: restore that arena, or take the save "
+         "point from this one");
+}
+
 static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (e->kind == IRON_NODE_IDENT) {
@@ -1368,10 +1714,13 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
             end_origin(c, state, c->col_of[arena], e->span, IRON_LOAN_END_RESET);
         return;
     }
-    if (arena_call(c, e, "restore") >= 0) {
+    int restored = arena_call(c, e, "restore");
+    if (restored >= 0) {
         int mark = mc->arg_count == 1 ? binding_of(c, mc->args[0]) : -1;
-        if (mark >= 0 && c->kind[mark] == KIND_MARK && c->col_of[mark] >= 0)
+        if (mark >= 0 && c->kind[mark] == KIND_MARK && c->col_of[mark] >= 0) {
+            foreign_restore(c, f, state, restored, mark, e);
             end_origin(c, state, c->col_of[mark], e->span, IRON_LOAN_END_RESTORE);
+        }
         return;
     }
     /* `push` and `insert` store their argument in the list. */
@@ -1417,8 +1766,15 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
             /* B3: a nullable that may now be null has no payload to point into. */
             if (c->payload_col[idx] >= 0 && a->value) {
                 const Iron_Type *vt = expr_type(a->value);
-                if (a->value->kind == IRON_NODE_NULL_LIT || (vt && vt->kind == IRON_TYPE_NULLABLE))
+                const Iron_Type *dt = strip(var_decl_type(c, idx));
+                /* An interface value is replaced as a whole. */
+                bool face = dt && dt->kind == IRON_TYPE_INTERFACE;
+                if (face || a->value->kind == IRON_NODE_NULL_LIT ||
+                    (vt && vt->kind == IRON_TYPE_NULLABLE)) {
+                    c->ending_swapped = face;
                     end_origin(c, state, c->payload_col[idx], n->span, IRON_LOAN_END_REPLACED);
+                    c->ending_swapped = false;
+                }
             }
             c->last_via.callee = NULL;
             if (c->kind[idx] == KIND_ARENA_VALUE || !c->type[idx] || can_carry(c->type[idx], 0))
@@ -1491,6 +1847,8 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
 
 static bool has_drop(Loans *c, int idx) {
     const Iron_Type *t = strip(c->type[idx]);
+    /* A list drops its elements when it is destroyed. */
+    while (t && t->kind == IRON_TYPE_ARRAY) t = strip(t->array.elem);
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
     if (!c->drops_known) {
         c->drop_types = iron_flow_drop_types(c->program, c->arena, &c->drop_count);
@@ -1514,11 +1872,35 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
             c->dangle[idx].why == IRON_LOAN_END_SCOPE && has_drop(c, idx))
             report_use(c, state, idx, locals[k].decl->span, true);
         int col = c->col_of[idx];
-        if (col < 0 || c->kind[idx] != KIND_STACK || test(c->pinned, idx)) continue;
+        if (col < 0 || c->kind[idx] != KIND_STACK) continue;
         bool returned = final && kind == IRON_FLOW_EXIT_RETURN &&
                         test(row_loans(c, state, c->n), col);
+        if (test(c->pinned, idx)) {
+            /* A cell no closure keeps past the function ends with it. */
+            if (returned && c->cell_dies && test(c->cell_dies, idx))
+                report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
+            continue;
+        }
         end_origin(c, state, col, end_of(scope), IRON_LOAN_END_SCOPE);
         if (returned) report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
+    }
+    /* The function is left: the caller's variable takes the final value
+     * of a `var` parameter. */
+    if (final && !c->infer && scope == c->root && c->var_params) {
+        for (int idx = 0; idx < c->n; idx++) {
+            if (!test(c->var_params, idx) || !test(dang_some(c, state), idx)) continue;
+            const Dangle *d = &c->dangle[idx];
+            if (d->why != IRON_LOAN_END_SCOPE || !claim(c, idx)) continue;
+            const char *name = row_name(c, idx), *o = d->origin ? d->origin : "?";
+            char msg[320], label[160];
+            snprintf(msg, sizeof(msg),
+                     "the `var` parameter `%s` %s from `%s` when the function returns, and its "
+                     "final value is the caller's", name,
+                     test(dang_all(c, state), idx) ? "still borrows" : "may still borrow", o);
+            snprintf(label, sizeof(label), "`%s` ends here", o);
+            emit(c, iron_flow_binding_at(c->table, idx).decl->span, msg, NULL, d->where, label,
+                 "assign the parameter a value that does not point to a local before returning");
+        }
     }
 }
 
@@ -1540,6 +1922,8 @@ static Iron_FlowClosureAction ls_closure(Iron_Flow *f, void *state, Iron_Node *n
 }
 
 /* ── The scan before the analysis ────────────────────────────────────────── */
+
+static void *zeroed(Iron_Arena *arena, size_t size, size_t align);
 
 static void add_column(Loans *c, int idx) {
     if (idx < 0 || c->col_of[idx] >= 0) return;
@@ -1680,6 +2064,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (flows && !pointer && (a < 0 || param_by_ref(param))) {
             int root = plain_root(c, x);
             if (root >= 0 && root < c->n) add_column(c, root);
+            int narrowed = narrowed_var(c, x);
+            if (narrowed >= 0 && c->payload_col[narrowed] < 0) {
+                c->payload_col[narrowed] = (int)arrlen(c->col_owner);
+                arrput(c->col_owner, narrowed);
+                arrput(c->col_slot, -1);
+                arrput(c->col_addr, 0);
+            }
         }
         if (!c->infer) continue;
         if (p->escapes || p->to_param) c->calls_escaping = true;
@@ -1743,6 +2134,75 @@ static void classify_ident(Loans *c, const Iron_Node *ident) {
         hmput(c->nonuse, ident, NONUSE_PLAIN_READ);
 }
 
+/* How a closure holds a binding of the frame around it. */
+enum { CAPTURE_UNKNOWN = 0, CAPTURE_COPY, CAPTURE_CELL, CAPTURE_BORROW };
+
+static int capture_how(const Iron_Node *closure, Iron_FlowBinding b) {
+    if (!closure || closure->kind != IRON_NODE_LAMBDA) return CAPTURE_UNKNOWN;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)closure;
+    for (int i = 0; i < le->capture_count; i++) {
+        const Iron_CaptureEntry *e = &le->captures[i];
+        if (!e->sym || e->sym->decl_node != b.decl || !e->sym->name || !b.name ||
+            strcmp(e->sym->name, b.name) != 0)
+            continue;
+        if (e->is_borrowed) return CAPTURE_BORROW;
+        return e->is_mutable ? CAPTURE_CELL : CAPTURE_COPY;
+    }
+    return CAPTURE_UNKNOWN;
+}
+
+/* Does `closure` end with the function: it is an argument of a callee that
+ * keeps nothing of it, or the value of a `val` that is only ever called? */
+static bool confined(Loans *c, const Iron_Node *closure, int depth) {
+    if (!closure || closure->kind != IRON_NODE_LAMBDA || depth > 8) return false;
+    ptrdiff_t at = hmgeti(c->lambda_call, closure);
+    if (at >= 0) {
+        const Iron_Node *call = c->lambda_call[at].value;
+        Iron_Node **args = call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->args
+                                                        : ((const Iron_MethodCallExpr *)call)->args;
+        int argc = call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->arg_count
+                                                : ((const Iron_MethodCallExpr *)call)->arg_count;
+        Callee k = callee_of(c, call);
+        if (!k.decl || k.s->detaches) return false;
+        for (int i = 0; i < argc; i++) {
+            if (args[i] != closure) continue;
+            const Iron_Param *param;
+            int slot = arg_slot(&k, i, &param);
+            if (slot < 0) return false;
+            const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
+            return !p->to_result && !p->to_param && !p->escapes;
+        }
+        return false;
+    }
+    at = hmgeti(c->held_by, closure);
+    if (at < 0) return false;
+    int holder = c->held_by[at].value;
+    if (test(c->fn_used, holder)) return false;
+    /* A closure that calls it holds it too. */
+    for (int i = 0; i < (int)arrlen(c->cell_uses); i++)
+        if (c->cell_uses[i].idx == holder && !confined(c, c->cell_uses[i].closure, depth + 1))
+            return false;
+    return true;
+}
+
+/* The captured `var`s whose cell no closure keeps past the function. */
+static void find_dying_cells(Loans *c) {
+    uint64_t *kept = (uint64_t *)zeroed(c->arena, sizeof(uint64_t) * (size_t)c->row_words,
+                                        _Alignof(uint64_t));
+    c->cell_dies = (uint64_t *)zeroed(c->arena, sizeof(uint64_t) * (size_t)c->row_words,
+                                      _Alignof(uint64_t));
+    if (!kept || !c->cell_dies) { c->cell_dies = NULL; return; }
+    for (int i = 0; i < (int)arrlen(c->cell_uses); i++)
+        if (!test(kept, c->cell_uses[i].idx) && !confined(c, c->cell_uses[i].closure, 0))
+            set(kept, c->cell_uses[i].idx);
+    for (int idx = 0; idx < c->n; idx++) {
+        const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
+        if (test(c->pinned, idx) && !test(kept, idx) && d->kind == IRON_NODE_VAR_DECL &&
+            c->kind[idx] == KIND_STACK)
+            set(c->cell_dies, idx);
+    }
+}
+
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     switch ((int)n->kind) {
@@ -1767,9 +2227,21 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 for (int i = 0; i < (int)arrlen(c->spawned); i++)
                     if (c->spawned[i] == b.decl) c->spawn_seen[i] = 1;
             if (!c->type[idx]) c->type[idx] = ((Iron_Ident *)n)->resolved_type;
+            if (hmgeti(c->callee_ids, (const Iron_Node *)n) < 0) set(c->fn_used, idx);
             if (arrlen(c->closures) > 0 &&
-                !inside(b.decl, c->closures[arrlen(c->closures) - 1]))
-                set(c->pinned, idx);
+                !inside(b.decl, c->closures[arrlen(c->closures) - 1])) {
+                /* The outermost closure that does not hold the declaration
+                 * is the one that captures from the frame. A `val` a lambda
+                 * captures by value stays an ordinary local. */
+                const Iron_Node *outer = NULL;
+                for (int k = (int)arrlen(c->closures) - 1;
+                     k >= 0 && !inside(b.decl, c->closures[k]); k--) {
+                    outer = c->closures[k];
+                    struct CellUse cu = { idx, outer };
+                    arrput(c->cell_uses, cu);
+                }
+                if (capture_how(outer, b) != CAPTURE_COPY) set(c->pinned, idx);
+            }
             classify_ident(c, n);
             break;
         }
@@ -1778,6 +2250,11 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_FlowPlace place;
             if (u->op == (Iron_OpKind)IRON_TOK_AMP && u->operand &&
                 iron_flow_place_of(u->operand, &place)) {
+                int top = (int)arrlen(c->closures) - 1;
+                if (top >= 0 && !inside(place.root.decl, c->closures[top]) &&
+                    plain_root(c, u->operand) >= 0 &&
+                    capture_how(c->closures[top], place.root) == CAPTURE_COPY)
+                    hmput(c->copy_addr, (const Iron_Node *)n, 1);
                 add_column(c, iron_flow_binding_index(c->table, place.root));
                 add_payload_column(c, iron_flow_binding_index(c->table, place.root), u->operand);
             }
@@ -1799,8 +2276,21 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     add_column(c, iron_flow_binding_index(c->table, place.root));
             }
             for (int i = 0; i < arg_count; i++)
-                if (args[i] && args[i]->kind == IRON_NODE_LAMBDA)
+                if (args[i] && args[i]->kind == IRON_NODE_LAMBDA) {
                     hmput(c->arg_lambdas, (const Iron_Node *)args[i], 1);
+                    hmput(c->lambda_call, (const Iron_Node *)args[i], (const Iron_Node *)n);
+                    /* A closure run by a method of an interface `var` may
+                     * replace it: the call is looked at even when nothing
+                     * else is borrowed. */
+                    const Iron_Node *obj = n->kind == IRON_NODE_METHOD_CALL
+                                               ? ((Iron_MethodCallExpr *)n)->object : NULL;
+                    int recv_row = obj ? binding_of(c, obj) : -1;
+                    const Iron_Type *rt = strip(var_decl_type(c, recv_row));
+                    if (rt && rt->kind == IRON_TYPE_INTERFACE) add_column(c, recv_row);
+                }
+            if (n->kind == IRON_NODE_CALL && ((Iron_CallExpr *)n)->callee &&
+                ((Iron_CallExpr *)n)->callee->kind == IRON_NODE_IDENT)
+                hmput(c->callee_ids, (const Iron_Node *)((Iron_CallExpr *)n)->callee, 1);
             scan_call(c, n);
             break;
         }
@@ -1865,10 +2355,18 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                                                                    : ((Iron_VarDecl *)n)->init;
             const char *name = n->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)n)->name
                                                               : ((Iron_VarDecl *)n)->name;
+            if (name && init && init->kind == IRON_NODE_LAMBDA && n->kind == IRON_NODE_VAL_DECL &&
+                ((Iron_ValDecl *)n)->binding_count == 0) {
+                Iron_FlowBinding hb = { n, name };
+                int holder = iron_flow_binding_index(c->table, hb);
+                if (holder >= 0) hmput(c->held_by, init, holder);
+            }
             if (!name || arena_call(c, init, "save") < 0) break;
             Iron_FlowBinding b = { n, name };
             int idx = iron_flow_binding_index(c->table, b);
             if (idx < 0) break;
+            /* The save point borrows from its arena, allocated in or not. */
+            add_column(c, arena_call(c, init, "save"));
             add_column(c, idx);
             arrput(c->marks, idx);
             break;
@@ -1889,6 +2387,26 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         default:
             break;
+    }
+    if (arrlen(c->closures) > 0 &&
+        c->closures[arrlen(c->closures) - 1]->kind == IRON_NODE_LAMBDA) {
+        /* What a lambda ends of the frame around it, for the call that runs
+         * it. (`free` of a captured binding in a lambda is E0212.) */
+        const Iron_Node *top = c->closures[arrlen(c->closures) - 1];
+        const Iron_Node *target = NULL;
+        if (n->kind == IRON_NODE_METHOD_CALL) {
+            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+            if (mc->object && mc->method && is_arena_type(expr_type(mc->object)) &&
+                (strcmp(mc->method, "reset") == 0 || strcmp(mc->method, "restore") == 0))
+                target = mc->object;
+        }
+        if (target && target->kind == IRON_NODE_IDENT) {
+            Iron_FlowBinding tb = iron_flow_ident_binding(target);
+            if (tb.decl && !inside(tb.decl, top)) {
+                struct LambdaEnd le = { top, n };
+                arrput(c->lambda_ends, le);
+            }
+        }
     }
     if (n->kind == IRON_NODE_IN_ARENA) arrput(c->arenas, ((Iron_InArenaBlock *)n)->arena_expr);
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) arrput(c->closures, n);
@@ -1942,6 +2460,12 @@ static void loans_free(Loans *c) {
     hmfree(c->arg_lambdas);
     hmfree(c->queued);
     hmfree(c->constructs);
+    hmfree(c->copy_addr);
+    hmfree(c->lambda_call);
+    hmfree(c->held_by);
+    hmfree(c->callee_ids);
+    arrfree(c->cell_uses);
+    arrfree(c->lambda_ends);
     arrfree(c->pending);
     arrfree(c->marks);
     arrfree(c->col_owner);
@@ -2088,6 +2612,16 @@ static void loans_run(Loans *c) {
     c->kind = (uint8_t *)zeroed(arena, rows, 1);
     c->type = (const Iron_Type **)zeroed(arena, sizeof(void *) * rows, _Alignof(void *));
     c->pinned = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
+    c->fn_used = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
+    c->var_params = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
+    if (!c->fn_used || !c->var_params) return;
+    for (int i = 0; i < param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        if (!p || p->kind != IRON_NODE_PARAM || !p->name || !p->is_var) continue;
+        Iron_FlowBinding b = { params[i], p->name };
+        int idx = iron_flow_binding_index(c->table, b);
+        if (idx >= 0) set(c->var_params, idx);
+    }
     if (!c->col_of || !c->pointee || !c->payload_col || !c->param_slot || !c->slot_of_row || !c->acol || !c->ccol ||
         !c->kind || !c->type || !c->pinned)
         return;
@@ -2115,6 +2649,7 @@ static void loans_run(Loans *c) {
     if (c->cols == 0) return;
     c->col_words = (c->cols + 63) / 64;
     for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i, 0);
+    if (!c->infer) find_dying_cells(c);
 
     c->reported = (uint64_t *)zeroed(arena, sizeof(uint64_t) * (size_t)c->row_words, _Alignof(uint64_t));
     c->dangle = (Dangle *)zeroed(arena, sizeof(Dangle) * rows, _Alignof(Dangle));
