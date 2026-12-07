@@ -849,31 +849,6 @@ static inline void js_str(JsonScan *j, int64_t op, const char *s, size_t n, bool
     j->strs[j->nstrs++] = value;
 }
 
-static inline void js_ws(JsonScan *j) {
-    const unsigned char *p = j->p;
-    size_t i = j->pos, n = j->len;
-    /* Compact JSON has no whitespace: return at once. */
-    if (i < n && p[i] > ' ') return;
-    while (i < n) {
-        unsigned char c = p[i];
-        if (c == ' ') {
-            i++;
-            /* Indentation: skip runs of spaces eight at a time. */
-            while (i + 8 <= n) {
-                uint64_t w;
-                memcpy(&w, p + i, 8);
-                if (w != 0x2020202020202020ULL) break;
-                i += 8;
-            }
-        } else if (c == '\n' || c == '\r' || c == '\t') {
-            i++;
-        } else {
-            break;
-        }
-    }
-    j->pos = i;
-}
-
 static int64_t Iron_json_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next);
 static int64_t Iron_json_hex_quad(Iron_View_uint8_t data, int64_t at);
 
@@ -1741,136 +1716,10 @@ int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle
 #endif
 }
 
-static int js_number(JsonScan *j, Iron_Json *value) {
-    const unsigned char *p = j->p;
-    size_t len = j->len, start = j->pos, i = start;
-    int neg = 0;
-    if (p[i] == '-') {
-        neg = 1;
-        i++;
-        if (i >= len || p[i] < '0' || p[i] > '9') {
-            js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "expected a digit after '-'");
-            return 0;
-        }
-    }
-    uint64_t mant = 0;
-    int digits = 0;        /* significant digits accumulated into mant */
-    int64_t dropped = 0;   /* integer digits that did not fit in mant */
-    int nonzero_dropped = 0;
-    if (p[i] == '0') {
-        i++;
-        if (i < len && p[i] >= '0' && p[i] <= '9') {
-            js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "leading zeros are not allowed");
-            return 0;
-        }
-    } else {
-        while (i < len && p[i] >= '0' && p[i] <= '9') {
-            if (digits < 19) { mant = mant * 10 + (uint64_t)(p[i] - '0'); digits++; }
-            else { dropped++; if (p[i] != '0') nonzero_dropped = 1; }
-            i++;
-        }
-    }
-    int is_float = 0;
-    int64_t frac_digits = 0;
-    if (i < len && p[i] == '.') {
-        is_float = 1;
-        i++;
-        if (i >= len || p[i] < '0' || p[i] > '9') {
-            js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "expected a digit after '.'");
-            return 0;
-        }
-        while (i < len && p[i] >= '0' && p[i] <= '9') {
-            if (digits < 19) {
-                if (mant == 0 && p[i] == '0') { frac_digits++; i++; continue; }
-                mant = mant * 10 + (uint64_t)(p[i] - '0');
-                digits++;
-                frac_digits++;
-            } else if (p[i] != '0') {
-                nonzero_dropped = 1;
-            }
-            i++;
-        }
-    }
-    int64_t exp10 = 0;
-    if (i < len && (p[i] == 'e' || p[i] == 'E')) {
-        is_float = 1;
-        i++;
-        int eneg = 0;
-        if (i < len && (p[i] == '+' || p[i] == '-')) { eneg = p[i] == '-'; i++; }
-        if (i >= len || p[i] < '0' || p[i] > '9') {
-            js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "expected a digit in the exponent");
-            return 0;
-        }
-        /* Saturate far beyond any digit count the input can hold, so that
-         * exp10 - frac_digits + dropped below stays exact whenever it can
-         * matter: a saturated exponent leaves |e| > 10^16, which only the
-         * strtod path (on the full text) or the zero path handles. */
-        while (i < len && p[i] >= '0' && p[i] <= '9') {
-            if (exp10 < 100000000000000000LL) exp10 = exp10 * 10 + (p[i] - '0');
-            i++;
-        }
-        if (eneg) exp10 = -exp10;
-    }
-    j->pos = i;
-
-    if (!is_float && dropped == 0 && mant <= (uint64_t)INT64_MAX + (unsigned)neg) {
-        int64_t integer = (int64_t)(neg ? 0 - mant : mant);
-        if (value) {
-            value->node.tag = Iron_JsonNode_TAG_Int;
-            value->node.data.Int._0 = integer;
-        } else {
-            js_op(j, IRON_JSON_OP_INT);
-            js_op(j, integer);
-        }
-        return 1;
-    }
-
-    double d;
-    int64_t e = exp10 - frac_digits + dropped;
-    if (!nonzero_dropped && mant <= (1ULL << 53) && e >= -22 && e <= 22) {
-        /* Exact: both operands are representable, IEEE rounds once. */
-        d = (double)mant;
-        d = e < 0 ? d / json_pow10[-e] : d * json_pow10[e];
-        if (neg) d = -d;
-    } else if (mant == 0) {
-        d = neg ? -0.0 : 0.0;
-    } else {
-        uint64_t bits = nonzero_dropped ? 0 : Iron_jsonnative_decimal_bits(mant, e, neg != 0);
-        if (bits) {
-            memcpy(&d, &bits, sizeof d);
-        } else {
-            bits = Iron_jsonnative_slow_decimal_bits((Iron_View_uint8_t){(uint8_t *)p + start, (int64_t)(i - start)});
-            memcpy(&d, &bits, sizeof d);
-        }
-    }
-    if (!isfinite(d)) {
-        js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "number is out of the range of a 64-bit float");
-        return 0;
-    }
-    if (value) {
-        value->node.tag = Iron_JsonNode_TAG_Float;
-        value->node.data.Float._0 = d;
-    } else {
-        js_op(j, IRON_JSON_OP_FLOAT);
-        if (j->nfl == j->capfl)
-            j->fl = (double *)json_grow(j->fl, &j->capfl, j->nfl + 1, sizeof(double), "json floats");
-        j->fl[j->nfl++] = d;
-    }
-    return 1;
-}
+static int js_number(JsonScan *j, Iron_Json *value);
 
 #include "iron_json_records.h"
 #include "iron_json_repeated.h"
-
-static int js_literal(JsonScan *j, const char *lit, size_t n, int64_t op) {
-    if (j->len - j->pos >= n && memcmp(j->p + j->pos, lit, n) == 0) {
-        j->pos += n;
-        js_op(j, op);
-        return 1;
-    }
-    js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "invalid literal (expected true, false or null)");
-    return 0;
-}
 
 static int js_push(JsonScan *j, unsigned char kind) {
     if ((int64_t)j->depth >= j->max_depth) {
@@ -1897,107 +1746,7 @@ static void js_expected(JsonScan *j, const char *what) {
     js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, msg);
 }
 
-static void js_run(JsonScan *j) {
-    const unsigned char *p = j->p;
-    js_ws(j);
-    if (j->pos >= j->len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "empty input (expected a JSON value)"); return; }
-
-value:
-    if (j->pos >= j->len) { js_expected(j, "a value"); return; }
-    switch (p[j->pos]) {
-        case '{':
-            if (!js_push(j, '{')) return;
-            js_op(j, IRON_JSON_OP_OBJ);
-            j->pos++;
-            js_ws(j);
-            if (j->pos < j->len && p[j->pos] == '}') {
-                j->pos++;
-                j->depth--;
-                js_op(j, IRON_JSON_OP_END);
-                goto after;
-            }
-            goto key;
-        case '[':
-            if (!js_push(j, '[')) return;
-            js_op(j, IRON_JSON_OP_ARR);
-            j->pos++;
-            js_ws(j);
-            if (j->pos < j->len && p[j->pos] == ']') {
-                j->pos++;
-                j->depth--;
-                js_op(j, IRON_JSON_OP_END);
-                goto after;
-            }
-            goto value;
-        case '"':
-            if (!js_string(j, IRON_JSON_OP_STR)) return;
-            goto after;
-        case 't': if (!js_literal(j, "true", 4, IRON_JSON_OP_TRUE)) return; goto after;
-        case 'f': if (!js_literal(j, "false", 5, IRON_JSON_OP_FALSE)) return; goto after;
-        case 'n': if (!js_literal(j, "null", 4, IRON_JSON_OP_NULL)) return; goto after;
-        case '-': case '0': case '1': case '2': case '3': case '4':
-        case '5': case '6': case '7': case '8': case '9':
-            if (!js_number(j, NULL)) return;
-            goto after;
-        case ']': case '}': {
-            size_t b = j->pos;
-            while (b > 0 && (p[b - 1] == ' ' || p[b - 1] == '\n' || p[b - 1] == '\r' || p[b - 1] == '\t')) b--;
-            if (b > 0 && p[b - 1] == ',') {
-                js_fail(j, IRON_ERR_JSON_SYNTAX, b - 1, "trailing comma before closing bracket");
-                return;
-            }
-            js_expected(j, "a value");
-            return;
-        }
-        default:
-            js_expected(j, "a value");
-            return;
-    }
-
-key:
-    if (j->pos >= j->len || p[j->pos] != '"') {
-        if (j->pos < j->len && p[j->pos] == '}') {
-            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "trailing comma before closing brace");
-            return;
-        }
-        js_expected(j, "a string key");
-        return;
-    }
-    if (!js_string(j, IRON_JSON_OP_KEY)) return;
-    js_ws(j);
-    if (j->pos >= j->len || p[j->pos] != ':') { js_expected(j, "':' after object key"); return; }
-    j->pos++;
-    js_ws(j);
-    goto value;
-
-after:
-    js_ws(j);
-    if (j->depth == 0) {
-        if (j->pos != j->len) js_expected(j, "end of input after the top-level value");
-        return;
-    }
-    if (j->pos >= j->len) {
-        js_expected(j, j->stack[j->depth - 1] == '{' ? "',' or '}'" : "',' or ']'");
-        return;
-    }
-    {
-        unsigned char c = p[j->pos];
-        unsigned char top = j->stack[j->depth - 1];
-        if (c == ',') {
-            j->pos++;
-            js_ws(j);
-            if (top == '{') goto key;
-            goto value;
-        }
-        if ((top == '{' && c == '}') || (top == '[' && c == ']')) {
-            j->pos++;
-            j->depth--;
-            js_op(j, IRON_JSON_OP_END);
-            goto after;
-        }
-        js_expected(j, top == '{' ? "',' or '}'" : "',' or ']'");
-    }
-}
+static void js_run(JsonScan *j);
 
 /* 1-based line and column (in characters) of byte offset pos. */
 static void js_locate(const unsigned char *p, size_t len, size_t pos, int64_t *line, int64_t *col) {
@@ -3390,3 +3139,127 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 #include "kernels/json.generated.h"
 
 #include "iron_json_object_sequence.h"
+
+static int js_number(JsonScan *j, Iron_Json *value) {
+    Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};
+    size_t start = j->pos;
+    Iron_JsonNumberToken token = Iron_json_number_token(data, (int64_t)start);
+    const char *error = NULL;
+    switch (token.kind) {
+    case Iron_JsonNumberKind_MissingFirstDigit: error = "expected a digit after '-'"; break;
+    case Iron_JsonNumberKind_LeadingZero: error = "leading zeros are not allowed"; break;
+    case Iron_JsonNumberKind_MissingFraction: error = "expected a digit after '.'"; break;
+    case Iron_JsonNumberKind_MissingExponent: error = "expected a digit in the exponent"; break;
+    case Iron_JsonNumberKind_Integer:
+    case Iron_JsonNumberKind_Decimal:
+        break;
+    }
+    if (error) {
+        js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, error);
+        return 0;
+    }
+    j->pos = (size_t)token.end;
+    uint64_t mant = token.magnitude;
+    bool neg = token.negative;
+    if (token.kind == Iron_JsonNumberKind_Integer) {
+        int64_t integer = (int64_t)(neg ? 0 - mant : mant);
+        if (value) {
+            value->node.tag = Iron_JsonNode_TAG_Int;
+            value->node.data.Int._0 = integer;
+        } else {
+            js_op(j, IRON_JSON_OP_INT);
+            js_op(j, integer);
+        }
+        return 1;
+    }
+
+    double d;
+    int64_t e = token.exponent;
+    if (!token.discarded_nonzero && mant <= (1ULL << 53) && e >= -22 && e <= 22) {
+        /* Exact: both operands are representable, IEEE rounds once. */
+        d = (double)mant;
+        d = e < 0 ? d / json_pow10[-e] : d * json_pow10[e];
+        if (neg) d = -d;
+    } else if (mant == 0) {
+        d = neg ? -0.0 : 0.0;
+    } else {
+        uint64_t bits = token.discarded_nonzero ? 0 : Iron_jsonnative_decimal_bits(mant, e, neg != 0);
+        if (bits) {
+            memcpy(&d, &bits, sizeof d);
+        } else {
+            bits = Iron_jsonnative_slow_decimal_bits((Iron_View_uint8_t){data.ptr + start, token.end - (int64_t)start});
+            memcpy(&d, &bits, sizeof d);
+        }
+    }
+    if (!isfinite(d)) {
+        js_fail(j, IRON_ERR_JSON_BAD_NUMBER, start, "number is out of the range of a 64-bit float");
+        return 0;
+    }
+    if (value) {
+        value->node.tag = Iron_JsonNode_TAG_Float;
+        value->node.data.Float._0 = d;
+    } else {
+        js_op(j, IRON_JSON_OP_FLOAT);
+        if (j->nfl == j->capfl)
+            j->fl = (double *)json_grow(j->fl, &j->capfl, j->nfl + 1, sizeof(double), "json floats");
+        j->fl[j->nfl++] = d;
+    }
+    return 1;
+}
+
+// The Iron scanner decides the grammar and diagnostic position. This driver
+// owns the tape storage and decodes each scalar directly into its final slot.
+static void js_run(JsonScan *j) {
+    Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};
+    Iron_JsonTapeAction action = Iron_JsonTapeAction_Begin;
+    for (;;) {
+        int64_t pos = (int64_t)j->pos;
+        uint8_t opener = j->depth ? j->stack[j->depth - 1] : 0;
+        action = Iron_json_tape_action(data, &pos, action, opener);
+        j->pos = (size_t)pos;
+        switch (action) {
+        case Iron_JsonTapeAction_OpenObject:
+        case Iron_JsonTapeAction_OpenArray:
+            if (!js_push(j, j->p[j->pos])) return;
+            js_op(j, action == Iron_JsonTapeAction_OpenArray ? IRON_JSON_OP_ARR : IRON_JSON_OP_OBJ);
+            ++j->pos;
+            break;
+        case Iron_JsonTapeAction_Close:
+            --j->depth;
+            ++j->pos;
+            js_op(j, IRON_JSON_OP_END);
+            break;
+        case Iron_JsonTapeAction_Key:
+        case Iron_JsonTapeAction_StringValue:
+            if (!js_string(j, action == Iron_JsonTapeAction_Key ? IRON_JSON_OP_KEY : IRON_JSON_OP_STR)) return;
+            break;
+        case Iron_JsonTapeAction_NumberValue:
+            if (!js_number(j, NULL)) return;
+            break;
+        case Iron_JsonTapeAction_NullValue: js_op(j, IRON_JSON_OP_NULL); break;
+        case Iron_JsonTapeAction_FalseValue: js_op(j, IRON_JSON_OP_FALSE); break;
+        case Iron_JsonTapeAction_TrueValue: js_op(j, IRON_JSON_OP_TRUE); break;
+        case Iron_JsonTapeAction_ExpectedKey: js_expected(j, "a string key"); return;
+        case Iron_JsonTapeAction_ExpectedColon: js_expected(j, "':' after object key"); return;
+        case Iron_JsonTapeAction_ExpectedValue: js_expected(j, "a value"); return;
+        case Iron_JsonTapeAction_ExpectedObjectEnd: js_expected(j, "',' or '}'"); return;
+        case Iron_JsonTapeAction_ExpectedArrayEnd: js_expected(j, "',' or ']'"); return;
+        case Iron_JsonTapeAction_ExpectedEnd: js_expected(j, "end of input after the top-level value"); return;
+        case Iron_JsonTapeAction_EmptyInput:
+            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "empty input (expected a JSON value)");
+            return;
+        case Iron_JsonTapeAction_InvalidLiteral:
+            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "invalid literal (expected true, false or null)");
+            return;
+        case Iron_JsonTapeAction_TrailingArrayComma:
+            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "trailing comma before closing bracket");
+            return;
+        case Iron_JsonTapeAction_TrailingObjectComma:
+            js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "trailing comma before closing brace");
+            return;
+        case Iron_JsonTapeAction_Begin:
+        case Iron_JsonTapeAction_Done:
+            return;
+        }
+    }
+}

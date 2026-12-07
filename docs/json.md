@@ -9,8 +9,10 @@ and combine UTF-16 surrogate pairs. The compact and streaming writers also
 share an Iron routine to quote strings.
 It writes whole characters and escapes into a bounded buffer and returns
 the first unread byte when the native builder needs to allocate more space.
-The native runtime also manages owned containers, fallback diagnostics,
-and parts of compact traversal. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
+The diagnostic tape scanner also uses Iron kernels to check container grammar,
+classify numeric tokens and locate errors. Its native driver owns the opener
+stack and tape, converts the classified numbers and formats diagnostics.
+The native runtime also manages owned containers and parts of compact traversal. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->
 

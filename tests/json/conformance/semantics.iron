@@ -26,6 +26,24 @@ func parsed(text: String) -> Json {
     return r.value
 }
 
+func tape_diagnostic(text: String, code: Int, offset: Int, line: Int, column: Int, message: String, t: Tally) {
+    val doc = JsonDoc(text)
+    val expected = "{message} at line {line}, column {column}"
+    ok(t, "tape diagnostic {message}", doc.error() == code and doc.offset() == offset and
+       doc.line() == line and doc.column() == column and doc.error_message() == expected, doc.error_message())
+}
+
+func tape_diagnostics(t: Tally) {
+    tape_diagnostic("[0,\n }", 4000, 2, 1, 3, "trailing comma before closing bracket", t)
+    tape_diagnostic("\{\"é\":0,\n }", 4000, 10, 2, 2, "trailing comma before closing brace", t)
+    tape_diagnostic("\{\"é\" 1}", 4000, 6, 1, 6, "expected ':' after object key, found '1'", t)
+    tape_diagnostic("[tru]", 4000, 1, 1, 2, "invalid literal (expected true, false or null)", t)
+    tape_diagnostic("[01]", 4005, 1, 1, 2, "leading zeros are not allowed", t)
+    tape_diagnostic("[-]", 4005, 1, 1, 2, "expected a digit after '-'", t)
+    tape_diagnostic("[1.]", 4005, 1, 1, 2, "expected a digit after '.'", t)
+    tape_diagnostic("[1e-]", 4005, 1, 1, 2, "expected a digit in the exponent", t)
+}
+
 func duplicate_keys(t: Tally) {
     val v = parsed("\{\"a\":1,\"b\":2,\"a\":3}")
     ok(t, "dup get", is_int(v.get_int("a"), 3), "get returns the last member, got {v.get("a")}")
@@ -1476,6 +1494,7 @@ func main() {
         ok(t, "subtree cursors {depth}", opened and first == "first" and first_float == 0.5 and
            subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
     }
+    tape_diagnostics(t)
     duplicate_keys(t)
     parsed_container_ownership(t)
     parsed_page_ownership(t)

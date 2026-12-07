@@ -684,6 +684,175 @@ pub func json_record_literal(data: Bytes, at: Int) -> Int {
     return -1
 }
 
+pub enum JsonNumberKind {
+    Integer, Decimal, MissingFirstDigit, LeadingZero, MissingFraction, MissingExponent,
+}
+
+pub object JsonNumberToken {
+    val kind: JsonNumberKind
+    val end: Int
+    val magnitude: UInt64
+    val exponent: Int
+    val negative: Bool
+    val discarded_nonzero: Bool
+}
+
+// Keep nineteen significant digits. Omitted integer digits increase the
+// exponent. A discarded nonzero digit requires rounding from the full token.
+pub func json_number_token(data: Bytes, start: Int) -> JsonNumberToken {
+    val n = data.len()
+    if UInt64(start) >= UInt64(n) {
+        return JsonNumberToken(JsonNumberKind.MissingFirstDigit, start, 0, 0, false, false)
+    }
+    val negative = data[start] == 45
+    var p = start + Int(negative)
+    if p == n or data[p] < 48 or data[p] > 57 {
+        return JsonNumberToken(JsonNumberKind.MissingFirstDigit, start, 0, 0, negative, false)
+    }
+    var magnitude: UInt64 = 0
+    var digits = 0
+    var exponent = 0
+    var discarded = false
+    if data[p] == 48 {
+        p += 1
+        if p < n and data[p] >= 48 and data[p] <= 57 {
+            return JsonNumberToken(JsonNumberKind.LeadingZero, start, 0, 0, negative, false)
+        }
+    } else {
+        while p < n {
+            val digit = Int(data[p]) - 48
+            if UInt64(digit) > 9 { break }
+            if digits < 19 {
+                magnitude = magnitude * 10 + UInt64(digit)
+                digits += 1
+            } else {
+                exponent += 1
+                if digit != 0 { discarded = true }
+            }
+            p += 1
+        }
+    }
+    var kind = JsonNumberKind.Integer
+    if exponent != 0 or magnitude > UInt64(0x7fffffffffffffff) + UInt64(negative) {
+        kind = JsonNumberKind.Decimal
+    }
+    if p < n and data[p] == 46 {
+        kind = JsonNumberKind.Decimal
+        p += 1
+        val first = p
+        while p < n {
+            val digit = Int(data[p]) - 48
+            if UInt64(digit) > 9 { break }
+            if digits < 19 {
+                exponent -= 1
+                magnitude = magnitude * 10 + UInt64(digit)
+                if magnitude != 0 { digits += 1 }
+            } elif digit != 0 { discarded = true }
+            p += 1
+        }
+        if p == first { return JsonNumberToken(JsonNumberKind.MissingFraction, start, 0, 0, negative, false) }
+    }
+    if p < n and (data[p] | 32) == 101 {
+        kind = JsonNumberKind.Decimal
+        p += 1
+        val minus = p < n and data[p] == 45
+        if minus or (p < n and data[p] == 43) { p += 1 }
+        val first = p
+        var power = 0
+        while p < n {
+            val digit = Int(data[p]) - 48
+            if UInt64(digit) > 9 { break }
+            // Beyond the full input length plus 400, no fractional digits
+            // in this token can bring a nonzero result back into binary64 range.
+            if power <= n + 400 { power = power * 10 + digit }
+            p += 1
+        }
+        if p == first { return JsonNumberToken(JsonNumberKind.MissingExponent, start, 0, 0, negative, false) }
+        if minus { exponent -= power } else { exponent += power }
+    }
+    return JsonNumberToken(kind, p, magnitude, exponent, negative, discarded)
+}
+
+// One transition of the diagnostic tape scanner. The runtime owns the tape,
+// decoded strings and opener stack. Each action identifies a token to store
+// or a diagnostic to report at position.
+pub enum JsonTapeAction {
+    Begin, OpenObject, OpenArray, Close, Key, StringValue, NumberValue,
+    NullValue, FalseValue, TrueValue, Done, EmptyInput, ExpectedKey,
+    ExpectedColon, ExpectedValue, ExpectedObjectEnd, ExpectedArrayEnd,
+    ExpectedEnd, InvalidLiteral, TrailingArrayComma, TrailingObjectComma,
+}
+
+pub func json_tape_action(data: Bytes, var position: Int, previous: JsonTapeAction, opener: UInt8) -> JsonTapeAction {
+    var p = json_record_space_end(data, position)
+    val end = data.len()
+    var c: UInt8 = 0
+    if p < end { c = data[p] }
+    position = p
+    var key = false
+    if previous == JsonTapeAction.Begin {
+        if p == end { return JsonTapeAction.EmptyInput }
+    } elif previous == JsonTapeAction.Key {
+        if c != 58 { return JsonTapeAction.ExpectedColon }
+        p = json_record_space_end(data, p + 1)
+    } elif previous == JsonTapeAction.OpenObject or previous == JsonTapeAction.OpenArray {
+        key = previous == JsonTapeAction.OpenObject
+        if (key and c == 125) or (not key and c == 93) { return JsonTapeAction.Close }
+    } else {
+        if opener == 0 {
+            if p == end { return JsonTapeAction.Done }
+            return JsonTapeAction.ExpectedEnd
+        }
+        key = opener == 123
+        if (key and c == 125) or (not key and c == 93) { return JsonTapeAction.Close }
+        if c != 44 {
+            if key { return JsonTapeAction.ExpectedObjectEnd }
+            return JsonTapeAction.ExpectedArrayEnd
+        }
+        val comma = p
+        p = json_record_space_end(data, p + 1)
+        if p < end {
+            val close = data[p]
+            if key and close == 125 {
+                position = p
+                return JsonTapeAction.TrailingObjectComma
+            }
+            if not key and (close == 93 or close == 125) {
+                position = comma
+                return JsonTapeAction.TrailingArrayComma
+            }
+        }
+    }
+    position = p
+    if key {
+        if p < end and data[p] == 34 { return JsonTapeAction.Key }
+        return JsonTapeAction.ExpectedKey
+    }
+    if p == end { return JsonTapeAction.ExpectedValue }
+    c = data[p]
+    if c == 34 { return JsonTapeAction.StringValue }
+    if c == 123 { return JsonTapeAction.OpenObject }
+    if c == 91 { return JsonTapeAction.OpenArray }
+    if c == 45 or (c >= 48 and c <= 57) { return JsonTapeAction.NumberValue }
+    if c == 110 or c == 102 or c == 116 {
+        val op = json_record_literal(data, p)
+        if op == 0 {
+            position = p + 4
+            return JsonTapeAction.NullValue
+        }
+        if op == 1 {
+            position = p + 5
+            return JsonTapeAction.FalseValue
+        }
+        if op == 2 {
+            position = p + 4
+            return JsonTapeAction.TrueValue
+        }
+        return JsonTapeAction.InvalidLiteral
+    }
+    return JsonTapeAction.ExpectedValue
+}
+
 // Decode the four hex digits of a Unicode escape. The caller checks its
 // logical string limit before passing the byte view.
 pub func json_hex_quad(data: Bytes, at: Int) -> Int {
