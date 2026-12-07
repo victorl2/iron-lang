@@ -341,6 +341,25 @@ func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
     return delimiter == 44 or delimiter == 93 or delimiter == 125 or Json.is_space(Int(delimiter))
 }
 
+// Four ASCII hex digits form one code unit. Only surrogate code units
+// require the paired-escape check in Json.escape_codepoint.
+//iron:inline
+func Json.plain_hex_quad(data: Bytes, start: Int) -> Bool {
+    if data.len() - start < 4 { return false }
+    val word = data.load_u64_le_or(start, 0) & 0xffffffff
+    val high: UInt64 = 0x80808080
+    if (word & high) != 0 { return false }
+    // Set the top bit of every byte so the subtractions cannot borrow
+    // from the next byte. A surviving top bit marks an ASCII range match.
+    val guarded = word | high
+    val digit = (guarded - 0x30303030) & ~(guarded - 0x3a3a3a3a)
+    val lower = guarded | 0x20202020
+    val alpha = (lower - 0x61616161) & ~(lower - 0x67676767)
+    if ((digit | alpha) & high) != high { return false }
+    // Among verified hex digits, D8 through DF start a surrogate.
+    return ((word | 32) & 255) != 100 or ((word >> 8) & 255) < 56
+}
+
 // A block with escapes or multibyte characters carries at most three UTF-8
 // continuation bytes and one odd backslash into its successor.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
@@ -368,7 +387,7 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
         if (unicode & ~(block == 117).bits()) != 0 { return false }
         while unicode != 0 {
             val u = base + unicode.trailing_zeros()
-            if u != paired_low {
+            if u != paired_low and not Json.plain_hex_quad(data, u + 1) {
                 val (cp, next) = Json.escape_codepoint(text, u - 1, n)
                 if cp < 0 { return false }
                 if cp >= 65536 { paired_low = next - 5 }
@@ -403,17 +422,14 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
 }
 
 // Continue through a long ASCII string after one complete ordinary block.
-// Visit only escapes, quotes and non-printable bytes. The next-byte load
-// recognizes escaped newlines, which can span two adjacent blocks.
+// Check the escaped byte only when an actual backslash is present.
 //iron:inline
 func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) -> Int {
     val n = data.len()
     var base = start
     while n - base > 64 {
         val chunk = U8x64.load(data, base)
-        val following = U8x64.load(data, base + 1)
-        val slow_slash = (chunk == 92) & (following != 110)
-        var stops = ((chunk - 32 >= 96) | slow_slash | (chunk == 34)).bits()
+        var stops = ((chunk - 32 >= 96) | (chunk == 92) | (chunk == 34)).bits()
         while stops != 0 {
             val lane = stops.trailing_zeros() & 63
             val c = chunk[lane]
@@ -423,7 +439,9 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
             }
             if c != 92 or lane == 63 { return base }
             val next = chunk[(lane + 1) & 63]
-            if next != 34 and next != 47 and next != 92 and next != 98 and next != 102 and
+            if next == 117 {
+                if not Json.plain_hex_quad(data, base + lane + 2) { return base }
+            } elif next != 34 and next != 47 and next != 92 and next != 98 and next != 102 and
                next != 110 and next != 114 and next != 116 { return base }
             val slash = stops & (UInt64(0) - stops)
             stops &= ~(slash | (slash << 1))

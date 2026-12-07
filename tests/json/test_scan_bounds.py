@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as directory:
 # --report-bounds-checks excludes stdlib modules. Check emitted subscripts
 # directly so an unchanged importing application cannot accidentally pass.
 for name in ("ascii_run", "ascii_stop", "utf8_run", "utf8_width", "string_end",
-             "simple_string_tail", "validate_blocks", "validate_string_bytes"):
+             "simple_string_tail", "plain_hex_quad", "validate_blocks", "validate_string_bytes"):
     bodies = re.findall(r"\bIron_json_" + name + r"\([^;\n]*\) \{\n(.*?)^\}", emitted, re.M | re.S)
     if not bodies:
         sys.exit(f"missing generated definition for Json.{name}")
