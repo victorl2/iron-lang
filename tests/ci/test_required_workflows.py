@@ -85,16 +85,29 @@ class RequiredWorkflowTests(unittest.TestCase):
             (["tests/grammars/textmate/package.json"], {"textmate"}),
             (["editors/neovim/ftplugin/iron.lua", "docs/dev/ci-gates.md"], {"neovim"}),
             (["editors/vscode/package-lock.json", "editors/zed/Cargo.lock"], {"vscode", "zed"}),
+            (["editors/vscode/package-lock.json", ".github/workflows/benchmark.yml"],
+             {"vscode", "benchmark"}),
+            ([".github/workflows/build-time.yml"], {"build_time"}),
+            ([".github/workflows/release.yml"], {"release"}),
+            ([".github/workflows/web.yml"], set()),
             (["grammars/tree-sitter/iron/grammar.js"], {"grammar", "neovim", "zed", "zed_e2e"}),
             (["editors/vscode/package-lock.json", "src/runtime/iron_string.c"],
              {"vscode", "release"} | ci_scope.NATIVE),
             (["editors/vscode/package-lock.json", ".github/workflows/ci.yml"], ci_scope.ALL),
+            ([".github/workflows/ci-scope.yml"], ci_scope.ALL),
+            ([".github/actions/toolchain/action.yml"], ci_scope.ALL),
             (["new-component/package-lock.json"], ci_scope.ALL),
             ([], ci_scope.ALL),
         )
         for paths, expected in cases:
             with self.subTest(paths=paths):
                 self.assertEqual(expected, ci_scope.classify(paths))
+
+    def test_independent_workflows_watch_their_own_files(self):
+        for name in ci_scope.SELF_TRIGGERED_WORKFLOWS:
+            with self.subTest(workflow=name):
+                paths = read_workflow(name)["on"]["pull_request"]["paths"]
+                self.assertIn(f".github/workflows/{name}", paths)
 
     def test_real_git_diff_includes_renames_and_all_commits(self):
         with tempfile.TemporaryDirectory() as directory:

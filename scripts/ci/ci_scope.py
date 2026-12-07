@@ -13,6 +13,21 @@ EDITORS = {"vscode", "vscode_macos", "neovim", "zed", "zed_e2e"}
 NATIVE = {"core", "windows", "parity", "acceptance", "benchmark", "build_time", "coverage"}
 ALL = NATIVE | EDITORS | {"json_web", "release", "grammar", "textmate", "bundle_linux", "bundle_macos", "bundle_windows"}
 
+# Standalone workflows that consult this planner when their own file changes.
+WORKFLOW_SUITES = {
+    "benchmark.yml": "benchmark",
+    "build-time.yml": "build_time",
+    "coverage.yml": "coverage",
+    "parity.yml": "parity",
+    "release.yml": "release",
+    "v4-acceptance.yml": "acceptance",
+}
+# These workflows select their own PR inputs and include their own file.
+SELF_TRIGGERED_WORKFLOWS = {
+    "doc-test.yml", "docs-check.yml", "install-smoke.yml", "slos.yml",
+    "soak.yml", "tsan.yml", "web.yml",
+}
+
 JSON_WEB_INPUTS = {
     ".emsdk-version", "src/cli/build_web.c", "src/lir/emit_c.c", "src/lir/emit_web.c",
     "src/lir/emit_helpers.h", "src/runtime/iron_simd.h", "src/runtime/iron_os.c",
@@ -21,6 +36,12 @@ JSON_WEB_INPUTS = {
 
 
 def suites_for_path(path):
+    if path.startswith(".github/workflows/"):
+        workflow = path.removeprefix(".github/workflows/")
+        if workflow in WORKFLOW_SUITES:
+            return {WORKFLOW_SUITES[workflow]}
+        if workflow in SELF_TRIGGERED_WORKFLOWS:
+            return set()
     if path in {"editors/vscode/package.json", "editors/vscode/package-lock.json"}:
         return {"vscode"}
     if path in {"editors/zed/Cargo.toml", "editors/zed/Cargo.lock"}:

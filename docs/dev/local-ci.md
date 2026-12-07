@@ -73,6 +73,12 @@ still fails twice and fails the leg. The console summary lists every test
 that needed the second pass, even when the leg ultimately passes. The
 per-leg `.result` files are key/value records suitable for scripts.
 
+GitHub Actions selects suites from the tested diff. The VS Code and Zed
+dependency manifests and lockfiles select their respective editor checks.
+An isolated edit to the benchmark, build-time, coverage, parity, release,
+or v4 acceptance workflow selects that workload. Shared workflow and
+toolchain changes select all dependent suites.
+
 Each Linux leg has its own 3 GB MySQL server. Readiness requires a TCP query
 that creates, writes, reads, and drops a table. A ping alone is not considered
 ready. Keeping servers separate prevents one leg's statements from delaying
