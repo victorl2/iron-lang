@@ -521,11 +521,15 @@ static inline void json_drop_member_string(JsonStringPageRefs *refs, Iron_String
     ++refs->count;
 }
 
+static inline bool json_owns_object_lists(const Iron_JsonObject *obj) {
+    return obj->keys.storage_align == IRON_LIST_PACKED && obj->values.storage_align == IRON_LIST_PACKED &&
+           obj->keys.items && obj->values.items && ((void **)obj->keys.items)[-1] == obj &&
+           ((void **)obj->values.items)[-1] == obj;
+}
+
 static void json_drop_packed_object(void *p) {
     Iron_JsonObject *obj = p;
-    if (json_object_drop_depth < 16 && obj->keys.storage_align == IRON_LIST_PACKED &&
-        obj->values.storage_align == IRON_LIST_PACKED && obj->keys.items && obj->values.items &&
-        ((void **)obj->keys.items)[-1] == p && ((void **)obj->values.items)[-1] == p) {
+    if (json_object_drop_depth < 16 && json_owns_object_lists(obj)) {
         ++json_object_drop_depth;
         JsonStringPageRefs refs = {0};
         Iron_String *keys = obj->keys.items;
