@@ -3646,6 +3646,10 @@ after `o` was assigned `null` or another nullable value. An interface
 `var` known to hold one implementor (`if sh is Sq`) is treated alike, and
 there any assignment to the variable ends the value.
 
+Passing a callback to a function that ignores it does not run the callback
+during iteration. Two independent lists bound by the same destructuring
+declaration remain distinct for the iteration check.
+
 An interface value is also in use while one of its methods runs. A lambda
 passed to that method, which the method may call, may not assign the
 variable the method was called on (`E0377`):
