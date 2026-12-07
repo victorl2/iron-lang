@@ -14,4 +14,7 @@ func main() {
     r.bump()
     r.bump()
     println("rc: {r.n}")
+    var optional: rc Counter? = r
+    if optional != null { optional.bump() }
+    println("shared: {r.n}")
 }
