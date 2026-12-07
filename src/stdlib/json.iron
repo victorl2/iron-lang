@@ -765,12 +765,17 @@ object JsonValidatedSpans {
         val b = here.load_u64_le_or(64, 0)
         val c = here.load_u64_le_or(128, 0)
         val hash = a ^ b.rotate_left(11) ^ c.rotate_left(22) ^ start_state.rotate_left(37)
-        val key = Int((hash * UInt64(0x60bee2bee120fc15)) >> 53)
+        val product = hash * UInt64(0x60bee2bee120fc15)
+        val key = Int(product >> 53)
+        // The stack occupies 16 bits. Spare bits cheaply distinguish
+        // candidates sharing an origin table slot.
+        val signature = start_state | (product & 0xffff0000)
         // The hash only selects a candidate. Every transferred byte must
         // compare equal, and the source interval must end before this one.
-        val old = origins[key & 2047]
-        origins[key & 2047] = (UInt64(pos) << 32) | start_state
-        if old == 0 or (old & 0xffffffff) != start_state { return (0, UInt64(0)) }
+        val slot = key & 2047
+        val old = origins[slot]
+        origins[slot] = (UInt64(pos) << 32) | signature
+        if old == 0 or (old & 0xffffffff) != signature { return (0, UInt64(0)) }
         val previous = Int(old >> 32)
         if UInt64(previous) >= UInt64(pos) { return (0, UInt64(0)) }
         val prior = data.slice(previous, pos)
@@ -788,7 +793,12 @@ object JsonValidatedSpans {
             val at = Int(endpoint >> 32)
             val target = pos + at - previous
             // The absolute source offset also rejects stale bucket entries.
-            if at > previous and at <= last and target > after + 64 { return (target, endpoint & 0xffffffff) }
+            if at > previous and at <= last and target > after + 64 {
+                // A skipped span has no new interior checkpoints. Keep the
+                // fully scanned origin for another long occurrence.
+                if at - previous >= 256 { origins[slot] = old }
+                return (target, endpoint & 0xffffffff)
+            }
             i += 1
         }
         return (0, UInt64(0))
