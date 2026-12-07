@@ -1,6 +1,6 @@
 /* Eager construction for arrays of JSON objects. The stream owns
- * a bounded window of string delimiter masks. Its only layout hints are
- * allocation sizes. Each object reads and owns its actual keys and values. */
+ * a bounded window of string delimiter masks and parse-local allocation
+ * hints. Each object owns its actual member lists and mutable children. */
 #ifndef IRON_JSON_OBJECT_SEQUENCE_H
 #define IRON_JSON_OBJECT_SEQUENCE_H
 
@@ -22,6 +22,8 @@ typedef struct {
     uint16_t capacities[JSON_STREAM_HINTS];
     IronRcPayloadCursor allocation;
     bool sample_objects;
+    /* Contexts that have produced an object large enough to reuse. */
+    uint64_t large_objects[4];
 } JsonObjectStream;
 
 static inline size_t json_stream_space(const JsonObjectStream *stream, size_t at) {
@@ -103,6 +105,9 @@ static inline Iron_JsonObject *json_stream_new_object(JsonObjectStream *stream, 
     size_t bytes = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr) + members + values + capacity * sizeof(Iron_Json);
     char *block = bytes <= 2048 ? json_stream_reserve(stream, bytes, true) : NULL;
     if (!block) {
+        /* These lists already require their own allocation. Leave the
+         * active text window available for the object's member strings. */
+        if (capacity >= 32) return json_packed_object(NULL, capacity);
         json_stream_commit(stream);
         return json_packed_object(&stream->builder->page, capacity);
     }
@@ -186,8 +191,10 @@ static inline void json_stream_copy_text(JsonObjectStream *stream, size_t start,
 
 static inline bool json_stream_string(JsonObjectStream *stream, size_t *position, Iron_String *out) {
     size_t start = *position + 1;
+    size_t marked = SIZE_MAX;
     if (stream->length - start >= JSON_STREAM_INLINE_READ) {
         size_t end = json_stream_stop(stream, start);
+        if (end < stream->window_end) marked = end;
         if (end < stream->length && stream->bytes[end] == '"') {
             size_t length = end - start;
             json_stream_copy_text(stream, start, length, out);
@@ -196,33 +203,35 @@ static inline bool json_stream_string(JsonObjectStream *stream, size_t *position
         }
     }
     int64_t at = (int64_t)*position;
-    if (!json_read_string_with_window(stream->data, &at, stream->handle, out, &stream->allocation)) return false;
+    if (!json_read_string_from_mark(stream->data, &at, stream->handle, out, &stream->allocation, marked)) return false;
     *position = (size_t)at;
     return true;
 }
 
-static inline uint64_t json_stream_key_word(const Iron_String *key) {
+/* The source and inline descriptors both have eight readable bytes. Only
+ * the bytes belonging to the key contribute to its allocation hint. */
+static inline uint64_t json_stream_key_prefix(const uint8_t *bytes, size_t length) {
     uint64_t word;
+    memcpy(&word, bytes, sizeof(word));
+    if (length >= sizeof(word)) return word;
+    if (!length) return 0;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return word & (UINT64_MAX << (8 * (8 - length)));
+#else
+    return word & (UINT64_MAX >> (8 * (8 - length)));
+#endif
+}
+
+static inline uint64_t json_stream_key_word(const Iron_String *key) {
     if (key->heap.flags & 1) {
-        if (key->heap.byte_length < sizeof(word)) {
-            word = 0;
+        if (key->heap.byte_length < sizeof(uint64_t)) {
+            uint64_t word = 0;
             memcpy(&word, key->heap.data, key->heap.byte_length);
             return word;
         }
-        memcpy(&word, key->heap.data, sizeof(word));
-    } else {
-        unsigned length = key->sso.len;
-        if (!length) return 0;
-        memcpy(&word, key->sso.data, sizeof(word));
-        if (length < 8) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-            word &= ~(UINT64_MAX >> (8 * length));
-#else
-            word &= UINT64_MAX >> (64 - 8 * length);
-#endif
-        }
+        return json_stream_key_prefix((const uint8_t *)key->heap.data, sizeof(uint64_t));
     }
-    return word;
+    return json_stream_key_prefix((const uint8_t *)key->sso.data, key->sso.len);
 }
 
 /* A short first key can share a machine word with its value. End the
@@ -314,30 +323,38 @@ static inline void json_stream_member_text(JsonObjectStream *stream, JsonStreamT
     }
 }
 
+static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsigned depth,
+                              uint64_t parent, Iron_Json *out);
+
 typedef enum {
+    JSON_STREAM_ERROR,
     JSON_STREAM_KEY,       /* the next opening key quote */
-    JSON_STREAM_VALUE,     /* a validated key followed by a nested value */
+    JSON_STREAM_VALUE,     /* a complete key followed by its value */
     JSON_STREAM_DELIMITER  /* the delimiter after a complete scalar */
 } JsonStreamPosition;
 
-/* Store scalar fields in their final slots. A nested value leaves its
- * completed key in the next slot for the caller that owns the recursion. */
-static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject *object, size_t *position,
-                                      size_t *count, size_t capacity, size_t space, size_t indent) {
+/* A long stream can finish both scalars and nested members inside this
+ * loop. Shorter streams hand a complete key back for value decoding. */
+static inline __attribute__((always_inline)) JsonStreamPosition
+json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject *object, size_t *position, size_t *count,
+                           size_t capacity, size_t space, size_t indent, unsigned depth, bool extended) {
     const uint8_t *s = stream->bytes;
     size_t p = *position, n = stream->length, fields = *count;
     Iron_String *keys = object->keys.items;
     Iron_Json *values = object->values.items;
     JsonStreamTextWindow text = json_stream_text_window(stream);
     JsonStreamPosition state = JSON_STREAM_KEY;
-    while (fields < capacity && n - p >= 32 && n - p > JSON_STREAM_INLINE_READ) {
+    /* A key ends within one word. With this much input, its punctuation,
+     * an inline value and ten integer digits all fit before the tail. */
+    const size_t lookahead = extended ? 160 : (JSON_STREAM_INLINE_READ >= 32 ? JSON_STREAM_INLINE_READ + 1 : 32);
+    while (fields < capacity && n - p >= lookahead) {
         size_t key = p + 1;
         size_t offset = json_stream_mask_offset(stream, key);
         const uint8_t *mask = (const uint8_t *)stream->marks + (offset >> 3);
         uint64_t marks = json_stream_mask_word(mask) >> (offset & 7);
         if (!marks) break;
         size_t length = (unsigned)__builtin_ctzll(marks), close = key + length;
-        if (close >= stream->window_end || n - close < sizeof(uint32_t)) break;
+        if (close >= stream->window_end || (!extended && n - close < sizeof(uint32_t))) break;
         uint32_t delimiter;
         memcpy(&delimiter, s + close, sizeof(delimiter));
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -350,11 +367,11 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
             value = close + 2;
             kind = (delimiter >> 16) & 255u;
         }
-        size_t end;
+        size_t end, marked = SIZE_MAX;
         Iron_JsonNode *node = &values[fields].node;
         if (kind == '"') {
             size_t first = value + 1;
-            if (n - first < JSON_STREAM_INLINE_READ) goto general_value;
+            if (!extended && n - first < JSON_STREAM_INLINE_READ) goto general_value;
             /* Remove the key's closing quote and the value's opening quote.
              * A long key can put the second quote in the next bitmap word. */
             uint64_t after_key = marks & (marks - 1);
@@ -363,12 +380,13 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
                 end = after_value ? key + (unsigned)__builtin_ctzll(after_value)
                                   : json_stream_following_mark(mask + sizeof(marks), key + 64 - (offset & 7));
             } else end = json_stream_stop(stream, first);
+            if (end < stream->window_end) marked = end;
             if (end >= stream->window_end || s[end] != '"') goto general_value;
             json_stream_member_text(stream, &text, first, end - first, &node->data.Str._0);
             node->tag = Iron_JsonNode_TAG_Str;
             ++end;
         } else if (kind == 'n' || kind == 't' || kind == 'f') {
-            if (n - value < 5) break;
+            if (!extended && n - value < 5) break;
             if (!memcmp(s + value, "null", 4)) {
                 node->tag = Iron_JsonNode_TAG_Null;
                 end = value + 4;
@@ -386,17 +404,39 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
             int64_t magnitude = 0;
             do {
                 magnitude = 10 * magnitude + (s[end++] - '0');
-            } while (end - value < 10 && end < n && (unsigned)(s[end] - '0') <= 9);
-            if (end == n || (s[end] != ',' && s[end] != '}' && s[end] > ' ') ||
+            } while (end - value < 10 && (extended || end < n) && (unsigned)(s[end] - '0') <= 9);
+            if ((!extended && end == n) || (s[end] != ',' && s[end] != '}' && s[end] > ' ') ||
                 (end - value > 1 && s[value] == '0')) goto general_value;
             node->tag = Iron_JsonNode_TAG_Int;
             node->data.Int._0 = magnitude;
         } else {
 general_value:
-            json_stream_member_text(stream, &text, key, length, keys + fields);
-            p = value;
-            state = JSON_STREAM_VALUE;
-            break;
+            if (!extended) {
+                json_stream_member_text(stream, &text, key, length, keys + fields);
+                p = value;
+                state = JSON_STREAM_VALUE;
+                break;
+            }
+            /* The key spelling and punctuation are already verified. Decode
+             * the value once, then continue at the next ordinary member. */
+            json_stream_publish_text(stream, text);
+            bool ok;
+            end = value;
+            if (kind == '"') {
+                int64_t at = (int64_t)value;
+                ok = json_read_string_from_mark(stream->data, &at, stream->handle, &node->data.Str._0,
+                                                &stream->allocation, marked);
+                end = (size_t)at;
+                if (ok) node->tag = Iron_JsonNode_TAG_Str;
+            } else {
+                uint64_t scope = kind == '{' || kind == '[' ? json_stream_key_prefix(s + key, length) : 0;
+                ok = json_stream_value(stream, &end, depth - 1, scope, values + fields);
+            }
+            text = json_stream_text_window(stream);
+            if (!ok) {
+                state = JSON_STREAM_ERROR;
+                break;
+            }
         }
         json_stream_member_text(stream, &text, key, length, keys + fields);
         ++fields;
@@ -444,9 +484,6 @@ static Iron_JsonObject *json_stream_grow_object(JsonObjectStream *stream, Iron_J
     return obj;
 }
 
-static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsigned depth,
-                              uint64_t parent, Iron_Json *out);
-
 static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsigned depth,
                                uint64_t parent, Iron_Json *out) {
     const uint8_t *s = stream->bytes;
@@ -473,7 +510,11 @@ static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsig
                 object = json_stream_grow_object(stream, object);
                 capacity = (size_t)object->keys.capacity;
             }
-            JsonStreamPosition state = json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent);
+            JsonStreamPosition state;
+            if (stream->sample_objects)
+                state = json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent, depth, true);
+            else state = json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent, depth, false);
+            if (state == JSON_STREAM_ERROR) goto bad;
             if (state != JSON_STREAM_DELIMITER) {
                 if (fields == capacity) continue;
                 Iron_String *key = object->keys.items + fields;
@@ -562,16 +603,24 @@ static bool json_stream_nested_object(JsonObjectStream *stream, size_t *position
     size_t start = *position;
     if (!stream->sample_objects || stream->builder->text_hits < 2 || start < 4096)
         return json_stream_object(stream, position, depth, parent, out);
-    int64_t end = (int64_t)start;
-    const JsonCopyLayout *layout = json_find_object_copy(stream->handle, stream->data, (int64_t)start, depth, &end);
-    if (layout) {
-        json_stream_commit(stream);
-        *out = json_copy_object(stream->builder, layout);
-        *position = (size_t)end;
-        return true;
+    uint64_t context = parent ^ ((uint64_t)depth * UINT64_C(0x9e3779b97f4a7c15));
+    unsigned bucket = (unsigned)((context * UINT64_C(0xa0761d6478bd642f)) >> 56);
+    uint64_t bit = UINT64_C(1) << (bucket & 63);
+    if (stream->large_objects[bucket >> 6] & bit) {
+        int64_t end = (int64_t)start;
+        const JsonCopyLayout *layout = json_find_object_copy(stream->handle, stream->data, (int64_t)start, depth, &end);
+        if (layout) {
+            json_stream_commit(stream);
+            *out = json_copy_object(stream->builder, layout);
+            *position = (size_t)end;
+            return true;
+        }
     }
     if (!json_stream_object(stream, position, depth, parent, out)) return false;
-    Iron_jsonnative_sample_object(stream->handle, stream->data, (int64_t)start, (int64_t)*position, *out);
+    if (*position - start >= JSON_COPY_MIN_BYTES) {
+        stream->large_objects[bucket >> 6] |= bit;
+        Iron_jsonnative_sample_object(stream->handle, stream->data, (int64_t)start, (int64_t)*position, *out);
+    }
     return true;
 }
 
@@ -621,12 +670,15 @@ int64_t Iron_jsonnative_object_sequence(Iron_Optional_Iron_JsonBuildContext_ han
     JsonBuilder *builder = json_builder(handle);
     if (!builder || start < 0 || start >= data.len || depth < 1 || depth > 32) return start;
     size_t blocks = ((size_t)data.len - ((size_t)start & ~(size_t)63) + 63) / 64;
-    if (blocks > JSON_STREAM_BLOCKS) blocks = JSON_STREAM_BLOCKS;
+    bool sample_objects = start >= JSON_COPY_MIN_BYTES && data.len >= JSON_TEXT_MIN_INPUT;
+    /* A byte-identical subtree can skip many blocks without decoding them. */
+    size_t limit = sample_objects ? 32 : JSON_STREAM_BLOCKS;
+    if (blocks > limit) blocks = limit;
     uint64_t *marks = malloc((blocks + 2) * sizeof(*marks));
     if (!marks) return start;
     JsonObjectStream stream = {.handle = handle, .builder = builder, .data = data, .bytes = data.ptr,
                                .length = (size_t)data.len, .marks = marks, .mark_capacity = blocks,
-                               .sample_objects = start >= JSON_COPY_MIN_BYTES && data.len >= JSON_TEXT_MIN_INPUT};
+                               .sample_objects = sample_objects};
     size_t p = (size_t)start;
     while (p < stream.length && stream.bytes[p] == '{') {
         size_t next = p;

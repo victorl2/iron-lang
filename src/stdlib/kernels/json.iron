@@ -582,13 +582,18 @@ pub func json_pair_decimal_digits(bits: UInt64, power: UInt64, mask: UInt64,
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+// Signed bytes below 32 include both controls and all non-ASCII bytes.
 pub func json_stream_string_stops(data: Bytes, marks: ViewMut[UInt64]) {
     var p = 0
     var i = 0
-    while p < data.len() and i < marks.len() {
-        val block = U8x64.load_or(data, p, 0)
-        marks[i] = (((block - 32) > 95) | (block == 34) | (block == 92)).bits()
+    while UInt64(p) <= UInt64(data.len()) and data.len() - p >= 64 and UInt64(i) < UInt64(marks.len()) {
+        val block = U8x64.load(data, p).bitcast[I8x64]()
+        marks[i] = ((block < 32) | (block == 34) | (block == 92)).bits()
         p += 64
         i += 1
+    }
+    if UInt64(p) < UInt64(data.len()) and UInt64(i) < UInt64(marks.len()) {
+        val block = U8x64.load_or(data, p, 0).bitcast[I8x64]()
+        marks[i] = ((block < 32) | (block == 34) | (block == 92)).bits()
     }
 }

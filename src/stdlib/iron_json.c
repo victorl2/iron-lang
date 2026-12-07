@@ -1335,9 +1335,10 @@ static inline bool json_inline_string(const uint8_t *p, size_t start, size_t *ne
     return false;
 }
 
-static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *position,
-                                         Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result,
-                                         IronRcPayloadCursor *allocation) {
+/* A stream may have already verified the ASCII prefix ending at marked. */
+static bool json_read_string_from_mark(Iron_View_uint8_t bytes, int64_t *position,
+                                       Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result,
+                                       IronRcPayloadCursor *allocation, size_t marked) {
     const size_t n = (size_t)bytes.len, quote = (size_t)*position;
     const uint8_t *p = bytes.ptr;
     if (quote >= n || p[quote] != '"') goto bad;
@@ -1347,8 +1348,8 @@ static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *posit
     uint32_t hash = 0;
     int64_t stop;
     if (n - start >= 24) {
-        size_t at;
-        if (json_inline_string(p, start, &at, result)) {
+        size_t at = marked;
+        if (marked == SIZE_MAX && json_inline_string(p, start, &at, result)) {
             *position = (int64_t)at;
             return true;
         }
@@ -1389,8 +1390,15 @@ static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *posit
     char *dst = result->sso.data;
     if (capacity <= IRON_STRING_SSO_MAX) result->sso.len = (uint8_t)capacity;
     else {
-        if (allocation) iron_rc_commit_payload(allocation);
-        iron_string_alloc_paged(result, capacity, &dst, handle.has_value || capacity <= 1024 ? json_builder_page(handle, 0) : NULL);
+        IronRcPage **pages = handle.has_value || capacity <= 1024 ? json_builder_page(handle, 0) : NULL;
+        char *reserved = allocation && capacity < 2048 ? iron_rc_reserve_payload(allocation, pages, capacity + 1, 0) : NULL;
+        if (reserved) {
+            dst = reserved;
+            iron_string_init_on_page(result, dst, capacity, allocation->window.page, IRON_STRING_COUNT_UNKNOWN, 0);
+        } else {
+            if (allocation) iron_rc_commit_payload(allocation);
+            iron_string_alloc_paged(result, capacity, &dst, pages);
+        }
     }
     size_t used = i - start;
     if (used) memcpy(dst, p + start, used);
@@ -1426,6 +1434,12 @@ bad_owned:
 bad:
     *result = (Iron_String){0};
     return false;
+}
+
+static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *position,
+                                         Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result,
+                                         IronRcPayloadCursor *allocation) {
+    return json_read_string_from_mark(bytes, position, handle, result, allocation, SIZE_MAX);
 }
 
 static inline bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,

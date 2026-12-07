@@ -877,6 +877,40 @@ func streamed_key_widths(t: Tally) {
        bad.error == reference.error() and bad.offset == reference.offset(), "matching error code and byte offset")
 }
 
+func streamed_mixed_members(t: Tally) {
+    val pad = "a".repeat(1150)
+    val row = "\{\"head\":1,\"padding\":\"" + pad + "\",\"child\":\{\"v\":true}}"
+    val prefix = "[\"" + pad + "\",0," + (row + ",").repeat(120)
+    val child_key = "nested member with an independently owned key"
+    val widths = [23, 24, 63, 64, 127, 128, 159, 160, 511, 2047]
+    var held: [Json] = []
+    for width in widths {
+        val ascii = "p".repeat(width)
+        val head = prefix + "\{\"name\":\"" + ascii
+        val member = head + "界\\n" + "\",\"" + child_key + "\":[\"" + ascii + "é\\t" + "\"]}"
+        val text = member + ",\{\"short\":true}]"
+        val tree = Json.parse(text)
+        val child = tree.value.at(tree.value.len() - 2)
+        ok(t, "streamed mixed string at {width}", tree.error == 0 and
+           child.get("name").string_or("") == ascii + "界\n" and
+           child.get(child_key).at(0).string_or("") == ascii + "é\t",
+           "UTF-8 and escapes after a verified ASCII prefix")
+        held.push(child.get(child_key))
+        val invalid = head + "界\\uD800\",\"x\":false}]"
+        val error = Json.parse(invalid)
+        val tape = JsonDoc.vector(invalid)
+        ok(t, "streamed mixed string error at {width}", error.error != 0 and error.error == tape.error() and
+           error.offset == tape.offset() and error.column == tape.column(),
+           "the full parser retains the malformed surrogate offset")
+    }
+    for i in range(widths.len()) {
+        held[i].push(Json.int(i))
+        ok(t, "streamed mixed child survives {i}", held[i].len() == 2 and
+           held[i].at(0).string_or("") == "p".repeat(widths[i]) + "é\t" and held[i].at(1).int_or(-1) == i,
+           "decoded strings and mutable child arrays survive independent document drops")
+    }
+}
+
 func streamed_array_storage(t: Tally) {
     val row = "\{\"empty\":[],\"pair\":[\"owned immutable string longer than inline\",-0.0],\"many\":[1,2,3,4,5]}"
     var empty = Json.null()
@@ -1462,6 +1496,7 @@ func main() {
     stream_member_spacing(t)
     nested_stream_records(t)
     streamed_key_widths(t)
+    streamed_mixed_members(t)
     streamed_array_storage(t)
     repeated_parsed_text(t)
     numbers(t)
