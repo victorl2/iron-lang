@@ -201,6 +201,43 @@ void test_defers_run_at_every_exit_last_first_before_locals(void) {
                  "}\n", IRON_FLOW_CLOSURE_SKIP));
 }
 
+/* A client that writes down how the scope is being left when a deferred
+ * call runs. */
+static void kind_expr(Iron_Flow *f, void *s, Iron_Node *e) {
+    (void)s;
+    if (!iron_flow_final(f) || e->kind != IRON_NODE_CALL) return;
+    static const char *kinds[] = { "fall", "ret", "break", "continue" };
+    Tracer *t = (Tracer *)iron_flow_ctx(f);
+    say(t, iron_flow_exiting_scope(f) ? kinds[iron_flow_exiting_kind(f)] : "body");
+    TEST_ASSERT_TRUE(iron_flow_exiting_scope(f) ||
+                     iron_flow_exiting_kind(f) == IRON_FLOW_EXIT_FALL);
+}
+
+void test_deferred_statements_know_how_their_scope_is_left(void) {
+    static Tracer t;
+    memset(&t, 0, sizeof(t));
+    Iron_Program *p = parse(PRELUDE
+        "func t(a: Int) {\n"
+        "    defer note(1)\n"
+        "    while a > 0 {\n"
+        "        defer note(2)\n"
+        "        if a > 5 {\n"
+        "            break\n"
+        "        }\n"
+        "        if a > 3 {\n"
+        "            return\n"
+        "        }\n"
+        "        note(3)\n"
+        "    }\n"
+        "}\n");
+    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, NULL, kind_expr, NULL,
+                          NULL, NULL, NULL };
+    TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
+    /* break; return (the loop body, then the function); the body's end;
+     * the function's end. */
+    TEST_ASSERT_EQUAL_STRING("break ret ret body fall fall", t.trace);
+}
+
 void test_a_defer_not_yet_registered_does_not_run(void) {
     TEST_ASSERT_EQUAL_STRING(
         "decl:c use:c return call:note1 exit(ret):c call:note2 call:note1 exit(fall):c",
@@ -747,6 +784,7 @@ int main(void) {
     RUN_TEST(test_evaluation_order);
     RUN_TEST(test_assignment_reads_before_it_writes);
     RUN_TEST(test_defers_run_at_every_exit_last_first_before_locals);
+    RUN_TEST(test_deferred_statements_know_how_their_scope_is_left);
     RUN_TEST(test_a_defer_not_yet_registered_does_not_run);
     RUN_TEST(test_break_and_continue_leave_the_scopes_of_the_loop_body);
     RUN_TEST(test_for_declares_its_variable_each_iteration);

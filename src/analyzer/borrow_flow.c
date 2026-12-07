@@ -125,6 +125,7 @@ struct Iron_Flow {
     int                    quiet;       /* > 0 while repeating a loop body */
     int                    in_defer;    /* > 0 while running deferred statements */
     const Iron_Node       *exiting;     /* the scope whose deferred statements run */
+    Iron_FlowExitKind      exiting_kind; /* how that scope is being left */
     bool                   failed;
 };
 
@@ -132,6 +133,9 @@ void *iron_flow_ctx(const Iron_Flow *f) { return f->client->ctx; }
 Iron_Arena *iron_flow_arena(const Iron_Flow *f) { return f->arena; }
 bool iron_flow_final(const Iron_Flow *f) { return f->quiet == 0; }
 const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f) { return f->exiting; }
+Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f) {
+    return f->exiting ? f->exiting_kind : IRON_FLOW_EXIT_FALL;
+}
 
 static St st_new(Iron_Flow *f) {
     St s = { false, NULL };
@@ -190,14 +194,17 @@ static void declare(Iron_Flow *f, St *s, const Iron_Node *decl, const char *name
  * (docs/dev/DEFER-SEMANTICS.md). */
 static void frame_exit(Iron_Flow *f, int i, St *s, Iron_FlowExitKind kind) {
     const Iron_Node *outer_exiting = f->exiting;
+    Iron_FlowExitKind outer_kind = f->exiting_kind;
     f->in_defer++;
     f->exiting = f->frames[i].scope;
+    f->exiting_kind = kind;
     for (int d = (int)arrlen(f->frames[i].defers) - 1; d >= 0 && s->live; d--) {
         Iron_Node *deferred = f->frames[i].defers[d];   /* re-read: the stack may move */
         flow_node(f, deferred, s);
     }
     f->in_defer--;
     f->exiting = outer_exiting;
+    f->exiting_kind = outer_kind;
     if (!s->live || !f->client->scope_exit) return;
     int count = (int)arrlen(f->frames[i].locals);
     Iron_FlowBinding *rev = NULL;

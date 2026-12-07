@@ -1,0 +1,1 @@
+error[E0376]: `hp` may be used after `h`, which it borrows from, was freed

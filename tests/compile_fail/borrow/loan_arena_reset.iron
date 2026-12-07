@@ -1,0 +1,13 @@
+-- B1: a pointer to an arena value, read after the arena was reset.
+object DrawCmd {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val arena = Arena(4096)
+    val cmd = heap(in: arena) DrawCmd(42)
+    val ptr: *DrawCmd = &cmd
+    arena.reset()
+    println("id: {ptr.id}")
+}

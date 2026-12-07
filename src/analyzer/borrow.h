@@ -93,6 +93,11 @@ void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList 
 void iron_borrow_rule_consume(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                               const _Atomic bool *cancel_flag);
 
+/* B1: a pointer, or a value holding one, is not used or returned after the
+ * storage it borrows from is gone (borrow_loans.c, model in borrow_loans.h). */
+void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Arena *arena,
+                            Iron_DiagList *diags, const _Atomic bool *cancel_flag);
+
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
 
 /* `--report-borrow`: one line per function of the package and of vendored

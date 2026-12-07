@@ -1,0 +1,18 @@
+-- B1: an arena value read through its own binding after the reset.
+object Pt {
+    var x: Int
+    var y: Int
+    init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    var q = heap(in: a) Pt(3, 4)
+    q.x = 30
+    a.reset()
+    println("{q.y}")
+}

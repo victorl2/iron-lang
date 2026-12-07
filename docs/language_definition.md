@@ -4269,6 +4269,23 @@ only `b.unwrap()` after the `free()` is `E0375`, whether the `Box` is a
 local, a global or a field. `take()` on a list, a map or a set leaves it
 empty and usable and consumes nothing.
 
+A pointer, and any value that holds one (an object with a pointer field, a
+list of pointers, an enum payload, a closure that uses one), borrows from
+the storage it points to, and is not used after that storage is gone
+(`E0376`): after the block of a local it points to has ended, after
+`free x` of a heap value it points into, and, for a value allocated in an
+arena and for pointers to it, after `a.reset()`, after `a.restore(point)`
+to a save point taken before the value was allocated, and after the block
+of the arena. A value returned from a function may not borrow from a local
+of that function, also when a deferred `free` releases what it points to,
+and a value whose type has a `drop` block may not be destroyed after a
+local it points to (declare that local first). An object counts as one
+holder: reading a field that cannot hold a pointer (`slot.count`) is not a
+use of what the object borrows. What a callee does with a pointer it is
+given, a pointer stored through another pointer, in `self` or in a global,
+and a pointer into an `rc` object are not followed yet; the run-time checks
+of section 6.4 still cover them.
+
 A function with no Iron body (an `extern func`, a function of the runtime, a
 declaration of a library stub) cannot be analyzed, so the checker assumes
 the default about it: it uses its arguments during the call and keeps
@@ -4544,6 +4561,7 @@ codes cited in this manual:
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
+| E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, in a borrow-checked function |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
