@@ -28,6 +28,7 @@
 
 #include "unity.h"
 #include "runtime/iron_runtime.h"
+#include "runtime/iron_rc_page.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -249,6 +250,39 @@ void test_leaf_run_preserves_published_weak_handles(void) {
     iron_weak_rc_release(weak);
 }
 
+void test_partial_window_owns_each_cell_and_reuses_its_unused_bytes(void) {
+    g_probe_drop_count = 0;
+    enum {
+        bytes = (8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr) + sizeof(int) + 7) & ~(size_t)7,
+        row_stride = bytes * 2
+    };
+    IronRcPage *page = NULL;
+    IronRcCellWindow window = iron_rc_open_cell_window(&page, row_stride, 8);
+    TEST_ASSERT_EQUAL_UINT(8, window.capacity);
+    int *cells[6];
+    for (int i = 0; i < 6; ++i) {
+        cells[i] = iron_rc_init_page_cell(window.block + i * bytes, window.page, sizeof(int), 0, probe_drop);
+        *cells[i] = 100 + i;
+    }
+    iron_rc_finish_cell_window(window, 3, 2);
+    IronRcCellWindow next = iron_rc_open_cell_window(&page, bytes, 1);
+    TEST_ASSERT_EQUAL_PTR(window.block + 3 * row_stride, next.block);
+    int *after = iron_rc_init_page_cell(next.block, next.page, sizeof(int), 0, probe_drop);
+    *after = 42;
+    iron_rc_finish_cell_window(next, 1, 1);
+    void *weak = iron_rc_downgrade(cells[5]);
+    iron_rc_page_seal(&page);
+    for (int i = 0; i < 5; ++i) iron_rc_release(cells[i]);
+    TEST_ASSERT_EQUAL_INT(5, g_probe_drop_count);
+    TEST_ASSERT_EQUAL_INT(105, *cells[5]);
+    TEST_ASSERT_EQUAL_INT(42, *after);
+    iron_rc_release(after);
+    iron_rc_release(cells[5]);
+    TEST_ASSERT_NULL(iron_rc_upgrade(weak));
+    iron_weak_rc_release(weak);
+    TEST_ASSERT_EQUAL_INT(7, g_probe_drop_count);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_iron_rc_header_size_24_bytes);
@@ -263,5 +297,6 @@ int main(void) {
     RUN_TEST(test_string_page_survives_seal_and_concat);
     RUN_TEST(test_leaf_run_stops_at_alias_generation_and_changed_payload);
     RUN_TEST(test_leaf_run_preserves_published_weak_handles);
+    RUN_TEST(test_partial_window_owns_each_cell_and_reuses_its_unused_bytes);
     return UNITY_END();
 }

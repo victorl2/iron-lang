@@ -20,6 +20,7 @@
 #endif
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
+#include "runtime/iron_rc_page.h"
 #include "iron_json_ryu.h"
 
 #include <float.h>
@@ -284,7 +285,7 @@ void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ handle
     out->capacity = capacity;
 }
 
-static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
+static inline Iron_Json *json_reserve_slots(Iron_List_Iron_Json *out, size_t n) {
     IRON_LIST_CANCEL_SPARE(out);
     size_t limit = PTRDIFF_MAX / sizeof(Iron_Json);
     size_t used = (size_t)out->count;
@@ -301,8 +302,13 @@ static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
         out->items = items;
         out->capacity = (int64_t)next;
     }
-    out->count = (int64_t)need;
     return out->items + used;
+}
+
+static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
+    Iron_Json *slots = json_reserve_slots(out, n);
+    out->count += (int64_t)n;
+    return slots;
 }
 
 void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out,
@@ -1326,6 +1332,14 @@ int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle
     JsonBuilder *builder = json_builder(handle);
     if (!builder || start < 17 || start > data.len) return start;
     const uint8_t *p = data.ptr + start, *end = data.ptr + data.len;
+    enum {
+        list_offset = (sizeof(Iron___RcList__Json) + sizeof(void *) + 7) & ~(size_t)7,
+        cell_stride = (8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr) + list_offset + 2 * sizeof(Iron_Json) + 7) & ~(size_t)7
+    };
+    IronRcCellWindow window = {0};
+    size_t filled = 0;
+    char *block = NULL;
+    Iron_Json *slot = NULL;
     JsonDecimalRow layouts[JSON_ROW_LAYOUTS];
     unsigned active = 0, used = 0;
     while (end - p >= JSON_ROW_BYTES && *p == '[') {
@@ -1346,10 +1360,31 @@ int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle
         }
         uint64_t a = json_row_bits(p, &row->fields[0]);
         uint64_t b = json_row_bits(p, &row->fields[1]);
-        Iron_Json *slot = json_slots(out, 1);
+        if (filled == window.capacity) {
+            if (filled) {
+                iron_rc_finish_cell_window(window, filled, 1);
+                out->count += (int64_t)filled;
+            }
+            slot = json_reserve_slots(out, 1);
+            window = iron_rc_open_cell_window(&builder->page, cell_stride, (size_t)(out->capacity - out->count));
+            block = window.block;
+            filled = 0;
+        }
+        Iron___RcList__Json *cell = iron_rc_init_page_cell(block, window.page, sizeof(*cell), 1, json_drop_pair);
+        Iron_Json *items = iron_rc_inline_items(cell, list_offset);
+        cell->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
+        json_store_number(items, IRON_JSON_OP_FLOAT, a);
+        json_store_number(items + 1, IRON_JSON_OP_FLOAT, b);
         slot->node.tag = Iron_JsonNode_TAG_Arr;
-        slot->node.data.Arr._0 = json_pair_on_page(&builder->page, IRON_JSON_OP_FLOAT, a, IRON_JSON_OP_FLOAT, b);
+        slot->node.data.Arr._0 = cell;
+        ++slot;
+        block += cell_stride;
+        ++filled;
         p += row->width;
+    }
+    if (filled) {
+        iron_rc_finish_cell_window(window, filled, 1);
+        out->count += (int64_t)filled;
     }
     return (int64_t)(p - data.ptr);
 #endif
