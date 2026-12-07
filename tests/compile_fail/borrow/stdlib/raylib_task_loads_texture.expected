@@ -1,0 +1,1 @@
+error[E0380]: task `loader` calls `Texture.load`, which must run on the main thread

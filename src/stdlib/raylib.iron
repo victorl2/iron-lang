@@ -1462,11 +1462,14 @@ patch object Image {
     readonly func draw(src: Image, src_rec: Rectangle, dst_rec: Rectangle, tint: Color) -> Image {}
     readonly func draw_text(text: String, pos_x: Int32, pos_y: Int32, font_size: Int32, color: Color) -> Image {}
     readonly func draw_text_ex(font: Font, text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    //iron:summary main-thread
     readonly func to_texture() -> Texture {}
     readonly func export_to_memory(file_type: String) -> [UInt8] {}
     readonly func kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image {}
     readonly func load_anim(path: String) -> Image {}
+    //iron:summary main-thread
     readonly func from_texture(tex: Texture) -> Image {}
+    //iron:summary main-thread
     readonly func from_screen() -> Image {}
     readonly func color(width: Int32, height: Int32, color: Color) -> Image {}
     readonly func gradient_linear(width: Int32, height: Int32, direction: Int32, start: Color, finish: Color) -> Image {}
@@ -1507,14 +1510,21 @@ patch object Image {
 
 -- TEX-08 Texture load/unload/valid
 patch object Texture {
+    //iron:summary main-thread
     readonly func load(path: String) -> Texture {}
+    //iron:summary main-thread
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
+    //iron:summary main-thread
     readonly func update(pixels: Int) {}
+    //iron:summary main-thread
     readonly func update_rec(rec: Rectangle, pixels: Int) {}
 -- TEX-11 Config (filter / wrap / mipmaps)
+    //iron:summary main-thread
     readonly func set_filter(filter: TextureFilter) {}
+    //iron:summary main-thread
     readonly func set_wrap(wrap: TextureWrap) {}
+    //iron:summary main-thread
     readonly func gen_mipmaps() -> Texture {}
 -- Texture draw variants (Plan 66-04 — TEX-12, 6 bindings)
 --
@@ -1523,12 +1533,19 @@ patch object Texture {
 -- -Wlarge-by-value-copy 64 B threshold). Vector2 / Rectangle / Color by-
 -- value args reuse the memcpy template from Phase 63-02/03/04 draws.
 -- TEX-12 draw variants
+    //iron:summary main-thread
     readonly func draw(pos_x: Int32, pos_y: Int32, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_v(position: Vector2, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_ex(position: Vector2, rotation: Float32, scale: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_rec(source: Rectangle, position: Vector2, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_pro(source: Rectangle, dest: Rectangle, origin: Vector2, rotation: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_n_patch(n_patch_info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func load_cubemap(img: Image, layout: CubemapLayout) -> Texture {}
 }
 
@@ -1536,7 +1553,9 @@ patch object Texture {
 
 -- TEX-09 Cubemap + RenderTexture
 patch object RenderTexture {
+    //iron:summary main-thread
     readonly func load(width: Int32, height: Int32) -> RenderTexture {}
+    //iron:summary main-thread
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
 }
@@ -1579,22 +1598,31 @@ patch object RenderTexture {
 -- TEXT-01..03 static constructors
 patch object Font {
     readonly func default() -> Font {}
+    //iron:summary main-thread
     readonly func load(filePath: String) -> Font {}
+    //iron:summary main-thread
     readonly func load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font {}
+    //iron:summary main-thread
     readonly func from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font {}
     readonly func is_valid() -> Bool {}
+    //iron:summary main-thread
     readonly func unload() {}
+    //iron:summary main-thread
     readonly func export_as_code(filePath: String) -> Bool {}
+    //iron:summary main-thread
     readonly func draw_ex(text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) {}
 -- draw_pro: same as draw_ex but rotates the baseline around `origin`.
 -- `rotation` is in degrees (raylib convention).
+    //iron:summary main-thread
     readonly func draw_pro(text: String, position: Vector2, origin: Vector2, rotation: Float32, fontSize: Float32, spacing: Float32, tint: Color) {}
 -- draw_codepoint: render a single codepoint at an exact pixel position.
 -- Use for manual glyph layout (kerning pairs, baseline alignment, ...).
+    //iron:summary main-thread
     readonly func draw_codepoint(codepoint: Int32, position: Vector2, fontSize: Float32, tint: Color) {}
 -- draw_codepoints: render an explicit sequence of codepoints with
 -- fixed `spacing` between each glyph (no kerning, no line breaks).
 -- Second Iron_List_int32_t INPUT call site in the raylib binding.
+    //iron:summary main-thread
     readonly func draw_codepoints(codepoints: [Int32], position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) {}
 -- ── Plan 67-02 Task 2: Font.* custom-font measure (TEXT-10 custom variant)
 --
@@ -1618,6 +1646,7 @@ patch object Font {
     readonly func get_glyph_atlas_rec(codepoint: Int32) -> Rectangle {}
     readonly func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
     readonly func unload_data(glyphs: [GlyphInfo]) {}
+    //iron:summary main-thread
     readonly func from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font {}
     readonly func load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo] {}
 }
@@ -1828,66 +1857,125 @@ val RAYWHITE   = Color(245, 245, 245, 255)
 -- silently no-op. Iron does not enforce this at runtime; trust the
 -- user to follow the lifecycle.
 patch object Window {
+    //iron:summary main-thread
     func init(w: Int32, h: Int32, title: String) {}
+    //iron:summary main-thread
     readonly func close() {}
+    //iron:summary main-thread
     readonly func should_close() -> Bool {}
     readonly func is_ready() -> Bool {}
+    //iron:summary main-thread
     readonly func is_fullscreen() -> Bool {}
+    //iron:summary main-thread
     readonly func is_hidden() -> Bool {}
+    //iron:summary main-thread
     readonly func is_minimized() -> Bool {}
+    //iron:summary main-thread
     readonly func is_maximized() -> Bool {}
+    //iron:summary main-thread
     readonly func is_focused() -> Bool {}
+    //iron:summary main-thread
     readonly func is_resized() -> Bool {}
+    //iron:summary main-thread
     readonly func toggle_fullscreen() {}
+    //iron:summary main-thread
     readonly func toggle_borderless_windowed() {}
+    //iron:summary main-thread
     readonly func maximize() {}
+    //iron:summary main-thread
     readonly func minimize() {}
+    //iron:summary main-thread
     readonly func restore() {}
+    //iron:summary main-thread
     readonly func set_state(flags: ConfigFlags) {}
+    //iron:summary main-thread
     readonly func clear_state(flags: ConfigFlags) {}
+    //iron:summary main-thread
     readonly func is_state(flag: ConfigFlags) -> Bool {}
+    //iron:summary main-thread
     readonly func set_icon(image: Image) {}
+    //iron:summary main-thread
     readonly func set_title(title: String) {}
+    //iron:summary main-thread
     readonly func set_position(x: Int32, y: Int32) {}
+    //iron:summary main-thread
     readonly func set_monitor(monitor: Int32) {}
+    //iron:summary main-thread
     readonly func set_min_size(w: Int32, h: Int32) {}
+    //iron:summary main-thread
     readonly func set_max_size(w: Int32, h: Int32) {}
+    //iron:summary main-thread
     readonly func set_size(w: Int32, h: Int32) {}
+    //iron:summary main-thread
     readonly func set_opacity(opacity: Float32) {}
+    //iron:summary main-thread
     readonly func set_focused() {}
+    //iron:summary main-thread
     readonly func get_screen_width() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_screen_height() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_render_width() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_render_height() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_window_position() -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_window_scale_dpi() -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_monitor_count() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_current_monitor() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_position(monitor: Int32) -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_monitor_width(monitor: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_height(monitor: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_physical_width(monitor: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_physical_height(monitor: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_refresh_rate(monitor: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_monitor_name(monitor: Int32) -> String {}
+    //iron:summary main-thread
     readonly func get_clipboard_text() -> String {}
+    //iron:summary main-thread
     readonly func set_clipboard_text(text: String) {}
+    //iron:summary main-thread
     readonly func get_clipboard_image() -> Image {}
+    //iron:summary main-thread
     readonly func take_screenshot(filename: String) {}
+    //iron:summary main-thread
     readonly func load_image_from_screen() -> Image {}
+    //iron:summary main-thread
     readonly func set_config_flags(flags: ConfigFlags) {}
     readonly func set_trace_log_level(level: TraceLogLevel) {}
+    //iron:summary main-thread
     readonly func enable_event_waiting() {}
+    //iron:summary main-thread
     readonly func disable_event_waiting() {}
+    //iron:summary main-thread
     readonly func show_cursor() {}
+    //iron:summary main-thread
     readonly func hide_cursor() {}
+    //iron:summary main-thread
     readonly func is_cursor_hidden() -> Bool {}
+    //iron:summary main-thread
     readonly func enable_cursor() {}
+    //iron:summary main-thread
     readonly func disable_cursor() {}
+    //iron:summary main-thread
     readonly func is_cursor_on_screen() -> Bool {}
+    //iron:summary main-thread
     readonly func set_mouse_cursor(cursor: MouseCursor) {}
+    //iron:summary main-thread
     readonly func set_target_fps(fps: Int32) {}
+    //iron:summary main-thread
     readonly func get_fps() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_frame_time() -> Float32 {}
     readonly func get_time() -> Float {}
     readonly func open_url(url: String) {}
@@ -2004,13 +2092,21 @@ patch object Window {
 -- behavior. Pass any KeyboardKey value, or pass `KeyboardKey.NULL`
 -- to disable the exit key entirely.
 patch object Keyboard {
+    //iron:summary main-thread
     readonly func is_pressed(key: KeyboardKey) -> Bool {}
+    //iron:summary main-thread
     readonly func is_pressed_repeat(key: KeyboardKey) -> Bool {}
+    //iron:summary main-thread
     readonly func is_down(key: KeyboardKey) -> Bool {}
+    //iron:summary main-thread
     readonly func is_released(key: KeyboardKey) -> Bool {}
+    //iron:summary main-thread
     readonly func is_up(key: KeyboardKey) -> Bool {}
+    //iron:summary main-thread
     readonly func get_pressed() -> KeyboardKey {}
+    //iron:summary main-thread
     readonly func get_char_pressed() -> Int32 {}
+    //iron:summary main-thread
     readonly func set_exit_key(key: KeyboardKey) {}
 }
 
@@ -2029,19 +2125,33 @@ patch object Keyboard {
 -- from MouseCursor (arrow, ibeam, crosshair, pointing_hand, resize_*,
 -- not_allowed).
 patch object Mouse {
+    //iron:summary main-thread
     readonly func is_button_pressed(button: MouseButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_down(button: MouseButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_released(button: MouseButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_up(button: MouseButton) -> Bool {}
+    //iron:summary main-thread
     readonly func get_x() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_y() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_position() -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_delta() -> Vector2 {}
+    //iron:summary main-thread
     readonly func set_position(x: Int32, y: Int32) {}
+    //iron:summary main-thread
     readonly func set_offset(offset_x: Int32, offset_y: Int32) {}
+    //iron:summary main-thread
     readonly func set_scale(scale_x: Float32, scale_y: Float32) {}
+    //iron:summary main-thread
     readonly func get_wheel_move() -> Float32 {}
+    //iron:summary main-thread
     readonly func get_wheel_move_v() -> Vector2 {}
+    //iron:summary main-thread
     readonly func set_cursor(cursor: MouseCursor) {}
 }
 
@@ -2065,15 +2175,25 @@ patch object Mouse {
 -- `set_mappings` installs a SDL_GameControllerDB-format mapping
 -- string and returns the count of new mappings registered.
 patch object Gamepad {
+    //iron:summary main-thread
     readonly func is_available(gamepad: Int32) -> Bool {}
+    //iron:summary main-thread
     readonly func get_name(gamepad: Int32) -> String {}
+    //iron:summary main-thread
     readonly func is_button_pressed(gamepad: Int32, button: GamepadButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_down(gamepad: Int32, button: GamepadButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_released(gamepad: Int32, button: GamepadButton) -> Bool {}
+    //iron:summary main-thread
     readonly func is_button_up(gamepad: Int32, button: GamepadButton) -> Bool {}
+    //iron:summary main-thread
     readonly func get_button_pressed() -> GamepadButton {}
+    //iron:summary main-thread
     readonly func get_axis_count(gamepad: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_axis_movement(gamepad: Int32, axis: GamepadAxis) -> Float32 {}
+    //iron:summary main-thread
     readonly func set_mappings(mappings: String) -> Int32 {}
     readonly func set_vibration(gamepad: Int32, left_motor: Float32, right_motor: Float32, duration: Float32) {}
 }
@@ -2085,10 +2205,15 @@ patch object Gamepad {
 -- accessors. `get_position(0)` / `get_x` / `get_y` cover the most
 -- common single-touch case without requiring a loop.
 patch object Touch {
+    //iron:summary main-thread
     readonly func get_x() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_y() -> Int32 {}
+    //iron:summary main-thread
     readonly func get_position(index: Int32) -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_point_id(index: Int32) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_point_count() -> Int32 {}
 }
 
@@ -2112,13 +2237,21 @@ patch object Touch {
 -- Drag / pinch vectors are Vector2 (x/y deltas); angles are Float32
 -- in degrees; hold duration is Float32 in seconds.
 patch object Gestures {
+    //iron:summary main-thread
     readonly func set_enabled(flags: Gesture) {}
+    //iron:summary main-thread
     readonly func is_detected(gesture: Gesture) -> Bool {}
+    //iron:summary main-thread
     readonly func get_detected() -> Gesture {}
+    //iron:summary main-thread
     readonly func get_hold_duration() -> Float32 {}
+    //iron:summary main-thread
     readonly func get_drag_vector() -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_drag_angle() -> Float32 {}
+    //iron:summary main-thread
     readonly func get_pinch_vector() -> Vector2 {}
+    //iron:summary main-thread
     readonly func get_pinch_angle() -> Float32 {}
 }
 
@@ -2130,8 +2263,11 @@ patch object Gestures {
 -- must pass to `unload_dropped` when done (Iron-side value-type,
 -- but the backing paths array is owned by raylib's internal heap).
 patch object Files {
+    //iron:summary main-thread
     readonly func is_dropped() -> Bool {}
+    //iron:summary main-thread
     readonly func load_dropped() -> FilePathList {}
+    //iron:summary main-thread
     readonly func unload_dropped(list: FilePathList) {}
     readonly func load_data(path: String) -> [UInt8] {}
     readonly func save_data(path: String, data: [UInt8]) -> Bool {}
@@ -2222,99 +2358,188 @@ patch object FilePathList {
 -- screen and eventual buffer exhaustion. Iron has no `defer` so
 -- balance the pair by discipline.
 patch object Draw {
+    //iron:summary main-thread
     readonly func begin() {}
+    //iron:summary main-thread
     readonly func end() {}
+    //iron:summary main-thread
     readonly func clear(color: Color) {}
+    //iron:summary main-thread
     readonly func begin_mode_2d(camera: Camera) {}
+    //iron:summary main-thread
     readonly func end_mode_2d() {}
+    //iron:summary main-thread
     readonly func begin_texture_mode(target: RenderTexture) {}
+    //iron:summary main-thread
     readonly func end_texture_mode() {}
+    //iron:summary main-thread
     readonly func begin_shader_mode(shader: Shader) {}
+    //iron:summary main-thread
     readonly func end_shader_mode() {}
+    //iron:summary main-thread
     readonly func begin_blend_mode(mode: BlendMode) {}
+    //iron:summary main-thread
     readonly func end_blend_mode() {}
+    //iron:summary main-thread
     readonly func begin_scissor_mode(x: Int32, y: Int32, w: Int32, h: Int32) {}
+    //iron:summary main-thread
     readonly func end_scissor_mode() {}
+    //iron:summary main-thread
     readonly func pixel(x: Int32, y: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func pixel_v(position: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func line(x1: Int32, y1: Int32, x2: Int32, y2: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func line_v(start: Vector2, end: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func line_ex(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func line_bezier(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle(cx: Int32, cy: Int32, r: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_sector(center: Vector2, r: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_sector_lines(center: Vector2, r: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_gradient(center: Vector2, r: Float32, inner: Color, outer: Color) {}
+    //iron:summary main-thread
     readonly func circle_v(center: Vector2, r: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_lines(cx: Int32, cy: Int32, r: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_lines_v(center: Vector2, r: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func ellipse(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func ellipse_lines(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func ring(center: Vector2, inner: Float32, outer: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func ring_lines(center: Vector2, inner: Float32, outer: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle(x: Int32, y: Int32, w: Int32, h: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_v(position: Vector2, size: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_rec(rec: Rectangle, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_pro(rec: Rectangle, origin: Vector2, rotation: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_gradient_v(x: Int32, y: Int32, w: Int32, h: Int32, top: Color, bottom: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_gradient_h(x: Int32, y: Int32, w: Int32, h: Int32, left: Color, right: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_gradient_ex(rec: Rectangle, tl: Color, bl: Color, tr: Color, br: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_lines(x: Int32, y: Int32, w: Int32, h: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_lines_ex(rec: Rectangle, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_rounded(rec: Rectangle, roundness: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_rounded_lines(rec: Rectangle, roundness: Float32, segments: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func rectangle_rounded_lines_ex(rec: Rectangle, roundness: Float32, segments: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle(v1: Vector2, v2: Vector2, v3: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle_lines(v1: Vector2, v2: Vector2, v3: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func poly(center: Vector2, sides: Int32, r: Float32, rotation: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func poly_lines(center: Vector2, sides: Int32, r: Float32, rotation: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func poly_lines_ex(center: Vector2, sides: Int32, r: Float32, rotation: Float32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle_fan(points: [Vector2], count: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle_strip(points: [Vector2], count: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_segment_linear(p1: Vector2, p2: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_segment_basis(p1: Vector2, p2: Vector2, p3: Vector2, p4: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_segment_catmull_rom(p1: Vector2, p2: Vector2, p3: Vector2, p4: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_segment_bezier_quadratic(p1: Vector2, c2: Vector2, p3: Vector2, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_segment_bezier_cubic(p1: Vector2, c2: Vector2, c3: Vector2, p4: Vector2, thick: Float32, color: Color) {}
     readonly func get_spline_point_linear(start: Vector2, end: Vector2, t: Float32) -> Vector2 {}
     readonly func get_spline_point_basis(p1: Vector2, p2: Vector2, p3: Vector2, p4: Vector2, t: Float32) -> Vector2 {}
     readonly func get_spline_point_catmull_rom(p1: Vector2, p2: Vector2, p3: Vector2, p4: Vector2, t: Float32) -> Vector2 {}
     readonly func get_spline_point_bezier_quadratic(p1: Vector2, c2: Vector2, p3: Vector2, t: Float32) -> Vector2 {}
     readonly func get_spline_point_bezier_cubic(p1: Vector2, c2: Vector2, c3: Vector2, p4: Vector2, t: Float32) -> Vector2 {}
+    //iron:summary main-thread
     readonly func line_strip(points: [Vector2], count: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_linear(points: [Vector2], count: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_basis(points: [Vector2], count: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_catmull_rom(points: [Vector2], count: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_bezier_quadratic(points: [Vector2], count: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func spline_bezier_cubic(points: [Vector2], count: Int32, thick: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func fps(posX: Int32, posY: Int32) {}
+    //iron:summary main-thread
     readonly func text(text: String, posX: Int32, posY: Int32, fontSize: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func begin_mode_3d(camera: Camera3D) {}
+    //iron:summary main-thread
     readonly func end_mode_3d() {}
+    //iron:summary main-thread
     readonly func line_3d(start: Vector3, end: Vector3, color: Color) {}
+    //iron:summary main-thread
     readonly func point_3d(position: Vector3, color: Color) {}
+    //iron:summary main-thread
     readonly func circle_3d(center: Vector3, radius: Float32, rotation_axis: Vector3, rotation_angle: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle_3d(v1: Vector3, v2: Vector3, v3: Vector3, color: Color) {}
+    //iron:summary main-thread
     readonly func triangle_strip_3d(points: [Vector3], count: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func cube(position: Vector3, width: Float32, height: Float32, length: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func cube_v(position: Vector3, size: Vector3, color: Color) {}
+    //iron:summary main-thread
     readonly func cube_wires(position: Vector3, width: Float32, height: Float32, length: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func cube_wires_v(position: Vector3, size: Vector3, color: Color) {}
+    //iron:summary main-thread
     readonly func sphere(center: Vector3, radius: Float32, color: Color) {}
+    //iron:summary main-thread
     readonly func sphere_ex(center: Vector3, radius: Float32, rings: Int32, slices: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func sphere_wires(center: Vector3, radius: Float32, rings: Int32, slices: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func cylinder(position: Vector3, radius_top: Float32, radius_bottom: Float32, height: Float32, slices: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func cylinder_ex(start: Vector3, end: Vector3, start_radius: Float32, end_radius: Float32, sides: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func cylinder_wires(position: Vector3, radius_top: Float32, radius_bottom: Float32, height: Float32, slices: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func cylinder_wires_ex(start: Vector3, end: Vector3, start_radius: Float32, end_radius: Float32, sides: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func capsule(start: Vector3, end: Vector3, radius: Float32, slices: Int32, rings: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func capsule_wires(start: Vector3, end: Vector3, radius: Float32, slices: Int32, rings: Int32, color: Color) {}
+    //iron:summary main-thread
     readonly func plane(center: Vector3, size: Vector2, color: Color) {}
+    //iron:summary main-thread
     readonly func ray(ray: Ray, color: Color) {}
+    //iron:summary main-thread
     readonly func grid(slices: Int32, spacing: Float32) {}
+    //iron:summary main-thread
     readonly func billboard(camera: Camera3D, texture: Texture, position: Vector3, scale: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func billboard_rec(camera: Camera3D, texture: Texture, source: Rectangle, position: Vector3, size: Vector2, tint: Color) {}
+    //iron:summary main-thread
     readonly func billboard_pro(camera: Camera3D, texture: Texture, source: Rectangle, position: Vector3, up: Vector3, size: Vector2, origin: Vector2, rotation: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func bounding_box(box: BoundingBox, color: Color) {}
 }
 
@@ -2886,8 +3111,11 @@ patch object AudioStream {
 -- Users driving the camera manually should mutate via val re-binding
 -- directly (read-modify-write) and skip this call in .custom mode.
 patch object Camera3D {
+    //iron:summary main-thread
     readonly func update(mode: CameraMode) -> Camera3D {}
+    //iron:summary main-thread
     readonly func screen_to_world_ray(position: Vector2) -> Ray {}
+    //iron:summary main-thread
     readonly func world_to_screen(position: Vector3) -> Vector2 {}
     readonly func matrix() -> Matrix {}
     readonly func update_pro(camera: Camera3D, movement: Vector3, rotation: Vector3, zoom: Float32) -> Camera3D {}
@@ -2980,9 +3208,11 @@ patch object Camera3D {
 -- ── MODEL-01: Model load/unload/valid — raylib.h:1553-1556 ─────────────
 -- Dual constructors per Phase 66/68 precedent (Image.load / Image.from_memory).
 patch object Model {
+    //iron:summary main-thread
     readonly func load(file_name: String) -> Model {}
     readonly func from_mesh(mesh: Mesh) -> Model {}
     readonly func is_valid() -> Bool {}
+    //iron:summary main-thread
     readonly func unload() {}
 -- ── MODEL-02: Bounding box — raylib.h:1557 ─────────────────────────────
 -- First 24 B BoundingBox struct-by-value RETURN (Ray / RayCollision
@@ -2990,15 +3220,21 @@ patch object Model {
     readonly func bounding_box() -> BoundingBox {}
 -- ── MODEL-03: Draw variants (6) — raylib.h:1560-1565 ───────────────────
 -- Every suffix preserved that still exists in raylib 6: _ex and _wires.
+    //iron:summary main-thread
     readonly func draw(position: Vector3, scale: Float32, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_wires(position: Vector3, scale: Float32, tint: Color) {}
     readonly func set_mesh_material(mesh_id: Int32, material_id: Int32) -> Model {}
     readonly func animation_valid(anim: ModelAnimation) -> Bool {}
+    //iron:summary main-thread
     readonly func update_animation(anim: ModelAnimation, frame: Float32) {}
+    //iron:summary main-thread
     readonly func update_animation_ex(anim_a: ModelAnimation, frame_a: Float32,
                                       anim_b: ModelAnimation, frame_b: Float32,
                                       blend: Float32) {}
+    //iron:summary main-thread
     readonly func draw_ex(model: Model, position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
+    //iron:summary main-thread
     readonly func draw_wires_ex(model: Model, position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
 }
 
@@ -3010,11 +3246,14 @@ patch object Model {
 -- [UInt8] which ironc lowers to Iron_List_uint8_t (ABI-UINT8 closed
 -- Phase 68-01); shim casts to (const void *) at the raylib call site.
 patch object Mesh {
+    //iron:summary main-thread
     readonly func upload(dynamic: Bool) -> Mesh {}
+    //iron:summary main-thread
     readonly func unload() {}
     readonly func export(file_name: String) -> Bool {}
     readonly func export_as_code(file_name: String) -> Bool {}
     readonly func bounding_box() -> BoundingBox {}
+    //iron:summary main-thread
     readonly func gen_tangents() -> Mesh {}
 -- ── MODEL-05: Mesh draw (2) — raylib.h:1575-1576 ──────────────────────
 -- DrawMesh: first simultaneous 120+40+64 = 224 B struct-by-value input
@@ -3022,19 +3261,33 @@ patch object Mesh {
 -- ceiling; clang evaluates per-struct, not cumulative.
 -- DrawMeshInstanced: first [Matrix] list input — Scan B auto-emits
 -- Iron_List_Iron_Matrix (probed Plan 70-01).
+    //iron:summary main-thread
     readonly func draw(material: Material, transform: Matrix) {}
+    //iron:summary main-thread
     readonly func update_buffer(mesh: Mesh, index: Int32, data: [UInt8], data_size: Int32, offset: Int32) {}
+    //iron:summary main-thread
     readonly func draw_instanced(mesh: Mesh, material: Material, transforms: [Matrix], instances: Int32) {}
+    //iron:summary main-thread
     readonly func cube(width: Float32, height: Float32, length: Float32) -> Mesh {}
+    //iron:summary main-thread
     readonly func poly(sides: Int32, radius: Float32) -> Mesh {}
+    //iron:summary main-thread
     readonly func plane(width: Float32, length: Float32, res_x: Int32, res_z: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func hemi_sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func cylinder(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func cone(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func torus(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func knot(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
+    //iron:summary main-thread
     readonly func heightmap(heightmap: Image, size: Vector3) -> Mesh {}
+    //iron:summary main-thread
     readonly func cubicmap(cubicmap: Image, cube_size: Vector3) -> Mesh {}
 }
 
@@ -3059,9 +3312,11 @@ patch object Mesh {
 -- MaterialMapIndex enum at call site: `material.set_texture(MaterialMapIndex.ALBEDO, tex)`
 -- (Pitfall 1 — NO .ordinal suffix, NO .albedo shorthand).
 patch object Material {
+    //iron:summary main-thread
     readonly func load(file_name: String) -> [Material] {}
     readonly func default() -> Material {}
     readonly func is_valid() -> Bool {}
+    //iron:summary main-thread
     readonly func unload() {}
     readonly func set_texture(material: Material, map_type: MaterialMapIndex, texture: Texture) -> Material {}
 }
@@ -3102,13 +3357,18 @@ patch object ModelAnimation {
 -- SHADER-01: Load / validity / unload (4 entries)
 -- Empty String "" for either stage => shim passes NULL => raylib uses default shader for that stage.
 patch object Shader {
+    //iron:summary main-thread
     readonly func load(vs_path: String, fs_path: String) -> Shader {}
+    //iron:summary main-thread
     readonly func load_from_memory(vs_code: String, fs_code: String) -> Shader {}
     readonly func is_valid() -> Bool {}
+    //iron:summary main-thread
     readonly func unload() {}
 -- SHADER-02: Location resolution (3 entries; set_location is Iron-side helper)
 -- Returns -1 if uniform/attrib is optimized out by the GLSL compiler.
+    //iron:summary main-thread
     readonly func get_location(uniform_name: String) -> Int32 {}
+    //iron:summary main-thread
     readonly func get_location_attrib(attrib_name: String) -> Int32 {}
 -- set_location is the ONLY Iron-side invented helper in Phase 71.
 -- raylib has no C-side setter; users write shader.locs[i] = loc directly in C.
@@ -3117,9 +3377,13 @@ patch object Shader {
 -- SHADER-03: Uniform setters (4 entries)
 -- `value: [UInt8]` is raw little-endian payload bytes (4 for FLOAT, 8 for VEC2, 12 for VEC3/IVEC3, 16 for VEC4/IVEC4).
 -- raylib no-ops if loc <= -1 (SetShaderValueV/Matrix/Texture all guard internally — rcore.c:1433,1444,1456).
+    //iron:summary main-thread
     readonly func set_value(loc: Int32, value: [UInt8], data_type: ShaderUniformDataType) {}
+    //iron:summary main-thread
     readonly func set_value_v(loc: Int32, values: [UInt8], data_type: ShaderUniformDataType, count: Int32) {}
+    //iron:summary main-thread
     readonly func set_value_matrix(loc: Int32, mat: Matrix) {}
+    //iron:summary main-thread
     readonly func set_value_texture(loc: Int32, tex: Texture) {}
 }
 

@@ -40,9 +40,9 @@ apply to; the rest were checked by signature.
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06 | connections, statements, results and pools are `Int` handles; parameters are read during the call |
-| `raylib` | 709 | 57 | 3 | #969, 2026-12-06 | the three calls that keep an audio callback. "Read closely" counts the stubs with a list or a function value in their signature: the other 54 take a list that is not `var`, to read during the call, or return a new one. Resources (`Image`, `Texture`, `Sound`, ...) are handles held by value: see "Handles" |
+| `raylib` | 709 | 698 | 267 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 264 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. Resources (`Image`, `Texture`, `Sound`, ...) are handles held by value: see "Handles" |
 
-1,082 foreign functions in all; 27 declare a summary. The count of foreign
+1,082 foreign functions in all; 291 declare a summary. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
 
 `tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs
@@ -87,6 +87,7 @@ check (or the memory error) the declaration stands for.
 | `JsonNative.own_object` | `json_own_object` |
 | `JsonNative.take_object` | `json_take_object` |
 | raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
+| raylib `main-thread` (264 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
 
 Built without enforcement, each of these but the three of raylib (which
 need an audio device) and `box_new` was run: the arena ones stop at the
@@ -157,3 +158,97 @@ use after that is a use after free inside raylib. That is the one place
 such an item would describe a real error. It is not decided here: the
 resources are plain values copied all over a game's code, so the rule
 could only follow one binding of many.
+
+## raylib and threads
+
+raylib is not thread-safe, and the vendored version (6.0, desktop GLFW
+platform, `src/vendor/raylib`) was read to say which bindings that
+matters for. Each of the 698 function stubs of `raylib.iron` was followed
+through its shim (`iron_raylib.c`) into the raylib functions it calls, and
+those through the functions they call, noting every use of raylib's
+file-level state: `CORE` and the GLFW calls (window, input, timing),
+`RLGL` and the GL calls (the graphics context), `AUDIO`, the random
+generator's state, the default font, the log level, and every `static`
+local. A GLFW or GL call counts as a use whatever it does, since both
+belong to one thread.
+
+| Class | Stubs | Declared |
+|---|---|---|
+| Window, input and timing state (`CORE`, GLFW) | 105 | `main-thread` |
+| Graphics context (`RLGL`, GL): drawing, and loading or unloading a texture, shader, font, mesh or model | 144 | `main-thread` |
+| Both (`Draw.begin`, `Draw.end`, `Window.init`, `Window.take_screenshot`, ...) | 14 | `main-thread` |
+| `Window.get_clipboard_image`, which goes to the window system through a path the scan does not follow | 1 | `main-thread` |
+| No shared state: the vector, matrix, quaternion and color math, collision tests, `Image` and `Wave` decoding and processing, file reading and writing, UTF-8 helpers | 337 | nothing |
+| Reads only what `Window.init` sets once (the default font, the default shader and texture ids): `Font.default`, `Font.measure_ex`, `Text.measure`, `Image.text_ex`, `Image.draw_text_ex`, `Material.default`, `Model.from_mesh`, `Window.is_ready` | 8 | nothing |
+| Audio (see below) | 54 | nothing |
+| Shared state without a lock, not tied to a thread (see below) | 35 | nothing |
+
+`main-thread` is the right statement for the first four rows, not a
+pseudo-global: GLFW and the GL context serve the thread that opened the
+window, a task is never that thread, and the program has a way to comply
+(make the call on the main thread). The input queries (`Keyboard.is_down`,
+`Mouse.get_position`, `Window.get_frame_time`, `Window.should_close`) only
+read, but what they read is rewritten by the main thread every frame, in
+`Draw.end`. The reading functions that need the screen size have a
+variant that takes it and is free to call from a task
+(`Camera3D.screen_to_world_ray_ex`, `Camera3D.world_to_screen_ex`).
+`Window.get_time` and `Window.wait_time` only read the clock, which GLFW
+documents as callable from any thread, and are not declared.
+
+**Not declared, and why.** These touch state every caller shares, with no
+lock, and the checker says nothing about them:
+
+- **Scratch buffers** (26): raylib formats into a `static` buffer and
+  returns a pointer into it. The shim copies the result into an Iron
+  string at once, so nothing dangles, but two threads in the same function
+  at once write one buffer. `Text.format_i`, `format_f`, `format_s`,
+  `subtext`, `replace`, `insert`, `join`, `split`, `to_upper`, `to_lower`,
+  `to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`, `load_utf8`;
+  `Files.stem`, `directory`, `parent_directory`, `working_directory`,
+  `application_directory`, `compute_md5`, `compute_sha1`,
+  `export_data_as_code`; `Image.export_as_code`, `Wave.export_as_code`,
+  `Mesh.export_as_code`. (`Files.compute_crc32` has a `static` table it
+  only reads, and is counted with the safe ones.) Three `main-thread` loaders also use one:
+  `Font.load`, `Font.load_ex`, `Font.from_memory`.
+- **The random generator** (5): `Random.get_value`, `Random.set_seed`,
+  `Random.load_sequence`, `Image.white_noise`, `Image.cellular`.
+- **Set by one call, read by many** (3): `Text.set_line_spacing` (read by
+  every text measure and draw), `Window.set_trace_log_level` (read by
+  every function that logs), and `Files.change_directory` (the process's
+  working directory, read by every relative path).
+- **`Image.draw_text`**: loads the default font when there is none, which
+  only happens before `Window.init`.
+- **Audio** (54): raylib takes its own lock around every operation on a
+  sound, a music stream or an audio stream (play, stop, pause, volume,
+  pitch, pan, update, the processors), and miniaudio's master volume is
+  atomic, so 40 of them reach the shared audio state safely from any
+  thread (what two threads do to one sound is theirs to coordinate). What
+  is not safe:
+  the shim's own table of playing sounds, which has no lock
+  (`Sound.play`, `Sound.stop`, `Music.play`, `Music.stop`,
+  `Audio.detach_all`, `Audio.active_slot_count`), its table of callbacks
+  (`Audio.attach_mixed_processor`, `Audio.detach_mixed_processor`,
+  `AudioStream.attach_processor`, `AudioStream.detach_processor`,
+  `AudioStream.set_callback`), the device itself (`Audio.init`,
+  `Audio.close`), and `AudioStream.set_buffer_size_default`.
+
+A summary could name each of these as a global (`globals(w: ...)`), and B7
+would then report every task that calls one. That would reject correct
+programs: a lone worker that formats text or draws random numbers shares
+the state with nobody, and a program that takes its own lock around the
+calls has no way to show the checker. The rule for an Iron global is the
+same and is accepted there because the fix is at hand (put the global in
+a `Mutex`); here there is none. Two things would close the gap for real:
+a lock in the shim around its two tables (the audio functions are then
+all safe), and shims for the text functions that format into the Iron
+string directly and never touch raylib's buffers.
+
+Not followed by the scan: the decoders raylib embeds (stb_image, dr_wav,
+stb_vorbis and the others), taken to keep their state in the object they
+are given, and `TraceLog`, which every loader calls and which reads the
+log level.
+
+The requirement holds on the two other platforms raylib supports here:
+on the web there is one thread, and on any desktop the GL context is
+current on one thread at a time.
+

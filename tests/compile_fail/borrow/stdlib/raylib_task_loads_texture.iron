@@ -1,0 +1,14 @@
+-- Texture.load is declared `main-thread`: it uploads to the graphics
+-- context. Image.load, which only decodes the file, is not.
+import raylib
+
+//iron:borrow
+func main() {
+    Window.init(Int32(320), Int32(200), "tasks")
+    val t = spawn("loader") {
+        val tex = Texture.load("assets/hero.png")
+        return tex.width
+    }
+    println("{await t}")
+    Window.close()
+}

@@ -127,6 +127,13 @@ typedef struct Iron_BorrowSummary {
      * syntax `globals(guarded)`. Only B1's "one local alone holds the
      * handle" reads it. */
     bool                     touches_guarded;
+    /* It must run on the main thread, itself or through what it calls
+     * outside a closure or a task of its own: the label of the function
+     * that says so (`Window.init`), NULL when it runs anywhere. A library
+     * that owns a window or a graphics context declares it on its stubs,
+     * in the hint syntax `main-thread`; a task is never the main thread
+     * (B7). */
+    const char              *main_thread;
     /* Stated by `//iron:summary` (hint_span is its first line); false for
      * the default. */
     bool                     declared;

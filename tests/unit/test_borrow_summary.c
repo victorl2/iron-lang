@@ -194,6 +194,44 @@ void test_call_order_is_inferred_into_the_text(void) {
     TEST_ASSERT_EQUAL_STRING("calls(f)", find(res, "only")->summary);
 }
 
+/* `main-thread`: declared on a stub, and inferred for what calls it
+ * outside a closure or a task of its own. */
+void test_main_thread_is_read_printed_and_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary main-thread\n"
+        "extern func paint(n: Int)\n"
+        "func frame() {\n"
+        "    paint(1)\n"
+        "}\n"
+        "func twice() {\n"
+        "    frame()\n"
+        "    frame()\n"
+        "}\n"
+        "func plan() -> func() {\n"
+        "    return func() {\n"
+        "        paint(2)\n"
+        "    }\n"
+        "}\n"
+        "func background() {\n"
+        "    val t = spawn(\"t\") {\n"
+        "        paint(3)\n"
+        "        return 0\n"
+        "    }\n"
+        "    await t\n"
+        "}\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "paint");
+    TEST_ASSERT_EQUAL_STRING("paint", s->main_thread);
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("main-thread", iron_borrow_summary_text(s, &arena));
+    TEST_ASSERT_EQUAL_STRING("main-thread", find(res, "frame")->summary);
+    TEST_ASSERT_EQUAL_STRING("paint", summary(res, "twice")->main_thread);
+    TEST_ASSERT_NULL(summary(res, "plan")->main_thread);
+    TEST_ASSERT_NULL(summary(res, "background")->main_thread);
+}
+
 void test_calls_names_parameters(void) {
     analyze("//iron:summary calls(h)\n"
             "extern func a(f: func())\n"
@@ -1021,6 +1059,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_call_order_guarded_and_stale_are_read_and_printed);
     RUN_TEST(test_call_order_is_inferred_into_the_text);
+    RUN_TEST(test_main_thread_is_read_printed_and_inferred);
     RUN_TEST(test_calls_names_parameters);
     RUN_TEST(test_a_stale_element_left_in_caller_storage_is_inferred);
     RUN_TEST(test_every_item_is_read);

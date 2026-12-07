@@ -480,6 +480,69 @@ void test_calls_outside_a_task_are_not_this_rule(void) {
                     "}\n");
 }
 
+/* ── A function that must run on the main thread ─────────────────────────── */
+
+#define PAINT "//iron:summary main-thread\n" \
+              "extern func paint(n: Int)\n" \
+              "//iron:noborrow\n" \
+              "func dab(n: Int) {\n" \
+              "    paint(n)\n" \
+              "}\n" \
+              "func frame() {\n" \
+              "    dab(1)\n" \
+              "}\n"
+
+void test_task_calls_a_main_thread_function(void) {
+    expect_b7(PAINT
+              "func f() -> Int {\n"
+              "    val t = spawn(\"t\") {\n"
+              "        dab(1)\n"
+              "        dab(2)\n"
+              "        return 0\n"
+              "    }\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "task `t` calls `dab`, which must run on the main thread (it calls `paint`)");
+}
+
+void test_task_calls_what_calls_a_main_thread_function(void) {
+    expect_b7(PAINT
+              "func f() {\n"
+              "    for i in range(4) parallel {\n"
+              "        frame()\n"
+              "    }\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "the parallel `for` calls `frame`, which must run on the main thread (it calls "
+              "`paint`)");
+}
+
+void test_main_thread_calls_beside_a_task_are_fine(void) {
+    expect_verified(PAINT
+                    "func f() -> Int {\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return 7\n"
+                    "    }\n"
+                    "    frame()\n"
+                    "    dab(await t)\n"
+                    "    return 0\n"
+                    "}\n");
+}
+
+void test_a_lambda_the_task_builds_is_not_a_call_by_the_task(void) {
+    expect_verified(PAINT
+                    "func f() {\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return func() {\n"
+                    "            dab(1)\n"
+                    "        }\n"
+                    "    }\n"
+                    "    val draw = await t\n"
+                    "    draw()\n"
+                    "}\n");
+}
+
 /* ── Another binding of the same handle ──────────────────────────────────── */
 
 void test_rc_object_used_through_another_binding(void) {
@@ -573,6 +636,10 @@ int main(void) {
     RUN_TEST(test_one_report_for_a_global_read_twice_through_calls);
     RUN_TEST(test_calls_outside_a_task_are_not_this_rule);
     RUN_TEST(test_rc_object_used_through_another_binding);
+    RUN_TEST(test_task_calls_a_main_thread_function);
+    RUN_TEST(test_task_calls_what_calls_a_main_thread_function);
+    RUN_TEST(test_main_thread_calls_beside_a_task_are_fine);
+    RUN_TEST(test_a_lambda_the_task_builds_is_not_a_call_by_the_task);
     RUN_TEST(test_rc_object_captured_through_the_second_binding);
     RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
     RUN_TEST(test_the_other_binding_used_after_the_await);
