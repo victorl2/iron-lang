@@ -240,11 +240,13 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
  * small backing page is reclaimed after its last independent cell dies,
  * including cells whose original inline list has moved elsewhere. */
 enum { RC_PAGE_SIZE = 8192 };
+_Static_assert(RC_PAGE_SIZE <= UINT16_MAX, "page capacity must fit its header");
 struct IronRcPage {
     iron_atomic_u64 live;
     iron_atomic_u64 exposed_weak;
     unsigned used;
-    unsigned issued;
+    uint16_t issued;
+    uint16_t capacity;
     _Alignas(8) unsigned char storage[];
 };
 
@@ -334,13 +336,17 @@ void iron_page_release(void *page) {
     rc_page_release(page, 1);
 }
 
+void iron_rc_release_page_references(void *page, size_t count) {
+    rc_page_release(page, count);
+}
+
 /* Each returned allocation contributes one page reference; the caller
  * releases it only once its own object or string lifetime ends. */
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
     if (!cursor || !size || size > RC_PAGE_SIZE / 3) return NULL;
     const size_t stride = (size + 7) & ~(size_t)7;
     IronRcPage *page = *cursor;
-    if (!page || page->used + stride > RC_PAGE_SIZE - sizeof(*page)) {
+    if (!page || page->used + stride > page->capacity - sizeof(*page)) {
         iron_rc_page_seal(cursor);
         page = malloc(RC_PAGE_SIZE);
         if (!page) iron_oom_abort("packed container page");
@@ -348,6 +354,7 @@ void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
         IRON_ATOMIC_U64_INIT(page->exposed_weak, 0);
         page->used = 0;
         page->issued = 0;
+        page->capacity = RC_PAGE_SIZE;
         *cursor = page;
     }
     char *block = (char *)page->storage + page->used;
@@ -357,6 +364,27 @@ void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
     return block;
 }
 
+IronRcPayloadWindow iron_rc_open_payload_window(IronRcPage **cursor, size_t minimum) {
+    void *owner;
+    char *begin = iron_page_alloc(cursor, minimum, &owner);
+    if (!begin) return (IronRcPayloadWindow){0};
+    IronRcPage *page = owner;
+    /* The page's construction credit keeps it alive until the cursor is
+     * sealed. Charge the actual allocations together when the builder is
+     * done, including cells released during a partially failed parse. */
+    page->used -= (unsigned)((minimum + 7) & ~(size_t)7);
+    --page->issued;
+    return (IronRcPayloadWindow){page, begin, page->capacity - sizeof(*page) - page->used};
+}
+
+void iron_rc_finish_payload_window(IronRcPayloadWindow window, size_t bytes, unsigned cells, unsigned strings) {
+    if (!window.page || bytes > window.available || cells > bytes || strings > bytes - cells)
+        iron_oom_abort("invalid RC payload window commit");
+    window.page->used += (unsigned)((bytes + 7) & ~(size_t)7);
+    window.page->issued += cells + strings;
+    for (unsigned i = 0; i < cells; ++i) iron_rc_leak_track_alloc();
+}
+
 IronRcCellWindow iron_rc_open_cell_window(IronRcPage **cursor, size_t stride, size_t maximum) {
     if (!maximum || stride % 8 || stride < 8 + IRON_RC_HEADER_TOTAL_SIZE)
         iron_oom_abort("invalid RC cell window");
@@ -364,7 +392,7 @@ IronRcCellWindow iron_rc_open_cell_window(IronRcPage **cursor, size_t stride, si
     char *block = iron_page_alloc(cursor, stride, &owner);
     if (!block) iron_oom_abort("RC cell window exceeds page allocation limit");
     IronRcPage *page = owner;
-    const size_t available = RC_PAGE_SIZE - sizeof(*page);
+    const size_t available = page->capacity - sizeof(*page);
     size_t capacity = 1 + (page->used < available ? (available - page->used) / stride : 0);
     if (capacity > maximum) capacity = maximum;
     return (IronRcCellWindow){page, block, stride, capacity};

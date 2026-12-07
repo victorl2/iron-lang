@@ -104,6 +104,15 @@ func take_stream_fields(text: String, var keys: [String], var values: [Json]) {
     }
 }
 
+func retain_stream_string(text: String, key: String) -> String {
+    val tree = Json.parse(text).value
+    val first = tree.at(0)
+    val kept = first.get(key).string_or("")
+    tree.at(1).set(key, Json.str(kept))
+    first.set(key, Json.str("a replacement from another owner".repeat(2)))
+    return tree.at(1).get(key).string_or("")
+}
+
 func parses_root_object_stream() -> Bool {
     val row = "\{\"long field name held independently\":\"plain text that exceeds the inline capacity\",\"a\":[true,null,1.5]}"
     val prefix = "[" + (row + ",").repeat(31)
@@ -128,6 +137,7 @@ func parses_root_object_stream() -> Bool {
     val long_tree = Json.parse(crossed)
     return edge_tree.error == 0 and edge_tree.value.equals(JsonDoc.vector(edges).value()) and
            long_tree.error == 0 and long_tree.value.at(31).get("payload").string_or("").byte_len() == 131090 and
+           retain_stream_string(edges, "long field name held independently") == "plain text that exceeds the inline capacity" and
            Json.parse(prefix + "]").error != 0 and Json.parse(prefix + "\{\"k\":true,}]").error != 0 and
            Json.parse(prefix + "\{\"k\":01}]").error != 0 and Json.parse(prefix + "\{\"k\":\"bad\\x\"}]").error != 0 and
            Json.parse_with(edges, JsonLimits(2, -1)).error != 0

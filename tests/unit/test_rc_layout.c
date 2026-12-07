@@ -283,6 +283,34 @@ void test_partial_window_owns_each_cell_and_reuses_its_unused_bytes(void) {
     TEST_ASSERT_EQUAL_INT(7, g_probe_drop_count);
 }
 
+void test_payload_window_keeps_a_string_live_after_early_cell_release(void) {
+    static const char text[] = "independently retained immutable characters";
+    const size_t cell_bytes = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr) + sizeof(int);
+    IronRcPage *page = NULL;
+    IronRcPayloadWindow first = iron_rc_open_payload_window(&page, cell_bytes + sizeof(text));
+    TEST_ASSERT_NOT_NULL(first.begin);
+    g_probe_drop_count = 0;
+    int *cell = iron_rc_init_page_cell(first.begin, first.page, sizeof(int), 0, probe_drop);
+    *cell = 7;
+    void *weak = iron_rc_downgrade(cell);
+    char *data = first.begin + cell_bytes;
+    memcpy(data, text, sizeof(text));
+    Iron_String kept;
+    iron_string_init_on_page(&kept, data, sizeof(text) - 1, first.page, sizeof(text) - 1, IRON_STRING_JSON_PLAIN);
+    iron_rc_release(cell);
+    size_t used = cell_bytes + sizeof(text);
+    iron_rc_finish_payload_window(first, used, 1, 1);
+    IronRcPayloadWindow second = iron_rc_open_payload_window(&page, 1);
+    TEST_ASSERT_EQUAL_PTR(first.begin + ((used + 7) & ~(size_t)7), second.begin);
+    iron_rc_finish_payload_window(second, 0, 0, 0);
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_NULL(iron_rc_upgrade(weak));
+    iron_weak_rc_release(weak);
+    TEST_ASSERT_EQUAL_STRING(text, iron_string_cstr(&kept));
+    iron_string_release(&kept);
+    TEST_ASSERT_EQUAL_INT(1, g_probe_drop_count);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_iron_rc_header_size_24_bytes);
@@ -298,5 +326,6 @@ int main(void) {
     RUN_TEST(test_leaf_run_stops_at_alias_generation_and_changed_payload);
     RUN_TEST(test_leaf_run_preserves_published_weak_handles);
     RUN_TEST(test_partial_window_owns_each_cell_and_reuses_its_unused_bytes);
+    RUN_TEST(test_payload_window_keeps_a_string_live_after_early_cell_release);
     return UNITY_END();
 }
