@@ -231,3 +231,56 @@ pub func json_quote_escape_mask(data: Bytes) -> UInt64 {
     if special.any() { return special.bits() }
     return 0
 }
+
+// Locate the first raw quote, escape or control and validate every UTF-8
+// byte in the preceding span. Carry newly required continuation lanes into
+// the next block, including when a truncated tail ends the input.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
+    var p = start
+    var carry: UInt64 = 0
+    while p < data.len() {
+        // A plain ASCII run needs only one classification. Skip all 64
+        // bytes together, then restart at the first multibyte sequence.
+        if carry == 0 and data.len() - p >= 64 and data[p] < 128 {
+            val block = U8x64.load(data, p)
+            val stop = (block < 32) | (block == 34) | (block == 92) | (block >= 128)
+            if not stop.any() {
+                p += 64
+                continue
+            }
+            p += stop.bits().trailing_zeros()
+            if data[p] < 128 { return p }
+        }
+        val b = U8x32.load_or(data, p, UInt8(0))
+        val stops = ((b < 32) | (b == 34) | (b == 92)).bits()
+        var len = 32
+        if stops != 0 { len = stops.trailing_zeros() }
+        val live = (UInt64(1) << len) - 1
+        val high = (b >= 128).bits() & live
+        if (high | carry) != 0 {
+            ascii = false
+            val lead = (b >= 192).bits() & live
+            val three = (b >= 224).bits() & live
+            val four = (b >= 240).bits() & live
+            val needs = carry | (lead << 1) | (three << 2) | (four << 3)
+            if ((needs ^ (high & ~lead)) & live) != 0 or
+               ((((b == 192) | (b == 193) | (b > 244)).bits() & live) != 0) { return -1 }
+            carry = needs >> len
+            var restricted = ((b == 224) | (b == 237) | (b == 240) | (b == 244)).bits() & live
+            while restricted != 0 {
+                val offset = p + restricted.trailing_zeros()
+                val pair = data.load_u64_le_or(offset, 0)
+                val leadbyte = pair & 255
+                val tail = (pair >> 8) & 255
+                if (leadbyte == 224 and tail < 160) or (leadbyte == 237 and tail >= 160) or
+                   (leadbyte == 240 and tail < 144) or (leadbyte == 244 and tail >= 144) { return -1 }
+                restricted = restricted.clear_lowest_bit()
+            }
+        }
+        p += len
+        if stops != 0 { break }
+    }
+    if carry != 0 { return -1 }
+    return p
+}
