@@ -282,6 +282,13 @@ add_library(iron_runtime STATIC
     src/runtime/iron_leakcheck.c
 )
 target_include_directories(iron_runtime PUBLIC src src/vendor)
+# Without optimization the analyzer's frames are several times larger, and
+# the language server's threads, which this library starts, overflowed
+# their 8 MB on an expression a release build handles
+# (tests/lsp/smoke: test_deep_expression_analyzed). Such a build gets the
+# stack the compiler's own thread has. See IRON_THREAD_STACK_SIZE.
+target_compile_definitions(iron_runtime PRIVATE
+    $<$<OR:$<CONFIG:Debug>,$<STREQUAL:$<CONFIG>,>>:IRON_UNOPTIMIZED_BUILD=1>)
 if(NOT WIN32)
   target_link_libraries(iron_runtime pthread)
 else()

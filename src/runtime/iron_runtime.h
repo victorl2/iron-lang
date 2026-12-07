@@ -1150,6 +1150,14 @@ IRON_CHECK_FN void iron_check_ptr(Iron_FatPtr fp, const char *deref_file, int de
 #ifndef IRON_THREAD_STACK_SIZE
 #ifdef IRON_SANITIZED_BUILD
 #define IRON_THREAD_STACK_SIZE ((size_t)256 * 1024 * 1024)
+#elif defined(IRON_UNOPTIMIZED_BUILD)
+/* The toolchain's own runtime built without optimization (CMakeLists.txt
+ * sets this for a Debug build and for one with no build type): the frames
+ * of the analyzer's recursive walks are several times a release build's,
+ * and the language server's 8 MB threads overflowed on the nesting a
+ * release build handles. Same size as the compiler's own thread
+ * (src/cli/main.c). */
+#define IRON_THREAD_STACK_SIZE ((size_t)64 * 1024 * 1024)
 #else
 #define IRON_THREAD_STACK_SIZE ((size_t)8 * 1024 * 1024)
 #endif
