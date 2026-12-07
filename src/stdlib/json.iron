@@ -134,6 +134,8 @@ func JsonNative.object_records(storage: rc JsonBuildContext?, bytes: Bytes, star
 func JsonNative.has_repeated_text(storage: rc JsonBuildContext?) -> Bool {}
 func JsonNative.repeated_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, depth: Int, var end: Int) -> Json {}
 func JsonNative.sample_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, end: Int, value: Json) {}
+func JsonNative.object_sequence(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, depth: Int,
+                                var values: [Json], var closed: Bool) -> Int {}
 func JsonNative.array_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
                               depth: Int, var values: [Json], var closed: Bool) -> Int {}
 func JsonNative.context_shape(storage: rc JsonBuildContext?, base: Int, slot: Int) -> rc JsonObject? {}
@@ -1545,7 +1547,7 @@ object JsonTreeReader {
     }
 
     //iron:inline
-    func value(text: String, bytes: Bytes, remaining: Int) -> Json {
+    func value(text: String, bytes: Bytes, remaining: Int, root: Bool) -> Json {
         val p = self.pos
         if p == bytes.len() {
             self.ok = false
@@ -1559,7 +1561,7 @@ object JsonTreeReader {
                 self.ok = false
                 return Json.null()
             }
-            if c == 91 { return self.array(text, bytes, remaining - 1) }
+            if c == 91 { return self.array(text, bytes, remaining - 1, root) }
             if p >= self.next_text_check { return self.sampled_object(text, bytes, p, remaining) }
             return self.object_members(text, bytes, remaining - 1)
         }
@@ -1846,16 +1848,21 @@ object JsonTreeReader {
         self.pos = p
     }
 
-    func array(text: String, bytes: Bytes, remaining: Int) -> Json {
+    func array(text: String, bytes: Bytes, remaining: Int, root: Bool) -> Json {
         val scope = self.enclosing_key
         var values: [Json] = []
         var record_misses = 0
         val n = bytes.len()
-        if self.pos < n and (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
+        if root and n >= 2048 and self.storage != null and self.pos < n and bytes[self.pos] == 123 {
+            var closed = false
+            self.pos = JsonNative.object_sequence(self.storage, bytes, self.pos, remaining, values, closed)
+            if closed { return JsonNative.own_array(values) }
+        }
+        if values.len() == 0 and self.pos < n and (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
             val pair = self.number_pair(text, bytes)
             if not pair.is_null() { return pair }
         }
-        if self.pos < n and bytes[self.pos] == 93 {
+        if values.len() == 0 and self.pos < n and bytes[self.pos] == 93 {
             self.pos += 1
             return JsonNative.empty_array(self.storage)
         } else {
@@ -1880,7 +1887,7 @@ object JsonTreeReader {
                     self.numeric_run(text, bytes, values)
                 } else {
                     self.enclosing_key = scope
-                    values.push(self.value(text, bytes, remaining))
+                    values.push(self.value(text, bytes, remaining, false))
                 }
                 val end = self.pos
                 if not self.separator(bytes, 93) { break }
@@ -1927,7 +1934,7 @@ object JsonTreeReader {
             if not self.ok { return Json.null() }
             val start = self.pos
             self.enclosing_key = key_at
-            obj.values.push(self.value(text, bytes, remaining))
+            obj.values.push(self.value(text, bytes, remaining, false))
             if not self.separator(bytes, 125) { break }
             if bytes[start] == 123 and obj.values.len() >= 32 and record_misses < 3 and self.storage != null {
                 val before = self.pos
@@ -1982,7 +1989,7 @@ object JsonTreeReader {
             }
             self.pos = end
             self.enclosing_key = key_at
-            o.values.push(self.value(text, bytes, remaining))
+            o.values.push(self.value(text, bytes, remaining, false))
             if not self.separator(bytes, 125) {
                 if not self.ok { return Json.null() }
                 if i + 1 != count { JsonNative.shorter_shape(o, i + 1) }
@@ -2024,7 +2031,7 @@ object JsonTreeReader {
             self.keys.push(self.key(bytes))
             if not self.ok { return Json.null() }
             self.enclosing_key = key_at
-            self.members.push(self.value(text, bytes, remaining))
+            self.members.push(self.value(text, bytes, remaining, false))
             if not self.separator(bytes, 125) { break }
             // A wide member list grows in its own allocation. Even a large
             // subtree then needs at most 128 staging slots per open object.
@@ -2061,7 +2068,7 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         if bytes.len() >= 2048 { reader.storage = JsonNative.builder(text) }
         if bytes.len() >= 131072 { reader.next_text_check = 4096 }
         reader.advance(bytes, 0)
-        val value = reader.value(text, bytes, depth)
+        val value = reader.value(text, bytes, depth, true)
         reader.advance(bytes, reader.pos)
         if reader.ok and reader.pos == bytes.len() {
             return JsonResult(value, 0, "", 0, 0, 0)
