@@ -28,12 +28,16 @@
 #define IRON_JSON_THREAD_PAGES 1
 #endif
 
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 #if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
 #include <tmmintrin.h>
 #endif
@@ -1435,6 +1439,114 @@ uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bo
     return Iron_json_kernel_decimal_bits(significand, exponent, negative, scale[0], scale[1]);
 }
 
+/* The short-decimal fast path can round in hardware once per document.
+ * Save and restore the caller's controls and sticky flags. Native binary64
+ * instructions use MXCSR on x86-64 and FPCR/FPSR on AArch64. Other mutable
+ * environments use the C fenv API; WebAssembly has fixed nearest rounding. */
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+/* RMode, FZ/FZ16 and floating-point exception enables. */
+#define JSON_FPCR_MODES ((3u << 22) | (1u << 24) | (1u << 19) | (1u << 15) | (31u << 8))
+#elif defined(FE_TONEAREST) && !defined(__wasm__) && !defined(__x86_64__) && !defined(_M_X64)
+static _Thread_local fenv_t json_number_environment;
+static _Thread_local bool json_numbers_active;
+#endif
+
+uint64_t Iron_jsonnative_begin_numbers(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    unsigned saved = _mm_getcsr();
+    const unsigned denormals_are_zero = 1u << 6;
+    unsigned nearest = (saved | _MM_MASK_MASK) & ~(_MM_ROUND_MASK | _MM_FLUSH_ZERO_MASK | denormals_are_zero);
+    if (nearest != saved) _mm_setcsr(nearest);
+    return saved;
+#elif defined(JSON_FPCR_MODES)
+    uint64_t control, status;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(control) : : "memory");
+    __asm__ volatile("mrs %0, fpsr" : "=r"(status) : : "memory");
+    if (control & JSON_FPCR_MODES)
+        __asm__ volatile("msr fpcr, %0" : : "r"(control & ~(uint64_t)JSON_FPCR_MODES) : "memory");
+    return (control << 32) | (uint32_t)status;
+#elif defined(FE_TONEAREST) && !defined(__wasm__)
+    if (json_numbers_active || feholdexcept(&json_number_environment) != 0) return 0;
+    fesetround(FE_TONEAREST);
+    json_numbers_active = true;
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+void Iron_jsonnative_end_numbers(uint64_t saved) {
+#if defined(__x86_64__) || defined(_M_X64)
+    _mm_setcsr((unsigned)saved);
+#elif defined(JSON_FPCR_MODES)
+    uint64_t control = saved >> 32;
+    if (control & JSON_FPCR_MODES) __asm__ volatile("msr fpcr, %0" : : "r"(control) : "memory");
+    __asm__ volatile("msr fpsr, %0" : : "r"((uint64_t)(uint32_t)saved) : "memory");
+#elif defined(FE_TONEAREST) && !defined(__wasm__)
+    if (saved) {
+        fesetenv(&json_number_environment);
+        json_numbers_active = false;
+    }
+#else
+    (void)saved;
+#endif
+}
+
+/* Only wide decimals, subnormals and a possible overflow reach libc.
+ * Express the already checked token as an integer times a power of ten:
+ * strtod then needs no locale-dependent decimal-point character. */
+uint64_t Iron_jsonnative_slow_decimal_bits(Iron_View_uint8_t token) {
+    const uint8_t *p = token.ptr;
+    size_t n = (size_t)token.len;
+    char local[128];
+    if (n > SIZE_MAX - 32) iron_oom_abort("json number");
+    char *digits = n <= sizeof(local) - 32 ? local : (char *)malloc(n + 32);
+    if (!digits) iron_oom_abort("json number");
+    size_t i = 0, used = 0;
+    uint64_t fraction = 0;
+    bool point = false;
+    for (; i < n && (p[i] | 32) != 'e'; ++i) {
+        if (p[i] == '.') point = true;
+        else {
+            digits[used++] = (char)p[i];
+            fraction += point;
+        }
+    }
+    uint64_t exponent = 0;
+    const uint64_t cap = (uint64_t)n + 400;
+    bool negative = false;
+    if (i < n) {
+        ++i;
+        if (i < n && (p[i] == '-' || p[i] == '+')) negative = p[i++] == '-';
+        for (; i < n; ++i) {
+            unsigned digit = p[i] - '0';
+            exponent = exponent > (cap - digit) / 10 ? cap : exponent * 10 + digit;
+        }
+    }
+    if (negative) exponent = exponent > cap - fraction ? cap : exponent + fraction;
+    else if (exponent < fraction) {
+        negative = true;
+        exponent = fraction - exponent;
+    } else exponent -= fraction;
+    snprintf(digits + used, 32, "e%s%llu", negative ? "-" : "", (unsigned long long)exponent);
+
+    /* libc can use the x87 environment independently of MXCSR. This rare
+     * conversion must also leave its status flags as the caller supplied. */
+#if defined(FE_TONEAREST) && !defined(__wasm__)
+    fenv_t environment;
+    bool held = feholdexcept(&environment) == 0;
+    if (held) fesetround(FE_TONEAREST);
+#endif
+    double number = strtod(digits, NULL);
+#if defined(FE_TONEAREST) && !defined(__wasm__)
+    if (held) fesetenv(&environment);
+#endif
+    if (digits != local) free(digits);
+    uint64_t bits;
+    memcpy(&bits, &number, sizeof bits);
+    return bits;
+}
+
 static const double json_pow10[] = {
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
@@ -1770,14 +1882,8 @@ static int js_number(JsonScan *j, Iron_Json *value) {
         if (bits) {
             memcpy(&d, &bits, sizeof d);
         } else {
-            char small[64];
-            size_t n = i - start;
-            char *buf = n < sizeof(small) ? small : (char *)malloc(n + 1);
-            if (!buf) iron_oom_abort("json number");
-            memcpy(buf, p + start, n);
-            buf[n] = '\0';
-            d = strtod(buf, NULL);
-            if (buf != small) free(buf);
+            bits = Iron_jsonnative_slow_decimal_bits((Iron_View_uint8_t){(uint8_t *)p + start, (int64_t)(i - start)});
+            memcpy(&d, &bits, sizeof d);
         }
     }
     if (!isfinite(d)) {
@@ -1968,7 +2074,9 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
          * documents without a grow (a grow copies the whole tape). */
         size_t guess = j.len / 4 + 16;
         j.ops = (int64_t *)json_grow(NULL, &j.capops, guess, sizeof(int64_t), "json tape");
+        uint64_t saved = Iron_jsonnative_begin_numbers();
         js_run(&j);
+        Iron_jsonnative_end_numbers(saved);
     }
 
     if (j.err) {
