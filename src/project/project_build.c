@@ -1935,26 +1935,34 @@ static int cmd_test(int argc, char **argv) {
         if (!add_borrow_args(proj, proj_dir, argc, argv, true, &borrow_args, colors)) {
             ret = 1;
         } else {
-            char *spawn_argv[10 + 80];
-            int n = 0;
-            spawn_argv[n++] = ironc;
-            spawn_argv[n++] = "test";
-            spawn_argv[n++] = combined_path;
-            spawn_argv[n++] = "--package-root";
-            spawn_argv[n++] = proj_dir;
-            spawn_argv[n++] = "--packed-source";
-            for (int i = 0; i < borrow_args.count && n < 10 + 76; i++) spawn_argv[n++] = borrow_args.items[i];
-            if (filter) { spawn_argv[n++] = "--"; spawn_argv[n++] = (char *)filter; }
-            spawn_argv[n] = NULL;
-            ret = spawn_and_wait(ironc, spawn_argv);
+            /* Both test runners get the package policy, including every
+             * vendor override. Only the combined input has file markers. */
+            char **args = calloc((size_t)borrow_args.count + 9, sizeof(*args));
+            if (!args) {
+                iron_print_error(colors, "out of memory preparing test arguments");
+                ret = 1;
+            } else {
+                int n = 0;
+                args[n++] = ironc;
+                args[n++] = "test";
+                args[n++] = combined_path;
+                args[n++] = "--package-root";
+                args[n++] = proj_dir;
+                for (int i = 0; i < borrow_args.count; i++) args[n++] = borrow_args.items[i];
+                int common = n;
+                args[n++] = "--packed-source";
+                if (filter) { args[n++] = "--"; args[n++] = (char *)filter; }
+                ret = spawn_and_wait(ironc, args);
+                if (has_standalone) {
+                    args[2] = dir;
+                    args[common] = NULL;
+                    int standalone = spawn_and_wait(ironc, args);
+                    if (ret == 0) ret = standalone;
+                }
+                free(args);
+            }
         }
         path_list_free(&borrow_args);
-        if (has_standalone) {
-            /* Standalone programs run whole; the filter does not apply. */
-            char *legacy_argv[] = { ironc, "test", dir, NULL };
-            int lret = spawn_and_wait(ironc, legacy_argv);
-            if (ret == 0) ret = lret;
-        }
         unpublish_generated(combined_path, tests_final);
         free(ironc);
     }
