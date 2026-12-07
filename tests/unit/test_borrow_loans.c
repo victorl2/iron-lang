@@ -1619,8 +1619,18 @@ void test_list_member_result_keeps_its_loan(void) {
     TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_LONG_LIVED, find(res, "f")->reason_code);
 }
 
+void test_setter_replaces_a_local_loan_with_a_global(void) {
+    expect_verified(
+        "val stable = P(7)\n"
+        "func assign(s: *var Slot, q: *P) { s.p = q }\n"
+        "func f() { var s = Slot()\n { val x = P(3)\n"
+        " assign(&s, &x)\n assign(&s, &stable)\n }\n"
+        " println(\"{s.p != null}\")\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_setter_replaces_a_local_loan_with_a_global);
     RUN_TEST(test_list_member_result_keeps_its_loan);
     RUN_TEST(test_field_replacement_and_projection);
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);

@@ -1,0 +1,19 @@
+-- Only the invoked primitive method contributes an edge from main.
+-- @multi-file
+-- @file: dep/patch.iron
+pub object Buffer { pub val n: Int }
+pub func stale_buffer() -> Int {
+    val buf = heap Buffer(1)
+    free buf
+    return buf.n
+}
+
+patch object Int {
+    pub readonly func safe_number() -> Int { return self + 1 }
+    pub readonly func bad_number() -> Int { return stale_buffer() }
+}
+-- @file: src/main.iron
+func main() {
+    val n: Int = 1
+    println("{n.safe_number()}")
+}

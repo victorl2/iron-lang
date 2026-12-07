@@ -6,6 +6,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "lexer/lexer.h"
 
 #include "vendor/stb_ds.h"
 
@@ -487,7 +488,7 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
     const Iron_Block *block = (const Iron_Block *)body;
     if (block->stmt_count != 1 || block->stmts[0]->kind != IRON_NODE_ASSIGN) return NULL;
     const Iron_AssignStmt *a = (const Iron_AssignStmt *)block->stmts[0];
-    if (!a->target || a->target->kind != IRON_NODE_FIELD_ACCESS || !a->value ||
+    if (a->op != IRON_TOK_ASSIGN || !a->target || a->target->kind != IRON_NODE_FIELD_ACCESS || !a->value ||
         a->value->kind != IRON_NODE_IDENT) return NULL;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a->target;
     if (!fa->object || fa->object->kind != IRON_NODE_IDENT) return NULL;
