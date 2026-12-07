@@ -176,6 +176,11 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
+/* A send B7 reports on its own: a pointer or a view put on a channel that
+ * another thread can reach. */
+bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program,
+                                      const struct Iron_BorrowSummaries *summaries,
+                                      const Iron_Node *call);
 
 /* Facts a rule reads outside the function it checks; the result cache keys
  * on them (borrow_cache.c).

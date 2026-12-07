@@ -60,6 +60,24 @@ in `borrow.c` and report only through `iron_borrow_violation[_labeled]`.
 This is what lets the cache replay a function's violations without running
 the rules, and what keeps `ironc check` and the language server identical.
 
+One bug gets one report. Where two rules could both report a store, the
+more specific one does, and the other stays silent:
+
+| Store | Reported as | Not as | Pinned by |
+|---|---|---|---|
+| a view kept in a field, a global or an `rc` object | `E0369`, on every build | `E0378` (`report_long` returns for a view and for an object with a view field) | `longlived_stored_view`, and every `E0369` fixture in `borrow_corpus.sh` |
+| a pointer to a local sent on a channel, also when the channel is a global or outlives the local | `E0379` (B7) | `E0378`, `E0376` | `longlived_channel_send`, `thread_send_pointer`, `longlived_global_channel_send`, `longlived_channel_outlives_local` |
+| a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
+| a list given a second owner, a `nocopy` value captured | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh` |
+
+The loan rule does not follow a channel as the holder of a pointer or a
+view sent on it when the thread rule reports that send
+(`iron_borrow_send_crosses_threads`). So a channel that is itself a global
+(`longlived_global_channel_send`) and a channel that outlives the local
+whose address it was sent (`longlived_channel_outlives_local`) are `E0379`
+only, not also `E0378` or `E0376`. A channel that never leaves its thread
+is not reported by B7 and is followed like any other holder.
+
 ## I3. One traversal order
 
 The rules that follow values through a function are clients of

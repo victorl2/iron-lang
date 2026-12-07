@@ -41,4 +41,18 @@ while IFS= read -r exp; do
 done < <(grep -rlE 'E0369|E0328|E0286' "${TESTS}" --include='*.expected')
 [ "${older}" -gt 10 ] || fail "only ${older} fixtures of the older checks found"
 
+# A pointer to a local that goes to another thread, by a channel or in a
+# task nobody awaits, is the thread rule's (E0379): B4 does not report the
+# same store as a long-lived place (E0378), nor the channel as a holder that
+# outlives the local (E0376).
+for name in longlived_channel_send longlived_unawaited_task thread_send_pointer thread_capture_pointer \
+            longlived_global_channel_send longlived_channel_outlives_local; do
+    f="${TESTS}/compile_fail/borrow/${name}.iron"
+    [ -f "${f}" ] || fail "missing fixture: ${f}"
+    out="$("${IRONC}" check "${f}" 2>&1)"
+    grep -q 'E0379' <<< "${out}" || { echo "${out}"; fail "not E0379: ${f}"; }
+    grep -q 'E0378' <<< "${out}" && { echo "${out}"; fail "reported twice: ${f}"; }
+    grep -q 'E0376' <<< "${out}" && { echo "${out}"; fail "reported twice: ${f}"; }
+done
+
 echo "borrow_corpus OK (${count} accepted, ${older} reported once)"

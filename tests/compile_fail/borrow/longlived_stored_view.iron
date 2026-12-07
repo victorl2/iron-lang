@@ -1,0 +1,13 @@
+-- A view kept in a long-lived place (#963) is rejected by the view check
+-- (E0369) on every build, with the checker on or off, so B4 (E0378) does not
+-- report it again: a bug is reported once, by the rule that always runs.
+object Keep {
+    val bytes: Bytes
+}
+
+//iron:borrow
+func main() {
+    val text = "abc"
+    val k = rc Keep(text.bytes())
+    println("{k.bytes.len()}")
+}

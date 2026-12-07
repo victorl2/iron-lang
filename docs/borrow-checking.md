@@ -347,7 +347,7 @@ of them no longer compile.
 
 That is a count of these fixtures, not of every program: the flows the
 checker does not follow are listed in section 6.9.12 of the manual. In the
-other direction, of the 1,611 correct
+other direction, of the 1,612 correct
 programs in the same tree, the checker rejects 32, all of them for using
 raw memory or calling C outside a `//iron:noborrow` function, which is the
 rule working as intended.
