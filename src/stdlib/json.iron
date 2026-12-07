@@ -134,6 +134,7 @@ func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: 
 func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
 func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
 func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
+func JsonNative.decimal_rows(storage: rc JsonBuildContext?, data: Bytes, start: Int, var out: [Json]) -> Int {}
 func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
 func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
 func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
@@ -1682,6 +1683,11 @@ object JsonTreeReader {
         val n = bytes.len()
         var p = self.pos
         while n - p > 5 and bytes[p] == 91 {
+            val next = JsonNative.decimal_rows(self.storage, bytes, p, values)
+            if next != p {
+                p = next
+                continue
+            }
             val first = Json.skip_space(bytes, p + 1)
             if first >= n or (bytes[first] != 45 and (bytes[first] < 48 or bytes[first] > 57)) { break }
             var end = first

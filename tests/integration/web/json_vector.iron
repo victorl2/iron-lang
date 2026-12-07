@@ -49,12 +49,26 @@ func releases_reparented_parses(depth: Int) -> Bool {
     return root.len() == 2
 }
 
+func parses_decimal_rows() -> Bool {
+    val sample = "[12.345678901234567,-0.000000000000000000],[-6.25,0.000000000000000001],"
+    val rows = sample.repeat(56)
+    val text = "[" + rows + "[0.5,7.25]]"
+    val tree = Json.parse(text)
+    val tape = JsonDoc.vector(text)
+    val wrong_digit = "[" + rows + "[02.345678901234567,-0.000000000000000000],[1,2]]"
+    val wrong_point = "[" + rows + "[12e345678901234567,-0.000000000000000000],[1,2]]"
+    return tree.error == 0 and tape.error() == 0 and tree.value.equals(tape.value()) and
+           tree.value.at(0).at(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and
+           Json.parse(wrong_digit).error != 0 and Json.parse(wrong_point).error != 0 and
+           Json.parse_with(text, JsonLimits(1, -1)).error != 0
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096)
+             releases_reparented_parses(4096) and parses_decimal_rows()
     val invalid = Json.validate("[1,]")
     println("{ok} {invalid}")
 }
