@@ -49,6 +49,11 @@ for f in "${TESTS}"/integration/borrow_accept/*.iron "${TESTS}"/integration/borr
     check "${f}" --borrow-check=on
     check "${f}" --borrow-check=strict
 done
+# Strict mode against a dependency that is not enforced (#966): E0381 is
+# worked out after the cached results, so it must not depend on them.
+for f in "${TESTS}"/integration/borrow_strict/*.iron; do
+    IRON_MULTI_FILE_TEST=1 check "${f}" --borrow-check=strict --borrow-check-path=dep/=off
+done
 # Once more, every table entry in place: the first pass left them all.
 for f in "${TESTS}"/compile_fail/borrow/*.iron; do
     check "${f}"

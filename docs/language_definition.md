@@ -129,7 +129,7 @@ is language syntax instead. The hints are:
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 10.2) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
 | `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 10.2) |
-| `//iron:stamp STAMP` | a function or method of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified` (section 10.2) |
+| `//iron:stamp STAMP` | a function or method of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified (section 10.2) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -4376,6 +4376,27 @@ interface value and a value of a generic type count as safe to share, and
 what a function called from a task does with globals is known only for a
 function that declares it (`//iron:summary globals(w)`).
 
+A stamp speaks for one body. A function is *fully verified* when it is
+verified and so is every Iron function it can reach through calls, or
+vouched; a function with no Iron body is outside the claim. A call reaches
+the function or method it names, through an interface the method of every
+type that implements it, and through a function value every function whose
+value is taken somewhere in the program and every function that writes a
+lambda, with the same number of parameters. Calls the compiler inserts (a
+`drop` or `copy` block, `to_string()` in an interpolation, an operator
+method) are not followed. With `"strict"`, in the package's own code a
+call that can reach a function that is not verified is an error at the
+call (`E0381`), with the function it reaches and that function's first
+failure. One mistake is reported once: a function that fails where the
+checker is enforced has its own error and its callers get none for it, and
+when a strict function is reported, the strict functions that call it are
+not. So `E0381` marks the calls that leave strict code for code that does
+not check itself, such as a vendored package whose `borrow_check` is off.
+`//iron:noborrow` vouches for a function's own body, not for what it
+calls: the function is not reported, but a strict caller is when the
+vouched function can reach one that is not verified. No function of the
+standard library is unverified, so calls into it pass.
+
 A function with no Iron body (an `extern func`, a function of the runtime, a
 declaration of a library stub) cannot be analyzed, so the checker assumes
 the default about it: it uses its arguments during the call and keeps
@@ -4413,7 +4434,12 @@ bodies, so its build writes there what the checker found: the second line
 of the stub is `-- iron-stub-borrow: 1`, the version of this format, and
 above each public function and method stand `//iron:stamp verified`,
 `//iron:stamp vouched` or `//iron:stamp unverified` and, when the summary
-is not the default, the `//iron:summary` that was inferred. A program that
+is not the default, the `//iron:summary` that was inferred. ` full` follows
+`verified` or `vouched` when the function can reach no function that is
+not verified, which is what makes a verified function fully verified. A
+function of a stub is a source of `E0381` in a strict caller when its stamp
+is `unverified`, or when it is not ` full`: nothing in the consumer's build
+can report what the library let through. A program that
 uses the stub checks its calls into the library with those summaries, as
 it does calls into its own code, and reports each library function with
 the stamp the library's build gave it. A stub with no such lines (one
@@ -4498,6 +4524,14 @@ the stamps their stub states; those the library did not verify are listed
 too, marked `[library]`. `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `summary` in the syntax
 of the hint (`none` for the default).
+A verified function that is not fully verified (section 10.2) has, on a
+line of its own, the shortest chain of calls to a function that is not
+verified and that function's first failure. After the totals come, for
+each group, how many of its verified functions are fully verified, and the
+foreign boundary: how many runtime functions and how many `extern`
+functions the package's own code can reach. The JSON form has
+`fully_verified` on every function, `unverified_path` where there is one,
+and the two counts as `fully_verified` and `foreign_boundary`.
 In a package the borrow checker keeps each function's result in
 `target/.iron-cache/borrow/` and analyzes again only the functions an edit
 can affect: the one that changed, and those that call it when its stamp or
@@ -4687,6 +4721,7 @@ codes cited in this manual:
 | E0378 | a value that borrows from a local stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
+| E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |

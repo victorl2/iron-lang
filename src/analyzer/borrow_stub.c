@@ -164,11 +164,10 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
 
 /* ── Writing ─────────────────────────────────────────────────────────────── */
 
-/* Whether everything the function can reach is verified too. Decided by
- * #966; until that lands no stub says ` full`. */
+/* Whether everything the function can reach is verified too: the reach
+ * pass decides it at the end of the borrow check (borrow_reach.c). */
 static bool stub_fully_verified(const Iron_BorrowFunc *fn) {
-    (void)fn;
-    return false;
+    return fn->full;
 }
 
 static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {

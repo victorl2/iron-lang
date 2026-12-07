@@ -323,6 +323,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_threads.c
+    src/analyzer/borrow_reach.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
     src/analyzer/borrow_infer.c
@@ -1748,6 +1749,15 @@ if(NOT WIN32)
     set_tests_properties(test_borrow_cache_corpus PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
         TIMEOUT 600
+    )
+    # Strict mode and the fully verified fact (#966).
+    add_test(
+        NAME test_borrow_strict
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_strict.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_strict PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_strict OK"
+        TIMEOUT 300
     )
 endif()
 

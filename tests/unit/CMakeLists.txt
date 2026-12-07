@@ -614,6 +614,12 @@ target_link_libraries(test_borrow_stub iron_compiler unity)
 add_test(NAME test_borrow_stub COMMAND test_borrow_stub)
 set_tests_properties(test_borrow_stub PROPERTIES LABELS "unit")
 
+# Borrow check: fully verified and strict mode (#966)
+add_executable(test_borrow_reach test_borrow_reach.c)
+target_link_libraries(test_borrow_reach iron_compiler unity)
+add_test(NAME test_borrow_reach COMMAND test_borrow_reach)
+set_tests_properties(test_borrow_reach PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)

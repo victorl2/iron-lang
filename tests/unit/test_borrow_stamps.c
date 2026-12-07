@@ -304,7 +304,7 @@ void test_json_report_is_stable(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "{\"group\": \"package\", \"file\": \"src/main.iron\", \"line\": 1, \"name\": \"c_abs\", "
         "\"stamp\": \"foreign\", \"enforcement\": \"off\", \"summary\": \"none\", "
-        "\"violations\": 0, \"reason\": null}"), a);
+        "\"violations\": 0, \"reason\": null, \"fully_verified\": false}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "\"reason\": {\"code\": \"E0375\", \"line\": 23, \"message\": \"a \\\"quoted\\\" reason\"}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"name\": \"test \\\"adds\\\"\""), a);
