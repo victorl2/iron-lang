@@ -263,8 +263,13 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_reverse(a) IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_AT(_in, IRON_SIMD_LANES(_in) - 1 - _i))
 #define iron_t_simd_low(T, a) IRON_SIMD_MAP(T, a, _x)
 #define iron_t_simd_high(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_AT(_in, _i + IRON_SIMD_LANES(_out)))
-#define iron_simd_prev(a, k, before) __extension__ ({ __auto_type _before = (before); int _n = (k); \
-    IRON_SIMD_MAP(__typeof__(a), a, (_i < _n ? IRON_SIMD_AT(_before, IRON_SIMD_LANES(_before) - _n + _i) : IRON_SIMD_AT(_in, _i - _n))); })
+/* The analyzer checks the constant lane count. Copy the two contiguous
+ * pieces so wide vectors lower to native shuffles or extracts. */
+#define iron_simd_prev(a, k, before) __extension__ ({ \
+    __auto_type _before = (before); __auto_type _now = (a); __typeof__(_now) _out; \
+    size_t _bytes = (size_t)(k) * sizeof(IRON_SIMD_AT(_now, 0)); \
+    __builtin_memcpy(&_out, (const uint8_t *)&_before + sizeof(_before) - _bytes, _bytes); \
+    __builtin_memcpy((uint8_t *)&_out + _bytes, &_now, sizeof(_out) - _bytes); _out; })
 #define IRON_SIMD_REDUCE(a, expr) __extension__ ({ __auto_type _r = (a); \
     for (int _width = 1; _width < IRON_SIMD_LANES(_r); _width *= 2) { \
         for (int _i = 0; _i < IRON_SIMD_LANES(_r); _i += 2 * _width) { \

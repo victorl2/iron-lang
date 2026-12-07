@@ -12,6 +12,17 @@ func main() {
     println("{shifted[1]} {(v << 256)[0]} {v.reverse()[0]} {v.prev(2, bytes)[0]}")
     val signed = I8x8(-128, -1, -3, 64, 32, 16, 8, 4)
     val wide = U8x64.iota()
+    val prior = wide + 64
+    val mixed = wide.prev(33, prior)
+    assert((wide.prev(0, prior) == wide).all() and (wide.prev(64, prior) == prior).all(),
+           "zero and full previous vector")
+    assert(mixed[0] == 95 and mixed[32] == 127 and mixed[33] == 0 and mixed[63] == 30,
+           "previous lanes across register boundaries")
+    val halves = I16x8.iota().prev(3, I16x8.splat(-2))
+    val words = U32x4.iota().prev(2, U32x4.splat(1234567))
+    val longs = I64x2.iota().prev(1, I64x2.splat(-9000000000))
+    assert(halves[2] == -2 and halves[3] == 0 and words[1] == 1234567 and words[3] == 1 and
+           longs[0] == -9000000000 and longs[1] == 0, "previous lanes respect element width")
     assert((wide >> 4)[63] == 3 and (wide << 3)[63] == 248, "wide uniform shifts")
     assert((wide >> -1)[63] == 0 and (wide << 8)[63] == 0, "out-of-range unsigned count")
     assert((signed >> 8)[0] == -1 and (signed >> -1)[3] == 0, "sign fill")
