@@ -437,22 +437,20 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
         val three = (block >= 224).bits()
         val four = (block >= 240).bits()
         val needed = utf8_carry | (lead << 1) | (three << 2) | (four << 3)
-        if (high ^ lead ^ needed) != 0 or ((block == 192) | (block == 193) | (block > 244)).any() { return false }
+        if (high ^ lead ^ needed) != 0 { return false }
         utf8_carry = (lead >> 63) | (three >> 62) | (four >> 61)
-        // E0, ED, F0 and F4 have restricted first continuation bytes.
-        var restricted = ((block == 224) | (block == 237) | (block == 240) | (block == 244)).bits()
-        while restricted != 0 {
-            val lane = restricted.trailing_zeros() & 63
-            val first = block[lane]
-            var tail = UInt64(block[(lane + 1) & 63])
-            if lane == 63 {
-                val next = base + 64
-                if UInt64(next) >= UInt64(n) { return false }
-                tail = data.load_u64_le_or(next, 0) & 255
-            }
-            if (first == 224 and tail < 160) or (first == 237 and tail >= 160) or
-               (first == 240 and tail < 144) or (first == 244 and tail >= 144) { return false }
-            restricted = restricted.clear_lowest_bit()
+        if four != 0 or ((block == 237) | (block == 224) | ((block & 254) == 192)).any() {
+            // The first four flags mark E0, ED, F0 and F4, whose next
+            // byte has a restricted range. C0/C1 and F5–FF use flags 16
+            // and 32, forbidden regardless of the following byte.
+            val next = base + 1
+            if UInt64(next) >= UInt64(n) { return false }
+            val following = U8x64.load_or(data, next, UInt8(32))
+            val high_class = U8x16(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 3, 44)
+            val low_class = U8x16(21, 16, 0, 0, 8, 32, 32, 32, 32, 32, 32, 32, 32, 34, 32, 32)
+            val tags = high_class.lookup(block >> 4) & low_class.lookup(block)
+            val forbidden = U8x16(48, 48, 48, 48, 48, 48, 48, 48, 53, 57, 58, 58, 48, 48, 48, 48).lookup(following >> 4)
+            if ((tags & forbidden) != 0).bits() != 0 { return false }
         }
     }
 
@@ -805,6 +803,42 @@ object JsonValidatedSpans {
     }
 }
 
+// Only checkpoints with no pending escape, atom or UTF-8 continuation are saved.
+//iron:inline
+func Json.restore_span(state: UInt64, var parents: UInt64, var grammar: UInt64,
+                       var string_carry: UInt64, var escape_carry: UInt64, var utf8_carry: UInt64,
+                       var atom_carry: UInt64, var open_atom_start: Int, var checked_atom_start: Int,
+                       var prior_zero: UInt64, var last_unicode: Int) {
+    parents = state >> 5
+    grammar = state & 15
+    string_carry = UInt64(0) - ((state >> 4) & 1)
+    escape_carry = 0
+    utf8_carry = 0
+    atom_carry = 0
+    open_atom_start = -1
+    checked_atom_start = -1
+    prior_zero = 0
+    last_unicode = -1
+}
+
+// Within an object block of string members, strings alternate with
+// punctuation, and colons alternate with commas. The incoming key/colon
+// state determines the first expected separator. Bit 4 signals failure.
+//iron:inline
+func Json.flat_string_grammar(strings: UInt64, commas: UInt64, colons: UInt64, grammar: UInt64) -> UInt64 {
+    val punctuation = commas | colons
+    val tokens = strings | punctuation
+    val want_key = (grammar >> 1) & 1
+    val want_colon = (grammar >> 2) & 1
+    if Json.next_token_mask(tokens, punctuation, grammar & 1) != strings or
+       Json.next_token_mask(punctuation, commas, want_key | want_colon) != colons { return 16 }
+    // Disjoint masks compare by the position of their final token.
+    val separator_last = UInt64(punctuation > strings)
+    var wants_colon = UInt64(commas > colons)
+    if punctuation == 0 { wants_colon = want_key }
+    return separator_last | ((separator_last & wants_colon) << 1) | (((separator_last ^ 1) & wants_colon) << 2)
+}
+
 // A span can reuse a parser checkpoint only after a 128-byte match. A short
 // final tail can be left for the caller to validate at its next checkpoint.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
@@ -921,6 +955,32 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         val low = U8x16(33, 32, 32, 32, 32, 32, 32, 32, 32, 34, 6, 200, 16, 138, 0, 0)
         val high_kind = U8x16(2, 0, 17, 36, 0, 72, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0)
         val kind = low.lookup(block) & high_kind.lookup(block >> 4)
+        // Flags 1, 2, 4 and 16 cover whitespace, colons and commas. If
+        // those are the only bytes outside strings, the stack cannot change.
+        if checked_spans and parents != 1 and (parents & 1) != 0 and
+           (outside & ((kind & 23) == 0).bits()) == 0 {
+            val commas = (block == 44).bits() & outside
+            val colons = (block == 58).bits() & outside
+            val strings = inside & quotes
+            val punctuation = commas | colons
+            val tokens = strings | punctuation
+            val block_start = base
+            base += 64
+            atom_carry = 0
+            if tokens == 0 { continue }
+            grammar = Json.flat_string_grammar(strings, commas, colons, grammar)
+            if grammar == 16 { return 0 }
+            if parents < 65536 and commas != 0 {
+                val pos = block_start + 64 - commas.leading_zeros()
+                val (target, state) = spans.match_span(data, pos, parents, base)
+                if target != 0 {
+                    base = target
+                    Json.restore_span(state, parents, grammar, string_carry, escape_carry, utf8_carry,
+                                      atom_carry, open_atom_start, checked_atom_start, prior_zero, last_unicode)
+                }
+            }
+            continue
+        }
         // Three bit planes distinguish all six punctuation marks.
         var brackets_mask = ((kind & 8) != 0).bits() & outside
         val opens_or_commas = ((kind & 80) != 0).bits() & outside
@@ -1118,16 +1178,8 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
             val (target, state) = spans.match_span(data, pos, parents, base)
             if target != 0 {
                 base = target
-                parents = state >> 5
-                grammar = state & 15
-                string_carry = UInt64(0) - ((state >> 4) & 1)
-                escape_carry = 0
-                utf8_carry = 0
-                atom_carry = 0
-                open_atom_start = -1
-                checked_atom_start = -1
-                prior_zero = 0
-                last_unicode = -1
+                Json.restore_span(state, parents, grammar, string_carry, escape_carry, utf8_carry,
+                                  atom_carry, open_atom_start, checked_atom_start, prior_zero, last_unicode)
             }
         }
     }

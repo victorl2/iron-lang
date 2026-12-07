@@ -60,7 +60,8 @@ functions = (
     ("json", ("ascii_run", "ascii_stop", "utf8_run", "utf8_width", "string_end",
               "simple_string_tail", "plain_hex_quad", "validate_blocks", "validate_blocks_impl",
               "validate_string_bytes", "reuse_strategy", "validated_match",
-              "object_strings_worthwhile", "string_object_depth", "complete_word_atoms", "matching_prefix")),
+              "object_strings_worthwhile", "string_object_depth", "complete_word_atoms", "matching_prefix",
+              "restore_span", "flat_string_grammar")),
     ("jsonvalidatedcontainers", ("find", "remember")),
     ("jsonvalidatedspans", ("remember_state", "match_span")),
 )

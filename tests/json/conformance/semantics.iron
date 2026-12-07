@@ -435,6 +435,22 @@ func repeated_span_validation(t: Tally) {
     ok(t, "changed span grammar", not Json.validate(prefix + "\{" + key + "\"name\":1,}]") and
        not Json.validate(prefix + "\{" + key + "\"name\":1e999}]"),
        "trailing comma and a nonfinite replacement")
+    val sample = "\{\"payload\":\"" + "x".repeat(1500) + "\",\"id\":12345,\"escaped\":\"" +
+                 "b".repeat(96) + "\\u0065" + "q".repeat(96) + "\",\"tags\":[1,2,true],\"ok\":false}"
+    val flat_prefix = "[" + (sample + ",").repeat(150)
+    val spaces = " ".repeat(80)
+    val member = flat_prefix + "\{\"name\":\"" + "y".repeat(98) + "\","
+    val spaced = member + "\"next\"" + spaces + ":" + spaces + "\"value\"}]"
+    ok(t, "flat object member punctuation",
+       Json.reuse_strategy(spaced.bytes()) == JsonBlockGrammar.RepeatedSpans and Json.validate(spaced) and
+       not Json.validate(member + "\"next\"" + spaces + "\"value\"}]") and
+       not Json.validate(member + "\"next\":" + spaces + ",\"other\":\"value\"}]"),
+       "a string key still takes a colon and a value across block boundaries")
+    ok(t, "flat object boundary",
+       not Json.validate(member + "\"number\":0" + spaces + "42}]") and
+       not Json.validate(flat_prefix + sample + "]" + spaces + ",\"key\":\"value\"") and
+       not Json.validate(member + "42:\"value\"}]"),
+       "spaces end a number, only strings are keys, and the root ends the document")
     val before_escape = "\{\"long\":\"" + "k".repeat(591) + "\",\"a\":12345,\"b\":true,\"s\":\"" + "v".repeat(355)
     val after_escape = "zzétext" + "q".repeat(45) + "\",\"n\":false}"
     val row = before_escape + "\\u0065" + after_escape
