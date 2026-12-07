@@ -387,7 +387,7 @@ func Json.plain_hex_quad(data: Bytes, start: Int) -> Bool {
 // continuation bytes and one odd backslash into its successor.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: UInt64, base: Int,
-                                var escape_carry: UInt64, var utf8_carry: UInt64, var paired_low: Int,
+                                var escape_carry: UInt64, var utf8_carry: UInt64, var last_unicode: Int,
                                 var escaped: UInt64) -> Bool {
     val n = data.len()
     val block = U8x64.load_or(data, base, UInt8(32))
@@ -410,10 +410,13 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
         if (unicode & ~(block == 117).bits()) != 0 { return false }
         while unicode != 0 {
             val u = base + unicode.trailing_zeros()
-            if u != paired_low and not Json.plain_hex_quad(data, u + 1) {
-                val (cp, next) = Json.escape_codepoint(text, u - 1, n)
-                if cp < 0 { return false }
-                if cp >= 65536 { paired_low = next - 5 }
+            if u != last_unicode {
+                last_unicode = u
+                if not Json.plain_hex_quad(data, u + 1) {
+                    val (cp, next) = Json.escape_codepoint(text, u - 1, n)
+                    if cp < 0 { return false }
+                    if cp >= 65536 { last_unicode = next - 5 }
+                }
             }
             unicode = unicode.clear_lowest_bit()
         }
@@ -474,13 +477,17 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
     return base
 }
 
+enum JsonBlockGrammar {
+    General, StringObjects, RepeatedContainers, RepeatedSpans,
+}
+
 // Sample overlapping 64-byte prefixes at container openers throughout a large
 // input. A repeated prefix enables an index for this validation call. Sampling
 // observes raw bytes, including quotes. A false positive only costs the index.
 //iron:inline
-func Json.reuse_worthwhile(data: Bytes) -> Bool {
+func Json.reuse_strategy(data: Bytes) -> JsonBlockGrammar {
     val n = data.len()
-    if n < 131072 or n >= (1 << 32) { return false }
+    if n < 131072 or n >= (1 << 32) { return JsonBlockGrammar.General }
     var first = U32x16.zero()
     var second = U32x16.zero()
     val window = 2048
@@ -507,7 +514,12 @@ func Json.reuse_worthwhile(data: Bytes) -> Bool {
                     if slot >= 16 { previous = Int(second[slot & 15]) }
                     if previous != 0 and (U8x64.load(data, previous - 1) == body).all() {
                         matches += 1
-                        if matches == 8 { return true }
+                        if matches == 8 {
+                            // Eight matches within the first 8 KiB indicate frequent
+                            // reusable containers. Sparser repetition favors member spans.
+                            if start < step * 4 { return JsonBlockGrammar.RepeatedContainers }
+                            return JsonBlockGrammar.RepeatedSpans
+                        }
                     } elif slot < 16 {
                         first = first.with(slot & 15, UInt32(at + 1))
                     } else {
@@ -520,7 +532,7 @@ func Json.reuse_worthwhile(data: Bytes) -> Bool {
         }
         start += step
     }
-    return false
+    return JsonBlockGrammar.General
 }
 
 // A radix tree over previously closed containers in this immutable input.
@@ -683,33 +695,123 @@ func Json.string_object_depth(opens: UInt64, closes: UInt64, tokens: UInt64, max
     return true
 }
 
+
+// From a comma in the same stack of enclosing containers, the grammar
+// expects the same next token. An exactly equal span can restore the state
+// at a previously checked endpoint. Each table stores absolute byte offsets
+// so bucket collisions and evictions can only discard a possible match.
+object JsonValidatedSpans {
+    var origins: [UInt64]
+    var endpoints: [UInt64]
+
+    init(enabled: Bool) {
+        self.origins = []
+        self.endpoints = []
+        if enabled {
+            self.origins.spare(2048)
+            self.origins.commit(2048)
+            self.endpoints.spare(4096)
+            self.endpoints.commit(4096)
+        }
+    }
+
+    //iron:inline
+    func remember_state(pos: Int, state: UInt64) {
+        val ends = self.endpoints.view_mut()
+        if ends.len() == 4096 {
+            ends[(pos >> 6) & 4095] = (UInt64(pos) << 32) | state
+        }
+    }
+
+    //iron:inline
+    func match_span(data: Bytes, pos: Int, start_state: UInt64, after: Int) -> (Int, UInt64) {
+        val origins = self.origins.view_mut()
+        val ends = self.endpoints.view()
+        if origins.len() != 2048 { return (0, UInt64(0)) }
+        if ends.len() != 4096 { return (0, UInt64(0)) }
+        if data.len() - pos < 128 { return (0, UInt64(0)) }
+        val a = data.load_u64_le_or(pos + 4, 0)
+        val b = data.load_u64_le_or(pos + 24, 0)
+        val c = data.load_u64_le_or(pos + 51, 0)
+        val hash = a ^ b.rotate_left(11) ^ c.rotate_left(22) ^ start_state.rotate_left(37)
+        val key = Int((hash * UInt64(0x60bee2bee120fc15)) >> 53)
+        // The hash only selects a candidate. Every transferred byte must
+        // compare equal, and the source interval must end before this one.
+        val old = origins[key & 2047]
+        origins[key & 2047] = (UInt64(pos) << 32) | start_state
+        if old == 0 or (old & 0xffffffff) != start_state { return (0, UInt64(0)) }
+        val previous = Int(old >> 32)
+        var limit = pos - previous
+        if limit > data.len() - pos { limit = data.len() - pos }
+        if limit < 128 or not (U8x64.load(data, previous) == U8x64.load(data, pos)).all() { return (0, UInt64(0)) }
+        var same = 64
+        while limit - same >= 64 {
+            val lhs = U8x64.load(data, previous + same)
+            val rhs = U8x64.load(data, pos + same)
+            val diff = (lhs != rhs).bits()
+            if diff != 0 {
+                same += diff.trailing_zeros()
+                break
+            }
+            same += 64
+        }
+        if same < 128 { return (0, UInt64(0)) }
+        val last = previous + same
+        var i = 0
+        while i < 4 {
+            val endpoint = ends[((last >> 6) - i) & 4095]
+            val at = Int(endpoint >> 32)
+            val target = pos + at - previous
+            // The absolute source offset also rejects stale bucket entries.
+            if at > previous and at <= last and target > after + 64 { return (target, endpoint & 0xffffffff) }
+            i += 1
+        }
+        return (0, UInt64(0))
+    }
+}
+
 // Validate both the bytes and the JSON grammar in 64-byte blocks. Strings
 // contribute one token at their opening quote. Short integers need no
 // conversion. Only brackets and exceptional atoms require individual visits.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_blocks(text: String, max_depth: Int) -> Bool {
     if Json.object_strings_worthwhile(text.bytes()) {
-        val result = json_validate_blocks_impl(text, max_depth, false, true)
+        val result = json_validate_blocks_impl(text, max_depth, JsonBlockGrammar.StringObjects)
         if result >= 0 { return result != 0 }
     }
-    if Json.reuse_worthwhile(text.bytes()) {
-        return json_validate_blocks_impl(text, max_depth, true, false) != 0
+    val reuse = Json.reuse_strategy(text.bytes())
+    if reuse == JsonBlockGrammar.RepeatedContainers {
+        return json_validate_blocks_impl(text, max_depth, JsonBlockGrammar.RepeatedContainers) != 0
     }
-    return json_validate_blocks_impl(text, max_depth, false, false) != 0
+    if reuse == JsonBlockGrammar.RepeatedSpans {
+        val result = json_validate_blocks_impl(text, max_depth, JsonBlockGrammar.RepeatedSpans)
+        if result != -2 { return result != 0 }
+    }
+    return json_validate_blocks_impl(text, max_depth, JsonBlockGrammar.General) != 0
 }
 
 // Return 1 for a valid document, 0 for a syntax or limit failure, and -1
-// when the speculative object/string grammar encounters another value type.
+// when the object/string grammar encounters another value type. Return -2
+// when the span scanner needs the full stack beyond its 63 inline levels.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 //iron:inline
-func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, objects_only: Bool) -> Int {
+func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGrammar) -> Int {
+    val indexed_containers = mode == JsonBlockGrammar.RepeatedContainers
+    val objects_only = mode == JsonBlockGrammar.StringObjects
+    val checked_spans = mode == JsonBlockGrammar.RepeatedSpans
     val data = text.bytes()
     val n = data.len()
     var stack = JsonContainerStack()
+    // The high sentinel marks the root in the span scanner's compact stack.
+    var parents: UInt64 = 1
+    var safe_limit = max_depth
+    if safe_limit > 63 { safe_limit = 63 }
+    val limit_bit = UInt64(1) << safe_limit
     var opened_at = U32x16.zero()
-    var known = JsonValidatedContainers(enabled)
+    var known = JsonValidatedContainers(indexed_containers)
     var leaf_slots = I16x16.zero()
     var replayed_close = -1
+    var spans = JsonValidatedSpans(checked_spans)
     var root_closed = false
     var string_carry: UInt64 = 0
     var escape_carry: UInt64 = 0
@@ -719,13 +821,18 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
     var checked_atom_start = -1
     var prior_zero: UInt64 = 0
     var utf8_carry: UInt64 = 0
-    var want_value: UInt64 = 1
-    var want_key: UInt64 = 0
-    var want_colon: UInt64 = 0
-    var allow_empty: UInt64 = 0
-    var paired_low = -1
+    var grammar: UInt64 = 1
+    var last_unicode = -1
     var base = 0
     while base < n {
+        // An escape may have validated four hex digits ahead of this block.
+        // Keep endpoints only after that lookahead and any pending UTF-8.
+        if checked_spans and parents < 65536 and (escape_carry | utf8_carry | atom_carry) == 0 and last_unicode <= base - 5 {
+            // Bits 0–3 hold the next-token requirements, bit 4 indicates a
+            // string, and the remaining bits hold the marked container stack.
+            val state = (parents << 5) | grammar | ((string_carry & 1) << 4)
+            spans.remember_state(base, state)
+        }
         val block = U8x64.load_or(data, base, UInt8(32))
         val raw_quotes = (block == 34).bits()
         val control = (block < 32).bits()
@@ -737,7 +844,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
         }
         var escaped: UInt64 = 0
         if (pending | non_ascii_or_slash) != 0 {
-            if not json_validate_string_bytes(text, data, non_ascii_or_slash, base, escape_carry, utf8_carry, paired_low, escaped) { return 0 }
+            if not json_validate_string_bytes(text, data, non_ascii_or_slash, base, escape_carry, utf8_carry, last_unicode, escaped) { return 0 }
         }
 
         val quotes = raw_quotes & ~escaped
@@ -792,7 +899,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
                         checked_atom_start = open_atom_start
                     }
                 }
-                if enabled and (continuation | atom_carry) == 0 and
+                if (indexed_containers or checked_spans) and (continuation | atom_carry) == 0 and
                    Json.complete_word_atoms(data, base, atoms, starts, atoms & ~digits) {
                     val zeros = starts & (block == 48).bits()
                     if ((zeros << 1) & digits) != 0 { return 0 }
@@ -844,13 +951,13 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
             while brackets != 0 {
                 val bit = brackets & (UInt64(0) - brackets)
                 val before = remaining & (bit - 1)
-                if stack.depth == 0 and before != 0 { return 0 }
-                if (stack.objects & 1) != 0 { object_commas |= before }
+                if ((checked_spans and parents == 1) or (not checked_spans and stack.depth == 0)) and before != 0 { return 0 }
+                if (checked_spans and (parents & 1) != 0) or (not checked_spans and (stack.objects & 1) != 0) { object_commas |= before }
                 remaining &= ~(bit - 1)
                 val is_object = (objects & bit) != 0
                 if (opens & bit) != 0 {
-                    if stack.depth >= max_depth { return 0 }
-                    if enabled and stack.depth < 16 {
+                    if not checked_spans and stack.depth >= max_depth { return 0 }
+                    if indexed_containers and stack.depth < 16 {
                         val at = base + brackets.trailing_zeros()
                         opened_at = opened_at.with(stack.depth & 15, UInt32(at))
                         if n - at >= 64 {
@@ -868,7 +975,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
                                 escape_carry = 0
                                 utf8_carry = 0
                                 atom_carry = 0
-                                paired_low = -1
+                                last_unicode = -1
                                 opens &= range_mask
                                 closes &= range_mask
                                 commas &= range_mask
@@ -880,11 +987,22 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
                             }
                         }
                     }
-                    stack.push(is_object)
+                    if checked_spans {
+                        if (parents & limit_bit) != 0 {
+                            if max_depth > 63 { return -2 }
+                            return 0
+                        }
+                        parents = (parents << 1) | UInt64(is_object)
+                    } else { stack.push(is_object) }
                 } else {
-                    if stack.depth == 0 or ((stack.objects & 1) != 0) != is_object { return 0 }
-                    stack.pop()
-                    if enabled and stack.depth < 16 {
+                    if checked_spans {
+                        if parents == 1 or ((parents & 1) != 0) != is_object { return 0 }
+                        parents >>= 1
+                    } else {
+                        if stack.depth == 0 or ((stack.objects & 1) != 0) != is_object { return 0 }
+                        stack.pop()
+                    }
+                    if indexed_containers and stack.depth < 16 {
                         val start = Int(opened_at[stack.depth & 15])
                         val end = base + brackets.trailing_zeros()
                         val length = end + 1 - start
@@ -895,13 +1013,14 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
                 }
                 brackets = brackets.clear_lowest_bit()
             }
-            if stack.depth == 0 and remaining != 0 { return 0 }
-            if (stack.objects & 1) != 0 { object_commas |= remaining }
+            if ((checked_spans and parents == 1) or (not checked_spans and stack.depth == 0)) and remaining != 0 { return 0 }
+            if (checked_spans and (parents & 1) != 0) or (not checked_spans and (stack.objects & 1) != 0) { object_commas |= remaining }
         }
 
         val strings = inside & quotes & range_mask
         val values = strings | (starts & range_mask) | opens
         val tokens = values | closes | colons | commas
+        val block_start = base
         base = next_base
         if range_mask == 0xffffffffffffffff and string_carry == 0 and block[63] == 32 and base < n {
             if Target.has(CpuFeature.Avx2) {
@@ -920,23 +1039,42 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
         }
         val values_next = opens | commas | colons
         val keys_next = (opens & objects) | object_commas
-        val expected = Json.next_token_mask(tokens, values_next, want_value)
-        val key = Json.next_token_mask(tokens, keys_next, want_key)
+        val expected = Json.next_token_mask(tokens, values_next, grammar & 1)
+        val key = Json.next_token_mask(tokens, keys_next, (grammar >> 1) & 1)
         val colon_next = key & strings
-        val colon = Json.next_token_mask(tokens, colon_next, want_colon)
+        val colon = Json.next_token_mask(tokens, colon_next, (grammar >> 2) & 1)
         val last = 63 - tokens.leading_zeros()
-        want_value = (values_next >> last) & 1
-        want_key = (keys_next >> last) & 1
-        want_colon = (colon_next >> last) & 1
+        val next_value = (values_next >> last) & 1
+        val next_key = (keys_next >> last) & 1
+        val next_colon = (colon_next >> last) & 1
         if colons != colon or (key & ~(strings | closes)) != 0 { return 0 }
         // A close may occupy a value/key position only immediately after
         // its matching opener, including when whitespace spans blocks.
         val empty = expected ^ values
-        if empty != 0 and (empty & ~(closes & Json.next_token_mask(tokens, opens, allow_empty))) != 0 { return 0 }
-        allow_empty = (opens >> last) & 1
+        if empty != 0 and (empty & ~(closes & Json.next_token_mask(tokens, opens, (grammar >> 3) & 1))) != 0 { return 0 }
+        grammar = next_value | (next_key << 1) | (next_colon << 2) | (((opens >> last) & 1) << 3)
+        // With no brackets in this block the most recent comma has exactly
+        // the same enclosing stack as its end. Both positions were checked.
+        if checked_spans and brackets_mask == 0 and parents < 65536 and commas != 0 {
+            val pos = block_start + 64 - commas.leading_zeros()
+            val (target, state) = spans.match_span(data, pos, parents, base)
+            if target != 0 {
+                base = target
+                parents = state >> 5
+                grammar = state & 15
+                string_carry = UInt64(0) - ((state >> 4) & 1)
+                escape_carry = 0
+                utf8_carry = 0
+                atom_carry = 0
+                open_atom_start = -1
+                checked_atom_start = -1
+                prior_zero = 0
+                last_unicode = -1
+            }
+        }
     }
-    return Int(stack.depth == 0 and (not objects_only or root_closed) and
-               (want_value | want_colon | string_carry | utf8_carry) == 0)
+    return Int(((checked_spans and parents == 1) or (not checked_spans and stack.depth == 0)) and (not objects_only or root_closed) and
+               ((grammar & 5) | string_carry | utf8_carry) == 0)
 }
 
 //iron:inline

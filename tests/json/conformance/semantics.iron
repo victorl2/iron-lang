@@ -422,6 +422,25 @@ func repeated_validation(t: Tally) {
        not Json.validate(prefix + "false:\"x\"]"), "atom spelling, delimiter and leading zero")
 }
 
+func repeated_span_validation(t: Tally) {
+    val key = "\"description\":\"" + "a".repeat(900) + "\","
+    val tail = "\"name\":\"hello\\u0065\",\"child\":[true,42],\"extra\":null"
+    val item = "\{" + key + tail + "}"
+    val prefix = "[" + (item + ",").repeat(150)
+    ok(t, "repeated member spans", Json.validate_with(prefix + item + "]", JsonLimits(3, -1)),
+       "shared member sequences and string contents")
+    ok(t, "changed span escape", not Json.validate(prefix + "\{" + key + "\"name\":\"hello\\u006x\"}]") and
+       not Json.validate(prefix + "\{" + key + "\"name\":\"hello\\uD83D\\uFFFF\"}]"),
+       "invalid digits and a malformed surrogate after a matching prefix")
+    ok(t, "changed span grammar", not Json.validate(prefix + "\{" + key + "\"name\":1,}]") and
+       not Json.validate(prefix + "\{" + key + "\"name\":1e999}]"),
+       "trailing comma and a nonfinite replacement")
+    val nested = "[".repeat(63) + "false" + "]".repeat(63)
+    ok(t, "span fallback at depth 64", Json.validate_with(prefix + nested + "]", JsonLimits(64, -1)) and
+       not Json.validate_with(prefix + nested + "]", JsonLimits(63, -1)),
+       "the general stack preserves exact depth limits")
+}
+
 func object_string_validation(t: Tally) {
     val prefix = "\{" + "\"k\":\"abc\",".repeat(1100) + "\"end\":"
     val nested = "\{\"x\":".repeat(64) + "\"\\u0041\"" + "}".repeat(64)
@@ -485,6 +504,7 @@ func main() {
     writer_boundaries(t)
     vector_stage_two(t)
     repeated_validation(t)
+    repeated_span_validation(t)
     object_string_validation(t)
     tape_word_pages(t)
     limits(t)
