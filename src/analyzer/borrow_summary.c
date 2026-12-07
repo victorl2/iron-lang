@@ -423,6 +423,15 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
         if (strcmp(m->type_name, type_name) != 0 || strcmp(m->method_name, "init") != 0) break;
         if (m->is_init && m->arg_count == arg_count) return m->decl;
     }
+    /* `Mutex(v)`, `Box(v)`: a type of the runtime is made by its `new`
+     * stub, which declares what the value it returns keeps. */
+    at = find_method(table, type_name, "new");
+    for (; at >= 0 && at < table->method_count; at++) {
+        const MethodEntry *m = &table->methods[at];
+        if (strcmp(m->type_name, type_name) != 0 || strcmp(m->method_name, "new") != 0) break;
+        if (!m->is_init && m->arg_count == arg_count && iron_borrow_decl_is_foreign(m->decl))
+            return m->decl;
+    }
     return NULL;
 }
 
@@ -458,6 +467,10 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
         return iron_borrow_method_decl(table, t->object.decl->name, mc->method);
     if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name)
         return iron_borrow_method_decl(table, t->interface.decl->name, mc->method);
+    /* The list methods the library declares (`func [T].map`); the built-in
+     * ones have no declaration and are the rules' own. */
+    if (t->kind == IRON_TYPE_ARRAY)
+        return iron_borrow_method_decl(table, "__Array", mc->method);
     return NULL;
 }
 

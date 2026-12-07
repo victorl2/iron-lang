@@ -1,0 +1,1 @@
+error[E0377]: cannot call `JsonNative.own_object`, which changes list `keys`, while a `for` loop over it is running

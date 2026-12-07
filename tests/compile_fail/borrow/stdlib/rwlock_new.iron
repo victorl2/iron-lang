@@ -1,0 +1,19 @@
+-- RWLock.new is declared `value>result`: the lock holds the value it is
+-- made from.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    var hold: ?*P = null
+    {
+        val inner = P(8)
+        val l = RWLock(&inner)
+        val g = l.read()
+        hold = g.get()
+    }
+    if hold != null {
+        println("{hold.hp}")
+    }
+}

@@ -1,0 +1,18 @@
+-- Mutex.lock is declared `self>result`: the guard carries what the mutex
+-- holds, so a pointer read through it is still the one that was put in.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func held() -> *P {
+    val p = P(8)
+    val m = Mutex(&p)
+    val g = m.lock()
+    val out: *P = g.get()
+    return out
+}
+
+func main() {
+    println("{held().hp}")
+}

@@ -1,0 +1,159 @@
+# Borrow checking: the standard library's runtime stubs
+
+About a thousand functions of the standard library are implemented in C.
+They are stamped `foreign` and nothing is claimed about their safety
+(`docs/dev/BORROW-CHECK.md`). What a caller is told about each of them is
+its summary: the default (it uses its arguments during the call and keeps,
+ends and changes nothing) or what `//iron:summary` above the stub declares.
+This file records the review of each stub against the default, with the C
+that implements it as the source of truth.
+
+## Per module
+
+"Foreign" is the module's count in `tests/integration/borrow_stdlib/baseline.txt`:
+every stub, plus the `drop` blocks the compiler fills in. "Read closely" is
+the number of those whose signature has anything but numbers, strings and
+booleans in it (a list, a pointer, a view, a function value, a `var`
+parameter, an object), which are the only ones a non-default summary can
+apply to; the rest were checked by signature.
+
+| Module | Foreign | Read closely | Declared | Reviewed | Notes |
+|---|---|---|---|---|---|
+| `string` | 27 | 3 | 0 | #969, 2026-12-06 | `split`, `chars` and `join` build new values. The other methods are compiler built-ins (below) |
+| `list` | 5 | 5 | 3 | #969, 2026-12-06 | `map`, `filter`, `reduce`. `forEach` calls its function during the call; `sum` reads |
+| `map`, `set`, `hashable` | 0 | 0 | 0 | #969, 2026-12-06 | no stubs: built-ins and an interface |
+| `int`, `float`, `math`, `hint` | 26 | 0 | 0 | #969, 2026-12-06 | numbers in, numbers out |
+| `io`, `filehandle` | 32 | 14 | 0 | #969, 2026-12-06 | results are new values; `FileHandle.close` leaves a handle that later calls reject (fd -1) |
+| `os`, `time`, `log`, `encoding` | 33 | 5 | 0 | #969, 2026-12-06 | `Log.set_level` writes a level kept in C as an atomic, not an Iron global |
+| `url` | 0 | 0 | 0 | #969, 2026-12-06 | all Iron |
+| `json` | 39 | 10 | 4 | #969, 2026-12-06; `small_object`, `take_object`, `number_pair` 2026-12-06 after #978 | `own_array`, `own_object`, `take_object` take the elements of the lists they are given; `small_object` takes its four arguments. `ascii_string`, `copy_string`, `decoded_string` copy the bytes. The writer (`w_*`) is an `Int` handle |
+| `channel` | 4 | 3 | 2 | #969, 2026-12-06 | `send`, `recv` |
+| `mutex` | 6 | 4 | 4 | #969, 2026-12-06 | `new`, `lock`, guard `get` and `set` |
+| `rwlock` | 9 | 6 | 6 | #969, 2026-12-06 | `new`, `read`, `write`, the guards' `get` and `set` |
+| `atomic` | 8 | 0 | 0 | #969, 2026-12-06 | `Int` handles to atomics; every operation synchronizes |
+| `arena` | 7 | 4 | 2 | #969, 2026-12-06 | `reset`, `restore` |
+| `concurrency` | 2 | 0 | 0 | #969, 2026-12-06 | two `extern` functions open and close the worker pool, called by the vouched `Pool.init` and `Pool.drop`; the pool's threads run only what is submitted to them |
+| `box` | 6 | 3 | 2 | #969, 2026-12-06 | `new`, `unwrap`. `free` ends the box: B2 knows it by name (`E0375`) |
+| `rawptr` | 1 | 1 | 1 | #969, 2026-12-06 | `of` |
+| `net` | 18 | 17 | 0 | #969, 2026-12-06 | sockets are file descriptors held by value; a closed one fails with an error. `lookup_host` uses a worker of the runtime's own pool and waits for it |
+| `http` | 54 | 42 | 0 | #969, 2026-12-06 | servers, connections and clients are descriptors or `Int` handles; requests and responses are new values. The poller is an `Int` handle |
+| `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
+| `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
+| `mysql` | 51 | 25 | 0 | #969, 2026-12-06 | connections, statements, results and pools are `Int` handles; parameters are read during the call |
+| `raylib` | 709 | 57 | 3 | #969, 2026-12-06 | the three calls that keep an audio callback. "Read closely" counts the stubs with a list or a function value in their signature: the other 54 take a list that is not `var`, to read during the call, or return a new one. Resources (`Image`, `Texture`, `Sound`, ...) are handles held by value: see "Handles" |
+
+1,082 foreign functions in all; 27 declare a summary. The count of foreign
+functions is reported (`--report-borrow`), never driven down.
+
+`tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs
+that declare a summary and the text of the main ones, so a declaration
+that is added or removed without a review here fails a test. A stub added
+to the library gets a row entry: read its C, and either leave it at the
+default or declare what differs and add its fixture.
+
+## Built-ins
+
+The methods of lists, maps, sets, views, `String` and `StringBuilder` have
+no declaration to put a hint above. The rules model them directly (a
+structural method of a list in B3, `view()` and `bytes()` in B1), and
+`src/analyzer/borrow_builtins.c` holds their summaries as one table
+(`tests/unit/test_borrow_builtins.c`). They are not declared a second time.
+
+## A fixture per declaration
+
+`tests/compile_fail/borrow/stdlib/` has, for each declared summary, a
+program the checker rejects because of that declaration: with the
+declaration removed it would be accepted, and it then reaches the run-time
+check (or the memory error) the declaration stands for.
+
+| Declaration | Fixture |
+|---|---|
+| `[T].map` `self>result, f>result` | `list_map`, `list_map_closure` |
+| `[T].filter` `self>result` | `list_filter` |
+| `[T].reduce` `self>result, init>result, f>result` | `list_reduce` |
+| `Channel.send` `value>self` | `channel_send` |
+| `Channel.recv` `self>result` | `channel_recv` |
+| `Mutex.new` `value>result` | `mutex_new` |
+| `Mutex.lock` `self>result` | `mutex_lock` |
+| `MutexGuard.get` `self>result` | `mutex_guard_get` |
+| `MutexGuard.set` `value>self` | `mutex_guard_set` |
+| `RWLock.new` `value>result` | `rwlock_new` |
+| `RWLock.read`, `RWLock.write` `self>result` | `rwlock_read`, `rwlock_write` |
+| `RWReadGuard.get`, `RWWriteGuard.get` `self>result` | `rwlock_read_guard_get`, `rwlock_write_guard_get` |
+| `RWWriteGuard.set` `value>self` | `rwlock_write_guard_set` |
+| `Box.new` `value>result` | `box_new` |
+| `Arena.reset`, `Arena.restore` `resets(self)` | `arena_reset`, `arena_restore` |
+| `JsonNative.own_array` | `json_own_array` |
+| `JsonNative.own_object` | `json_own_object` |
+| `JsonNative.take_object` | `json_take_object` |
+| raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
+
+Built without enforcement, each of these but the three of raylib (which
+need an audio device) and `box_new` was run: the arena ones stop at the
+stale pointer check, the two JSON list ones and `json_take_object` at the
+list pin, and the rest at the dangling pointer check. `box_new` leaves the
+dangling pointer in the box and does not read it: reading takes
+`unwrap()`, which is raw memory.
+
+Three declarations have no fixture, because no checked program can misuse
+them:
+
+- `Box.unwrap` (`&self>result`) and `RawPtr.of` (`&x>result`) return an
+  unchecked pointer. A borrow-checked function that calls either is
+  rejected by the raw memory rule (`E0374`) before any loan matters, and in
+  a `//iron:noborrow` function no rule runs. The declarations are read by
+  inference, for the summary of a vouched function that returns such a
+  pointer converted to a checked one.
+- `JsonNative.small_object` (`k1>result, v1>result, k2>result, v2>result`)
+  takes two strings and two `Json` values, none of which can hold a
+  pointer. The declaration records where the arguments go.
+
+A guard (`MutexGuard`, `RWReadGuard`, `RWWriteGuard`) cannot be returned,
+stored or passed by value, so it cannot outlive its lock; `lock`, `read`
+and `write` therefore declare the carried form, `self>result`, and not a
+borrow of the lock (`&self>result`). With the borrow form every value read
+through a guard counted as a pointer into the lock, and a pointer read
+out of a `Mutex[*T]` was reported as dangling once the mutex went out of
+scope (`tests/integration/borrow_accept/stdlib_summaries_near_misses.iron`
+holds that program).
+
+What is stored through a guard (`g.set(&x)`) is followed in that guard,
+not back into the lock: a later `lock().get()` does not carry it. The
+run-time dangling pointer check covers that case.
+
+## Handles
+
+Hashers, HTTP pollers, MySQL connections, statements, results and pools,
+and JSON writers are C objects that Iron code holds as an `Int`. An item
+for "this call ends its argument" (`consumes(a)`, read by B2 as `free` is)
+was considered for their `close` and `free` stubs and not added, for three
+reasons found in the C and in the wrappers:
+
+1. **Every `free` stub is called from one place, a `drop` block.**
+   `Crypto._hasher_free`, `JsonNative.w_free`, `HttpPollerNative.free`,
+   `MysqlNative.conn_free`, `stmt_free`, `res_free` and `pool_free` are each
+   called by the `drop` of the object that owns the handle (`Hasher`,
+   `JsonBuffer`, the poller's core, `MysqlConn`, `MysqlStmt`, `MysqlResult`,
+   `MysqlPool`), and once more by `MysqlPool.run` on a result it has just
+   made. The language already runs a `drop` once, after the last use.
+   There is no binding left to mark as consumed.
+2. **Every public `close` leaves a value that is safe to use.**
+   `MysqlConn.close`, `MysqlStmt.close`, `MysqlPool.close` and
+   `HttpPoller.close` shut the connection down and keep the C object until
+   the `drop`; later calls return an error. `FileHandle.close` sets the
+   descriptor to -1. Sockets, listeners and servers are descriptors held
+   by value, and a closed one fails with an error. Code is written against
+   this: `poller.closed()` after `poller.close()`, and closing a listener
+   from one task to wake another blocked in `accept` (the shutdown pattern
+   of the networking guide). `consumes(self)` on any of them would reject
+   those programs, and none of them is a memory error.
+3. **An `Int` is copied freely.** A rule on the binding would miss every
+   copy of the handle and would report a handle that is only printed after
+   the close.
+
+What is left open is raylib: `Image.unload()`, `Texture.unload()` and the
+like end a resource whose handle the program still holds by value, and a
+use after that is a use after free inside raylib. That is the one place
+such an item would describe a real error. It is not decided here: the
+resources are plain values copied all over a game's code, so the rule
+could only follow one binding of many.

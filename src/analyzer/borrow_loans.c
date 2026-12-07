@@ -441,6 +441,41 @@ static bool param_by_ref(const Iron_Param *p) {
     return p->is_var || (t && t->kind == IRON_TYPE_PTR);
 }
 
+/* Argument `arg` of a call or a construction; NULL for the receiver. */
+static const Iron_Node *call_arg(const Iron_Node *call, int arg) {
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)call)->args;
+        argc = ((const Iron_CallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)call)->args;
+        argc = ((const Iron_MethodCallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)call)->args;
+        argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    }
+    return arg >= 0 && arg < argc ? args[arg] : NULL;
+}
+
+/* A pointer or a view given to a parameter that is not declared as one (a
+ * generic `T`, as in `Channel.send(value: T)`): the pointer is the value,
+ * so what the value carries includes what it points to. */
+static bool pointer_as_value(const Iron_Node *arg_expr, int arg, const Iron_Param *param) {
+    if (arg == IRON_LOAN_RECEIVER || !arg_expr || !param) return false;
+    const Iron_Type *at = strip(expr_type(arg_expr));
+    const Iron_Type *pt = strip(param->resolved_type);
+    if (!at || (at->kind != IRON_TYPE_PTR && at->kind != IRON_TYPE_VIEW)) return false;
+    if (pt) return pt->kind == IRON_TYPE_GENERIC_PARAM;
+    /* A stub whose signature was not resolved (`func [T].reduce[U](init: U,
+     * ...)`): a bare name that takes a pointer is a type parameter. */
+    const Iron_TypeAnnotation *ann = (const Iron_TypeAnnotation *)param->type_ann;
+    return ann && ann->kind == IRON_NODE_TYPE_ANNOTATION && ann->name && !ann->is_pointer &&
+           !ann->is_array && !ann->is_func && !ann->is_tuple && ann->generic_arg_count == 0 &&
+           strcmp(ann->name, "View") != 0 && strcmp(ann->name, "ViewMut") != 0 &&
+           strcmp(ann->name, "Bytes") != 0;
+}
+
 /* `f(x)` where `f` is a value: a parameter, a local, a field. */
 static bool is_fn_value_call(const Iron_Node *call) {
     if (!call || call->kind != IRON_NODE_CALL) return false;
@@ -481,7 +516,9 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             if (arg == mc->arg_count - 1 && arg >= 0 &&
                 (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0))
                 e.to_receiver = e.plain = true;
-            return e;
+            /* `map`, `filter`, `reduce`: declared by the library, read
+             * below like any other callee. */
+            if (!iron_borrow_method_decl(c->summaries, "__Array", mc->method)) return e;
         }
     }
     Callee k = callee_of(c, call);
@@ -499,7 +536,9 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
     e.param_name = p->name;
     e.by_ref = arg == IRON_LOAN_RECEIVER || param_by_ref(param);
     e.to_result = p->to_result;
-    e.to_result_direct = p->to_result && iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_RESULT);
+    e.to_result_direct = p->to_result &&
+                         (iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_RESULT) ||
+                          pointer_as_value(call_arg(call, arg), arg, param));
     e.cause = p->cause[IRON_BORROW_FACT_TO_RESULT];
     bool to_self = self >= 0 && slot != self && iron_borrow_summary_flows(k.s, slot, self);
     if (k.ctor) {
@@ -507,7 +546,8 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
         if (to_self) {
             if (!e.to_result) e.cause = p->cause[IRON_BORROW_FACT_TO_PARAM];
             e.to_result = true;
-            if (iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_PARAM))
+            if (iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_PARAM) ||
+                pointer_as_value(call_arg(call, arg), arg, param))
                 e.to_result_direct = true;
         }
     } else {
@@ -1766,6 +1806,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
         if (!p->to_param && !p->escapes) continue;
         ArgSets from;
         if (!arg_sets(c, state, x, a < 0 || param_by_ref(param), &from, 0)) return;
+        if (pointer_as_value(x, a, param)) or_into(c, from.carried, from.own);
         if (p->escapes) {
             uint64_t *out = scratch(c);
             if (!out) return;
