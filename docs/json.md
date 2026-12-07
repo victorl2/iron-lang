@@ -57,11 +57,9 @@ Any value may be the top-level value.
 `Json.parse_with(text, JsonLimits(max_depth, max_bytes))` bounds untrusted
 input: nesting deeper than `max_depth` arrays and objects and input longer
 than `max_bytes` (`-1` for no limit) are errors. `Json.parse` uses
-`Json.default_limits()`, depth 512 and 64 MiB. A depth limit above 4096 is
-treated as 4096: dropping a tree uses the call stack once per level, and
-4096 levels stay well inside the smallest stack an Iron program runs on.
-Everything else (serializing, `equals`, `clone`) walks a tree of any depth
-without recursion, including trees built in code.
+`Json.default_limits()`, depth 512 and 64 MiB. Higher depth limits are
+capped at 4096. Serialization, `equals` and `clone` use iterative walks
+that also handle deeper trees built in code.
 
 ```iron
 func main() {
