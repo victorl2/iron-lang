@@ -452,12 +452,14 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         for (int g = 0; g < 3; g++)
             fprintf(out, "%s\"%s\": %d", g ? ", " : "", group_name((Iron_BorrowGroup)g), full[g]);
         fprintf(out, "},\n  \"foreign_boundary\": {\"runtime\": %d, \"extern\": %d, "
-                     "\"functions\": [",
-                result ? result->foreign_runtime : 0, result ? result->foreign_extern : 0);
+                     "\"assumed\": %d, \"functions\": [",
+                result ? result->foreign_runtime : 0, result ? result->foreign_extern : 0,
+                result ? result->foreign_assumed : 0);
         for (int i = 0; result && i < result->foreign_count; i++) {
             fputs(i ? ", {\"name\": " : "{\"name\": ", out);
             json_string(out, result->foreign[i].name);
-            fprintf(out, ", \"kind\": \"%s\"}", result->foreign[i].is_extern ? "extern" : "runtime");
+            fprintf(out, ", \"kind\": \"%s\"%s}", result->foreign[i].is_extern ? "extern" : "runtime",
+                    result->foreign[i].assumed ? ", \"summary\": \"assumed\"" : "");
         }
         fputs("]}", out);
         if (result && result->cached)
@@ -515,6 +517,10 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
     if (result && (result->foreign_runtime || result->foreign_extern))
         fprintf(out, "foreign boundary: the package reaches %d runtime functions and %d extern "
                      "functions\n", result->foreign_runtime, result->foreign_extern);
+    if (result && result->foreign_assumed)
+        fprintf(out, "foreign boundary: %d of them take or return a pointer, a view or a function "
+                     "and declare no summary: the checker assumes they keep nothing\n",
+                result->foreign_assumed);
     if (result && result->cached)
         fprintf(out, "cache: %d analyzed, %d loaded\n", result->analyzed, result->loaded);
     free(sorted);

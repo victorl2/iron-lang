@@ -57,7 +57,7 @@ grep -qE '^foreign boundary: the package reaches [1-9][0-9]* runtime functions a
 # A program that only prints: what it reaches in the runtime is listed by name.
 out="$("${IRONC}" check "${DIR}/accept_only_prints.iron" --borrow-check=strict --report-borrow=json 2>&1)" \
     || { echo "${out}"; fail "json report of accept_only_prints"; }
-grep -qF '"foreign_boundary": {"runtime": 1, "extern": 0, "functions": [{"name": "println", "kind": "runtime"}]}' <<< "${out}" \
+grep -qF '"foreign_boundary": {"runtime": 1, "extern": 0, "assumed": 0, "functions": [{"name": "println", "kind": "runtime"}]}' <<< "${out}" \
     || { echo "${out}"; fail "report: foreign boundary by name"; }
 grep '"name": "main"' <<< "${out}" | grep -qF '"foreign": ["println"]' \
     || { echo "${out}"; fail "report: the foreign functions main calls"; }

@@ -110,12 +110,17 @@ typedef struct Iron_BorrowResult {
      * `extern` functions. */
     struct Iron_BorrowForeign *foreign;
     int              foreign_count;
+    /* How many of them are taken on trust beyond their code: they take a
+     * pointer, a view or a function, or return one, and declare no
+     * `//iron:summary`, so the default summary stands for them. */
+    int              foreign_assumed;
 } Iron_BorrowResult;
 
 /* One function without an Iron body that the package's code can reach. */
 typedef struct Iron_BorrowForeign {
     const char *name;
     bool        is_extern;
+    bool        assumed;    /* handles a pointer, a view or a function on the default summary */
 } Iron_BorrowForeign;
 
 /* Stamps every analyzable declaration of `program`. Returns an arena-owned
