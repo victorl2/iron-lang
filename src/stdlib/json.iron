@@ -957,6 +957,30 @@ func Json.array_number(text: String, data: Bytes, start: Int, end: Int) -> (Int,
     if fraction >= 1 and fraction <= 14 and data[i + 1] == 46 {
         val digit = Int(data[i]) - 48
         if UInt64(digit) <= 9 {
+            // The grouping below pairs consecutive low and high bytes.
+            // Other byte orders use the checked little-endian reads below.
+            val order = U8x16.iota().bitcast[U16x8]()
+            if fraction >= 8 and end >= 16 and order[0] == 256 {
+                // Right-align the fractional digits and supply the known
+                // leading digit in the decimal point's lane.
+                val lane = U8x16.iota()
+                val point = U8x16.splat(UInt8(15 - fraction))
+                val digits = U8x16.load(data, end - 16) - 48
+                val frac = (lane > point).select(digits, U8x16.zero())
+                if (frac <= 9).all() {
+                    val ds = (lane == point).select(U8x16.splat(UInt8(digit)), frac)
+                    val words = ds.bitcast[U16x8]()
+                    val pairs = (words & 255) * 10 + (words >> 8)
+                    val grouped = pairs.bitcast[U32x4]()
+                    val quads = (grouped & 65535) * 100 + (grouped >> 16)
+                    val packed = quads.bitcast[U64x2]()
+                    val chunks = (packed & 0xffffffff) * 10000 + (packed >> 32)
+                    val mantissa = chunks[0] * 100000000 + chunks[1]
+                    var f = Float(mantissa) / JSON_POW10[fraction]
+                    if negative { f = -f }
+                    return (4, f.to_bits())
+                }
+            }
             var mantissa = UInt64(digit)
             if Json.append_fraction(data, i + 2, fraction, mantissa) {
                 var f = Float(mantissa) / JSON_POW10[fraction]
