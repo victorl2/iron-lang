@@ -3185,10 +3185,17 @@ The same rule covers the other ways a binding is used up:
 
 - A heap value read by a `spawn` body is freed only after that task was
   awaited on every path, and a value a closure captures is freed only when
-  the closure cannot run afterwards.
+  the closure cannot run afterwards. A lambda written as an argument runs
+  during the call, unless the callee keeps it: in a global, in its
+  receiver or in another argument, or in what it returns (its summary says
+  which, 6.9.9). What the lambda uses is then freed only once the value
+  that keeps the lambda is no longer used.
 - A task handle is consumed by `await h` and by `h.take()`: any later use
-  of `h` is `E0375`. A second `await` or `take()` stays `E0325`, which is
-  an error on every build (section 7.1).
+  of `h` is `E0375`. The same holds for a handle in a field (`await
+  last.handle`) and for one in an element of a list whose index is an
+  integer literal or a local binding (`await jobs[0]`). A second `await` or
+  `take()` stays `E0325`, which is an error on every build (section 7.1)
+  and goes by the name the place starts with.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the
   `Box` is a local, a global or a field.
@@ -3207,12 +3214,22 @@ storage is gone (`E0376`):
 - after `free x` of a heap value it points into;
 - for a value allocated in an arena (section 6.6), and for pointers to it,
   after `a.reset()`, after `a.restore(point)` to a save point taken before
-  the value was allocated, and after the block of the arena.
+  the value was allocated, and after the block of the arena;
+- for a pointer to an element of a growable list, or into one (section
+  6.4), after the call it was passed to has returned;
+- for a pointer into an `rc` object, after the only handle to the object
+  was assigned or went out of scope (below).
 
 A value returned from a function may not borrow from a local of that
-function, also when a deferred `free` releases what it points to. And a
-value whose type has a `drop` block may not be destroyed after a local it
+function, also when a deferred `free` releases what it points to. A `var`
+parameter may not hold a pointer to a local when the function returns,
+since its final value is the caller's. And a value whose type has a `drop`
+block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
+
+A save point belongs to the arena that took it: `b.restore(m)` with `m`
+taken from another arena is `E0376` when both arenas are locals declared
+with `Arena(...)`.
 
 <!-- doctest-expect-error: E0376 -->
 ```iron
@@ -3258,8 +3275,51 @@ func main() {
 
 An object counts as one holder: reading a field that cannot hold a pointer
 (`slot.count`) is not a use of what the object borrows. A parameter's
-storage never ends inside the function it is passed to, and neither does a
-local a closure mentions, since a captured `var` lives in a cell.
+storage never ends inside the function it is passed to.
+
+A `var` that a closure captures lives in a cell, which lasts as long as a
+closure that shares it, so its block ending does not end it. When no such
+closure is returned, stored, or passed to a callee that keeps it, the cell
+ends with the function, and a pointer to the `var` may then not be left in
+storage of the caller or returned. A `val` is captured by value. It stays
+an ordinary local, and `&x` inside the lambda is the address of the
+lambda's own copy, which is gone when the lambda returns: it may not be
+stored where it outlives that.
+
+A lambda written as an argument runs while the callee does. So does a
+lambda held by a `val` when the `val` is called or passed. If it resets
+or restores an arena, what lived in the arena is gone for the rest of the
+callee:
+
+- a value that is the receiver of the call, or is passed to a `var`
+  parameter, is in use for the whole call, so the reset is reported;
+- a pointer argument is reported when the callee may use that parameter
+  after it called the function it was given. This is read off the callee's
+  body: a use that comes after the call in a block around it, or anywhere
+  in a loop around it.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+func read_twice(p: *P, f: func()) -> Int {
+    val before = p.hp
+    f()
+    return before + p.hp
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    println("{read_twice(&h, func() { a.reset() })}")
+}
+```
 
 A call is checked against the callee's summary (6.9.9), never against its
 body. Here `Slot.set` keeps its argument in the receiver, so after the call
@@ -3309,6 +3369,33 @@ pointer parameter points to, or in `self`, whether the function stores it
 itself (`h.p = &x` with `h` a `*var Hub` parameter and `x` a local) or
 calls a function that does. What a function does with a pointer it
 received as a parameter is its caller's to answer for.
+
+**List elements.** The address of an element of a growable list is lent to
+one call (section 6.4). What that call leaves behind is stale as soon as it
+returns, so it is reported where it is next used: a value the callee kept
+the pointer in (`keep(&hub, &xs[0])`, then a read of `hub`), the call's own
+result (`val q = xs[0].handle()` where `handle` returns `&self.x`), and a
+result passed straight on to another call (`show(pass(&xs[0]))`). Keeping
+such a pointer in storage of the caller, in a global or in an `rc` object
+is reported where it is stored. An unchecked pointer is not followed here.
+
+**`rc` objects.** A pointer into an `rc` object is good while some handle
+keeps the object alive. The checker follows the object when it can tell
+that one local holds the only handle: the local is built in place from a
+new `rc` object (`var h = H(rc P(3))`), its type has that one handle field
+and nothing else that can hold a handle, the object cannot hold one either,
+and the function only ever reaches the handle to read or write inside the
+object, to call a method of the object, or to assign the field. Then
+assigning the field (`h.r = rc P(9)`), or the end of the local's block,
+frees the object, and whatever points into it is not used afterwards. A
+call that is given `&h` keeps this knowledge when it has nowhere to put a
+second handle (it reads and writes no global, starts no task, and neither
+its result nor its other arguments can hold one); if it may assign the
+field, what points into the object is stale after the call, and an argument
+of that same call that points into the object is reported at the call. Any
+other use of the handle (`val other = h.r`, passing `h`, a closure that
+mentions it) means another handle may exist, and the object is not
+followed.
 
 <!-- doctest-expect-error: E0376 -->
 ```iron
@@ -3499,6 +3586,44 @@ A map or a set iterated by a `for` may not lose entries in the same way:
 are not, since they change no entry when the key is present. And a pointer
 into the value a nullable `var` holds (`&opt.field`) is not used after
 `opt` was assigned `null` or another nullable value.
+
+The same holds when the pointer is made by a call. Under `if o != null`, a
+`var o: T?` passed to a pointer parameter, or used as the receiver of a
+method, hands the callee a pointer to the value `o` holds now. If the
+callee keeps it (its summary says so), what it is kept in is not used
+after `o` was assigned `null` or another nullable value. An interface
+`var` known to hold one implementor (`if sh is Sq`) is treated alike, and
+there any assignment to the variable ends the value.
+
+An interface value is also in use while one of its methods runs. A lambda
+passed to that method, which the method may call, may not assign the
+variable the method was called on (`E0377`):
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        f()
+        self.n += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    var x: Act = Small(7)
+    x.act(func() {
+        x = Small(1)
+    })
+}
+```
 
 #### 6.9.8 A task shares only what is safe to share
 
@@ -3731,20 +3856,29 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - A pointer to an element of a growable list that a callee keeps, or
-    that is kept in any other way past the call it was passed to.
-  - A pointer into an `rc` object, used after the last handle to the object
-    is gone.
-  - What a closure passed to a callee does when it runs, when it is not
-    written at the call: resetting an arena, or replacing an interface
-    value, that the callee is still using.
-  - A pointer into the value of a `var` narrowed from `T?` or from an
-    interface, kept by a callee past the next assignment to the `var`.
-  - A pointer to a captured `val` taken inside a lambda (it points to the
-    lambda's own copy), and a pointer to a captured `var` used after every
-    closure that shared the cell is gone.
-  - A value with a `drop` block held in a list, destroyed after a local it
-    points to.
+  - A pointer to an element of a growable list that a function keeps in
+    storage of its caller: the function is reported, its caller is not
+    told that the storage now holds a stale pointer.
+  - A pointer into an `rc` object, unless one local provably holds the only
+    handle to it (section 6.9.5): an object reached through a handle that
+    was copied, passed on, stored in a list or received as a parameter is
+    not followed.
+  - What a closure does when it runs later: one that a callee keeps, one
+    reached through a field or a parameter, one that a callee passes on to
+    another function before it is called. Only a lambda written at the
+    call, or held by a `val`, is followed, and of what it does only arena
+    resets and restores, and the assignment of an interface variable.
+  - A pointer into the value of a narrowed `var` after the `var` was
+    assigned a value that is not null: the storage then holds the new
+    value.
+  - A pointer to a captured `val` taken inside a lambda and kept in a local
+    of the function around it, and a pointer to a captured `var` used
+    after its cell is gone when the cell ends before the function does.
+  - A value with a `drop` block held in a field of another value, destroyed
+    after a local it points to.
+  - A task handle in an element of a list whose index is computed, and a
+    lambda kept by a function value or by a function without a body or a
+    declared summary.
   - A second binding of the same `rc` handle in the thread rule.
 - **Some values count as safe.** In the thread rule a closure, an interface
   value and a value of a generic type count as safe to share.
@@ -3753,11 +3887,11 @@ body. It is not a proof about the program, for these reasons:
   writes that can are the list changes of 6.9.7.
 
 The repository's own fixtures give a measure. Of the 107 test programs
-written to show a memory error at run time, the checker rejects 84 at
-compile time: 37 of 39 dangling pointers, 24 of 41 stale pointers, all 21
-lists changed while borrowed, both data races, and none of the 4 values
-replaced or reset while one of their methods runs. The other 23 are the
-flows listed above.
+written to show a memory error at run time, the checker rejects all 107
+at compile time: 39 dangling pointers, 41 stale pointers, 21 lists changed
+while borrowed, 2 data races, and 4 values replaced or reset while one of
+their methods runs. That counts these fixtures, not the flows listed
+above.
 
 The run-time checks cover what the checker does not: the dangling and
 stale pointer checks of section 6.4, the list pin of sections 4.6 and 6.8,

@@ -333,19 +333,20 @@ The run-time checks stay in every build and catch what the checker does
 not, so a program is never less safe with the checker on.
 
 As a measure of what to expect: the Iron repository has 107 test programs
-written to show a memory error at run time. With the checker on, 84 of
-them no longer compile.
+written to show a memory error at run time. With the checker on, all 107
+of them no longer compile.
 
 | Mistake | Rejected at compile time |
 |---|---|
-| a pointer to a local that has ended | 37 of 39 |
-| a pointer to freed, reset or replaced storage | 24 of 41 |
+| a pointer to a local that has ended | 39 of 39 |
+| a pointer to freed, reset or replaced storage | 41 of 41 |
 | a list changed while it is borrowed | 21 of 21 |
 | a data race on a captured variable | 2 of 2 |
-| a value replaced or reset while one of its methods runs | 0 of 4 |
+| a value replaced or reset while one of its methods runs | 4 of 4 |
 
-The misses are mostly pointers to list elements kept past a call and
-pointers into `rc` objects. In the other direction, of the 1,611 correct
+That is a count of these fixtures, not of every program: the flows the
+checker does not follow are listed in section 6.9.12 of the manual. In the
+other direction, of the 1,611 correct
 programs in the same tree, the checker rejects 32, all of them for using
 raw memory or calling C outside a `//iron:noborrow` function, which is the
 rule working as intended.
