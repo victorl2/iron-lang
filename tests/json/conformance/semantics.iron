@@ -415,6 +415,11 @@ func repeated_validation(t: Tally) {
     ok(t, "repeated container differs", not Json.validate(prefix + different + "]"), "late nonfinite number")
     ok(t, "repeated container key", not Json.validate(prefix + "\{" + item + ":0}]"),
        "a previously valid object cannot be an object key")
+    ok(t, "repeated document integers and literals", Json.validate(prefix + "false,0,true,123,null]") and
+       Json.validate(prefix + "-0.5e1,true]"), "complete literals, integers and a fractional exponent")
+    ok(t, "repeated document malformed atoms", not Json.validate(prefix + "true0]") and
+       not Json.validate(prefix + "nullfalse]") and not Json.validate(prefix + "01,null]") and
+       not Json.validate(prefix + "false:\"x\"]"), "atom spelling, delimiter and leading zero")
 }
 
 func object_string_validation(t: Tally) {

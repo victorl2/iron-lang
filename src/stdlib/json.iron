@@ -321,6 +321,29 @@ func Json.next_token_mask(tokens: UInt64, generates: UInt64, carry: UInt64) -> U
     return ((~tokens) + ((generates << 1) | carry)) & tokens
 }
 
+
+// Between block boundaries, unsigned integer digits need only the separate
+// leading-zero check. Cover every other atom byte with a complete literal.
+// The block grammar checks which punctuation can follow the literal.
+//iron:inline
+func Json.complete_word_atoms(data: Bytes, base: Int, atoms: UInt64, starts: UInt64, others: UInt64) -> Bool {
+    var remaining = others
+    while remaining != 0 {
+        val bit = remaining & (UInt64(0) - remaining)
+        if (starts & bit) == 0 { return false }
+        val word = data.load_u64_le_or(base + remaining.trailing_zeros(), UInt8(32))
+        val four = word & 0xffffffff
+        var end = bit << 4
+        if four != 0x65757274 and four != 0x6c6c756e {
+            if (word & 0xffffffffff) != 0x65736c6166 { return false }
+            end <<= 1
+        }
+        if (atoms & end) != 0 { return false }
+        remaining &= ~(end - bit)
+    }
+    return true
+}
+
 // Verify the complete spelling and delimiter of an exceptional atom.
 //iron:inline
 func Json.validate_atom(text: String, data: Bytes, p: Int) -> Bool {
@@ -769,36 +792,43 @@ func json_validate_blocks_impl(text: String, max_depth: Int, enabled: Bool, obje
                         checked_atom_start = open_atom_start
                     }
                 }
-                var simple = digits
-                var leading = starts
-                if (atoms & ~digits) != 0 {
-                    val minus = starts & (block == 45).bits()
-                    leading |= minus << 1
-                    val dots = atoms & (block == 46).bits()
-                    // A point needs digits on both sides. Carries from a dot
-                    // stop at another dot or a delimiter.
-                    val repeated = ((atoms & ~dots) + (dots << 1)) & dots
-                    val decimal = dots & (digits << 1) & (digits >> 1) & ~repeated
-                    simple |= (minus & (digits >> 1)) | decimal
-                }
-                val zeros = leading & (block == 48).bits()
-                if ((zeros << 1) & digits) != 0 { return 0 }
-                prior_zero = zeros >> 63
-                if starts != 0 and atom_carry != 0 { open_atom_start = base + 63 - starts.leading_zeros() }
-                // A continued atom was handled above. Visit each remaining
-                // exceptional token once even if several of its bytes are unusual.
-                var unusual = atoms & ~simple & ~continuation
-                while unusual != 0 {
-                    val first = unusual & (UInt64(0) - unusual)
-                    val through_first = (first - 1) | first
-                    val before = starts & through_first
-                    if before != 0 {
-                        checked_atom_start = base + 63 - before.leading_zeros()
-                        if not Json.validate_atom(text, data, checked_atom_start) { return 0 }
+                if enabled and (continuation | atom_carry) == 0 and
+                   Json.complete_word_atoms(data, base, atoms, starts, atoms & ~digits) {
+                    val zeros = starts & (block == 48).bits()
+                    if ((zeros << 1) & digits) != 0 { return 0 }
+                    prior_zero = 0
+                } else {
+                    var simple = digits
+                    var leading = starts
+                    if (atoms & ~digits) != 0 {
+                        val minus = starts & (block == 45).bits()
+                        leading |= minus << 1
+                        val dots = atoms & (block == 46).bits()
+                        // A point needs digits on both sides. Carries from a dot
+                        // stop at another dot or a delimiter.
+                        val repeated = ((atoms & ~dots) + (dots << 1)) & dots
+                        val decimal = dots & (digits << 1) & (digits >> 1) & ~repeated
+                        simple |= (minus & (digits >> 1)) | decimal
                     }
-                    val after = starts & ~through_first
-                    if after == 0 { break }
-                    unusual &= ~((after & (UInt64(0) - after)) - 1)
+                    val zeros = leading & (block == 48).bits()
+                    if ((zeros << 1) & digits) != 0 { return 0 }
+                    prior_zero = zeros >> 63
+                    if starts != 0 and atom_carry != 0 { open_atom_start = base + 63 - starts.leading_zeros() }
+                    // A continued atom was handled above. Visit each remaining
+                    // exceptional token once even if several of its bytes are unusual.
+                    var unusual = atoms & ~simple & ~continuation
+                    while unusual != 0 {
+                        val first = unusual & (UInt64(0) - unusual)
+                        val through_first = (first - 1) | first
+                        val before = starts & through_first
+                        if before != 0 {
+                            checked_atom_start = base + 63 - before.leading_zeros()
+                            if not Json.validate_atom(text, data, checked_atom_start) { return 0 }
+                        }
+                        val after = starts & ~through_first
+                        if after == 0 { break }
+                        unusual &= ~((after & (UInt64(0) - after)) - 1)
+                    }
                 }
             }
         }
