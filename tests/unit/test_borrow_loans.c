@@ -1250,6 +1250,81 @@ void test_pointer_into_rc_object_after_a_callee_replaces_the_handle(void) {
         "handle to it");
 }
 
+void test_local_that_is_the_only_handle_to_an_rc_object(void) {
+    expect_b1(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    val v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    return v.p.hp\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `a` held the only "
+        "handle to it");
+    expect_b1(
+        RC_TYPES
+        "func f() -> Holder {\n"
+        "    val a = rc Wrap(P(3))\n"
+        "    return Holder(&a.inner)\n"
+        "}\n",
+        "the returned value borrows from `a`, which ends when the function returns");
+    /* A copy of the handle keeps the object alive. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    val other = a\n"
+        "    val v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    return v.p.hp + other.inner.hp\n"
+        "}\n");
+    /* So may a handle given to a function, or kept in a global. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    registry.push(a)\n"
+        "    val v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    return v.p.hp\n"
+        "}\n");
+    /* The pointer is taken again after the assignment. */
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    var v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    v = Holder(&a.inner)\n"
+        "    return v.p.hp\n"
+        "}\n");
+}
+
+void test_drop_value_in_a_field_destroyed_after_what_it_points_to(void) {
+    expect_b1(
+        "object Q {\n    val hp: Int\n}\n"
+        "object W {\n    val p: *Q\n    drop {\n        println(\"{self.p.hp}\")\n    }\n}\n"
+        "object Outer {\n    val w: W\n}\n"
+        "func f() {\n"
+        "    val first = Q(1)\n"
+        "    var o = Outer(W(&first))\n"
+        "    val later = Q(2)\n"
+        "    o = Outer(W(&later))\n"
+        "}\n",
+        "`o` still borrows from `later` when its `drop` block runs, and `later` is destroyed "
+        "first");
+    expect_verified(
+        "object Q {\n    val hp: Int\n}\n"
+        "object W {\n    val p: *Q\n    drop {\n        println(\"{self.p.hp}\")\n    }\n}\n"
+        "object Outer {\n    val w: W\n}\n"
+        "func f() {\n"
+        "    val first = Q(1)\n"
+        "    val later = Q(2)\n"
+        "    var o = Outer(W(&first))\n"
+        "    o = Outer(W(&later))\n"
+        "}\n");
+}
+
 void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     /* A second handle in a local. */
     expect_verified(
@@ -1494,6 +1569,8 @@ int main(void) {
     RUN_TEST(test_element_lent_for_the_call_only);
     RUN_TEST(test_pointer_into_rc_object_after_its_only_handle_is_replaced);
     RUN_TEST(test_pointer_into_rc_object_after_a_callee_replaces_the_handle);
+    RUN_TEST(test_local_that_is_the_only_handle_to_an_rc_object);
+    RUN_TEST(test_drop_value_in_a_field_destroyed_after_what_it_points_to);
     RUN_TEST(test_rc_object_that_may_have_another_handle_is_not_followed);
     RUN_TEST(test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted);
     RUN_TEST(test_callee_that_takes_the_rc_handle_after_replacing_it_is_reported);
