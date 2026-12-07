@@ -435,6 +435,16 @@ func repeated_span_validation(t: Tally) {
     ok(t, "changed span grammar", not Json.validate(prefix + "\{" + key + "\"name\":1,}]") and
        not Json.validate(prefix + "\{" + key + "\"name\":1e999}]"),
        "trailing comma and a nonfinite replacement")
+    val before_escape = "\{\"long\":\"" + "k".repeat(591) + "\",\"a\":12345,\"b\":true,\"s\":\"" + "v".repeat(355)
+    val after_escape = "zzétext" + "q".repeat(45) + "\",\"n\":false}"
+    val row = before_escape + "\\u0065" + after_escape
+    val invalid_row = before_escape + "\\u00X5" + after_escape
+    val separator = ",\n   "
+    val following = separator + (row + separator).repeat(150) + row + "]"
+    ok(t, "Unicode escape across a replay checkpoint",
+       Json.validate("[  " + row + separator + row + following) and
+       not Json.validate("[  " + row + separator + invalid_row + following),
+       "a long ASCII string cannot carry unchecked hex digits into a resumed block")
     val nested = "[".repeat(63) + "false" + "]".repeat(63)
     ok(t, "span fallback at depth 64", Json.validate_with(prefix + nested + "]", JsonLimits(64, -1)) and
        not Json.validate_with(prefix + nested + "]", JsonLimits(63, -1)),

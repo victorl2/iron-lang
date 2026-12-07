@@ -466,7 +466,9 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
             if c != 92 or lane == 63 { return base }
             val next = chunk[(lane + 1) & 63]
             if next == 117 {
-                if not Json.plain_hex_quad(data, base + lane + 2) { return base }
+                // The block validator tracks Unicode lookahead at a checkpoint.
+                // Give it any escape whose hex digits extend past this chunk.
+                if lane > 58 or not Json.plain_hex_quad(data, base + lane + 2) { return base }
             } elif next != 34 and next != 47 and next != 92 and next != 98 and next != 102 and
                next != 110 and next != 114 and next != 116 { return base }
             val slash = stops & (UInt64(0) - stops)
