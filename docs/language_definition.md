@@ -3495,8 +3495,13 @@ func main() {
 4
 ```
 
-A view kept in such a place is `E0369` on every build, and a pointer
-captured by a task or sent on a channel is `E0379` (6.9.8).
+Two stores that look like this one belong to other rules, and each is
+reported once, by the rule that knows more about it. A view kept in such a
+place is `E0369` on every build, with the checker on or off. A pointer to
+a local that goes to another thread, sent on a channel or captured by a
+task that is not awaited, is `E0379` (6.9.8): the place it is kept in is
+the other thread. This holds also when the channel is itself a global, or
+outlives the local: the send is reported once, as `E0379`.
 
 #### 6.9.7 A list is not changed while it is borrowed
 

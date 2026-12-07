@@ -1,0 +1,22 @@
+-- A channel is a long-lived place (#963), and a pointer to a local sent on
+-- one is reported by the thread rule (B7, E0379), not by B4 (E0378): what a
+-- channel holds goes to another thread, so the more specific rule owns the
+-- report, and a bug is reported once.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val x = P(3)
+    val inbox = Channel[*P](4)
+    val reader = spawn("reader") {
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    inbox.send(&x)
+    println("{await reader}")
+}

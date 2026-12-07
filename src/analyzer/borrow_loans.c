@@ -288,6 +288,22 @@ static bool can_carry(const Iron_Type *t, int depth) {
     }
 }
 
+/* An object with a field declared as a view. The declaration is E0369 on
+ * every build, so what such a value is stored in is not reported again. */
+static bool has_view_field(const Iron_Type *t) {
+    t = strip(t);
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Node *fn = od->fields[i];
+        if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+        const Iron_Field *fd = (const Iron_Field *)fn;
+        const Iron_Type *ft = strip(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+        if (ft && ft->kind == IRON_TYPE_VIEW) return true;
+    }
+    return false;
+}
+
 /* A value stored in place: reaching a field or an element of it stays in
  * the same storage. */
 static bool is_value_aggregate(const Iron_Type *t) {
@@ -521,6 +537,12 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             if (!iron_borrow_method_decl(c->summaries, "__Array", mc->method)) return e;
         }
     }
+    /* A pointer sent to another thread is the thread rule's report (B7,
+     * E0379): the channel is not also followed as a holder of it. A summary
+     * still says what the function does with its parameter. */
+    if (!c->infer && arg == 0 &&
+        iron_borrow_send_crosses_threads(c->fn, c->program, c->summaries, call))
+        return e;
     Callee k = callee_of(c, call);
     if (!k.decl) {
         if (arg != IRON_LOAN_RECEIVER && is_fn_value_call(call) && can_carry(expr_type(call), 0))
@@ -1363,7 +1385,7 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
     if (kind == LONG_NONE || !iron_flow_final(f)) return;
     /* A view kept anywhere is E0369 on every build. */
     const Iron_Type *vt = value ? strip(expr_type(value)) : NULL;
-    if (vt && vt->kind == IRON_TYPE_VIEW) return;
+    if (vt && (vt->kind == IRON_TYPE_VIEW || has_view_field(vt))) return;
     if (c->elem_col >= 0 && test(loans, c->elem_col)) {
         /* B1: an element is lent for one call, and this place outlives it. */
         char into[200], emsg[400];
@@ -1854,6 +1876,11 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             }
         }
         if (!p->to_param && !p->escapes) continue;
+        /* A pointer sent to another thread is B7's report (E0379), and the
+         * channel is not followed as a holder of it. */
+        if (a == 0 && !c->infer &&
+            iron_borrow_send_crosses_threads(c->fn, c->program, c->summaries, (const Iron_Node *)e))
+            continue;
         ArgSets from;
         if (!arg_sets(c, state, x, a < 0 || param_by_ref(param), &from, 0)) return;
         if (pointer_as_value(x, a, param)) or_into(c, from.carried, from.own);

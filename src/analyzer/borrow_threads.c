@@ -1085,6 +1085,33 @@ static void threads_post(Iron_Visitor *v, Iron_Node *node) {
     if (node->kind == IRON_NODE_BLOCK) (void)arrpop(c->blocks);
 }
 
+/* Is this call a send that check_send() reports whatever comes after it: a
+ * pointer or a view put on a channel another thread can reach? The loan
+ * rule asks, so that the same store is not also reported as a long-lived
+ * place (E0378) or as a holder that outlives the local (E0376). */
+bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program,
+                                      const struct Iron_BorrowSummaries *summaries,
+                                      const Iron_Node *call) {
+    if (!fn || !fn->decl || !call || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+        mc->arg_count < 1 || !mc->args[0])
+        return false;
+    Ctx c;
+    memset(&c, 0, sizeof(c));
+    c.fn = fn;
+    c.program = program;
+    c.summaries = summaries;
+    Part part;
+    bool reported = not_sendable(&c, ((const Iron_ExprNode *)mc->args[0])->resolved_type, &part) &&
+                    (part.kind == PART_POINTER || part.kind == PART_VIEW) &&
+                    !channel_stays_local(&c, mc->object);
+    hmfree(c.sendable);
+    hmfree(c.frozen);
+    return reported;
+}
+
 /* Does the function start a task or send on a channel at all? Most do
  * neither, and the rule then has nothing to look at. */
 static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
