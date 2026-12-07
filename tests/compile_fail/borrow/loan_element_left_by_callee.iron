@@ -1,0 +1,35 @@
+-- B1: a function that is not checked leaves a pointer to an element of a
+-- list in storage of its caller. The caller is told by the function's
+-- summary: the pointer is stale when the call returns.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *var Int {
+        return &self.x
+    }
+}
+
+object Team {
+    var members: [P]
+    var best: ?*Int
+    init() {
+        self.members = [P(1), P(2)]
+        self.best = null
+    }
+}
+
+func pick(t: *var Team) {
+    t.best = t.members[0].handle()
+}
+
+//iron:borrow
+func main() {
+    var t = Team()
+    pick(&t)
+    val q = t.best
+    if q != null {
+        println("{q}")
+    }
+}

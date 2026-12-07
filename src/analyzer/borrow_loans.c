@@ -966,6 +966,8 @@ static const char *via_label(Loans *c, const Via *v) {
                  where);
     else if (v->fact == IRON_BORROW_FACT_RESETS)
         snprintf(buf, sizeof(buf), "`%s` resets the arena it is given%s", name, where);
+    else if (v->fact == IRON_BORROW_FACT_STALE)
+        snprintf(buf, sizeof(buf), "`%s` stores the pointer in %s%s", name, arg, where);
     else if (v->fact == IRON_BORROW_FACT_COUNT)     /* not a summary fact: B3's effects */
         snprintf(buf, sizeof(buf), "`%s` assigns the field that holds the handle%s", name, where);
     else if (self)
@@ -1066,6 +1068,16 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
                      "keep another handle to the object for as long as the pointer is used, or "
                      "read the value before the assignment");
             break;
+        case IRON_LOAN_END_LEFT:
+            snprintf(msg, sizeof(msg),
+                     "`%s` %s after `%s` left in it a pointer to an element of a list, which "
+                     "was lent to a call inside `%s` only", name, verb, o, o);
+            snprintf(label, sizeof(label), "the pointer is stale when `%s` returns", o);
+            snprintf(hint, sizeof(hint),
+                     "a pointer to an element of a growable list is valid during the call it is "
+                     "passed to and stale afterwards: make `%s` keep the index, or a copy of the "
+                     "value", o);
+            break;
         case IRON_LOAN_END_CALL:
             snprintf(msg, sizeof(msg),
                      "`%s` %s after the call that lent it a pointer to an element of %s returned",
@@ -1141,6 +1153,9 @@ static void end_origin(Loans *c, void *state, int col, Iron_Span where, Iron_Loa
     }
 }
 
+static void fact(Loans *c, int slot, Iron_BorrowFact what, int to_slot, bool direct,
+                 Iron_Span cause);
+
 /* A pointer to a list element is good for the call it was passed to. A
  * row that holds one once that call is over (the callee kept it there, or
  * it was the call's result) is dangling from then on. `where` is the call,
@@ -1158,6 +1173,10 @@ static void settle_elements(Loans *c, void *state, Iron_Span where) {
         uint64_t *loans = row_loans(c, state, row);
         if (!test(loans, col)) continue;
         clear(loans, col);
+        /* What the function leaves in storage of its caller, the caller is
+         * told by the summary. */
+        if (c->infer && c->slot_of_row[row] >= 0)
+            fact(c, c->slot_of_row[row], IRON_BORROW_FACT_STALE, -1, false, where);
         if (row >= c->n) continue;   /* the result, storage of the caller: not read here */
         set(dang_some(c, state), row);
         set(dang_all(c, state), row);
@@ -1191,6 +1210,7 @@ static void fact(Loans *c, int slot, Iron_BorrowFact what, int to_slot, bool dir
         case IRON_BORROW_FACT_ESCAPES:      added = !p->escapes;      p->escapes = true;      break;
         case IRON_BORROW_FACT_RESTRUCTURES: added = !p->restructures; p->restructures = true; break;
         case IRON_BORROW_FACT_RESETS:       added = !p->resets;       p->resets = true;       break;
+        case IRON_BORROW_FACT_STALE:        added = !p->stale;        p->stale = true;        break;
         case IRON_BORROW_FACT_TO_PARAM:
             if (to_slot < 0 || to_slot >= IRON_BORROW_SUMMARY_MAX_SLOTS || to_slot == slot) return;
             added = !((p->to_param >> to_slot) & 1u);
@@ -1330,7 +1350,17 @@ static int local_origin(const Loans *c, const uint64_t *loans, bool ends) {
  * callee that does the storing, when a call does. */
 static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind kind,
                         const char *dest, const Iron_Node *value, Iron_Span at, const Via *via) {
-    if (c->infer || kind == LONG_NONE || !iron_flow_final(f)) return;
+    if (c->infer) {
+        /* An element pointer left in storage of the caller: `stale(dest)`. */
+        if (kind == LONG_CALLER && dest && c->own && c->elem_col >= 0 &&
+            test(loans, c->elem_col) && iron_flow_final(f)) {
+            for (int s = 0; s < c->own->param_count; s++)
+                if (c->own->params[s].name && strcmp(c->own->params[s].name, dest) == 0)
+                    fact(c, s, IRON_BORROW_FACT_STALE, -1, false, at);
+        }
+        return;
+    }
+    if (kind == LONG_NONE || !iron_flow_final(f)) return;
     /* A view kept anywhere is E0369 on every build. */
     const Iron_Type *vt = value ? strip(expr_type(value)) : NULL;
     if (vt && vt->kind == IRON_TYPE_VIEW) return;
@@ -1803,6 +1833,26 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         if (p->resets && !c->infer) reset_by_call(c, state, x, e, &k, p);
+        if (p->stale) {
+            /* The callee left a stale element pointer in what this
+             * argument reaches: a local holds it from here on, and storage
+             * of this function's own caller is that caller's to know. */
+            ArgSets into;
+            if (!arg_sets(c, state, x, a < 0 || param_by_ref(param), &into, 0)) return;
+            for (int r = 0; r < into.row_count; r++) {
+                int row = into.rows[r];
+                if (c->infer && c->slot_of_row[row] >= 0)
+                    fact(c, c->slot_of_row[row], IRON_BORROW_FACT_STALE, -1, false, e->span);
+                if (row >= c->n || c->infer) continue;
+                set(dang_some(c, state), row);
+                c->dangle[row].where = e->span;
+                c->dangle[row].origin = decl_name(c, k.decl);
+                c->dangle[row].why = IRON_LOAN_END_LEFT;
+                c->dangle[row].by = (Via){ k.decl, p->cause[IRON_BORROW_FACT_STALE],
+                                           IRON_BORROW_FACT_STALE, p->name, NULL };
+                c->dangle[row].swapped = false;
+            }
+        }
         if (!p->to_param && !p->escapes) continue;
         ArgSets from;
         if (!arg_sets(c, state, x, a < 0 || param_by_ref(param), &from, 0)) return;
@@ -2430,6 +2480,13 @@ static void scan_call(Loans *c, Iron_Node *n) {
         int slot = x ? arg_slot(&k, a, &param) : -1;
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
+        if (c->infer && p->stale) {
+            /* What the callee left in the argument, it left in what this
+             * function was given. */
+            bool shared;
+            int to = root_slot(c, x, &shared);
+            if (to >= 0) fact(c, to, IRON_BORROW_FACT_STALE, -1, false, n->span);
+        }
         bool flows = p->to_result || p->to_param || p->escapes;
         if (!flows && !p->restructures && !p->resets) continue;
         /* The summary may speak of the argument's own storage: it needs a
@@ -2903,7 +2960,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             /* An element that may be lent to a call: one column stands for
              * every such borrow, since none outlives its statement. */
             const Iron_Node *obj = ((Iron_IndexExpr *)n)->object;
-            if (c->elem_col < 0 && !c->infer && obj && is_element_step(expr_type(obj))) {
+            if (c->elem_col < 0 && obj && is_element_step(expr_type(obj))) {
                 c->elem_col = (int)arrlen(c->col_owner);
                 arrput(c->col_owner, -1);
                 arrput(c->col_slot, -1);
@@ -3143,6 +3200,8 @@ static bool flow_needed(const Loans *c) {
         if (c->col_slot[col] >= 0)
             slots |= (uint64_t)1 << (c->col_slot[col] < 63 ? c->col_slot[col] : 63);
     if (!slots) return false;
+    /* An element lent to a call may be left in storage of the caller. */
+    if (c->elem_col >= 0 && c->has_target) return true;
     const Iron_Node *ret_ann;
     const Iron_Type *ret;
     if (c->root->kind == IRON_NODE_FUNC_DECL) {

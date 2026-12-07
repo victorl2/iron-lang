@@ -82,6 +82,22 @@ func swap(h: *var H) {
     h.r = rc Outer(P(9))
 }
 
+object Team {
+    var members: [P]
+    var best: ?*P
+    init() {
+        self.members = [P(1), P(2)]
+        self.best = null
+    }
+}
+
+-- Reviewed by hand: it leaves a pointer to an element in `t`, which is
+-- stale when it returns, and every caller below replaces it before a read.
+//iron:noborrow
+func choose(t: *var Team) {
+    t.best = t.members[0].me()
+}
+
 -- An element is lent to a call that keeps nothing of it.
 func elements_lent() -> Int {
     var ps: [P] = [P(7), P(8)]
@@ -141,6 +157,26 @@ func rc_taken_after() -> Int {
     return v.p.x
 }
 
+-- The stale pointer a callee left is replaced before it is read.
+func stale_replaced() -> Int {
+    var t = Team()
+    val own = P(5)
+    choose(&t)
+    t.best = &own
+    val q = t.best
+    if q != null {
+        return q.x
+    }
+    return 0
+}
+
+-- A field that cannot hold the stale pointer is still read.
+func stale_not_read() -> Int {
+    var t = Team()
+    choose(&t)
+    return t.members.len()
+}
+
 -- The lambda resets another arena than the one that holds the receiver.
 func other_arena_reset() -> Int {
     val a = Arena(4096)
@@ -166,6 +202,6 @@ func other_value_replaced() {
 func main() {
     println("{elements_lent()} {element_forgotten()}")
     println("{rc_read_before_replace()} {rc_second_handle()} {rc_callee_reads()} {rc_taken_after()}")
-    println("{other_arena_reset()}")
+    println("{other_arena_reset()} {stale_replaced()} {stale_not_read()}")
     other_value_replaced()
 }

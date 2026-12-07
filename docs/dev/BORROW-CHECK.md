@@ -75,14 +75,17 @@ a loop body is not final until the fixed point is reached.
 
 `borrow_loans.c` reads a call through `call_effect`, which reads the
 callee's entry in the summaries table (`borrow_summary.c`): declared with
-`//iron:summary` or inferred by `borrow_infer.c`. Two facts
+`//iron:summary` or inferred by `borrow_infer.c`. Three facts
 beyond the flows are part of the summary's text as well, so they survive a
 library stub: for a
 parameter that holds a function, whether the body may call it and which
 other parameters it may use afterwards (`calls(f: a b)`, read off the body
 by `borrow_callorder.c`, read by B1 at a call that is given a lambda);
 whether a self-guarding global is reached (`globals(guarded)`, read by the
-`rc` rule: a place a second handle could be put). A call resolves to a
+`rc` rule: a place a second handle could be put); and whether a pointer to
+a list element was left in a parameter's storage (`stale(a)`, recorded by
+`settle_elements` and `report_long` in inference, applied by `apply_call`
+as a "may" dangle of the argument's row). A call resolves to a
 function, a method of the receiver's type, the `init` of a constructed
 type or, for a type of the runtime, its `new` stub (`Mutex(v)`), and for a
 list to a method the library declares (`func [T].map`). A pointer passed
@@ -153,7 +156,7 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard's `set`, read back through another guard; pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function keeps in storage of its caller, seen from the caller; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
+| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard's `set`, read back through another guard; pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
 | B2 | a handle in an element whose index is computed, or returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |

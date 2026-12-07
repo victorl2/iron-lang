@@ -3381,7 +3381,11 @@ the pointer in (`keep(&hub, &xs[0])`, then a read of `hub`), the call's own
 result (`val q = xs[0].handle()` where `handle` returns `&self.x`), and a
 result passed straight on to another call (`show(pass(&xs[0]))`). Keeping
 such a pointer in storage of the caller, in a global or in an `rc` object
-is reported where it is stored. An unchecked pointer is not followed here.
+is reported where it is stored. A function that does so in storage it was
+given says so in its summary (`stale(a)`, 6.9.9), so that a caller that is
+checked is told even when the function is not: the argument is reported
+where it is next used after the call, unless nothing read there can hold
+the pointer. An unchecked pointer is not followed here.
 
 **`rc` objects.** A pointer into an `rc` object is good while some handle
 keeps the object alive. The checker follows the object when it can tell
@@ -3779,6 +3783,7 @@ given, and the caller is checked against that:
 | `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
+| `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
 | `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
@@ -3937,9 +3942,9 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - A pointer to an element of a growable list that a function keeps in
-    storage of its caller: the function is reported, its caller is not
-    told that the storage now holds a stale pointer.
+  - A pointer to an element of a growable list that a function without a
+    body leaves in storage of its caller, unless its declared summary says
+    `stale(a)`.
   - A pointer into an `rc` object, unless one local provably holds the only
     handle to it (section 6.9.5): an object reached through a handle that
     was copied, passed on, stored in a list or received as a parameter is
