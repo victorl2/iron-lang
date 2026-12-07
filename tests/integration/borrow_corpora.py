@@ -26,8 +26,17 @@ a correct program that starts being rejected, a listed rejection that is
 gone, and any entry whose reason or class is `unclassified`.
 
 Usage:
-    borrow_corpora.py IRONC REPO_ROOT              check (the ctest)
-    borrow_corpora.py IRONC REPO_ROOT --update     rewrite both files
+    borrow_corpora.py IRONC REPO_ROOT                 check (the ctest)
+    borrow_corpora.py IRONC REPO_ROOT --update        rewrite both files
+    borrow_corpora.py IRONC REPO_ROOT --cache-parity  the result cache (#959)
+
+`--cache-parity` checks every file of both corpora three times, without
+the result cache, with an empty one and with the one that run left, and
+requires the same report, diagnostics and exit status each time. All files
+share one table and are checked in parallel.
+
+In GitHub Actions the check appends the trap gap and the acceptance
+rejection rate to the job summary (`GITHUB_STEP_SUMMARY`).
 
 To regenerate after a rule changes, from the repository root:
 
@@ -38,10 +47,12 @@ cannot classify is written as `unclassified`: replace it by hand with one
 of the values below before committing, since the check rejects it.
 """
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 DATA_DIR = os.path.join("tests", "integration", "borrow_corpora")
@@ -145,6 +156,45 @@ def examine(ironc, root, rel):
     return rel, kind, (codes if plain == 0 else None), plain == 0
 
 
+def report_of(ironc, path, flags):
+    """What a check shows, without the report's `cache` member."""
+    try:
+        proc = subprocess.run([ironc, "check", path, "--borrow-check=on", "--report-borrow=json"]
+                              + flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        return None
+    try:
+        report = json.loads(proc.stdout)
+        report.pop("cache", None)
+        out = json.dumps(report, sort_keys=True)
+    except ValueError:
+        out = proc.stdout
+    return proc.returncode, out, proc.stderr
+
+
+def cache_parity(ironc, root, files):
+    started = time.time()
+    with tempfile.TemporaryDirectory(prefix="iron-borrow-cache-parity-") as table:
+        def one(rel):
+            path = os.path.join(root, rel)
+            plain = report_of(ironc, path, ["--no-borrow-cache"])
+            if plain is None:
+                return None
+            for name in ("cold", "warm"):
+                if report_of(ironc, path, ["--borrow-cache-dir=" + table]) != plain:
+                    return f"{rel}: the {name} run differs from the run without the cache"
+            return None
+        workers = max(1, min(8, os.cpu_count() or 1))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            errors = [e for e in pool.map(one, files) if e]
+    for e in errors:
+        print(f"FAIL: {e}")
+    if errors:
+        sys.exit(1)
+    print(f"borrow_cache_parity OK ({len(files)} files, {time.time() - started:.1f} s)")
+
+
 def read_table(path, columns):
     rows = {}
     if not os.path.exists(path):
@@ -206,7 +256,7 @@ def write_rejections(path, rejected, old):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--update"]
+    args = [a for a in sys.argv[1:] if a not in ("--update", "--cache-parity")]
     update = "--update" in sys.argv[1:]
     if len(args) != 2:
         sys.exit(__doc__)
@@ -216,6 +266,9 @@ def main():
 
     started = time.time()
     files = fixtures(root)
+    if "--cache-parity" in sys.argv[1:]:
+        cache_parity(ironc, root, files)
+        return
     workers = max(1, min(8, os.cpu_count() or 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(lambda rel: examine(ironc, root, rel), files))
@@ -279,6 +332,7 @@ def main():
             errors.append(f"{rel}: in rejections.txt but no longer rejected: remove the line")
 
     print(f"checked {len(files)} files in {time.time() - started:.1f} s with {workers} workers")
+    summary = []
     print("trap corpus, reported / total:")
     total = hit = 0
     for kind in KINDS:
@@ -288,6 +342,8 @@ def main():
         hit += reported
         print(f"  {kind:<13} {reported:>3} / {len(of_kind)}")
     print(f"  {'all':<13} {hit:>3} / {total}   (gap: {total - hit})")
+    summary.append(f"- Trap corpus: {hit} of {total} fixtures rejected at compile time "
+                   f"(gap: {total - hit}).")
     by_reason = {}
     for rel, (kind, codes) in traps.items():
         if not codes and rel in old_traps:
@@ -299,6 +355,8 @@ def main():
     checked = accepted + len(rejected)
     print(f"acceptance corpus: {accepted} accepted, {len(rejected)} rejected of {checked} "
           f"({skipped} skipped: they do not pass `ironc check` without the flag)")
+    summary.append(f"- Acceptance corpus: {len(rejected)} of {checked} correct programs rejected "
+                   f"({100.0 * len(rejected) / max(checked, 1):.2f}%).")
     by_class, by_code = {}, {}
     for rel, codes in rejected.items():
         cls = old_rejections.get(rel, ["", UNCLASSIFIED])[1]
@@ -309,6 +367,14 @@ def main():
         print(f"    {cls}: {by_class[cls]}")
     for code in sorted(by_code):
         print(f"    {code}: {by_code[code]} ({100.0 * by_code[code] / max(checked, 1):.2f}%)")
+        summary.append(f"  - `{code}`: {by_code[code]} "
+                       f"({100.0 * by_code[code] / max(checked, 1):.2f}%)")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        try:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                out.write("### Borrow checker corpora\n\n" + "\n".join(summary) + "\n\n")
+        except OSError:
+            pass
 
     if errors:
         for e in errors:
