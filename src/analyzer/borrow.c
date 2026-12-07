@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -226,8 +227,7 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
 Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *arena,
                                             Iron_DiagList *diags,
                                             const _Atomic bool *cancel_flag, bool in_memory) {
-    Iron_BorrowResult *result = ARENA_ALLOC(arena, Iron_BorrowResult);
-    memset(result, 0, sizeof(*result));
+    Iron_BorrowResult *result = BORROW_ARRAY(arena, Iron_BorrowResult, 1);
     if (!program || cancel_requested(cancel_flag)) return result;
     const char *trace = getenv("IRON_BORROW_TRACE");
     clock_t started = trace ? clock() : 0;
@@ -243,12 +243,8 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     for (int i = 0; i < total; i++)
         if (decl_is_unit(program->decls[i])) units++;
     if (units == 0) return result;
-    result->funcs = (Iron_BorrowFunc *)iron_arena_alloc(
-        arena, sizeof(Iron_BorrowFunc) * (size_t)units, _Alignof(Iron_BorrowFunc));
-    Iron_BorrowLog *logs = (Iron_BorrowLog *)iron_arena_alloc(
-        arena, sizeof(Iron_BorrowLog) * (size_t)units, _Alignof(Iron_BorrowLog));
-    if (!result->funcs || !logs) { result->funcs = NULL; return result; }
-    memset(logs, 0, sizeof(Iron_BorrowLog) * (size_t)units);
+    result->funcs = BORROW_ARRAY(arena, Iron_BorrowFunc, (size_t)units);
+    Iron_BorrowLog *logs = BORROW_ARRAY(arena, Iron_BorrowLog, (size_t)units);
 
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];

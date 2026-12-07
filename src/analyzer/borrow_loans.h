@@ -73,6 +73,9 @@ bool iron_borrow_loans_infer(const Iron_Node *decl, Iron_Program *program,
                              Iron_BorrowSummaries *summaries, Iron_Arena *keep,
                              Iron_Arena *scratch, const _Atomic bool *cancel_flag);
 
+/* Size of the dense matrix and its two dangling-row masks, in bytes. */
+size_t iron_loan_state_bytes(size_t rows, size_t col_words, size_t row_words);
+
 /* Why a borrow ended. */
 typedef enum {
     IRON_LOAN_END_SCOPE,    /* the origin's block ended */
