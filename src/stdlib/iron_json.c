@@ -1112,7 +1112,8 @@ static void json_remember_text(JsonBuilder *state, const uint8_t *source, size_t
     if (decoded->heap.flags & 1u) iron_string_retain(&entry->decoded);
 }
 
-Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle) {
+static bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
+                                  Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result) {
     const size_t n = (size_t)bytes.len, quote = (size_t)*position;
     const uint8_t *p = bytes.ptr;
     if (quote >= n || p[quote] != '"') goto bad;
@@ -1138,16 +1139,15 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
                 at += lane;
                 if (p[at] == '"') {
                     chunks[k] = word & ~(UINT64_MAX << (8 * lane));
-                    Iron_String s = {0};
+                    *result = (Iron_String){0};
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
                     for (unsigned j = 0; j <= k; ++j) chunks[j] = __builtin_bswap64(chunks[j]);
 #endif
-                    memcpy(s.sso.data, chunks, sizeof(chunks));
-                    s.sso.len = (uint8_t)(at - start);
-                    if (s.sso.len < IRON_STRING_SSO_MAX) s.heap.flags = IRON_STRING_JSON_PLAIN;
+                    memcpy(result->sso.data, chunks, sizeof(chunks));
+                    result->sso.len = (uint8_t)(at - start);
+                    if (result->sso.len < IRON_STRING_SSO_MAX) result->heap.flags = IRON_STRING_JSON_PLAIN;
                     *position = (int64_t)(at + 1);
-                    *ok = true;
-                    return s;
+                    return true;
                 }
                 break;
             }
@@ -1171,8 +1171,8 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
                         if (text_owner->text_hits < 2 && ++text_owner->text_hits == 2)
                             json_grow_texts(text_owner, p);
                         *position = (int64_t)(start + len);
-                        *ok = true;
-                        return out;
+                        *result = out;
+                        return true;
                     }
                 }
             }
@@ -1187,10 +1187,10 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
     else if (p[i] != '"') goto bad;
     if (close == n) goto bad;
     size_t capacity = close - start;
-    Iron_String out = {0};
-    char *dst = out.sso.data;
-    if (capacity <= IRON_STRING_SSO_MAX) out.sso.len = (uint8_t)capacity;
-    else iron_string_alloc_paged(&out, capacity, &dst, json_builder_page(handle));
+    *result = (Iron_String){0};
+    char *dst = result->sso.data;
+    if (capacity <= IRON_STRING_SSO_MAX) result->sso.len = (uint8_t)capacity;
+    else iron_string_alloc_paged(result, capacity, &dst, json_builder_page(handle));
     size_t used = i - start;
     if (used) memcpy(dst, p + start, used);
     while (i < close) {
@@ -1207,30 +1207,37 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
     }
     if (used == capacity) {
         if (used > IRON_STRING_SSO_MAX)
-            out.heap.codepoint_count = ascii ? (uint32_t)used : IRON_STRING_COUNT_UNKNOWN;
+            result->heap.codepoint_count = ascii ? (uint32_t)used : IRON_STRING_COUNT_UNKNOWN;
     } else if (capacity - used > 4096 && capacity - used > used / 4) {
         Iron_String exact = iron_string_from_cstr(dst, used);
-        iron_string_release(&out);
-        out = exact;
-    } else iron_string_seal_bytes(&out, used);
+        iron_string_release(result);
+        *result = exact;
+    } else iron_string_seal_bytes(result, used);
     if (used != IRON_STRING_SSO_MAX)
-        out.heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
+        result->heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
     if (text_owner && capacity >= 256 && capacity < 16384)
-        json_remember_text(text_owner, p, start, capacity + 1, hash, &out);
+        json_remember_text(text_owner, p, start, capacity + 1, hash, result);
     *position = (int64_t)(close + 1);
-    *ok = true;
-    return out;
+    return true;
 bad_owned:
-    iron_string_release(&out);
+    iron_string_release(result);
 bad:
-    *ok = false;
-    return (Iron_String){0};
+    *result = (Iron_String){0};
+    return false;
+}
+
+Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle) {
+    Iron_String result;
+    *ok = json_read_string_into(bytes, position, handle, &result);
+    return result;
 }
 
 Iron_Json Iron_jsonnative_read_string_value(Iron_View_uint8_t bytes, int64_t *position, bool *ok,
                                            Iron_Optional_Iron_JsonBuildContext_ state) {
-    Iron_String s = Iron_jsonnative_read_string(bytes, position, ok, state);
-    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Str, .data.Str._0 = s}};
+    Iron_Json result;
+    result.node.tag = Iron_JsonNode_TAG_Str;
+    *ok = json_read_string_into(bytes, position, state, &result.node.data.Str._0);
+    return result;
 }
 
 bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ handle) {
@@ -1290,6 +1297,13 @@ static inline bool json_matches_row(const uint8_t *input, const JsonDecimalRow *
                                  json_row_view(row->span, JSON_ROW_BYTES));
 }
 
+/* The decimal kernel encodes a normalized 64-bit significand and rounds to
+ * the nearest binary64. The bounded decimal readers share its exponent word. */
+static inline uint64_t json_normal_exponent_word(int exponent, bool negative) {
+    int bias = ((exponent * 217706) >> 16) + 63 + 1022;
+    return ((uint64_t)negative << 63) | ((uint64_t)bias << 52);
+}
+
 static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
     uint64_t punctuation = Iron_json_row_punctuation(json_row_view(input, JSON_ROW_BYTES));
     memset(row->low, '0', sizeof row->low);
@@ -1328,8 +1342,7 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         field->end = i;
         field->head = head;
         field->fraction = fraction;
-        int bias = ((-(int)fraction * 217706) >> 16) + 63 + 1022;
-        field->exponent_word = ((uint64_t)field->negative << 63) | ((uint64_t)bias << 52);
+        field->exponent_word = json_normal_exponent_word(-(int)fraction, field->negative);
         field->scale_high = json_pow5_128[342 - fraction][0];
         field->scale_low = json_pow5_128[342 - fraction][1];
         field->prefix = json_row_lanes + 16 + (fraction < 16 ? fraction : 16);

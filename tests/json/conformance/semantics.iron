@@ -362,6 +362,33 @@ func contextual_objects(t: Tally) {
        "malformed punctuation in the final child")
 }
 
+func record_scalars(t: Tally) {
+    val warm = "\{\"value\":1.5,\"text\":\"a sample\"}"
+    val prefix = "[" + (warm + ",").repeat(47)
+    val spellings = ["0.000000000000000001", "-123.456789012345678", "9007199254740991e-5", "9007199254740993e-18",
+                     "1.234567890123456789", "-0.000000000000000000", "8.99999999999999995", "0.12500"]
+    val expected: [UInt64] = [0x3c32725dd1d243ac, 0xc05edd3c07fb4c99, 0x4234f8b588e368f0, 0x3f82725dd1d243ac,
+                              0x3ff3c0ca428c59fb, 0x8000000000000000, 0x4022000000000000, 0x3fc0000000000000]
+    val strings = ["", "inline", "01234567890123456789012", "012345678901234567890123", "quoted \" text", "雪∫\n",
+                   String.from_byte(0), "an independently owned long string that outlives the input"]
+    var rows: [String] = []
+    for i in range(spellings.len()) {
+        rows.push("\{\"value\":" + spellings[i] + ",\"text\":" + Json.str(strings[i]).to_string() + "}")
+    }
+    val tree = parsed(prefix + ",".join(rows) + "]")
+    for i in range(spellings.len()) {
+        val row = tree.at(47 + i)
+        ok(t, "record floating point and string {i}", row.get("value").is_float()
+           and row.get("value").float_or(0.0).to_bits() == expected[i] and row.get("text").string_or("missing") == strings[i],
+           "binary64 bit pattern, small and owned strings, escapes and non-ASCII characters")
+    }
+    val invalid = Json.parse(prefix + "\{\"value\":123.456789012345678,\"text\":\"invalid\\q\"}]")
+    ok(t, "an invalid record string keeps its byte diagnostic", invalid.error != 0 and invalid.offset > prefix.byte_len(),
+       "a bad escape in the final record")
+}
+
+
+
 func repeated_nested_objects(t: Tally) {
     val text = "Unicode ∫ with an escaped quote \" and a newline\n".repeat(33)
     val spelling = Json.str(text).to_string()
@@ -736,6 +763,7 @@ func main() {
     parsed_integer_batches(t)
     nested_numeric_runs(t)
     learned_records(t)
+    record_scalars(t)
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)

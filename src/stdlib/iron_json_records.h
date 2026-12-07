@@ -117,6 +117,19 @@ static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *
     if (i == n || (p[i] != ',' && p[i] != '}' && p[i] != ']' && p[i] != ' ' && p[i] != '\t' && p[i] != '\r' &&
                    p[i] != '\n'))
         return false;
+    /* On this range a nonzero significand gives a normal binary64 result.
+     * The one-multiply kernel declines a possible carry from the lower power
+     * limb, which the general converter below resolves exactly. */
+    if (real && mag && exponent >= -18 && exponent <= -5) {
+        uint64_t bits = Iron_json_row_normal_bits(mag, json_pow5_128[342 + exponent][0],
+                                                 json_normal_exponent_word(exponent, negative));
+        if (bits) {
+            out->node.tag = Iron_JsonNode_TAG_Float;
+            memcpy(&out->node.data.Float._0, &bits, sizeof(bits));
+            *pos = i;
+            return true;
+        }
+    }
     if (!real) {
         out->node.tag = Iron_JsonNode_TAG_Int;
         out->node.data.Int._0 = (int64_t)(negative ? 0 - mag : mag);
@@ -531,10 +544,8 @@ static bool json_record_value(JsonRecordLayout *layout, const JsonRecordNode *no
     case '[':
         return depth > 0 && json_record_array(layout, node, position, depth, out);
     case '"': {
-        bool ok;
         int64_t at = (int64_t)p;
-        out->node.data.Str._0 = Iron_jsonnative_read_string(layout->data, &at, &ok, layout->handle);
-        if (!ok)
+        if (!json_read_string_into(layout->data, &at, layout->handle, &out->node.data.Str._0))
             return false;
         out->node.tag = Iron_JsonNode_TAG_Str;
         *position = (size_t)at;
