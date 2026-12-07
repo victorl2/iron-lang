@@ -26,7 +26,7 @@ typedef struct {
 } JsonTileCell;
 typedef struct {
     uint16_t start, end, destination;
-    uint8_t width, negative;
+    uint8_t width, negative, slot;
 } JsonTileNumber;
 typedef struct {
     const uint8_t *source;
@@ -38,6 +38,8 @@ typedef struct JsonFlatTile {
     const uint8_t *spelling;
     size_t length, width, gap;
     unsigned holes, cells, fixes;
+    bool number_fields_only;
+    unsigned array_slot;
     JsonTileNumber number[JSON_TILE_HOLES];
     JsonTileCell cell[JSON_TILE_CELLS];
     JsonTilePointer fix[4 + JSON_TILE_FIELDS];
@@ -120,6 +122,7 @@ static void json_record_learn_tile(JsonRecordLayout *l, JsonRecordNode *node, si
             if (shape.holes == JSON_TILE_HOLES)
                 return;
             JsonTileNumber *num = shape.number + shape.holes++;
+            num->slot = (uint8_t)j;
             num->start = (uint16_t)(at - start);
             num->end = (uint16_t)(next - start);
             num->destination = (uint16_t)dest;
@@ -138,6 +141,8 @@ static void json_record_learn_tile(JsonRecordLayout *l, JsonRecordNode *node, si
                     : (!v->data.Obj._0 || v->data.Obj._0->keys.count || v->data.Obj._0->values.count))
                 return;
             arrays += arr;
+            if (arr)
+                shape.array_slot = j;
             size_t child;
             if (!json_tile_cell(&shape, arr ? sizeof(Iron___RcList__Json) : sizeof(Iron_JsonObject), 0, 0,
                                 arr ? json_drop_array : json_drop_object, &child))
@@ -157,6 +162,7 @@ static void json_record_learn_tile(JsonRecordLayout *l, JsonRecordNode *node, si
         shape.cell[0].drop = json_drop_leaf_record;
     if (count == 2 && shape.cells == 2 && arrays == 1)
         shape.cell[0].drop = json_drop_empty_child_record;
+    shape.number_fields_only = (arrays <= 1 && shape.cells == arrays + 1 && shape.holes + arrays == count);
     JsonFlatTile *t = malloc(sizeof(*t));
     if (!t)
         return;
@@ -212,10 +218,83 @@ static void json_tile_numbers(unsigned char *raw, const JsonFlatTile *t, const I
         memcpy(v + offsetof(Iron_JsonNode, data), &numbers[k].node.data, 8);
     }
 }
+/* A repeated numeric member only needs its public kind and its exact
+ * integer/binary64 bits. It never contains an owned address. */
+typedef struct {
+    Iron_JsonNode_Tag tag;
+    uint64_t bits;
+} JsonTileStoredNumber;
+
+static inline void json_tile_set_number(Iron_Json *slot, const JsonTileStoredNumber *stored,
+                                        const Iron_Json *fresh) {
+    if (stored) {
+        slot->node.tag = stored->tag;
+        memcpy(&slot->node.data, &stored->bits, sizeof(stored->bits));
+    } else {
+        slot->node.tag = fresh->node.tag;
+        memcpy(&slot->node.data, &fresh->node.data, sizeof(uint64_t));
+    }
+}
+
+/* Construct the public descriptors directly for all-numeric rows with at
+ * most one empty array. The array has its own ordinary mutable RC cell. */
+static inline __attribute__((always_inline)) void
+json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
+                        const JsonTileStoredNumber *stored, const Iron_Json fresh[][JSON_TILE_HOLES],
+                        unsigned count, Iron_Json *out, unsigned holes, bool has_array) {
+    const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
+    size_t key_offset = (sizeof(Iron_JsonObject) + sizeof(void *) + 7) & ~(size_t)7;
+    unsigned fields = holes + (unsigned)has_array;
+    size_t value_offset = key_offset + json_object_values_offset(fields);
+    unsigned done = 0;
+    while (done < count) {
+        IronRcCellWindow window = iron_rc_open_cell_window(&layout->state->page, tile->width, count - done);
+        for (unsigned i = 0; i < window.capacity; ++i) {
+            unsigned row = done + i;
+            char *block = window.block + i * window.stride;
+            Iron_JsonObject *object =
+                iron_rc_init_page_cell(block, window.page, sizeof(*object), 2, tile->cell[0].drop);
+            Iron_String *keys = iron_rc_inline_items(object, key_offset);
+            Iron_Json *values = iron_rc_inline_items(object, value_offset);
+            object->keys = (Iron_List_Iron_String){
+                .items = keys, .count = fields, .capacity = fields, .storage_align = IRON_LIST_PACKED};
+            object->values = (Iron_List_Iron_Json){
+                .items = values, .count = fields, .capacity = fields, .storage_align = IRON_LIST_PACKED};
+            memcpy(keys, tile->image + header + key_offset, fields * sizeof(*keys));
+            for (unsigned j = 0; j < holes; ++j) {
+                unsigned slot = has_array ? tile->number[j].slot : j;
+                json_tile_set_number(values + slot, stored ? stored + row * holes + j : NULL,
+                                     stored ? NULL : fresh[row] + j);
+            }
+            if (has_array) {
+                Iron___RcList__Json *child = iron_rc_init_page_cell(block + tile->cell[1].offset, window.page,
+                                                                    sizeof(*child), 0, json_drop_array);
+                child->items = (Iron_List_Iron_Json){0};
+                values[tile->array_slot].node.tag = Iron_JsonNode_TAG_Arr;
+                values[tile->array_slot].node.data.Arr._0 = child;
+            }
+            out[row].node.tag = Iron_JsonNode_TAG_Obj;
+            out[row].node.data.Obj._0 = object;
+        }
+        iron_rc_finish_cell_window(window, window.capacity, tile->cells);
+        done += (unsigned)window.capacity;
+    }
+}
+
 static void json_tile_store(JsonRecordLayout *layout, const JsonFlatTile *t, const unsigned char *cached,
                             const Iron_Json numbers[][JSON_TILE_HOLES], unsigned count,
                             Iron_List_Iron_Json *list) {
     Iron_Json *out = json_slots(list, count);
+    if (t->number_fields_only) {
+        const JsonTileStoredNumber *stored = (const void *)cached;
+        if (t->cells == 2 && t->holes == 1)
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, 1, true);
+        else if (t->cells == 1 && t->holes == 3)
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, 3, false);
+        else
+            json_tile_store_numbers(layout, t, stored, numbers, count, out, t->holes, t->cells == 2);
+        return;
+    }
     unsigned done = 0;
     while (done < count) {
         IronRcCellWindow w = iron_rc_open_cell_window(&layout->state->page, t->width, count - done);
@@ -318,7 +397,8 @@ static void json_tile_remember_rows(JsonRecordLayout *l, JsonFlatTile *t, uint32
         if (bucket[i].hits <= entry->hits)
             entry = bucket + i;
     }
-    size_t bytes = rows * t->width, old = entry->rows * t->width;
+    size_t width = t->number_fields_only ? t->holes * sizeof(JsonTileStoredNumber) : t->width;
+    size_t bytes = rows * width, old = entry->rows * width;
     if (bytes > JSON_TILE_IMAGE_BUDGET - (l->tile_image_bytes - old))
         return;
     unsigned char *image = realloc(entry->image, bytes);
@@ -328,9 +408,17 @@ static void json_tile_remember_rows(JsonRecordLayout *l, JsonFlatTile *t, uint32
     *entry = (JsonTileSequence){
         .source = source, .image = image, .hash = hash, .length = (uint16_t)length, .rows = (uint16_t)rows};
     for (unsigned row = 0; row < rows; ++row) {
-        unsigned char *raw = image + row * t->width;
-        memcpy(raw, t->image, t->width);
-        json_tile_numbers(raw, t, numbers[row]);
+        unsigned char *raw = image + row * width;
+        if (t->number_fields_only) {
+            JsonTileStoredNumber *stored = (void *)raw;
+            for (unsigned j = 0; j < t->holes; ++j) {
+                stored[j].tag = numbers[row][j].node.tag;
+                memcpy(&stored[j].bits, &numbers[row][j].node.data, sizeof(stored[j].bits));
+            }
+        } else {
+            memcpy(raw, t->image, t->width);
+            json_tile_numbers(raw, t, numbers[row]);
+        }
     }
 }
 /* A mismatch leaves the cursor at the first unfinished object. Complete

@@ -391,6 +391,20 @@ func flat_record_arrays(t: Tally) {
     val malformed = Json.parse(prefix + "\{\"id\":9,\"rows\":[" + a + "," + b + ",],\"costs\":[]}]")
     ok(t, "flat record arrays reject the current trailing comma", malformed.error != 0 and malformed.offset > prefix.byte_len(),
        "a valid preceding row never hides a malformed suffix")
+    val x = "\{\"empty\":[],\"n\":-0.0,\"id\":7}"
+    val y = "\{\"n\":5,\"empty\":[],\"id\":8,\"v\":-47}"
+    val group2 = "\{\"x\":[" + (x + ",").repeat(5) + x + "],\"y\":[" + (y + ",").repeat(5) + y + "]}"
+    val packed = parsed("[" + (group2 + ",").repeat(65) + group2 + "]")
+    val x1 = packed.at(63).get("x").at(4)
+    val y1 = packed.at(62).get("y").at(5)
+    x1.get("empty").push(Json.int(81))
+    y1.get("empty").push(Json.int(82))
+    ok(t, "numeric records place independent empty arrays in any member slot",
+       x1.get("n").float_or(1.0).to_bits() == 0x8000000000000000 and x1.get("id").int_or(0) == 7 and
+       y1.get("n").int_or(0) == 5 and y1.get("id").int_or(0) == 8 and y1.get("v").int_or(0) == -47 and
+       x1.get("empty").at(0).int_or(0) == 81 and y1.get("empty").at(0).int_or(0) == 82 and
+       packed.at(62).get("x").at(4).get("empty").len() == 0 and packed.at(63).get("y").at(5).get("empty").len() == 0,
+       "current integer and binary64 bits, duplicate layouts and distinct children")
     val deep = Json.parse_with(prefix + group + "]", JsonLimits(4, -1))
     ok(t, "flat record arrays count empty child depth", deep.error == 4001, "each empty child needs a nesting level")
 }
