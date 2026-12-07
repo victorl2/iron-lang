@@ -405,8 +405,22 @@ void test_report_marks_the_bodiless_functions_taken_on_trust(void) {
     free(json);
 }
 
+void test_strict_follows_a_primitive_instance_method(void) {
+    Iron_BorrowResult *res = analyze_mode(
+        "-- @file: dep/patch.iron\n"
+        "patch object Int {\n"
+        "    pub readonly func read_buffer() -> Int { return bad_read() + self }\n"
+        "}\n"
+        "-- @file: src/main.iron\n"
+        "func main() { val n = 1\n println(\"{n.read_buffer()}\") }\n",
+        IRON_BORROW_STRICT);
+    TEST_ASSERT_FALSE(find(res, "main")->fully_verified);
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_STRICT_CALL));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_strict_follows_a_primitive_instance_method);
     RUN_TEST(test_direct_chain);
     RUN_TEST(test_interface_counts_every_implementor);
     RUN_TEST(test_function_value_is_pessimistic);

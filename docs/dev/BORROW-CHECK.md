@@ -53,6 +53,10 @@ It identifies a local by declaration and binding name. The executable
 near misses under `tests/integration/borrow_accept/review_*.iron` exercise
 these boundaries alongside the rejecting fixtures.
 
+At merge strict reachability omitted calls to instance methods of primitive
+types. Method lookup now uses their resolved type name, including for the
+fully verified report.
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed

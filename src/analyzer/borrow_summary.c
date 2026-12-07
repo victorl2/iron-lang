@@ -507,6 +507,9 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     if (!t) return NULL;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name)
         return iron_borrow_method_decl(table, t->object.decl->name, mc->method);
+    /* Primitive extensions use the same method table as object methods. */
+    if (iron_type_make_primitive(t->kind))
+        return iron_borrow_method_decl(table, iron_type_to_string(t, NULL), mc->method);
     if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name)
         return iron_borrow_method_decl(table, t->interface.decl->name, mc->method);
     /* The list methods the library declares (`func [T].map`); the built-in
