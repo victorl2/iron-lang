@@ -467,6 +467,48 @@ void test_element_held_while_the_callee_grows_the_list(void) {
         "is in use");
 }
 
+void test_same_call_growing_the_list_is_left_to_e0330(void) {
+    /* E0330 rejects this on every build; B3 does not say it a second time. */
+    static const char *const bodies[] = {
+        "func both(p: *Int, var xs: [Int]) {\n"
+        "    xs.push(1)\n"
+        "}\n"
+        "func f() {\n"
+        "    var xs = [1, 2, 3]\n"
+        "    both(&xs[0], xs)\n"
+        "}\n",
+        "object Sack2 {\n"
+        "    var items: [Int]\n"
+        "    init() {\n"
+        "        self.items = [1, 2]\n"
+        "    }\n"
+        "    func grow(p: *Int) {\n"
+        "        self.items.push(1)\n"
+        "    }\n"
+        "}\n"
+        "func f() {\n"
+        "    var s = Sack2()\n"
+        "    s.grow(&s.items[0])\n"
+        "}\n",
+    };
+    for (int b = 0; b < 2; b++) {
+        iron_diaglist_free(&diags);
+        diags = iron_diaglist_create();
+        iron_borrow_config_reset();
+        iron_borrow_config_set_default(IRON_BORROW_ON);
+        Iron_BorrowResult *res = analyze(bodies[b]);
+        Iron_BorrowFunc *f = find(res, "f");
+        int e0330 = 0, e0377 = 0;
+        for (int i = 0; i < diags.count; i++) {
+            if (diags.items[i].code == IRON_ERR_PTR_INTO_LIST) e0330++;
+            if (diags.items[i].code == IRON_ERR_BORROW_STRUCTURAL) e0377++;
+        }
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, e0330, bodies[b]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, e0377, bodies[b]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, f->violations, bodies[b]);
+    }
+}
+
 void test_call_near_misses(void) {
     expect_verified(
         SACK
@@ -517,6 +559,7 @@ int main(void) {
     RUN_TEST(test_callee_replaces_the_list);
     RUN_TEST(test_global_list_changed_by_functions_that_call_each_other);
     RUN_TEST(test_element_held_while_the_callee_grows_the_list);
+    RUN_TEST(test_same_call_growing_the_list_is_left_to_e0330);
     RUN_TEST(test_call_near_misses);
     return UNITY_END();
 }
