@@ -1766,6 +1766,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
         TIMEOUT 600
     )
+    # Edits outside a function that change what its check reads.
+    add_test(
+        NAME test_borrow_cache_stale
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_stale.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_cache_stale PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache_stale OK"
+        TIMEOUT 120
+    )
     # Programs shaped to cost more than their size: long call chains,
     # recursive rings, deep types.
     add_test(

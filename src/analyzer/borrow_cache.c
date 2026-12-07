@@ -968,6 +968,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
             name_method(k, rt, mc->method);
+            /* What the rules read at this call: for an interface receiver
+             * the signature in the interface, whose summary joins those
+             * of the types that implement it. Which types do is in no
+             * method's own hash. */
+            const Iron_Node *callee = iron_borrow_callee_of(k->summaries, node);
+            if (callee) k->h = mix(k->h, callee_sig(k, callee));
             break;
         }
         case IRON_NODE_SPAWN:
