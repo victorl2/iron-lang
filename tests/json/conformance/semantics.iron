@@ -582,6 +582,17 @@ func compiled_records(t: Tally) {
     val finish = ",\"xy\":\{\"x\":-0.0,\"y\":21}},\"items\":[1,2]}"
     val row = start + Json.str(long_value).to_string() + finish
     val prefix = "[" + (row + ",").repeat(55)
+    val unfinished = ["\{", "\{\"a\":tru", "\{\"a\":true,\"b\":null,\"c\":",
+                      start + "\"unfinished", start + Json.str(long_value).to_string() + ",\"xy\":\{\"x\":12,\"y\":",
+                      row + "x"]
+    for suffix in unfinished {
+        val text = prefix + suffix + "]"
+        val failed = Json.parse(text)
+        val expected = JsonDoc.vector(text)
+        ok(t, "partial compiled record at {suffix.byte_len()} bytes", failed.error != 0 and
+           failed.error == expected.error() and failed.offset == expected.offset(),
+           "completed keys, scalar values and nested cells release at the reported position")
+    }
     var retained = Json.null()
     var keys: [String] = []
     var values: [Json] = []
