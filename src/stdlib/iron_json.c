@@ -110,6 +110,8 @@ static size_t json_release_pair_run(const Iron_Json *last, size_t count) {
     return iron_rc_release_leaf_run(last->node.data.Arr._0, n, stride, 1, json_drop_pair, json_finish_scalar_pairs);
 }
 
+#include "iron_json_flat_release.h"
+
 static void json_drop_children(Iron_List_Iron_Json list) {
     if (!list.items) return;
     if (json_dropping) {
@@ -137,6 +139,13 @@ static void json_drop_children(Iron_List_Iron_Json list) {
         Iron_Json *last = &top->items[top->count - 1];
         if (last->node.tag == Iron_JsonNode_TAG_Arr && top->count >= 2) {
             size_t done = json_release_pair_run(last, (size_t)top->count);
+            if (done) {
+                top->count -= (int64_t)done;
+                continue;
+            }
+        }
+        if (last->node.tag == Iron_JsonNode_TAG_Obj && top->count >= 3) {
+            size_t done = json_release_flat_records(last, (size_t)top->count);
             if (done) {
                 top->count -= (int64_t)done;
                 continue;

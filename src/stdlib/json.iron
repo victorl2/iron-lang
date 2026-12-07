@@ -1889,7 +1889,8 @@ object JsonTreeReader {
                         if self.pair_run(text, bytes, values) { break }
                     }
                     else { self.numeric_rows(bytes, start, end, values) }
-                } elif bytes[start] == 123 and values.len() >= 32 and record_misses < 3 and
+                } elif bytes[start] == 123 and (values.len() >= 32 or
+                      (values.len() >= 8 and end - start >= 2048 and n >= 131072)) and record_misses < 3 and
                       self.storage != null and self.pos < n and bytes[self.pos] == 123 {
                     var closed = false
                     val before = self.pos

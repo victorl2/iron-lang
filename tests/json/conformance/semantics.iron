@@ -340,6 +340,62 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func flat_record_arrays(t: Tally) {
+    val a = "\{\"v\":9071,\"empty\":[]}"
+    val b = "\{\"v\":-2,\"empty\":[]}"
+    val rows = "[" + (a + "," + b + ",").repeat(5) + a + "]"
+    val costs = "[\{\"v\":0,\"v\":1.5},\{\"v\":2,\"v\":-0.0},\{\"v\":3,\"v\":4}]"
+    val group = "\{\"id\":6,\"rows\":" + rows + ",\"costs\":" + costs + "}"
+    val prefix = "[" + (group + ",").repeat(65)
+    var live = Json.null()
+    var empty = Json.null()
+    var keys: [String] = []
+    var pairs: [Json] = []
+    var observer: weak rc JsonObject = weak rc null
+    {
+        val changed = "\{\"id\":7,\"rows\":[\{\"v\":12345678901234,\"empty\":[\"late\"]},\{\"other\":0}],\"costs\":[]}"
+        val root = parsed(prefix + changed + "," + group + "]")
+        val first = root.at(51).get("rows")
+        val second = root.at(52).get("rows")
+        live = second.at(4)
+        empty = first.at(2).get("empty")
+        first.at(3).get("empty").push(Json.int(22))
+        first.set_at(6, live)
+        first.set_at(1, Json.str("an independently owned changed row"))
+        live.set("added", Json.bool(true))
+        second.at(8).set("v", Json.str("an independently owned replacement"))
+        match root.at(52).get("costs").at(1).node {
+            JsonNode.Obj(o) -> {
+                keys = o.keys.take()
+                pairs = o.values.take()
+                observer = o.downgrade()
+            }
+            else -> {}
+        }
+        ok(t, "flat record arrays eagerly own every repeated empty child", empty.len() == 0 and
+           first.at(3).get("empty").at(0).int_or(0) == 22 and second.at(3).get("empty").len() == 0 and
+           first.at(6).get("added").bool_or(false), "retained children, replaced strong references and independent siblings")
+        ok(t, "flat record arrays resume on different members and lengths", root.at(65).get("rows").at(0).get("empty").at(0).string_or("") == "late" and
+           root.at(65).get("rows").at(1).get("other").int_or(-1) == 0 and root.at(66).get("rows").len() == 11 and
+           root.at(66).get("costs").at(1).get("v").float_or(1.0).to_bits() == 0x8000000000000000,
+           "a mismatching row is followed by the original layout")
+    }
+    empty.push(Json.int(8))
+    keys.push("different")
+    pairs.push(Json.bool(true))
+    live.set("new", Json.int(5))
+    ok(t, "flat row aliases and detached lists survive the outer tree", empty.at(0).int_or(0) == 8 and
+       keys[0] == "v" and keys[1] == "v" and keys.len() == 3 and pairs[1].float_or(1.0).to_bits() == 0x8000000000000000 and
+       pairs[2].bool_or(false) and live.get("new").int_or(0) == 5 and observer.upgrade() == null,
+       "independent pages, weak expiration, inline storage ownership and growth")
+    val malformed = Json.parse(prefix + "\{\"id\":9,\"rows\":[" + a + "," + b + ",],\"costs\":[]}]")
+    ok(t, "flat record arrays reject the current trailing comma", malformed.error != 0 and malformed.offset > prefix.byte_len(),
+       "a valid preceding row never hides a malformed suffix")
+    val deep = Json.parse_with(prefix + group + "]", JsonLimits(4, -1))
+    ok(t, "flat record arrays count empty child depth", deep.error == 4001, "each empty child needs a nesting level")
+}
+
+
 func full_inline_keys(t: Tally) {
     val prefix = "abcdefghijklmnopqrstuv"
     val simple = prefix + "w"
@@ -842,6 +898,7 @@ func main() {
     record_scalars(t)
     compiled_records(t)
     full_inline_keys(t)
+    flat_record_arrays(t)
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)
