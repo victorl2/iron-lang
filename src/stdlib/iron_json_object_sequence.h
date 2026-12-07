@@ -248,10 +248,15 @@ static inline void json_stream_copy_heap_bytes(char *out, const uint8_t *bytes, 
     } else memcpy(out, bytes, length);
 }
 
-/* Write a run of scalar fields into the object's current storage. A true
- * result leaves the cursor at the delimiter following the last value.
- * Otherwise the cursor is at a verified opening key quote. */
-static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject *object, size_t *position,
+typedef enum {
+    JSON_STREAM_KEY,       /* the next opening key quote */
+    JSON_STREAM_VALUE,     /* a validated key followed by a nested value */
+    JSON_STREAM_DELIMITER  /* the delimiter after a complete scalar */
+} JsonStreamPosition;
+
+/* Store scalar fields in their final slots. A nested value leaves its
+ * completed key in the next slot for the caller that owns the recursion. */
+static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject *object, size_t *position,
                                       size_t *count, size_t capacity, size_t space, size_t indent) {
     const uint8_t *s = stream->bytes;
     size_t p = *position, n = stream->length, fields = *count;
@@ -261,7 +266,7 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
     char *limit = text ? stream->window.begin + stream->window.available : NULL;
     void *page = stream->window.page;
     unsigned strings = 0;
-    bool at_delimiter = false;
+    JsonStreamPosition state = JSON_STREAM_KEY;
     while (fields < capacity && n - p >= 32) {
         size_t key = p + 1;
         size_t offset = json_stream_mask_offset(stream, key);
@@ -337,6 +342,11 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
                 (end - value > 1 && s[value] == '0')) break;
             node->tag = Iron_JsonNode_TAG_Int;
             node->data.Int._0 = magnitude;
+        } else if (kind == '{' || kind == '[') {
+            json_stream_inline(s + key, length, keys + fields);
+            p = value;
+            state = JSON_STREAM_VALUE;
+            break;
         } else break;
         json_stream_inline(s + key, length, keys + fields);
         ++fields;
@@ -346,14 +356,14 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
             continue;
         }
         p = end;
-        at_delimiter = true;
+        state = JSON_STREAM_DELIMITER;
         break;
     }
     stream->cursor = text;
     stream->strings += strings;
     *position = p;
     *count = fields;
-    return at_delimiter;
+    return state;
 }
 
 static void json_stream_grow_object(Iron_JsonObject *obj) {
@@ -401,15 +411,18 @@ static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsig
                 json_stream_grow_object(object);
                 capacity = (size_t)object->keys.capacity;
             }
-            if (!json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent)) {
+            JsonStreamPosition state = json_stream_scalar_members(stream, object, &p, &fields, capacity, space, indent);
+            if (state != JSON_STREAM_DELIMITER) {
                 if (fields == capacity) continue;
                 Iron_String *key = object->keys.items + fields;
-                if (!json_stream_key(stream, &p, key)) goto bad;
-                pending_key = true;
-                p = json_stream_space(stream, p);
-                if (p == n || s[p++] != ':') goto bad;
-                p = json_stream_space(stream, p);
-                if (p == n) goto bad;
+                if (state == JSON_STREAM_KEY) {
+                    if (!json_stream_key(stream, &p, key)) goto bad;
+                    pending_key = true;
+                    p = json_stream_space(stream, p);
+                    if (p == n || s[p++] != ':') goto bad;
+                    p = json_stream_space(stream, p);
+                    if (p == n) goto bad;
+                } else pending_key = true;
                 uint64_t scope = s[p] == '{' || s[p] == '[' ? json_stream_key_word(key) : 0;
                 if (!json_stream_value(stream, &p, depth - 1, scope, object->values.items + fields)) goto bad;
                 ++fields;

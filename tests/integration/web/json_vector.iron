@@ -147,6 +147,11 @@ func parses_record_quote_positions() -> Bool {
     val key = "abcdefghijklmno"
     for padding in [0, 3, 7] {
         val start = "[" + " ".repeat(2048 + padding) + "\{\"" + key + "\": \""
+        val record = "[" + " ".repeat(2048 + padding) + "\{\"a\": \"scalar\", \"child\": "
+        val nested = Json.parse(record + "[\{\"n\": 4}], \"after\": true}]")
+        if nested.error != 0 or nested.value.at(0).get("child").at(0).get("n").int_or(-1) != 4 or
+           not nested.value.at(0).get("after").bool_or(false) { return false }
+        if Json.parse(record + "\{\"n\": [0,]} }]").error == 0 { return false }
         for width in [0, 23, 38, 57, 64, 131] {
             val value = "z".repeat(width)
             val tail = "\", \"next\": true}]"
