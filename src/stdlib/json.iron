@@ -174,6 +174,7 @@ func JsonNative.copy_string(bytes: Bytes) -> String {}
 func JsonNative.read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: rc JsonBuildContext?) -> String {}
 func JsonNative.read_string_value(bytes: Bytes, var position: Int, var ok: Bool, storage: rc JsonBuildContext?) -> Json {}
 func JsonNative.decoded_string(bytes: Bytes, var ok: Bool) -> String {}
+func JsonNative.utf8_width(data: Bytes, p: Int, limit: Int) -> Int {}
 func JsonNative.quote(s: String) -> String {}
 func JsonNative.format_float(f: Float) -> String {}
 func JsonNative.decimal_bits(significand: UInt64, exponent: Int, negative: Bool) -> UInt64 {}
@@ -1448,20 +1449,7 @@ func Json.utf8_run(data: Bytes, p: Int, limit: Int) -> Int {
 }
 
 func Json.utf8_width(data: Bytes, p: Int, limit: Int) -> Int {
-    val word = data.load_u64_le_or(p, 0)
-    val lead = word & 255
-    if lead < 194 or lead > 244 { return 0 }
-    var width = 2
-    if lead >= 240 { width = 4 }
-    elif lead >= 224 { width = 3 }
-    if limit - p < width { return 0 }
-    val first = (word >> 8) & 255
-    if (lead == 224 and first < 160) or (lead == 237 and first >= 160) or
-       (lead == 240 and first < 144) or (lead == 244 and first >= 144) { return 0 }
-    // The high two bits of each continuation byte must be 10.
-    val used = (UInt64(1) << (width * 8)) - 1
-    if (word & used & 0xc0c0c000) != (used & 0x80808000) { return 0 }
-    return width
+    return JsonNative.utf8_width(data, p, limit)
 }
 
 // Return the decoded scalar and the next offset. A negative scalar

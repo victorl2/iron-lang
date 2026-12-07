@@ -2,9 +2,13 @@
 
 `import json` gives Iron a JSON value type, a strict parser, a serializer
 and a streaming writer. The public API lives in `src/stdlib/json.iron`.
-The lexical, SIMD and binary64 kernels in `src/stdlib/kernels/json.iron`
-compile into the runtime bundle. The native runtime handles ownership,
-allocation, fallback diagnostics, and parts of compact traversal. Every
+The kernels in `src/stdlib/kernels/json.iron` handle byte classification,
+UTF-8 sequence widths, string escaping, and binary64 conversion. Both the
+compact and streaming writers use the same Iron routine to quote strings.
+It writes whole characters and escapes into a bounded buffer and returns
+the first unread byte when the native builder needs to allocate more space.
+The native runtime also manages owned containers, fallback diagnostics,
+and parts of compact traversal. Every
 example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->

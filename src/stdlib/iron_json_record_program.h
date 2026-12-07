@@ -251,10 +251,10 @@ static inline bool json_program_hint_string(JsonRecordLayout *layout, const Json
     uint64_t word;
     for (; k + 8 < width; k += 8) {
         memcpy(&word, s + k, 8);
-        bad |= json_special8(word);
+        bad |= Iron_json_special_word(word);
     }
     memcpy(&word, s + width - 8, 8);
-    bad |= json_special8(word);
+    bad |= Iron_json_special_word(word);
     if (bad)
         return false;
     Iron_String *v = &out->node.data.Str._0;
@@ -336,23 +336,8 @@ static bool json_program_value(JsonRecordLayout *layout, JsonProgramStep *step, 
         iron_rc_commit_payload(&layout->allocation);
         return json_record_array(layout, node, p, depth - node->depth, out);
     }
-    if (c == 't' && n - at >= 4 && !memcmp(layout->bytes + at, "true", 4)) {
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = true;
-        *p = at + 4;
-        return true;
-    }
-    if (c == 'f' && n - at >= 5 && !memcmp(layout->bytes + at, "false", 5)) {
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = false;
-        *p = at + 5;
-        return true;
-    }
-    if (c == 'n' && n - at >= 4 && !memcmp(layout->bytes + at, "null", 4)) {
-        out->node.tag = Iron_JsonNode_TAG_Null;
-        *p = at + 4;
-        return true;
-    }
+    if (c == 'n' || c == 't' || c == 'f')
+        return json_record_store_literal(layout->data, p, &out->node);
     iron_rc_commit_payload(&layout->allocation);
     return json_record_value(layout, node, p, depth - node->depth, out);
 }

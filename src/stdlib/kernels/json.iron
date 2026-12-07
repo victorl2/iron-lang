@@ -223,15 +223,6 @@ pub func json_kernel_interval_digits(mantissa: UInt64, h: Int,
     return integer - last + rounded
 }
 
-// Each set bit identifies one byte that needs escaping in valid UTF-8.
-// Non-ASCII bytes can pass through unchanged.
-pub func json_quote_escape_mask(data: Bytes) -> UInt64 {
-    val block = U8x16.load(data, 0)
-    val special = (block < 32) | (block == 34) | (block == 92)
-    if special.any() { return special.bits() }
-    return 0
-}
-
 // Decode the known digit widths using little-endian reads. The caller's
 // SIMD classifier has validated every digit, separator and leading zero.
 //iron:inline
@@ -576,6 +567,121 @@ pub func json_pair_decimal_digits(bits: UInt64, power: UInt64, mask: UInt64,
     val round_up = UInt64(fraction > midpoint) | (UInt64(fraction == midpoint) & (integer & 1))
     val use_shorter = UInt64(0) - (lower | upper)
     return (shorter & use_shorter) | ((integer + round_up) & ~use_shorter)
+}
+
+// Length of one well-formed multibyte character within the caller's string.
+//iron:inline
+pub func json_utf8_width(data: Bytes, p: Int, limit: Int) -> Int {
+    val word = data.load_u64_le_or(p, 0)
+    val lead = word & 255
+    if lead < 194 or lead > 244 { return 0 }
+    var width = 2
+    if lead >= 240 { width = 4 }
+    elif lead >= 224 { width = 3 }
+    if limit - p < width { return 0 }
+    val first = (word >> 8) & 255
+    if (lead == 224 and first < 160) or (lead == 237 and first >= 160) or
+       (lead == 240 and first < 144) or (lead == 244 and first >= 144) { return 0 }
+    // The high two bits of each continuation byte must be 10.
+    val used = (UInt64(1) << (width * 8)) - 1
+    if (word & used & 0xc0c0c000) != (used & 0x80808000) { return 0 }
+    return width
+}
+
+// The first marked byte is a quote, backslash, control or non-ASCII byte.
+// Later high bits can include borrows from that first marked lane.
+//iron:inline
+pub func json_special_word(word: UInt64) -> UInt64 {
+    val ones = UInt64(0x0101010101010101)
+    val quote = word ^ (ones * 34)
+    val slash = word ^ (ones * 92)
+    val special = ((quote - ones) & ~quote) | ((slash - ones) & ~slash) |
+                  ((word - ones * 32) & ~word) | word
+    return special & 0x8080808080808080
+}
+
+func json_hex_digit(n: UInt8) -> UInt8 {
+    if n < 10 { return n + 48 }
+    return n + 87
+}
+
+// Quote complete characters that fit in the output window. The runtime
+// can grow the buffer and resume at the first character still to write.
+//iron:inline
+pub func json_quote_chunk(data: Bytes, var position: Int, out: ViewMut[UInt8], valid_utf8: Bool) -> Int {
+    var at = position
+    var written = 0
+    while UInt64(at) < UInt64(data.len()) and UInt64(written) < UInt64(out.len()) {
+        if data.len() - at >= 16 and out.len() - written >= 16 {
+            val block = U8x16.load(data, at)
+            var stops = (block < 32) | (block == 34) | (block == 92)
+            if not valid_utf8 { stops = stops | (block >= 128) }
+            block.store(out, written)
+            if not stops.any() {
+                at += 16
+                written += 16
+                continue
+            }
+            val plain = stops.bits().trailing_zeros()
+            at += plain
+            written += plain
+        }
+        val c = data[at]
+        if c >= 32 and c != 34 and c != 92 and (valid_utf8 or c < 128) {
+            out[written] = c
+            written += 1
+        } elif c >= 128 {
+            val width = json_utf8_width(data, at, data.len())
+            if width != 0 {
+                if out.len() - written < width { break }
+                for i in range(width) { out[written + i] = data[at + i] }
+                at += width
+                written += width
+                continue
+            }
+            if out.len() - written < 3 { break }
+            out[written] = 239
+            out[written + 1] = 191
+            out[written + 2] = 189
+            written += 3
+        } else {
+            var escape = c
+            if c == 8 { escape = 98 }
+            elif c == 9 { escape = 116 }
+            elif c == 10 { escape = 110 }
+            elif c == 12 { escape = 102 }
+            elif c == 13 { escape = 114 }
+            if escape >= 32 {
+                if out.len() - written < 2 { break }
+                out[written] = 92
+                out[written + 1] = escape
+                written += 2
+            } else {
+                if out.len() - written < 6 { break }
+                out[written] = 92
+                out[written + 1] = 117
+                out[written + 2] = 48
+                out[written + 3] = 48
+                out[written + 4] = json_hex_digit(c >> 4)
+                out[written + 5] = json_hex_digit(c & 15)
+                written += 6
+            }
+        }
+        at += 1
+    }
+    position = at
+    return written
+}
+
+// Read a literal prefix in a record. The enclosing object or array checks
+// the separator. Zero-filled tail bytes cannot complete a truncated token.
+//iron:inline
+pub func json_record_literal(data: Bytes, at: Int) -> Int {
+    val word = data.load_u64_le_or(at, 0)
+    if (word & 0xffffffff) == 0x6c6c756e { return 0 }     // null
+    if (word & 0xffffffff) == 0x65757274 { return 2 }     // true
+    if (word & 0xffffffffff) == 0x65736c6166 { return 1 } // false
+    return -1
 }
 
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded

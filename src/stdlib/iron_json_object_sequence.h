@@ -386,19 +386,8 @@ json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject *object, si
             node->tag = Iron_JsonNode_TAG_Str;
             ++end;
         } else if (kind == 'n' || kind == 't' || kind == 'f') {
-            if (!extended && n - value < 5) break;
-            if (!memcmp(s + value, "null", 4)) {
-                node->tag = Iron_JsonNode_TAG_Null;
-                end = value + 4;
-            } else if (!memcmp(s + value, "true", 4)) {
-                node->tag = Iron_JsonNode_TAG_Bool;
-                node->data.Bool._0 = true;
-                end = value + 4;
-            } else if (!memcmp(s + value, "false", 5)) {
-                node->tag = Iron_JsonNode_TAG_Bool;
-                node->data.Bool._0 = false;
-                end = value + 5;
-            } else break;
+            end = value;
+            if (!json_record_store_literal(stream->data, &end, node)) break;
         } else if (kind >= '0' && kind <= '9') {
             end = value;
             int64_t magnitude = 0;
@@ -629,7 +618,6 @@ static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsign
     size_t p = *position;
     if (p >= stream->length) return false;
     const uint8_t *s = stream->bytes;
-    size_t left = stream->length - p;
     switch (s[p]) {
     case '{': return json_stream_nested_object(stream, position, depth, parent, out);
     case '[': return depth && json_stream_array(stream, position, depth, parent, out);
@@ -637,23 +625,8 @@ static bool json_stream_value(JsonObjectStream *stream, size_t *position, unsign
         if (!json_stream_string(stream, position, &out->node.data.Str._0)) return false;
         out->node.tag = Iron_JsonNode_TAG_Str;
         return true;
-    case 'n':
-        if (left < 4 || memcmp(s + p, "null", 4)) return false;
-        out->node.tag = Iron_JsonNode_TAG_Null;
-        *position += 4;
-        return true;
-    case 't':
-        if (left < 4 || memcmp(s + p, "true", 4)) return false;
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = true;
-        *position += 4;
-        return true;
-    case 'f':
-        if (left < 5 || memcmp(s + p, "false", 5)) return false;
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = false;
-        *position += 5;
-        return true;
+    case 'n': case 't': case 'f':
+        return json_record_store_literal(stream->data, position, &out->node);
     default:
         if ((unsigned)(s[p] - '0') > 9 && s[p] != '-') return false;
         if (json_record_short_number(s, stream->length, position, out)) return true;

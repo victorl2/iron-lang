@@ -25,6 +25,21 @@ static inline unsigned json_record_digits(const uint8_t *p) {
 static int64_t Iron_json_record_decimal(Iron_View_uint8_t data, int64_t start, uint64_t *magnitude,
                                         int64_t *exponent, bool *real, bool *negative);
 
+static int64_t Iron_json_record_literal(Iron_View_uint8_t data, int64_t at);
+
+static inline bool json_record_store_literal(Iron_View_uint8_t data, size_t *position, Iron_JsonNode *out) {
+    int64_t op = Iron_json_record_literal(data, (int64_t)*position);
+    if (op < 0) return false;
+    if (op == IRON_JSON_OP_NULL) {
+        out->tag = Iron_JsonNode_TAG_Null;
+    } else {
+        out->tag = Iron_JsonNode_TAG_Bool;
+        out->data.Bool._0 = op == IRON_JSON_OP_TRUE;
+    }
+    *position += op == IRON_JSON_OP_FALSE ? 5 : 4;
+    return true;
+}
+
 /* Materialize the classified decimal in its final DOM slot. The general
  * decoder handles long significands, subnormals and range errors. */
 static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *pos, Iron_Json *out) {
@@ -496,26 +511,8 @@ static bool json_record_value(JsonRecordLayout *layout, const JsonRecordNode *no
         *position = (size_t)at;
         return true;
     }
-    case 't':
-        if (n - p < 4 || memcmp(s + p, "true", 4))
-            return false;
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = true;
-        *position = p + 4;
-        return true;
-    case 'f':
-        if (n - p < 5 || memcmp(s + p, "false", 5))
-            return false;
-        out->node.tag = Iron_JsonNode_TAG_Bool;
-        out->node.data.Bool._0 = false;
-        *position = p + 5;
-        return true;
-    case 'n':
-        if (n - p < 4 || memcmp(s + p, "null", 4))
-            return false;
-        out->node.tag = Iron_JsonNode_TAG_Null;
-        *position = p + 4;
-        return true;
+    case 't': case 'f': case 'n':
+        return json_record_store_literal(layout->data, position, &out->node);
     default:
         return ((unsigned)(s[p] - '0') <= 9 || s[p] == '-') && json_record_number(layout, position, out);
     }

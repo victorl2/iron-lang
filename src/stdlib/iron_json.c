@@ -647,7 +647,7 @@ void Iron_jsonnative_shorter_shape(Iron_JsonObject *obj, int64_t count) {
     obj->keys.count = count;
 }
 
-static inline uint64_t json_special8(uint64_t w);
+static uint64_t Iron_json_special_word(uint64_t word);
 
 /* A max-length SSO string needs its flag byte for the C terminator. Check
  * the actual 23 bytes before accepting their unescaped JSON spelling. */
@@ -657,7 +657,7 @@ static inline bool json_plain_full_sso(const Iron_String *key) {
     memcpy(&first, key->sso.data, 8);
     memcpy(&middle, key->sso.data + 8, 8);
     memcpy(&last, key->sso.data + IRON_STRING_SSO_MAX - 8, 8);
-    return !(json_special8(first) | json_special8(middle) | json_special8(last));
+    return !(Iron_json_special_word(first) | Iron_json_special_word(middle) | Iron_json_special_word(last));
 }
 
 int64_t Iron_jsonnative_key_end(Iron_View_uint8_t bytes, int64_t position, Iron_JsonObject *obj, int64_t field) {
@@ -793,43 +793,15 @@ Iron_String Iron_jsonnative_error_text(int64_t code) {
 
 /* ── UTF-8 ──────────────────────────────────────────────────────────────── */
 
-/* Length of the well-formed UTF-8 sequence starting at p[i] (first byte
- * >= 0x80), or 0 when it is ill-formed (Unicode Table 3-7: no overlongs,
- * no surrogates, nothing above U+10FFFF). */
-static size_t json_utf8_len(const unsigned char *p, size_t i, size_t len) {
-    unsigned char c = p[i];
-    if (c >= 0xC2 && c <= 0xDF) {
-        if (i + 1 < len && (p[i + 1] & 0xC0) == 0x80) return 2;
-        return 0;
-    }
-    if (c >= 0xE0 && c <= 0xEF) {
-        if (i + 2 >= len) return 0;
-        unsigned char c1 = p[i + 1], c2 = p[i + 2];
-        if ((c2 & 0xC0) != 0x80) return 0;
-        if (c == 0xE0) { if (c1 < 0xA0 || c1 > 0xBF) return 0; }
-        else if (c == 0xED) { if (c1 < 0x80 || c1 > 0x9F) return 0; }
-        else if ((c1 & 0xC0) != 0x80) return 0;
-        return 3;
-    }
-    if (c >= 0xF0 && c <= 0xF4) {
-        if (i + 3 >= len) return 0;
-        unsigned char c1 = p[i + 1], c2 = p[i + 2], c3 = p[i + 3];
-        if ((c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return 0;
-        if (c == 0xF0) { if (c1 < 0x90 || c1 > 0xBF) return 0; }
-        else if (c == 0xF4) { if (c1 < 0x80 || c1 > 0x8F) return 0; }
-        else if ((c1 & 0xC0) != 0x80) return 0;
-        return 4;
-    }
-    return 0;
+static int64_t Iron_json_utf8_width(Iron_View_uint8_t data, int64_t position, int64_t limit);
+
+int64_t Iron_jsonnative_utf8_width(Iron_View_uint8_t data, int64_t position, int64_t limit) {
+    return Iron_json_utf8_width(data, position, limit);
 }
 
-/* Bytes of w that are '"', '\\', < 0x20 or >= 0x80 (nonzero when any). */
-static inline uint64_t json_special8(uint64_t w) {
-    const uint64_t ones = 0x0101010101010101ULL, high = 0x8080808080808080ULL;
-    uint64_t q = w ^ (ones * '"');
-    uint64_t b = w ^ (ones * '\\');
-    uint64_t r = ((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w) | w;
-    return r & high;
+static inline size_t json_utf8_len(const uint8_t *bytes, size_t position, size_t length) {
+    Iron_View_uint8_t data = {(uint8_t *)bytes, (int64_t)length};
+    return (size_t)Iron_json_utf8_width(data, (int64_t)position, (int64_t)length);
 }
 
 /* ── Scanner ────────────────────────────────────────────────────────────── */
@@ -948,7 +920,7 @@ static int js_string(JsonScan *j, int64_t op) {
         while (i + 8 <= len) {
             uint64_t w;
             memcpy(&w, p + i, 8);
-            if (json_special8(w)) break;
+            if (Iron_json_special_word(w)) break;
             i += 8;
         }
         if (i >= len) { js_fail(j, IRON_ERR_JSON_SYNTAX, j->pos, "unterminated string"); return 0; }
@@ -1053,7 +1025,7 @@ static int js_string(JsonScan *j, int64_t op) {
             if (len - r >= 8) {
                 uint64_t block;
                 memcpy(&block, p + r, 8);
-                if (!json_special8(block)) { r += 8; continue; }
+                if (!Iron_json_special_word(block)) { r += 8; continue; }
             }
             unsigned char d = p[r];
             if (d == '"' || d == '\\' || d < 0x20 || d >= 0x80) break;
@@ -1100,7 +1072,7 @@ static inline uint64_t json_copy_ascii8(char *dst, const uint8_t *src) {
     uint64_t block;
     memcpy(&block, src, 8);
     memcpy(dst, &block, 8);
-    return json_special8(block);
+    return Iron_json_special_word(block);
 }
 
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
@@ -1134,7 +1106,7 @@ Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         live = __builtin_bswap64(live);
 #endif
-        special = json_special8(short_bytes) & live;
+        special = Iron_json_special_word(short_bytes) & live;
     }
     if (!special && n != IRON_STRING_SSO_MAX) out.heap.flags |= IRON_STRING_JSON_PLAIN;
     if (n > IRON_STRING_SSO_MAX)
@@ -1172,7 +1144,7 @@ static inline int64_t json_plain_stop(Iron_View_uint8_t bytes, size_t i, bool *a
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         w = __builtin_bswap64(w);
 #endif
-        uint64_t special = json_special8(w);
+        uint64_t special = Iron_json_special_word(w);
         if (!special) i += 8;
         else {
             i += (unsigned)__builtin_ctzll(special) >> 3;
@@ -1314,7 +1286,7 @@ static inline bool json_inline_string(const uint8_t *p, size_t start, size_t *ne
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         word = __builtin_bswap64(word);
 #endif
-        uint64_t stop_bits = json_special8(word);
+        uint64_t stop_bits = Iron_json_special_word(word);
         if (stop_bits) {
             unsigned lane = (unsigned)__builtin_ctzll(stop_bits) >> 3;
             at += lane;
@@ -2385,76 +2357,28 @@ static void jw_newline(JsonWriter *w, size_t depth) {
     w->output.length += (int64_t)k + 1;
 }
 
-static const char json_hex[] = "0123456789abcdef";
+static int64_t Iron_json_quote_chunk(Iron_View_uint8_t data, int64_t *position,
+                                     Iron_View_uint8_t output, bool valid_utf8);
 
-static size_t json_escape_byte(unsigned c, char *esc) {
-    size_t n = 2;
-    esc[0] = '\\';
-    switch (c) {
-        case '"':  esc[1] = '"';  break;
-        case '\\': esc[1] = '\\'; break;
-        case '\n': esc[1] = 'n';  break;
-        case '\r': esc[1] = 'r';  break;
-        case '\t': esc[1] = 't';  break;
-        case '\b': esc[1] = 'b';  break;
-        case '\f': esc[1] = 'f';  break;
-        default:
-            if (c >= 0x80) {
-                memcpy(esc, "\xEF\xBF\xBD", 3); /* malformed UTF-8 */
-                n = 3;
-            } else {
-                memcpy(esc + 1, "u00", 3);
-                esc[4] = json_hex[c >> 4]; esc[5] = json_hex[c & 15];
-                n = 6;
-            }
-    }
-    return n;
-}
-
-/* Append a quoted string. Reserve for unescaped input once; only escapes
- * can expand the output, so only they can invalidate the destination. */
 static void jw_quote(Iron_SBRT *sb, const unsigned char *p, size_t len) {
+    Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)len};
     iron_sb_reserve(sb, (int64_t)len + 2);
-    char *dst = (char *)(uintptr_t)sb->data + sb->length;
-    *dst++ = '"';
-    size_t i = 0;
-    while (i < len) {
-        while (len - i >= 8) {
-            uint64_t block;
-            memcpy(&block, p + i, 8);
-            if (json_special8(block)) break;
-            memcpy(dst, &block, 8);
-            dst += 8;
-            i += 8;
+    ((char *)(uintptr_t)sb->data)[sb->length++] = '"';
+    int64_t at = 0;
+    while (at < data.len) {
+        Iron_View_uint8_t out = {(uint8_t *)(uintptr_t)sb->data + sb->length, sb->capacity - sb->length - 1};
+        sb->length += Iron_json_quote_chunk(data, &at, out, false);
+        if (at < data.len) {
+            int64_t extra = data.len - at + 6;
+            int64_t available = (int64_t)UINT32_MAX - 1 - sb->length;
+            if (extra > available) extra = available;
+            if (extra <= sb->capacity - sb->length) iron_oom_abort("JSON string exceeds maximum size");
+            iron_sb_reserve(sb, extra);
         }
-        if (i == len) break;
-        unsigned char c = p[i++];
-        if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
-            *dst++ = (char)c;
-            continue;
-        }
-        if (c >= 0x80) {
-            size_t n = json_utf8_len(p, i - 1, len);
-            if (n) {
-                memcpy(dst, p + i - 1, n);
-                dst += n;
-                i += n - 1;
-                continue;
-            }
-        }
-        char esc[6];
-        size_t n = json_escape_byte(c, esc);
-        sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
-        iron_sb_reserve(sb, (int64_t)(len - i) + (int64_t)n + 1);
-        dst = (char *)(uintptr_t)sb->data + sb->length;
-        memcpy(dst, esc, n);
-        dst += n;
     }
-    *dst++ = '"';
-    sb->length = (int64_t)((uintptr_t)dst - (uintptr_t)sb->data);
+    ((char *)(uintptr_t)sb->data)[sb->length++] = '"';
 }
 
-static uint64_t Iron_json_quote_escape_mask(Iron_View_uint8_t data);
 
 /* A whole tree determines its own separators. Borrow its current node
  * ranges while the root is live, including mutable containers shared with
@@ -2510,7 +2434,7 @@ static __attribute__((noinline)) char *compact_slow_string(Compact *w, char *dst
         memcpy(&first, s->sso.data, 8);
         memcpy(&middle, s->sso.data + 8, 8);
         memcpy(&last, s->sso.data + n - 8, 8);
-        if (!(json_special8(first) | json_special8(middle) | json_special8(last))) {
+        if (!(Iron_json_special_word(first) | Iron_json_special_word(middle) | Iron_json_special_word(last))) {
             *dst++ = '"';
             memcpy(dst, s->sso.data, sizeof s->sso.data);
             dst += n;
@@ -2538,30 +2462,14 @@ static __attribute__((noinline)) char *compact_valid_string(Compact *w, char *ds
     dst = compact_ensure(w, dst, (int64_t)n + 4);
     if (!dst) return NULL;
     *dst++ = '"';
-    size_t i = 0;
-    while (i < n) {
-        while (n - i >= 16) {
-            Iron_View_uint8_t block = {(uint8_t *)p + i, 16};
-            uint64_t special = Iron_json_quote_escape_mask(block);
-            if (special) {
-                memcpy(dst, p + i, 16);
-                unsigned plain = (unsigned)__builtin_ctzll(special);
-                dst += plain;
-                i += plain;
-                break;
-            }
-            memcpy(dst, p + i, 16);
-            dst += 16;
-            i += 16;
-        }
-        if (i == n) break;
-        unsigned c = p[i++];
-        if (c >= 32 && c != 34 && c != 92) {
-            *dst++ = (char)c;
-        } else {
-            dst = compact_ensure(w, dst, (int64_t)(n - i) + 10);
+    Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)n};
+    int64_t at = 0;
+    while (at < data.len) {
+        Iron_View_uint8_t out = {(uint8_t *)dst, (int64_t)(w->end - dst) - 2};
+        dst += Iron_json_quote_chunk(data, &at, out, true);
+        if (at < data.len) {
+            dst = compact_grow(w, dst, data.len - at + 7);
             if (!dst) return NULL;
-            dst += json_escape_byte(c, dst);
         }
     }
     *dst++ = '"';
