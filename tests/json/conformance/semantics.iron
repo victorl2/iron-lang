@@ -650,16 +650,33 @@ func compiled_records(t: Tally) {
     val nested = records + changed_child + "," + row + "]}"
     var left = Json.null()
     var right = Json.null()
+    var replacement: weak rc JsonObject = weak rc null
     {
         val document = parsed(nested)
         val rows = document.get("records")
         left = rows.at(38).get("payload").get("xy")
         right = rows.at(39).get("payload").get("xy")
+        val pair = rows.at(40).get("payload").get("xy")
+        val member = Json.obj()
+        member.set("marker", Json.int(81))
+        match member.node {
+            JsonNode.Obj(o) -> { replacement = o.downgrade() }
+            else -> {}
+        }
+        match pair.node {
+            JsonNode.Obj(o) -> { o.keys[0] = long_key }
+            else -> {}
+        }
+        pair.set(long_key, member)
+        ok(t, "numeric record pair accepts a heap key and an object", pair.len() == 2 and
+           pair.get(long_key).get("marker").int_or(0) == 81, "a mutation keeps the original two member slots")
         val changed_value = rows.at(71).get("payload").get("xy").get("y")
         ok(t, "nested records retain the current type of each child", rows.len() == 73 and
            changed_value.at(0).get("extra").int_or(0) == 17 and rows.at(72).get("payload").get("xy").get("y").int_or(0) == 21,
            "an array in a previously numeric member, followed by the original shape")
     }
+    ok(t, "releasing an edited numeric pair releases the replacement", replacement.upgrade() == null,
+       "the pair inspects its current members before releasing their ownership")
     left.set("y", Json.int(47))
     right.set("marker", Json.bool(true))
     ok(t, "children from different record rows retain their own storage", left.get("y").int_or(0) == 47 and

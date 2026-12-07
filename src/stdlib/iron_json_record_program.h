@@ -27,8 +27,22 @@ typedef struct {
     Iron_String decoded;
     uint8_t length;
 } JsonProgramText;
+/* An originally numeric pair can be edited or its lists moved before
+ * release. Inspect the current two members before taking the scalar path. */
+static void json_drop_record_pair(void *cell) {
+    Iron_JsonObject *object = cell;
+    if (json_original_lists(object, 2) &&
+        !((object->keys.items[0].heap.flags | object->keys.items[1].heap.flags) & 1u) &&
+        (unsigned)(object->values.items[0].node.tag | object->values.items[1].node.tag) < Iron_JsonNode_TAG_Str) {
+        iron_rc_finish_inline_lists(cell, 2);
+        return;
+    }
+    json_drop_packed_object(cell);
+}
+
 typedef struct {
     const JsonRecordNode *node;
+    void (*drop)(void *);
     uint16_t cell_offset, keys_offset, values_offset, parent_value_offset;
 } JsonProgramObject;
 typedef struct {
@@ -65,6 +79,10 @@ static bool json_program_shape(JsonRecordLayout *layout, JsonRecordProgram *prog
     JsonProgramObject *object = &program->object[id];
     *object = (JsonProgramObject){.node = node, .cell_offset = (uint16_t)program->width,
                                   .keys_offset = (uint16_t)keys, .values_offset = (uint16_t)values};
+    object->drop = json_drop_packed_object;
+    if (node->count == 2 && node[1].kind < Iron_JsonNode_TAG_Str &&
+        layout->nodes[node[1].next].kind < Iron_JsonNode_TAG_Str)
+        object->drop = json_drop_record_pair;
     if (id)
         object->parent_value_offset =
             (uint16_t)(program->object[parent].values_offset + field * sizeof(Iron_Json));
@@ -344,7 +362,7 @@ static unsigned char *json_program_allocate(JsonRecordLayout *layout, const Json
         const JsonProgramObject *shape = &program->object[i];
         Iron_JsonObject *object = iron_rc_init_page_cell((char *)raw + shape->cell_offset,
                                                          layout->allocation.window.page, sizeof(*object),
-                                                         2, json_drop_packed_object);
+                                                         2, shape->drop);
         object->keys.items = (void *)(raw + shape->keys_offset);
         ((void **)object->keys.items)[-1] = object;
         object->values.items = (void *)(raw + shape->values_offset);

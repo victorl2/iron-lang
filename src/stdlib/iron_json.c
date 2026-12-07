@@ -146,6 +146,18 @@ static void json_drop_children(Iron_List_Iron_Json list) {
             continue;
         }
         Iron_Json *last = &top->items[top->count - 1];
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__wasm__)
+        /* The list owns these references. Only prefetch immutable header
+         * addresses and the public object itself before its turn to drop. */
+        if (top->count >= 16 && last[-3].node.tag == Iron_JsonNode_TAG_Obj) {
+            Iron_JsonObject *next = last[-3].node.data.Obj._0;
+            if (next) {
+                __builtin_prefetch(iron_rc_header_of(next), 0, 3);
+                __builtin_prefetch(next, 0, 3);
+                __builtin_prefetch(&next->values.storage_align, 0, 3);
+            }
+        }
+#endif
         if (last->node.tag == Iron_JsonNode_TAG_Arr && top->count >= 2) {
             size_t done = json_release_pair_run(last, (size_t)top->count);
             if (done) {
@@ -516,9 +528,13 @@ static void json_drop_packed_object(void *p) {
         ((void **)obj->keys.items)[-1] == p && ((void **)obj->values.items)[-1] == p) {
         ++json_object_drop_depth;
         JsonStringPageRefs refs = {0};
-        for (int64_t i = 0; i < obj->keys.count; i++) json_drop_member_string(&refs, &obj->keys.items[i]);
-        for (int64_t i = 0; i < obj->values.count; i++) {
-            Iron_JsonNode *node = &obj->values.items[i].node;
+        Iron_String *keys = obj->keys.items;
+        const int64_t key_count = obj->keys.count;
+        for (int64_t i = 0; i < key_count; ++i) json_drop_member_string(&refs, &keys[i]);
+        Iron_Json *values = obj->values.items;
+        const int64_t value_count = obj->values.count;
+        for (int64_t i = 0; i < value_count; ++i) {
+            Iron_JsonNode *node = &values[i].node;
             switch (node->tag) {
             case Iron_JsonNode_TAG_Str: json_drop_member_string(&refs, &node->data.Str._0); break;
             case Iron_JsonNode_TAG_Arr: iron_rc_release(node->data.Arr._0); break;
