@@ -1847,7 +1847,8 @@ if(UNIX)
     add_test(NAME test_borrow_cost
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
-            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 --max-pass-ms 250)
+            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 --max-pass-ms 250
+            --max-warm-ratio 1.25 --max-cold-ratio 1.75)
     set_tests_properties(test_borrow_cost PROPERTIES
         LABELS "integration;borrow" TIMEOUT 300
         PASS_REGULAR_EXPRESSION "total: check off"

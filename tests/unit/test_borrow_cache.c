@@ -40,6 +40,7 @@ void setUp(void) {
     snprintf(table_path, sizeof(table_path), "%s/table-v1.bin", dir);
     remove(table_path);
     iron_borrow_cache_config_set_dir(dir);
+    iron_borrow_cache_config_set_min_funcs(0);
 }
 
 void tearDown(void) {
@@ -102,6 +103,7 @@ static Iron_BorrowResult *run_and_compare(const char *src) {
     Iron_BorrowResult *plain = run(src);
     iron_borrow_cache_config_reset();
     iron_borrow_cache_config_set_dir(dir);
+    iron_borrow_cache_config_set_min_funcs(0);
     TEST_ASSERT_FALSE(plain->cached);
     TEST_ASSERT_EQUAL_INT(0, plain->loaded);
 
@@ -667,6 +669,37 @@ static char *report_json(const Iron_BorrowResult *res) {
     return buf;
 }
 
+/* A table on disk costs a fixed read and write and a key per function:
+ * a small program keeps none, and its results are the same. */
+void test_small_program_keeps_no_table_on_disk(void) {
+    iron_borrow_cache_config_set_min_funcs(IRON_BORROW_CACHE_MIN_FUNCS);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_CACHE_MIN_FUNCS, iron_borrow_cache_min_funcs());
+
+    static char src[IRON_BORROW_CACHE_MIN_FUNCS * 48 + 64];
+    size_t at = 0;
+    for (int i = 0; i < IRON_BORROW_CACHE_MIN_FUNCS - 1; i++)
+        at += (size_t)snprintf(src + at, sizeof(src) - at, "func f%d() -> Int {\n    return %d\n}\n",
+                               i, i);
+    Iron_BorrowResult *res = run(src);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_FALSE(res->cached);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_CACHE_MIN_FUNCS - 1, res->analyzed);
+    TEST_ASSERT_EQUAL_INT(-1, (int)file_size(table_path));
+
+    /* One more function and the table is used. */
+    snprintf(src + at, sizeof(src) - at, "func last() -> Int {\n    return 0\n}\n");
+    res = run(src);
+    TEST_ASSERT_TRUE(res->cached);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_CACHE_MIN_FUNCS, res->analyzed);
+    res = run(src);
+    TEST_ASSERT_TRUE(res->cached);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_CACHE_MIN_FUNCS, res->loaded);
+    TEST_ASSERT_EQUAL_INT(0, res->analyzed);
+
+    /* The language server's table has no file to read or write. */
+    TEST_ASSERT_TRUE(run_lsp("func one() -> Int {\n    return 1\n}\n")->cached);
+}
+
 void test_report_shows_the_counts_only_with_a_cache(void) {
     run(SRC);
     char *warm = report_json(run(SRC));
@@ -702,6 +735,7 @@ int main(void) {
     RUN_TEST(test_damaged_table_is_ignored_and_rewritten);
     RUN_TEST(test_another_rules_version_misses);
     RUN_TEST(test_language_server_keeps_results_in_memory);
+    RUN_TEST(test_small_program_keeps_no_table_on_disk);
     RUN_TEST(test_report_shows_the_counts_only_with_a_cache);
     return UNITY_END();
 }

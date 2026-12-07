@@ -5393,7 +5393,9 @@ its summary changed. Comments and layout are not an edit. The result is
 the same with and without the stored results; `--no-borrow-cache`, accepted
 by `iron check`, `build`, `run` and `test`, ignores them, and with them
 `--report-borrow` ends with how many functions were analyzed and how many
-were loaded. A single file given to `ironc` stores nothing.
+were loaded. A single file given to `ironc` stores nothing, and neither
+does a package of fewer than 64 functions: there the stored results would
+cost more to read and write than analyzing again.
 `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles

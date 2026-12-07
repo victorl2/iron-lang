@@ -27,7 +27,9 @@
  * Where the results are kept:
  *   - a package build or check: one table file in the directory `iron`
  *     names with `--borrow-cache-dir` (target/.iron-cache/borrow/), read
- *     once, and written to a temporary file and renamed when it changed;
+ *     once, and written to a temporary file and renamed when it changed.
+ *     A program of fewer than IRON_BORROW_CACHE_MIN_FUNCS functions keeps
+ *     none: there the table costs more than it saves;
  *   - one file given to `ironc`: nowhere, every function is analyzed;
  *   - the language server: a table in memory, shared by its analysis
  *     threads. It never reads or writes a file.
@@ -62,6 +64,19 @@ void iron_borrow_cache_config_set_dir(const char *dir);
 /* `--no-borrow-cache`: nothing is read or written, on disk or in memory. */
 void iron_borrow_cache_config_disable(void);
 
+/* A program with fewer functions than this keeps no table on disk. Making
+ * the keys costs about a quarter of running the rules, and reading and
+ * writing the file a fixed tenth of a millisecond, so below a few dozen
+ * functions the table cannot pay for itself (docs/dev/BORROW-CHECK.md,
+ * "Cost"). The results are the same either way. */
+#define IRON_BORROW_CACHE_MIN_FUNCS 64
+
+/* The number in force: the one set here, else the environment variable
+ * IRON_BORROW_CACHE_MIN_FUNCS (the tests of the cache set 0), else the
+ * default. A negative `n` goes back to that. */
+int iron_borrow_cache_min_funcs(void);
+void iron_borrow_cache_config_set_min_funcs(int n);
+
 typedef struct Iron_BorrowKeys Iron_BorrowKeys;
 
 /* ── One run of the pass ─────────────────────────────────────────────────── */
@@ -69,8 +84,10 @@ typedef struct Iron_BorrowKeys Iron_BorrowKeys;
 typedef struct Iron_BorrowCache Iron_BorrowCache;
 
 /* The cache this run uses, or NULL when it uses none. `in_memory`: the
- * language server's table; the directory is then ignored. */
-Iron_BorrowCache *iron_borrow_cache_open(bool in_memory);
+ * language server's table; the directory is then ignored. `funcs`: how
+ * many functions with a body the program has; with fewer than
+ * iron_borrow_cache_min_funcs() no table on disk is used. */
+Iron_BorrowCache *iron_borrow_cache_open(bool in_memory, int funcs);
 
 /* The violations stored under `key` (the key of unit `u` of `keys`), copied
  * into `arena` with their positions moved to where `fn` is now. False on a
