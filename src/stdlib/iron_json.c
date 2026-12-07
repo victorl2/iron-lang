@@ -2825,6 +2825,122 @@ static inline char *compact_pair_number(char *dst, const Iron_JsonNode *node) {
     return dst + json_fmt_float(value, dst);
 }
 
+#if defined(__SIZEOF_INT128__) && !defined(IRON_SIMD_SCALAR)
+typedef struct {
+    uint64_t power, mask, half_ulp, next_ten, midpoint;
+    unsigned shift;
+    int decimal;
+} JsonPairScale;
+
+static bool json_pair_scale(unsigned exponent, JsonPairScale *scale) {
+    static const uint64_t powers_of_five[] = {
+        UINT64_C(1), UINT64_C(5), UINT64_C(25), UINT64_C(125),
+        UINT64_C(625), UINT64_C(3125), UINT64_C(15625), UINT64_C(78125),
+        UINT64_C(390625), UINT64_C(1953125), UINT64_C(9765625), UINT64_C(48828125),
+        UINT64_C(244140625), UINT64_C(1220703125), UINT64_C(6103515625), UINT64_C(30517578125),
+        UINT64_C(152587890625), UINT64_C(762939453125), UINT64_C(3814697265625), UINT64_C(19073486328125),
+        UINT64_C(95367431640625), UINT64_C(476837158203125), UINT64_C(2384185791015625), UINT64_C(11920928955078125),
+        UINT64_C(59604644775390625)
+    };
+    unsigned width = 1075u - exponent;
+    if (width < 4 || width > 79) return false;
+    /* ceil(width * log10(2)) for this range. One scaled ulp is at least
+     * one decimal unit and less than ten. The product below fits 128 bits. */
+    unsigned places = (width * 1233u >> 12) + 1;
+    unsigned shift = width - places;
+    uint64_t unit = UINT64_C(1) << shift;
+    uint64_t power = powers_of_five[places];
+    *scale = (JsonPairScale){.power = power, .mask = unit - 1, .half_ulp = power >> 1,
+                             .next_ten = 10 * unit, .midpoint = unit >> 1,
+                             .shift = shift, .decimal = -(int)places};
+    return true;
+}
+
+/* For a normal, non-power-of-two input, both binary neighbors are one
+ * ulp away. Multiplying the significand by 5^places gives the exact scaled
+ * decimal numerator. Test the two adjacent multiples of ten first. At most
+ * one lies in the binary rounding interval, whose doubled radius is odd.
+ * Otherwise the nearest integer gives the shortest rounded significand. */
+static inline uint64_t json_pair_digits(uint64_t bits, const JsonPairScale *scale) {
+    uint64_t mantissa = (bits & ((UINT64_C(1) << 52) - 1)) | (UINT64_C(1) << 52);
+    __uint128_t product = (__uint128_t)mantissa * scale->power;
+    uint64_t integer = (uint64_t)(product >> scale->shift);
+    uint64_t fraction = (uint64_t)product & scale->mask;
+    uint64_t last = integer % 10;
+    uint64_t distance = (last << scale->shift) | fraction;
+    bool lower = distance <= scale->half_ulp;
+    bool upper = scale->next_ten - distance <= scale->half_ulp;
+    uint64_t shorter = integer - last + 10 * (uint64_t)upper;
+    bool round_up = fraction > scale->midpoint ||
+                    (fraction == scale->midpoint && (integer & 1));
+    return lower || upper ? shorter : integer + round_up;
+}
+
+static inline size_t json_write_pair_digits(char *out, uint64_t sig, int decimal, bool negative) {
+#if defined(__SSE2__) && defined(__x86_64__)
+    /* Every scaled significand contains sixteen or seventeen digits.
+     * Format four independent groups, then insert the point into the
+     * leading word without rereading the newly written output. */
+    uint32_t high = (uint32_t)(sig / UINT64_C(100000000));
+    uint32_t low = (uint32_t)sig - high * UINT32_C(100000000);
+    unsigned extra = high >= 100000000u;
+    unsigned lead = high / 100000000u;
+    unsigned whole = (unsigned)(16 + decimal + (int)extra);
+    if (whole >= 1 && whole <= 7) {
+        high -= lead * 100000000u;
+        unsigned a = high / 10000, c = low / 10000;
+        __m128i digits = _mm_setr_epi32((int)json_digits4[a], (int)json_digits4[high - a * 10000],
+                                       (int)json_digits4[c], (int)json_digits4[low - c * 10000]);
+        unsigned nonzero = ~(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(digits, _mm_set1_epi8('0'))) & 0xffff;
+        unsigned count = nonzero ? extra + 32 - (unsigned)__builtin_clz(nonzero) : extra;
+        if (count > whole) {
+            *out = '-';
+            char *number = out + negative;
+            _mm_storeu_si128((__m128i *)(number + extra + 1), digits);
+            uint64_t prefix = (uint64_t)_mm_cvtsi128_si64(digits);
+            if (extra) prefix = (prefix << 8) | ('0' + lead);
+            unsigned shift = 8 * whole;
+            uint64_t mask = (UINT64_C(1) << shift) - 1;
+            uint64_t dotted = (prefix & mask) | ((prefix & ~mask) << 8) | ((uint64_t)'.' << shift);
+            memcpy(number, &dotted, sizeof dotted);
+            return negative + count + 1;
+        }
+    }
+#endif
+    return json_write_significand(out, sig, decimal, negative);
+}
+
+/* Read each live pair before reusing the preceding exponents' scales.
+ * A changed tag, arity or exponent resumes in the ordinary array walker. */
+static __attribute__((noinline)) char *compact_scaled_pairs(Compact *w, char *dst, const Iron_Json **next,
+                                                            const Iron_Json *end, uint64_t a, uint64_t b) {
+    unsigned ea = (unsigned)((a >> 52) & 2047), eb = (unsigned)((b >> 52) & 2047);
+    JsonPairScale left, right;
+    if (!json_pair_scale(ea, &left) || !json_pair_scale(eb, &right)) return dst;
+    const Iron_Json *p = *next;
+    while ((a << 12) && (b << 12)) {
+        uint64_t x = json_pair_digits(a, &left), y = json_pair_digits(b, &right);
+        dst = compact_ensure(w, dst, 83);
+        if (!dst) return NULL;
+        *dst++ = '[';
+        dst += json_write_pair_digits(dst, x, left.decimal, a >> 63);
+        *dst++ = ',';
+        dst += json_write_pair_digits(dst, y, right.decimal, b >> 63);
+        *dst++ = ']';
+        *dst++ = ',';
+        if (++p == end || p->node.tag != Iron_JsonNode_TAG_Arr) break;
+        const Iron_List_Iron_Json *list = &p->node.data.Arr._0->items;
+        if (list->count != 2 || list->items[0].node.tag != Iron_JsonNode_TAG_Float ||
+            list->items[1].node.tag != Iron_JsonNode_TAG_Float) break;
+        memcpy(&a, &list->items[0].node.data.Float._0, sizeof a);
+        memcpy(&b, &list->items[1].node.data.Float._0, sizeof b);
+        if (((a >> 52) & 2047) != ea || ((b >> 52) & 2047) != eb) break;
+    }
+    *next = p;
+    return dst;
+}
+#endif
+
 /* Consume adjoining arrays of two numbers using their live element tags. */
 static __attribute__((noinline)) char *compact_pair_run(Compact *w, char *dst,
                                                         const Iron_Json **next,
@@ -2837,6 +2953,17 @@ static __attribute__((noinline)) char *compact_pair_run(Compact *w, char *dst,
         const Iron_JsonNode *second = &inner->items[1].node;
         if ((first->tag != Iron_JsonNode_TAG_Float && first->tag != Iron_JsonNode_TAG_Int) ||
             (second->tag != Iron_JsonNode_TAG_Float && second->tag != Iron_JsonNode_TAG_Int)) break;
+#if defined(__SIZEOF_INT128__) && !defined(IRON_SIMD_SCALAR)
+        if (first->tag == Iron_JsonNode_TAG_Float && second->tag == Iron_JsonNode_TAG_Float && end - p >= 3) {
+            uint64_t a, b;
+            memcpy(&a, &first->data.Float._0, sizeof a);
+            memcpy(&b, &second->data.Float._0, sizeof b);
+            const Iron_Json *before = p;
+            dst = compact_scaled_pairs(w, dst, &p, end, a, b);
+            if (!dst) return NULL;
+            if (p != before) continue;
+        }
+#endif
         dst = compact_ensure(w, dst, 83);
         if (!dst) return NULL;
         *dst++ = '[';
