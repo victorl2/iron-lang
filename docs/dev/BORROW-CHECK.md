@@ -133,7 +133,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
 | B7 | a second binding of the same `rc` handle; closures, interface values and generic values count as safe to share |
-| reach | nothing known: inserted calls are followed by type (below), which over-counts |
+| reach | the `drop` and `copy` blocks and the private `hash` and `equals` of a type that comes from a library stub: a stub lists only public functions and methods, so nothing states what those blocks reach. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## The editor
 

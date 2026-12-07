@@ -1837,6 +1837,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
         PASS_REGULAR_EXPRESSION "borrow_corpora OK")
 
+    # The result cache against the same files (#959): a check without the
+    # cache, a cold one and a warm one show the same thing.
+    add_test(NAME test_borrow_cache_whole_corpus
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} --cache-parity)
+    set_tests_properties(test_borrow_cache_whole_corpus PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
+        PASS_REGULAR_EXPRESSION "borrow_cache_parity OK")
+
     add_test(NAME test_local_ci_contract
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_local_ci_contract.py

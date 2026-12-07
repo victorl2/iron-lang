@@ -3,6 +3,8 @@
 #   borrow_accept/  programs every rule accepts under --borrow-check=strict
 #   borrow_stdlib/  programs that import the standard library; no function of
 #                   the library may be stamped unverified
+#   every fixture the older checks reject (E0369, E0328, E0286) draws no
+#                   second error from the borrow rules
 # The rejecting corpus is tests/compile_fail/borrow, run by run_tests.sh.
 # Usage: borrow_corpus.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -25,4 +27,18 @@ for f in "${TESTS}"/integration/borrow_stdlib/*.iron; do
     [ -z "${bad}" ] || { echo "${bad}"; fail "unverified standard library functions (${f})"; }
 done
 
-echo "borrow_corpus OK (${count} accepted)"
+# A store the older checks already reject (a view kept, E0369; a list
+# aliased, E0328; a nocopy value captured, E0286) is reported once: the
+# borrow rules add nothing to it (#963).
+older=0
+while IFS= read -r exp; do
+    f="${exp%.expected}.iron"
+    [ -f "${f}" ] || continue
+    out="$("${IRONC}" check "${f}" --borrow-check=on 2>&1)"
+    grep -qE 'E0369|E0328|E0286' <<< "${out}" || continue
+    grep -qE 'E037[4-9]|E038[01]' <<< "${out}" && { echo "${out}"; fail "reported twice: ${f}"; }
+    older=$((older + 1))
+done < <(grep -rlE 'E0369|E0328|E0286' "${TESTS}" --include='*.expected')
+[ "${older}" -gt 10 ] || fail "only ${older} fixtures of the older checks found"
+
+echo "borrow_corpus OK (${count} accepted, ${older} reported once)"

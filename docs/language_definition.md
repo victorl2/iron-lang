@@ -3801,7 +3801,10 @@ and `hash` and `equals` of the key of a `Map` or a `Set`. For the last
 three there is no call in the source, so a function is taken to reach the
 blocks of every type one of its expressions has, looking through fields,
 elements, payloads and handles. That may be more than what runs, never
-less. The error is then reported at the first such expression:
+less. The blocks of a type that comes from a library's stub are the
+exception: a stub lists public functions and methods only, so they are
+outside the claim, like foreign code. The error is reported at the first
+such expression:
 
 ```text
 error[E0381]: the compiler runs `Res.drop` for a value used here, and it can reach `bad_read`, which is not verified

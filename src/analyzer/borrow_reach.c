@@ -24,6 +24,8 @@
  * where it is the key of a Map or a Set. For these a function reaches the
  * blocks of every type one of its expressions has, looking through
  * fields, elements, payloads and handles: more than what runs, never less.
+ * A type read from a library stub has no such blocks in the stub, so
+ * those are not followed.
  *
  * Nothing here is cached: it reads only stamps and is one walk of each
  * body. E0381 is not a property of the function's own body, so it does not
