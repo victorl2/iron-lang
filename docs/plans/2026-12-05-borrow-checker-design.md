@@ -241,10 +241,13 @@ track for it. A second `await` or `take()` on a handle stays `E0325`,
 which is an error on every build.
 
 **B3. No structural change while borrowed.** A list may not be structurally
-changed while a loan of its elements is live. A binding that holds a
-nullable, an enum or an interface value may not be reassigned while a loan
-into its payload is live. This is iterator invalidation and replaces the
-`list changed while a pointer to one of its elements is in use` abort.
+changed while a loan of its elements is live, by the function itself or by
+one it calls. A binding that holds a nullable may not be set to a value
+that may be null while a loan into its payload is live. Only a nullable has
+a payload that can be pointed into: the payload of an enum is reached by a
+`match`, which binds copies, and an interface value has no fields. This is
+iterator invalidation and replaces the `list changed while a pointer to one
+of its elements is in use` abort.
 
 **B4. Long-lived places hold only static loans.** A global, a field of an
 `rc` object, a channel, a closure that escapes and a task that is not surely

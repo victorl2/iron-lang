@@ -130,7 +130,8 @@ void iron_borrow_rule_loans(Iron_BorrowFunc *fn, Iron_Program *program,
 /* B3: a list is not added to, removed from or replaced while a `for` loop
  * over it runs or a call holds a pointer to one of its elements
  * (borrow_structural.c). */
-void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program, Iron_Arena *arena,
+void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
+                                 const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                                  Iron_DiagList *diags);
 /* B7: what a task captures, sends and reaches must be safe to use from
  * another thread (borrow_threads.c). */
@@ -144,6 +145,13 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
  * B3: does `decl` do nothing with its parameter `param` but call it, in
  * its own body (borrow_structural.c)? */
 bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param);
+/* B3 reads the bodies of the functions a call can reach for the lists they
+ * change. Starts the table of what was read for one check of a program;
+ * call it before the keys are built and before the rule runs. */
+void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
+/* A hash of the lists `decl` (a function or a method) may change, as B3
+ * sees them from a call, with the positions its reports quote. */
+uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
 /* B7: a hash of every write of a global by a function or a method, with its
  * position and the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program);

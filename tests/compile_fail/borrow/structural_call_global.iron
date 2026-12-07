@@ -1,0 +1,16 @@
+-- B3: a function that grows a global list, called in a loop over that list.
+var queue: [Int] = [1, 2, 3]
+
+func enqueue(x: Int) {
+    queue.push(x)
+}
+
+//iron:borrow
+func main() {
+    for x in queue {
+        if x > 1 {
+            enqueue(x - 1)
+        }
+    }
+    println("{queue.len()}")
+}

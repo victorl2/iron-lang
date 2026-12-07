@@ -4313,10 +4313,24 @@ parameter. A map or a set iterated by a `for` may not lose entries in the
 same way (`remove`, `clear`, `take`, replacing it); `put` and `add` are not
 reported, since they change no entry when the key is present. And a pointer
 into the value a nullable `var` holds (`&opt.field`) is not used after
-`opt` was assigned `null` or another nullable value. A change made by a
-function the body calls, through another `rc` handle or through a pointer
-is not followed yet; the run-time pin of sections 4.6 and 6.4 still covers
-it.
+`opt` was assigned `null` or another nullable value.
+
+A change made by a function that is called counts as well. The checker
+knows, for every function with an Iron body, which lists it adds to,
+removes from or replaces, itself or through what it calls: lists reached
+from a `var` or pointer parameter, from `self`, from an `rc` handle it is
+given, or globals. A call in the loop body, or the call that holds the
+element, is reported when one of them is the borrowed list (`for x in
+self.items { self.clear_items() }`, `grow(xs)` in a loop over `xs`); the
+message names the function and the line that makes the change. A `val`
+that copies an `rc` handle names the same list as the handle it copies. A
+function that changes a list behind an `rc` handle it read out of a field
+may be changing any shared list of that element type, so a call to it is
+reported while a list of that element type behind an `rc` handle is
+borrowed (the message then says `may change`). A list reached in any other
+way (a pointer stored in an object, a function value whose body is not
+known) is not followed; the run-time pin of sections 4.6 and 6.4 still
+covers it.
 
 What a task (the body of a `spawn` or of a parallel `for`) shares with
 other threads must be safe to share (`E0379`). A value the task captures
@@ -4631,7 +4645,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |

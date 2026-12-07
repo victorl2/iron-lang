@@ -814,6 +814,9 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             h = mix(h, 0x6f6300u + (iron_borrow_param_only_called(d, pn) ? 1u : 0u));
         }
     }
+    /* B3 also reads which lists a callee changes, through what it calls. */
+    if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
+        h = mix(h, iron_borrow_structural_effects_hash(d));
     if (k->cut_low == INT_MAX) hmput(k->decl_memo, (const void *)d, h);
     return h;
 }
