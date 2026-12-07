@@ -140,7 +140,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
-            p->calls)
+            p->stale || p->calls)
             return false;
     }
     return true;
@@ -265,6 +265,9 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->resets)
             changed |= set_fact(&d->resets, &d->cause[IRON_BORROW_FACT_RESETS],
                                 p->cause[IRON_BORROW_FACT_RESETS]);
+        if (p->stale)
+            changed |= set_fact(&d->stale, &d->cause[IRON_BORROW_FACT_STALE],
+                                p->cause[IRON_BORROW_FACT_STALE]);
         uint8_t direct = p->direct;
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
@@ -369,6 +372,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
     }
     for (int i = 0; i < s->shared_type_count; i++)
@@ -522,7 +526,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, escapes(a), restructures(a), resets(a), "
+    "the items are: a>result, a>self, a>b, &a>result, escapes(a), restructures(a), resets(a), stale(a), "
     "calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, none";
 
@@ -766,6 +770,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
         Iron_BorrowFact fact = is_word(name, name_len, "escapes")        ? IRON_BORROW_FACT_ESCAPES
                              : is_word(name, name_len, "restructures")   ? IRON_BORROW_FACT_RESTRUCTURES
                              : is_word(name, name_len, "resets")         ? IRON_BORROW_FACT_RESETS
+                             : is_word(name, name_len, "stale")          ? IRON_BORROW_FACT_STALE
                                                                          : IRON_BORROW_FACT_COUNT;
         if (fact == IRON_BORROW_FACT_COUNT) {
             hint_error(h, ITEMS_HELP, "unknown item `%.*s` in `//iron:summary`", shown, s);
@@ -776,7 +781,8 @@ static void read_item(Hint *h, const char *s, size_t len) {
         if (slot < 0) return;
         Iron_BorrowParamSummary *p = &sum->params[slot];
         bool *flag = fact == IRON_BORROW_FACT_ESCAPES ? &p->escapes
-                   : fact == IRON_BORROW_FACT_RESTRUCTURES ? &p->restructures : &p->resets;
+                   : fact == IRON_BORROW_FACT_RESTRUCTURES ? &p->restructures
+                   : fact == IRON_BORROW_FACT_STALE ? &p->stale : &p->resets;
         set_fact(flag, &p->cause[fact], h->span);
         if (fact == IRON_BORROW_FACT_ESCAPES && (own || p->pointer))
             p->direct |= (uint8_t)(1u << (int)fact);

@@ -82,6 +82,8 @@ typedef enum {
     IRON_LOAN_END_REPLACED, /* B3: the nullable it points into was set to a value that may be
                                null, or the interface variable it points into was assigned */
     IRON_LOAN_END_CALL,     /* the call a list element was lent to returned */
+    IRON_LOAN_END_LEFT,     /* a callee left a pointer to a list element that was lent to a
+                               call of its own (summary: stale) */
     IRON_LOAN_END_HANDLE    /* the only handle to the `rc` object it points into was replaced */
 } Iron_LoanEnd;
 

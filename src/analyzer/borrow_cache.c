@@ -731,7 +731,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         h = mix_str(h, p->name);
         h = mix(h, (p->to_result ? 1u : 0u) | (p->escapes ? 2u : 0u) | (p->restructures ? 4u : 0u) |
-                       (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) |
+                       (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) | (p->stale ? 32u : 0u) |
                        ((uint64_t)p->direct << 8));
         h = mix(h, p->to_param);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));

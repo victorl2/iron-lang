@@ -69,21 +69,23 @@ static bool has_message(const char *part) {
 
 /* ── Facts a stub carries (format 2) ─────────────────────────────────────── */
 
-void test_call_order_and_guarded_are_read_and_printed(void) {
+void test_call_order_guarded_and_stale_are_read_and_printed(void) {
     Iron_BorrowResult *res = analyze(
-        "//iron:summary calls(f: a b), calls(g), globals(guarded)\n"
+        "//iron:summary stale(a), calls(f: a b), calls(g), globals(guarded)\n"
         "extern func mix(a: *Int, b: *Int, f: func(), g: func())\n"
         "func main() {}\n",
         "src/main.iron");
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "mix");
+    TEST_ASSERT_TRUE(s->params[0].stale);
+    TEST_ASSERT_FALSE(s->params[1].stale);
     TEST_ASSERT_TRUE(s->params[2].calls);
     TEST_ASSERT_EQUAL_UINT64(3u, s->params[2].then_uses);
     TEST_ASSERT_TRUE(s->params[3].calls);
     TEST_ASSERT_EQUAL_UINT64(0u, s->params[3].then_uses);
     TEST_ASSERT_TRUE(s->touches_guarded);
     TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
-    TEST_ASSERT_EQUAL_STRING("calls(f: a b), calls(g), globals(guarded)",
+    TEST_ASSERT_EQUAL_STRING("stale(a), calls(f: a b), calls(g), globals(guarded)",
                              iron_borrow_summary_text(s, &arena));
 }
 
@@ -116,6 +118,56 @@ void test_calls_names_parameters(void) {
     TEST_ASSERT_TRUE(has_message("names `h`, which is not a parameter"));
     TEST_ASSERT_TRUE(has_message("names `z`, which is not a parameter"));
     TEST_ASSERT_TRUE(has_message("names no parameter"));
+}
+
+/* A function that is not checked leaves a pointer to an element in what
+ * its parameter points to: its summary says so, and so does the summary
+ * of a function that hands the parameter on. */
+void test_a_stale_element_left_in_caller_storage_is_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object P {\n"
+        "    var x: Int\n"
+        "    init(x: Int) {\n"
+        "        self.x = x\n"
+        "    }\n"
+        "    func handle() -> *var Int {\n"
+        "        return &self.x\n"
+        "    }\n"
+        "}\n"
+        "object Team {\n"
+        "    var members: [P]\n"
+        "    var best: ?*Int\n"
+        "    init() {\n"
+        "        self.members = [P(1), P(2)]\n"
+        "        self.best = null\n"
+        "    }\n"
+        "    func choose() {\n"
+        "        self.best = self.members[0].handle()\n"
+        "    }\n"
+        "    func size() -> Int {\n"
+        "        return self.members.len()\n"
+        "    }\n"
+        "}\n"
+        "func pick(t: *var Team) {\n"
+        "    t.best = t.members[0].handle()\n"
+        "}\n"
+        "func relay(t: *var Team) {\n"
+        "    pick(t)\n"
+        "}\n"
+        "func look(t: *var Team) -> Int {\n"
+        "    return t.members[0].x\n"
+        "}\n"
+        "func main() {}\n",
+        "src/main.iron");
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].level == IRON_DIAG_ERROR) TEST_MESSAGE(diags.items[i].message);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_TRUE(summary(res, "pick")->params[0].stale);
+    TEST_ASSERT_TRUE(summary(res, "relay")->params[0].stale);
+    TEST_ASSERT_TRUE(summary(res, "Team.choose")->params[0].stale);
+    TEST_ASSERT_FALSE(summary(res, "look")->params[0].stale);
+    TEST_ASSERT_FALSE(summary(res, "Team.size")->params[0].stale);
+    TEST_ASSERT_NOT_NULL(strstr(find(res, "pick")->summary, "stale(t)"));
 }
 
 /* ── Declared summaries ──────────────────────────────────────────────────── */
@@ -825,9 +877,10 @@ void test_a_declared_summary_is_not_inferred_over(void) {
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_call_order_and_guarded_are_read_and_printed);
+    RUN_TEST(test_call_order_guarded_and_stale_are_read_and_printed);
     RUN_TEST(test_call_order_is_inferred_into_the_text);
     RUN_TEST(test_calls_names_parameters);
+    RUN_TEST(test_a_stale_element_left_in_caller_storage_is_inferred);
     RUN_TEST(test_every_item_is_read);
     RUN_TEST(test_default_and_none);
     RUN_TEST(test_methods_of_a_stub);

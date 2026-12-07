@@ -28,6 +28,7 @@ typedef enum {
     IRON_BORROW_FACT_ESCAPES,       /* it may be stored in a long-lived place (B4) */
     IRON_BORROW_FACT_RESTRUCTURES,  /* a list reached from it may change structurally (B3) */
     IRON_BORROW_FACT_RESETS,        /* an arena reached from it may be reset or restored (B1) */
+    IRON_BORROW_FACT_STALE,         /* it may be left holding a stale pointer to a list element (B1) */
     IRON_BORROW_FACT_COUNT
 } Iron_BorrowFact;
 
@@ -41,6 +42,10 @@ typedef struct Iron_BorrowParamSummary {
     bool        escapes;
     bool        restructures;
     bool        resets;
+    /* When the call returns, storage reached from it may hold a pointer to
+     * an element of a growable list that was lent only to a call the
+     * function made: `stale(a)`. The pointer is stale already (manual 6.4). */
+    bool        stale;
     /* One bit per Iron_BorrowFact, for to_result, to_param and escapes:
      * set when the parameter's own storage may flow there (what a pointer
      * or view parameter points to, the receiver itself, a `var` parameter's
