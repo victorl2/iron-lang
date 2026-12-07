@@ -1078,8 +1078,39 @@ void test_recursive_rotation_reaches_every_result_parameter(void) {
     for (int i = 0; i < slots; i++) TEST_ASSERT_TRUE(s->params[i].to_result);
 }
 
+void test_alias_of_implicit_receiver_carries_its_loans(void) {
+    const char *src =
+        "object Holder {\n    val p: *Int\n}\n"
+        "func Holder.again() -> Holder {\n    val other = self\n    return other\n}\n"
+        "func main() {}\n";
+    /* The dotted method form is accepted in the compiler's prepended source. */
+    Iron_AnalyzeResult r = iron_analyze_buffer(src, strlen(src), "prelude.iron",
+                                              IRON_ANALYSIS_MODE_CLI, &arena, &diags, NULL, 8);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_NOT_NULL(r.borrow);
+    const Iron_BorrowSummary *s = summary(r.borrow, "Holder.again");
+    TEST_ASSERT_TRUE(s->params[0].to_result);
+    TEST_ASSERT_FALSE(s->incomplete);
+}
+
+void test_high_callback_preserves_uses_of_slot_zero(void) {
+    char params[1024], *out = params;
+    for (int i = 0; i < 64; i++) out += sprintf(out, "p%d: Int, ", i);
+    strcpy(out, "f: func()");
+    char src[3072];
+    snprintf(src, sizeof(src),
+             "func rd(%s) -> Int {\n    f()\n    return p0\n}\n"
+             "//iron:summary calls(f: p0)\nextern func rd_stub(%s) -> Int\n", params, params);
+    Iron_BorrowResult *res = analyze(src, "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("calls(f: p0)", find(res, "rd")->summary);
+    TEST_ASSERT_EQUAL_STRING(find(res, "rd")->summary, find(res, "rd_stub")->summary);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
+    RUN_TEST(test_alias_of_implicit_receiver_carries_its_loans);
     RUN_TEST(test_recursive_rotation_reaches_every_result_parameter);
     RUN_TEST(test_call_order_guarded_and_stale_are_read_and_printed);
     RUN_TEST(test_call_order_is_inferred_into_the_text);

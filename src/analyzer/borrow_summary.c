@@ -620,6 +620,12 @@ static int slot_of(Hint *h, const char *s, size_t len) {
             return -1;
         }
     }
+    return slot;
+}
+
+/* Destinations in to_param and then_uses are represented by a bit. */
+static int mask_slot(Hint *h, const char *name, size_t len) {
+    int slot = slot_of(h, name, len);
     if (slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) {
         hint_error(h, NULL, "`//iron:summary` describes the first %d parameters only",
                    IRON_BORROW_SUMMARY_MAX_SLOTS);
@@ -713,7 +719,7 @@ static void read_calls(Hint *h, const char *arg, size_t arg_len, const char *ite
         const char *start = q;
         while (q < end && *q != ' ' && *q != '\t') q++;
         if (q == start) break;
-        int used = slot_of(h, start, (size_t)(q - start));
+        int used = mask_slot(h, start, (size_t)(q - start));
         if (used < 0) return;
         if (used < IRON_BORROW_SUMMARY_MAX_SLOTS) p->then_uses |= (uint64_t)1 << used;
     }
@@ -873,7 +879,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
             if (own) p->direct |= (uint8_t)(1u << (int)IRON_BORROW_FACT_TO_RESULT);
             return;
         }
-        int dst = slot_of(h, to, to_len);
+        int dst = mask_slot(h, to, to_len);
         if (dst < 0) return;
         if (dst == src) {
             hint_error(h, "name the parameter, `self` or `result` that receives the loans",

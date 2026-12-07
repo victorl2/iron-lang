@@ -3293,7 +3293,9 @@ static void scan_leave(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static OriginKind kind_of(Loans *c, int idx, int depth) {
+    if (idx == c->self_row && idx >= 0) return KIND_PARAM;
     Iron_FlowBinding b = iron_flow_binding_at(c->table, idx);
+    if (!b.decl) return KIND_OTHER;
     if (b.decl->kind == IRON_NODE_PARAM) return KIND_PARAM;
     const Iron_Node *init = NULL;
     if (b.decl->kind == IRON_NODE_VAL_DECL) {

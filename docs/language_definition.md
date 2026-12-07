@@ -3861,7 +3861,7 @@ given, and the caller is checked against that:
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
-| `calls(f)`, `calls(f: a b)` | it may call the function it is given as `f`; with names, it may use the parameters `a` and `b` after that call |
+| `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
 | `detaches` | it starts a task it does not await |
 | `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |

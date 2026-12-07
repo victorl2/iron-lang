@@ -97,7 +97,9 @@ static bool order_visit(Iron_Visitor *v, Iron_Node *n) {
             if (slot < 0 || slot >= x->s->param_count) break;
             Iron_BorrowParamSummary *p = &x->s->params[slot];
             p->calls = true;
-            p->then_uses |= uses_after(x, n) & ~((uint64_t)1 << slot);
+            uint64_t used = uses_after(x, n);
+            if (slot < IRON_BORROW_SUMMARY_MAX_SLOTS) used &= ~((uint64_t)1 << slot);
+            p->then_uses |= used;
             break;
         }
     }
