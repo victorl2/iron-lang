@@ -45,11 +45,18 @@ typedef struct {
     int                    reason_code;     /* 0 when there is none */
     Iron_Span              reason_span;
     const char            *reason_message;
+    /* The function's summary in the syntax of `//iron:summary` (`none` for
+     * the default), and whether the declaration states it with the hint
+     * (borrow_summary.h). */
+    const char            *summary;
+    bool                   summary_declared;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {
     Iron_BorrowFunc *funcs;   /* arena-owned, in declaration order */
     int              count;
+    /* The summary of every function and method (borrow_summary.h). */
+    struct Iron_BorrowSummaries *summaries;
 } Iron_BorrowResult;
 
 /* Stamps every analyzable declaration of `program`. Returns an arena-owned
@@ -57,6 +64,10 @@ typedef struct Iron_BorrowResult {
 Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
                                      Iron_DiagList *diags,
                                      const _Atomic bool *cancel_flag);
+
+/* No Iron body to analyze: an `extern func`, a runtime stub of the standard
+ * library, a declaration read from a library's `.iron-stub`. */
+bool iron_borrow_decl_is_foreign(const Iron_Node *decl);
 
 /* A rule found a violation in `fn`. In an enforced function it is emitted
  * as an error; in any other it is only recorded. The stamp becomes

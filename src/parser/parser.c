@@ -530,6 +530,23 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` or `object` it is for");
             continue;
         }
+        if (vl >= 7 && memcmp(v, "summary", 7) == 0 &&
+            (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
+            /* A declared borrow-check summary. The text stays in the
+             * declaration's directives; iron_borrow_summaries_build reads
+             * and validates it, since that needs to know whether the
+             * function has an Iron body. */
+            if (!dirs[i].trailing &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           dirs[i].trailing
+                               ? "`//iron:summary` must be above the function it describes"
+                               : "`//iron:summary` applies to a function or method with no Iron body",
+                           "move it directly above an `extern func` or a stub declaration");
+            continue;
+        }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {
             const char *av = v + 6;
             size_t al = vl - 6;
@@ -565,7 +582,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, align=N, target=LEVEL, multiversion=LEVEL,...");
+                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, summary, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 

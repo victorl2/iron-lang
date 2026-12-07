@@ -1,0 +1,9 @@
+// An empty body in user code is still an Iron body.
+object Slot {
+    val n: Int
+
+    //iron:summary value>self
+    func set(value: Int) {}
+}
+
+func main() {}

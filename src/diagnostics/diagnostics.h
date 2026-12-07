@@ -702,7 +702,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_NOT_SENDABLE      379   /* reserved (#954) B7: a task captures or sends a value that is not sendable, or writes a captured `var` */
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* reserved (#954) B7: unsynchronized access to a mutable global from a task */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* reserved (#954) strict: a call can reach an unverified function */
-#define IRON_ERR_BORROW_SUMMARY           382   /* reserved (#954) a malformed `//iron:summary` or `//iron:stamp`, or one on a declaration it does not apply to */
+#define IRON_ERR_BORROW_SUMMARY           382   /* a malformed `//iron:summary`, or one on a declaration that is not a function without an Iron body (`//iron:stamp`: reserved, #965) */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */
