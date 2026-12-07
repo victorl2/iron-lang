@@ -340,6 +340,30 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func full_inline_keys(t: Tally) {
+    val prefix = "abcdefghijklmnopqrstuv"
+    val simple = prefix + "w"
+    val escaped = prefix + "\""
+    val slash = prefix + "\\"
+    val control = prefix + "\n"
+    val row = "\{\"{simple}\":1," + Json.str(escaped).to_string() + ":2," + Json.str(slash).to_string() + ":3," +
+        Json.str(control).to_string() + ":4,\"done\":true}"
+    val start = "[" + (row + ",").repeat(50)
+    val changed = "\{\"abcdefghijklmnopqrstu\\u0076w\":20," + Json.str(escaped).to_string() + ":21," +
+        Json.str(slash).to_string() + ":22," + Json.str(control).to_string() + ":23,\"done\":false}"
+    val root = parsed(start + changed + "," + row + "]")
+    ok(t, "full inline field spellings keep the C terminator", simple.byte_len() == 23 and
+       root.at(50).get(simple).int_or(0) == 20 and root.at(51).get(simple).int_or(0) == 1,
+       "both literal and escaped spellings yield the complete key")
+    ok(t, "full inline keys still require JSON escaping", root.at(50).get(escaped).int_or(0) == 21 and
+       root.at(51).get(slash).int_or(0) == 3 and root.at(51).get(control).int_or(0) == 4,
+       "a quote, backslash, or control byte in the final inline lane must be decoded")
+    val invalid = Json.parse(start + "\{\"{prefix}\n\":9}]")
+    ok(t, "full inline key rejects an unescaped control", invalid.error != 0 and invalid.offset == start.byte_len() + 24,
+       "the current raw key is lexically validated")
+}
+
+
 func compiled_records(t: Tally) {
     val long_key = "a member name that owns heap storage"
     val long_value = "a value that outlives the source text"
@@ -817,6 +841,7 @@ func main() {
     learned_records(t)
     record_scalars(t)
     compiled_records(t)
+    full_inline_keys(t)
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)

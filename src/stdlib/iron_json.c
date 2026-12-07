@@ -482,11 +482,24 @@ void Iron_jsonnative_shorter_shape(Iron_JsonObject *obj, int64_t count) {
     obj->keys.count = count;
 }
 
+static inline uint64_t json_special8(uint64_t w);
+
+/* A max-length SSO string needs its flag byte for the C terminator. Check
+ * the actual 23 bytes before accepting their unescaped JSON spelling. */
+static inline bool json_plain_full_sso(const Iron_String *key) {
+    if ((key->heap.flags & 1u) || key->sso.len != IRON_STRING_SSO_MAX) return false;
+    uint64_t first, middle, last;
+    memcpy(&first, key->sso.data, 8);
+    memcpy(&middle, key->sso.data + 8, 8);
+    memcpy(&last, key->sso.data + IRON_STRING_SSO_MAX - 8, 8);
+    return !(json_special8(first) | json_special8(middle) | json_special8(last));
+}
+
 int64_t Iron_jsonnative_key_end(Iron_View_uint8_t bytes, int64_t position, Iron_JsonObject *obj, int64_t field) {
     if ((uint64_t)field >= (uint64_t)obj->keys.count || (uint64_t)position >= (uint64_t)bytes.len ||
             bytes.ptr[position] != '"') return -1;
     const Iron_String *key = &obj->keys.items[field];
-    if (!(key->heap.flags & IRON_STRING_JSON_PLAIN)) return -1;
+    if (!(key->heap.flags & IRON_STRING_JSON_PLAIN) && !json_plain_full_sso(key)) return -1;
     const char *s = key->sso.data;
     size_t len = key->sso.len;
     if (key->heap.flags & 1u) { s = key->heap.data; len = key->heap.byte_length; }
