@@ -87,6 +87,8 @@ Multi-pass analysis that annotates the AST in place:
 
 4. **Concurrency checking** (`concurrency.c`): Validates that `parallel for` bodies don't mutate outer non-mutex variables. Checks spawn/await patterns.
 
+5. **Borrow checking** (`borrow.c`, `borrow_config.c`): Stamps every function, method, test block and global initializer as verified, vouched, unverified or foreign. It runs on every build; the enforcement setting (`//iron:borrow`, `//iron:noborrow`, `borrow_check` in `iron.toml`, `--borrow-check`) only decides whether a rule violation is reported as an error. The design is in `docs/plans/2026-12-05-borrow-checker-design.md`.
+
 **Also includes:**
 - `Iron_Type` system (`types.h/.c`): Int, Float, Bool, String, Array, Object, Nullable, RC, Function types. Reused by all downstream stages.
 - Comptime evaluation (`src/comptime/comptime.c`): Evaluates `comptime` expressions at compile time (arithmetic, string operations, `read_file`).

@@ -45,6 +45,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     /* ── iron check, iron test ──────────────────────────────────────────── */
     { "check", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "check", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
+    { "check", "--report-borrow[=json]", NULL, "off",  "List every function's borrow-check stamp, then totals" },
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
 

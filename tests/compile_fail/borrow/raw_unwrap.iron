@@ -1,0 +1,8 @@
+// B5: `Box.unwrap()` yields an unchecked pointer.
+//iron:borrow
+func main() {
+    val boxed = Box(41)
+    val p = boxed.unwrap()
+    println("{p}")
+    boxed.free()
+}

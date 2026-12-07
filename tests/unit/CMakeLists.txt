@@ -556,6 +556,12 @@ target_link_libraries(test_toml_borrow_check unity)
 add_test(NAME test_toml_borrow_check COMMAND test_toml_borrow_check)
 set_tests_properties(test_toml_borrow_check PROPERTIES LABELS "unit")
 
+# Borrow-check stamps and --report-borrow (#956)
+add_executable(test_borrow_stamps test_borrow_stamps.c)
+target_link_libraries(test_borrow_stamps iron_compiler unity)
+add_test(NAME test_borrow_stamps COMMAND test_borrow_stamps)
+set_tests_properties(test_borrow_stamps PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)
