@@ -1,0 +1,22 @@
+-- @expected-error: E0325
+-- `continue` skips the increment, so the next iteration awaits the same
+-- element.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for k in range(3) { jobs.push(start(k)) }
+    var i = 0
+    var n = 0
+    var t = 0
+    while n < 2 {
+        n += 1
+        t += await jobs[i]
+        if n == 1 { continue }
+        i += 1
+    }
+    println("{t}")
+}

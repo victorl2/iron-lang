@@ -1,0 +1,30 @@
+-- @expected-error: E0325
+-- A list reached through an `rc` handle is shared: another handle may
+-- reorder it.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+object Queue {
+    var jobs: [Task[Int]]
+
+    init() {
+        self.jobs = []
+    }
+}
+
+func rotate(q: rc Queue) {
+    val h = q.jobs.pop()
+    q.jobs.insert(0, h.take())
+}
+
+func main() {
+    val q = rc Queue()
+    for k in range(2) { q.jobs.push(start(k)) }
+    val other = q
+    val a = await q.jobs[0]
+    rotate(other)
+    val b = await q.jobs[1]
+    println("{a} {b}")
+}

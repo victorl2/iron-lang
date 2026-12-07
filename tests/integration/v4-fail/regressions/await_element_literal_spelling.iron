@@ -1,0 +1,15 @@
+-- @expected-error: E0325
+-- Two spellings of the same index.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for k in range(3) { jobs.push(start(k)) }
+    val a = await jobs[1]
+    val b = await jobs[0x1]
+    val c = await jobs[01]
+    println("{a} {b} {c}")
+}

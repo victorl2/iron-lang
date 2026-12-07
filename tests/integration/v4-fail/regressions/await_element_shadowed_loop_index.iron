@@ -1,0 +1,17 @@
+-- @expected-error: E0325
+-- The loop variable hides the outer `i`; after the loop the outer one is
+-- still 0.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for k in range(3) { jobs.push(start(k)) }
+    var i = 0
+    var t = 0
+    for i in range(2) { t += await jobs[i] }
+    t += await jobs[i]
+    println("{t}")
+}

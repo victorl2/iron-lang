@@ -10,6 +10,14 @@ func start(i: Int) -> Task[Int] {
     return h.take()
 }
 
+func gather(jobs: [Task[Int]]) -> Int {
+    var total = 0
+    for i in range(jobs.len()) {
+        total += await jobs[i]
+    }
+    return total
+}
+
 func main() {
     var jobs: [Task[Int]] = []
     for i in range(2) { jobs.push(start(i)) }
@@ -38,6 +46,22 @@ func main() {
         sum += await more[k]
     }
     println("{sum}")
+
+    -- a list parameter, with no call between the awaits
+    var given: [Task[Int]] = []
+    for k in range(3) { given.push(start(k)) }
+    println("{gather(given)}")
+
+    -- a step other than one
+    var evens: [Task[Int]] = []
+    for k in range(4) { evens.push(start(k)) }
+    var j = 0
+    var both = 0
+    while j < evens.len() {
+        both += await evens[j]
+        j = j + 2
+    }
+    println("{both}")
 
     -- two fields of one object
     val p = Pair(start(1), start(2))

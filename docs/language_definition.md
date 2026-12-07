@@ -2936,10 +2936,14 @@ store it in a field or a list. For example, `jobs.push(h.take())` moves a
 handle into a `[Task[Int]]` list and `await jobs.pop()` collects its result.
 Handles in a list or in fields are separate handles: `await jobs[0]` and
 `await jobs[1]` await two tasks, and so does `await jobs[i]` in a loop
-whose `i` is the variable of a `range` loop or is only increased by a
-constant between awaits. Where the compiler cannot tell two elements
-apart (a computed index, two index variables, a list changed in between)
-it treats them as the same handle.
+whose `i` is the variable of a `range` loop, or a local `Int` that is only
+increased by a small constant (`i += 1`) between awaits. Where the compiler
+cannot tell two elements apart it treats them as the same handle: a
+computed index, two index variables, an index that a `break`, a `continue`
+or a `defer` may leave unchanged, or a list that something else can
+reorder in between (a global, a list behind an `rc` handle or a pointer, a
+list a closure mentions, or a parameter once any function has been
+called).
 Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
 the initializer of a `val` or `var`, or as a statement (its result is then
 discarded and the task is never awaited). A bound spawn (`val h = spawn`)

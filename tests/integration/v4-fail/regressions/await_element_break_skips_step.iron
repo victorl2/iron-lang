@@ -1,0 +1,21 @@
+-- @expected-error: E0325
+-- `break` leaves the loop before the increment: the index still names the
+-- element just awaited.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for k in range(3) { jobs.push(start(k)) }
+    var i = 0
+    var t = 0
+    while true {
+        t += await jobs[i]
+        if t >= 0 { break }
+        i += 1
+    }
+    t += await jobs[i]
+    println("{t}")
+}
