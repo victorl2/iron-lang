@@ -9,6 +9,7 @@
  *   - Primitive-type name-only short-circuit
  */
 
+#include "analyzer/borrow.h"
 #include "lsp/facade/nav/nav_core.h"
 #include "lsp/facade/nav/node_at.h"
 #include "lsp/facade/nav/nav_common.h"
@@ -989,6 +990,16 @@ static const char *expression_type_markdown(Iron_Node *node, Iron_Arena *arena) 
     return sb.buf;
 }
 
+/* The borrow checker's record of a function or method declaration. */
+static const Iron_BorrowFunc *borrow_func_of(const struct Iron_BorrowResult *borrow,
+                                             const Iron_Node *decl) {
+    if (!borrow || !decl) return NULL;
+    if (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL) return NULL;
+    for (int i = 0; i < borrow->count; i++)
+        if (borrow->funcs[i].decl == decl) return &borrow->funcs[i];
+    return NULL;
+}
+
 void ilsp_facade_hover(struct IronLsp_Server   *server,
                         struct IronLsp_Document *doc,
                         IronLsp_Position         pos,
@@ -1005,8 +1016,10 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
 
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags   = iron_diaglist_create();
+    struct Iron_BorrowResult *borrow = NULL;
     IronLsp_CompileRequest req = { .version = doc->version,
-                                    .cancel_flag = cancel };
+                                    .cancel_flag = cancel,
+                                    .borrow_out = &borrow };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &diags);
     if (!program) goto done;
@@ -1236,6 +1249,25 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
             if (!first) sb_append(&md, "\n");
             sb_append(&md, "nocopy: yes");
             first = false;
+        }
+    }
+
+    /* The borrow checker's verdict on a function (analyzer/borrow.h): its
+     * stamp, whether it is fully verified, and its summary when it is not
+     * the default. Read from the
+     * same analysis; a function the pass did not reach shows nothing. */
+    {
+        const Iron_BorrowFunc *bf = borrow_func_of(borrow, decl);
+        if (bf) {
+            sb_append(&md, (policy || regime || ro || nocopy) ? "\n" : "\n\n");
+            sb_append(&md, "borrow check: ");
+            sb_append(&md, iron_borrow_stamp_name(bf->stamp));
+            /* Nothing it can reach through calls is unverified either. */
+            if (bf->fully_verified) sb_append(&md, " (fully)");
+            if (bf->summary && strcmp(bf->summary, "none") != 0) {
+                sb_append(&md, "\nsummary: ");
+                sb_append(&md, bf->summary);
+            }
         }
     }
 

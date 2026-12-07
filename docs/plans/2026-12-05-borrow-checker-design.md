@@ -1,6 +1,38 @@
 # Optional borrow checker
 
-Date: 2026-12-05. Status: design, not started.
+Date: 2026-12-05. Status: implemented, with the differences listed below.
+
+## Status
+
+Implemented, issue #954 and its sub-issues. The reference is
+[section 6.9 of the manual](../language_definition.md#69-borrow-checking);
+this document is the plan it was built from, kept for the reasoning. Where
+the two differ the manual is right. The differences:
+
+- **B2** is narrower: `take()` on a list, map or set leaves it usable, a
+  `nocopy` value cannot be moved out of a binding at all (`E0286`), and a
+  `Box` is null after `free()`, so only task handles and heap bindings are
+  consumed, and only `unwrap()` after a `Box.free()` is reported.
+- **B3**: only a nullable has a payload that can be pointed into; enum and
+  interface payloads cannot. `&xs[i]` is legal only as a call argument, so
+  an element is borrowed for one call or one `for`.
+- **B4** covers globals and `rc` objects. Channels and tasks are B7's.
+- **B7** does not reject an `rc` handle by type: the counts are atomic and
+  correct programs share them. It reports a writable `rc` object used by
+  both threads at once.
+- **Summaries** distinguish what an argument carries (`a>result`) from the
+  argument's own storage (`&a>result`).
+- **Strict** reports the first call out of strict code towards unverified
+  code, once, not every transitive caller.
+- **Cache**: one table file per package, not one file per key; summary
+  inference is not cached and runs on every build; `E0381` is recomputed.
+- **Not built**: folding the existing view, list and `nocopy` checks into
+  the loan model (#971), and the flows listed in manual section 6.9.12.
+
+Measured on the repository's own fixtures: 84 of the 107 programs written
+to show a memory error at run time are rejected at compile time, and no
+correct program is rejected other than for raw memory outside a vouched
+function.
 
 ## Problem
 

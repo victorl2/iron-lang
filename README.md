@@ -57,6 +57,11 @@ For MySQL and MariaDB (`import mysql`: TLS, prepared statements, typed
 results and a connection pool, with no client library to install), see the
 [MySQL guide](docs/mysql.md).
 
+To have the compiler reject use after free, dangling pointers, lists
+changed while iterated and unsynchronized sharing between threads, function
+by function or for a whole package, see the
+[borrow checking guide](docs/borrow-checking.md).
+
 For hashing, HMAC, password hashing, secure random numbers, AES-GCM and
 ChaCha20-Poly1305, hex and base64, see the
 [cryptography guide](docs/crypto.md).

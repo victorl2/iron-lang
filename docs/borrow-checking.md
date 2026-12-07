@@ -1,0 +1,351 @@
+# Borrow checking
+
+Iron checks memory mistakes while the program runs: a pointer used after
+its storage is gone panics, and so does a list changed while it is
+iterated. The borrow checker finds many of the same mistakes when the
+program is compiled. It is optional, it adds no syntax, and it changes
+nothing about how a program runs.
+
+This guide shows how to adopt it. The rules themselves are in
+[section 6.9 of the reference manual](language_definition.md#69-borrow-checking).
+Every example below is compiled by `scripts/test_doc_examples.sh`.
+
+## Turn it on for one function
+
+Write `//iron:borrow` above a function. A borrow-check failure in that
+function is now a compile error; the rest of the program is unaffected.
+
+<!-- doctest-expect-error: E0375 -->
+```iron
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{buf.id}")
+}
+```
+
+## Read the diagnostic
+
+```text
+error[E0375]: `buf` is used after it was freed
+  --> main.iron:9:15
+      |
+    8 |     free buf
+      |     - freed here
+    9 |     println("{buf.id}")
+      |               ^
+      |
+      = help: assign it a new value before this use, or free it after the last use
+```
+
+A borrow-check error has two places: where the mistake shows (the use) and
+where its cause is (the `free`). In an editor the second place is a link
+on the diagnostic. When the cause is in another function, the message
+names that function and the line that matters:
+`` `Slot.set` keeps `x` in `self`, slot.iron:11 ``.
+
+A message that says *may* (`may have been freed`) means the mistake
+happens on some paths through the function and not on others.
+
+## Fix the three most common reports
+
+**A value used after `free` (`E0375`).** Move the `free` after the last
+use, or let `defer` do it:
+
+```iron
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    defer free buf
+    println("{buf.id}")
+}
+```
+
+```output
+99
+```
+
+**A pointer that outlives what it points to (`E0376`).** A pointer to a
+local of an inner block is dead when the block ends:
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object Item {
+    val value: Int
+}
+
+//iron:borrow
+func main() {
+    var pointer: ?*Item = null
+    {
+        val inner = Item(5)
+        pointer = &inner
+    }
+    if pointer != null {
+        println("{pointer.value}")
+    }
+}
+```
+
+Declare what is pointed to in the scope the pointer lives in, or keep the
+value itself instead of a pointer to it:
+
+```iron
+object Item {
+    val value: Int
+}
+
+//iron:borrow
+func main() {
+    val item = Item(5)
+    var pointer: ?*Item = null
+    pointer = &item
+    if pointer != null {
+        println("{pointer.value}")
+    }
+}
+```
+
+```output
+5
+```
+
+**A list changed while it is iterated (`E0377`).** Iterate a copy, or use
+an index loop:
+
+```iron
+object Bag {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+    //iron:borrow
+    func dup() {
+        for x in self.xs.copy() {
+            self.xs.push(x)
+        }
+    }
+    //iron:borrow
+    func grow() {
+        var i = 0
+        while i < 3 {
+            self.xs.push(self.xs[i])
+            i += 1
+        }
+    }
+}
+
+func main() {
+    var b = Bag()
+    b.dup()
+    b.grow()
+    println("{b.xs.len()}")
+}
+```
+
+```output
+9
+```
+
+## Vouch for a function that needs raw memory
+
+A checked function may not call C directly or touch `*unchecked T`,
+`RawPtr` or `Box.unwrap()` (`E0374`): the checker cannot follow that
+memory. Put such code in a small function marked `//iron:noborrow`. You
+answer for what happens inside it; checked code calls it like any other
+function.
+
+```iron
+extern func getpid() -> Int32
+
+//iron:noborrow
+func process_id() -> Int {
+    return Int(getpid())
+}
+
+//iron:borrow
+func main() {
+    println("{process_id() > 0}")
+}
+```
+
+```output
+true
+```
+
+In an editor, the quick fix on `E0374` inserts the hint above the function
+when the function has no borrow hint of its own.
+
+When a C function keeps or returns a pointer it is given, say so above its
+declaration, so the callers of your wrapper are checked against it:
+
+```iron
+//iron:summary name>result
+extern func getenv(name: String) -> String
+```
+
+## Adopt it across a package
+
+Every function is analyzed on every build, whether the checker is on or
+not. `--report-borrow` shows the result without changing anything:
+
+```text
+$ iron check --report-borrow
+foreign     getpid      src/main.iron:1
+verified    Slot.init   src/main.iron:9
+verified    Slot.set    src/main.iron:12
+            summary: x>self
+unverified  read_pid    src/main.iron:17
+            E0374 at line 18: direct call to the extern function `getpid` in a function that is borrow-checked
+vouched     process_id  src/main.iron:22
+verified    report      src/main.iron:26
+            not fully verified: reaches read_pid (E0374 at src/main.iron:18)
+verified    main        src/main.iron:30
+            not fully verified: reaches report -> read_pid (E0374 at src/main.iron:18)
+package: 4 verified, 1 vouched, 1 unverified, 1 foreign
+standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
+package: 2 of 4 verified functions are fully verified
+standard library: 2 of 2 verified functions are fully verified
+foreign boundary: the package reaches 0 runtime functions and 1 extern functions
+cache: 10 analyzed, 0 loaded
+```
+
+The `unverified` lines are the work list: each is a function that would
+stop the build if the checker were on, with its first failure. A
+`not fully verified` line under a verified function says that the function
+itself is fine but something it calls is not, and gives the chain of calls
+to it. There are
+two ways to get from there to a checked package.
+
+**Off by default, on for new code.** Leave the manifest alone and mark the
+functions, or whole objects, you want checked:
+
+```iron
+//iron:borrow
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+
+func main() {
+    var c = Counter()
+    println("{c.bump()}")
+}
+```
+
+```output
+1
+```
+
+A hint on an object is the default for the methods written in its body.
+
+**On by default, off for the exceptions.** Set the default in `iron.toml`:
+
+```toml
+[package]
+name = "inventory"
+version = "0.1.0"
+borrow_check = "on"
+```
+
+Then fix what `--report-borrow` listed, and mark `//iron:noborrow` what
+has to stay: the functions that call C, and the ones the checker rejects
+although they are correct. `--borrow-check` and `--no-borrow-check` on the
+command line replace the manifest's value for one invocation, which is
+useful to try the checker before committing to it:
+
+```text
+$ iron check --borrow-check
+```
+
+Vendored code and the standard library are not affected by either
+setting.
+
+## Go strict
+
+`"on"` checks each function's own body. A checked function may still call
+one that is not checked: vendored code with the checker off, or a library.
+`borrow_check = "strict"` (or `--borrow-check=strict`) makes that call an
+error too (`E0381`), with the function it reaches and that function's first
+failure:
+
+```text
+error[E0381]: `bad_read` is not verified, and this function is checked as strict
+```
+
+Only the first call out of strict code is reported, once, so a strict
+package does not repeat one mistake at every caller. Calls into the
+standard library pass: none of its functions is unverified. A call to a
+`//iron:noborrow` function passes as well, unless that function itself
+reaches unverified code.
+
+A strict package whose `--report-borrow` says every verified function is
+fully verified has no path from its own code to Iron code the checker
+rejected. What remains outside is C code and what you vouched for; the
+`foreign boundary` line of the report counts the former.
+
+## Libraries
+
+A library is used through its `.iron-stub`, which has no function bodies.
+Its build records there what the checker found for every public function:
+
+```text
+//iron:stamp verified full
+//iron:summary &self>result
+pub func first() -> *Item {}
+```
+
+You do not write these lines. The consumer's build reads them: calls into
+the library are checked against the summaries, exactly as calls into the
+consumer's own code are, and `--report-borrow` counts the library's
+functions on a `libraries:` line. Under `"strict"`, calling a library
+function stamped `unverified`, or one without ` full`, is `E0381`. A stub
+from an older compiler has no such lines; its functions are `foreign` and
+calls into them are trusted.
+
+Because the stub carries them, a function's stamp and summary are part of a
+library's interface. A release that changes what a public function does
+with a pointer it is given can make a consumer's build fail.
+
+## What a green build means
+
+A function that passes is `verified`: the rules found nothing in its body.
+That is a statement about the function, not a proof about the program. C
+code and `//iron:noborrow` functions are trusted, and some flows are not
+followed yet (they are listed in
+[section 6.9.12](language_definition.md#6912-what-the-checker-does-not-follow)).
+The run-time checks stay in every build and catch what the checker does
+not, so a program is never less safe with the checker on.
+
+As a measure of what to expect: the Iron repository has 107 test programs
+written to show a memory error at run time. With the checker on, 84 of
+them no longer compile.
+
+| Mistake | Rejected at compile time |
+|---|---|
+| a pointer to a local that has ended | 37 of 39 |
+| a pointer to freed, reset or replaced storage | 24 of 41 |
+| a list changed while it is borrowed | 21 of 21 |
+| a data race on a captured variable | 2 of 2 |
+| a value replaced or reset while one of its methods runs | 0 of 4 |
+
+The misses are mostly pointers to list elements kept past a call and
+pointers into `rc` objects. In the other direction, of the 1,611 correct
+programs in the same tree, the checker rejects 32, all of them for using
+raw memory or calling C outside a `//iron:noborrow` function, which is the
+rule working as intended.

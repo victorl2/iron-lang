@@ -930,6 +930,7 @@ if(IRON_BUILD_LSP)
         src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
         src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
         src/lsp/facade/edit/codeaction/quickfix_amp_rc.c
+        src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
         # Phase 34 Plan 34-04 (LSP-10): two-action quickfix for code 820
         # (IRON_ERR_READONLY_MEMORY). Both variants is_preferred = false
         # per D-31 semantic ambiguity.
