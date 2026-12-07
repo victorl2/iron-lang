@@ -460,12 +460,14 @@ func Json.reuse_worthwhile(data: Bytes) -> Bool {
     if n < 131072 or n >= (1 << 32) { return false }
     var first = U32x16.zero()
     var second = U32x16.zero()
-    val step = (n - 640) / 16
+    val window = 2048
+    val last = n - window - 128
+    val step = last / 16
     var matches = 0
     var start = 0
-    while start < n - 640 {
+    while start < last {
         var offset = start
-        while offset < start + 512 {
+        while offset < start + window {
             val sample = U8x64.load(data, offset)
             var opens = ((sample | 32) == 123).bits()
             while opens != 0 {
@@ -663,12 +665,12 @@ func Json.string_object_depth(opens: UInt64, closes: UInt64, tokens: UInt64, max
 // conversion. Only brackets and exceptional atoms require individual visits.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func json_validate_blocks(text: String, max_depth: Int) -> Bool {
-    if Json.reuse_worthwhile(text.bytes()) {
-        return json_validate_blocks_impl(text, max_depth, true, false) != 0
-    }
     if Json.object_strings_worthwhile(text.bytes()) {
         val result = json_validate_blocks_impl(text, max_depth, false, true)
         if result >= 0 { return result != 0 }
+    }
+    if Json.reuse_worthwhile(text.bytes()) {
+        return json_validate_blocks_impl(text, max_depth, true, false) != 0
     }
     return json_validate_blocks_impl(text, max_depth, false, false) != 0
 }
