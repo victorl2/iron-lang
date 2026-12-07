@@ -665,6 +665,31 @@ func record_scalars(t: Tally) {
 
 
 
+func stream_member_spacing(t: Tally) {
+    val key = "abcdefghijklmnopqrstuvw"
+    val long = "payload".repeat(15)
+    val row = "\{\"s\":\"" + long + "\",\"n\":123456789,\"b\":false,\"nil\":null,\"child\":\{\"x\":1},\"list\":[2]}"
+    val prefix = "[" + (row + ",").repeat(36)
+    for separator in [":", ": ", " :\t", ":\r\n  "] {
+        val member = "\{" + Json.str(key).to_string() + separator + "\"value\",\"next\"" + separator + row + "}"
+        val text = prefix + member + "]"
+        val eager = Json.parse(text)
+        val tape = JsonDoc.vector(text)
+        val last = eager.value.at(36)
+        ok(t, "stream accepts member separator of length {separator.byte_len()}", eager.error == 0 and tape.error() == 0 and
+           eager.value.equals(tape.value()) and last.get(key).string_or("") == "value" and
+           last.get("next").get("s").string_or("") == long, "indented and minified fields in the same array")
+    }
+    for field in ["\"key\"\"value\"", "\"key\"::1", "\"key\":01", "\"key\":" + String.from_byte(11) + "true", "\"key\":falze",
+                  "\"key\":\"\\q\"", "\"key\":\{\"child\":[1,]}"] {
+        val malformed = prefix + "\{" + field + "}]"
+        val eager = Json.parse(malformed)
+        val tape = JsonDoc.vector(malformed)
+        ok(t, "stream rejects a malformed member after compact rows", eager.error != 0 and eager.error == tape.error() and
+           eager.offset == tape.offset() and eager.line == tape.line() and eager.column == tape.column(), field)
+    }
+}
+
 func nested_stream_records(t: Tally) {
     val long = "雪🌿".repeat(180)
     val inner = "\{\"s\":\"" + long + "\",\"a\":[1,2,3],\"v\":-0.0}"
@@ -1144,6 +1169,7 @@ func main() {
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)
+    stream_member_spacing(t)
     nested_stream_records(t)
     streamed_array_storage(t)
     repeated_parsed_text(t)

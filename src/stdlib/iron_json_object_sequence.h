@@ -150,9 +150,10 @@ enum { JSON_STREAM_INLINE_READ = sizeof(((Iron_String *)0)->sso.data) };
 
 static inline void json_stream_inline(const uint8_t *bytes, size_t length, Iron_String *out) {
     memcpy(out->sso.data, bytes, sizeof(out->sso.data));
+    /* At full inline length the terminator clears the overlapping flag. */
+    out->sso.data[IRON_STRING_SSO_MAX] = IRON_STRING_JSON_PLAIN;
     out->sso.data[length] = 0;
     out->sso.len = (uint8_t)length;
-    if (length < IRON_STRING_SSO_MAX) out->heap.flags = IRON_STRING_JSON_PLAIN;
 }
 
 static inline void json_stream_init_ascii(Iron_String *out, char *data, size_t length, void *page) {
@@ -305,17 +306,21 @@ static JsonStreamPosition json_stream_scalar_members(JsonObjectStream *stream, I
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         delimiter = __builtin_bswap32(delimiter);
 #endif
-        if ((delimiter & UINT32_C(0x00ffffff)) != UINT32_C(0x203a22)) break;
         size_t value = close + 3;
         unsigned kind = delimiter >> 24;
+        if (!IRON_LIKELY((delimiter & UINT32_C(0x00ffffff)) == UINT32_C(0x203a22))) {
+            if ((delimiter & UINT32_C(0xffff)) != UINT32_C(0x3a22)) break;
+            value = close + 2;
+            kind = (delimiter >> 16) & 255u;
+        }
         size_t end;
         Iron_JsonNode *node = &values[fields].node;
         if (kind == '"') {
             size_t first = value + 1;
             if (n - first < JSON_STREAM_INLINE_READ) break;
-            /* The verified punctuation places the value's opening quote
-             * three bytes after the closing key quote. Both fit in this
-             * word for an inline key. The next stop terminates plain text. */
+            /* The closing key quote and the opening value quote both fit
+             * in this word for either colon spelling of an inline key.
+             * The next marked byte ends the plain text. */
             uint64_t after = marks & (marks - 1);
             after &= after - 1;
             end = after ? key + (unsigned)__builtin_ctzll(after)
