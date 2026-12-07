@@ -29,6 +29,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
+#include <tmmintrin.h>
+#endif
+
 /* ── Small helpers ──────────────────────────────────────────────────────── */
 
 static Iron_String json_cstr(const char *s) {
@@ -1215,7 +1219,7 @@ static const uint8_t json_row_lanes[48] = {
 typedef struct {
     unsigned start, end, head, fraction;
     bool negative;
-    int bias;
+    uint64_t exponent_word;
     uint64_t scale_high, scale_low;
     const uint8_t *prefix, *live;
 } JsonDecimalField;
@@ -1226,9 +1230,10 @@ typedef struct {
     unsigned width;
 } JsonDecimalRow;
 
+static uint64_t Iron_json_row_punctuation(Iron_View_uint8_t data);
 static bool Iron_json_row_matches(Iron_View_uint8_t data, Iron_View_uint8_t low, Iron_View_uint8_t span);
 static uint64_t Iron_json_row_magnitude(Iron_View_uint8_t data, Iron_View_uint8_t prefix, Iron_View_uint8_t live);
-static uint64_t Iron_json_row_normal_bits(uint64_t value, uint64_t scale, int64_t bias, bool negative);
+static uint64_t Iron_json_row_normal_bits(uint64_t value, uint64_t scale, uint64_t exponent_word);
 
 static inline Iron_View_uint8_t json_row_view(const uint8_t *data, int64_t len) {
     return (Iron_View_uint8_t){(uint8_t *)data, len};
@@ -1240,8 +1245,9 @@ static inline bool json_matches_row(const uint8_t *input, const JsonDecimalRow *
 }
 
 static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
-    memset(row->low, 0, sizeof row->low);
-    memset(row->span, 255, sizeof row->span);
+    uint64_t punctuation = Iron_json_row_punctuation(json_row_view(input, JSON_ROW_BYTES));
+    memset(row->low, '0', sizeof row->low);
+    memset(row->span, 9, sizeof row->span);
     row->low[0] = '[';
     row->span[0] = 0;
     unsigned i = 1;
@@ -1253,10 +1259,8 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
             row->span[i++] = 0;
         }
         unsigned start = i;
-        while (i < JSON_ROW_BYTES - 1 && (unsigned)(input[i] - '0') <= 9) {
-            row->low[i] = '0';
-            row->span[i++] = 9;
-        }
+        i = (unsigned)__builtin_ctzll(punctuation & (UINT64_MAX << i));
+        if (i >= JSON_ROW_BYTES - 1) return false;
         unsigned whole = i - start;
         if (!whole || whole > 8 || input[i] != '.') return false;
         if (whole > 1) {
@@ -1267,10 +1271,8 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         unsigned point = i;
         row->low[i] = '.';
         row->span[i++] = 0;
-        while (i < JSON_ROW_BYTES - 1 && (unsigned)(input[i] - '0') <= 9) {
-            row->low[i] = '0';
-            row->span[i++] = 9;
-        }
+        i = (unsigned)__builtin_ctzll(punctuation & (UINT64_MAX << i));
+        if (i >= JSON_ROW_BYTES - 1) return false;
         unsigned fraction = i - point - 1;
         unsigned digits = whole + fraction;
         if (!fraction || fraction > 18 || digits > 19 || input[i] != (k ? ']' : ',')) return false;
@@ -1280,7 +1282,8 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         field->end = i;
         field->head = head;
         field->fraction = fraction;
-        field->bias = ((-(int)fraction * 217706) >> 16) + 63 + 1022;
+        int bias = ((-(int)fraction * 217706) >> 16) + 63 + 1022;
+        field->exponent_word = ((uint64_t)field->negative << 63) | ((uint64_t)bias << 52);
         field->scale_high = json_pow5_128[342 - fraction][0];
         field->scale_low = json_pow5_128[342 - fraction][1];
         field->prefix = json_row_lanes + 16 + (fraction < 16 ? fraction : 16);
@@ -1288,10 +1291,12 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         row->low[i] = input[i];
         row->span[i++] = 0;
     }
-    if (i >= JSON_ROW_BYTES || input[i] != ',') return false;
-    row->low[i] = ',';
-    row->span[i] = 0;
+    if (i >= JSON_ROW_BYTES || (input[i] != ',' && input[i] != ']')) return false;
+    /* Each use checks the enclosing separator. Both endings can reuse the
+     * same validated numeric widths and punctuation. */
     row->width = i + 1;
+    memset(row->low + i, 0, JSON_ROW_BYTES - i);
+    memset(row->span + i, UINT8_MAX, JSON_ROW_BYTES - i);
     return true;
 }
 
@@ -1300,9 +1305,31 @@ static __attribute__((noinline)) uint64_t json_row_general_bits(uint64_t value, 
                                          field->scale_high, field->scale_low);
 }
 
+static inline uint64_t json_row_lower_digits(const uint8_t *input, const JsonDecimalField *field) {
+#if defined(__SSSE3__) && !defined(IRON_SIMD_SCALAR)
+    /* The digit products fit each signed accumulator exactly. Fold sixteen
+     * checked ASCII digits as adjacent pairs, groups of four and eights. */
+    const uint8_t *end = input + field->end;
+    __m128i before = _mm_loadu_si128((const __m128i *)(end - 17));
+    __m128i after = _mm_loadu_si128((const __m128i *)(end - 16));
+    __m128i prefix = _mm_loadu_si128((const __m128i *)field->prefix);
+    __m128i live = _mm_loadu_si128((const __m128i *)field->live);
+    __m128i selected = _mm_or_si128(_mm_and_si128(prefix, before), _mm_andnot_si128(prefix, after));
+    __m128i digits = _mm_and_si128(_mm_and_si128(selected, _mm_set1_epi8(15)), live);
+    __m128i pairs = _mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a));
+    __m128i quads = _mm_madd_epi16(pairs, _mm_set1_epi32(0x00010064));
+    __m128i halves = _mm_madd_epi16(_mm_packs_epi32(quads, quads), _mm_set1_epi32(0x00012710));
+    uint64_t groups;
+    memcpy(&groups, &halves, sizeof(groups));
+    return (uint64_t)(uint32_t)groups * UINT64_C(100000000) + (groups >> 32);
+#else
+    return Iron_json_row_magnitude(json_row_view(input + field->end - 17, 17),
+                                   json_row_view(field->prefix, 16), json_row_view(field->live, 16));
+#endif
+}
+
 static inline __attribute__((always_inline)) uint64_t json_row_bits(const uint8_t *input, const JsonDecimalField *field) {
-    uint64_t low = Iron_json_row_magnitude(json_row_view(input + field->end - 17, 17),
-                                           json_row_view(field->prefix, 16), json_row_view(field->live, 16));
+    uint64_t low = json_row_lower_digits(input, field);
     uint64_t high = 0;
     const uint8_t *head = input + field->start;
     if (field->head) {
@@ -1315,14 +1342,28 @@ static inline __attribute__((always_inline)) uint64_t json_row_bits(const uint8_
     uint64_t value = high * UINT64_C(10000000000000000) + low;
     if (!value) return (uint64_t)field->negative << 63;
     if (field->fraction > 4) {
-        uint64_t bits = Iron_json_row_normal_bits(value, field->scale_high, field->bias, field->negative);
+        uint64_t bits = Iron_json_row_normal_bits(value, field->scale_high, field->exponent_word);
         if (bits) return bits;
     }
     return json_row_general_bits(value, field);
 }
 
+/* Keep layout discovery off the repeated-row path. Each hint is verified
+ * against the actual bytes before the caller can consume that row. */
+static __attribute__((noinline)) int json_find_row_layout(const uint8_t *input, JsonDecimalRow *layouts,
+                                                         unsigned active, unsigned used) {
+    for (unsigned i = 0; i < used; ++i) {
+        const JsonDecimalRow *candidate = &layouts[i];
+        if (i != active && input[candidate->width - 2] == ']' && input[candidate->fields[0].end] == ',' &&
+            json_matches_row(input, candidate)) return (int)i;
+    }
+    unsigned slot = used < JSON_ROW_LAYOUTS ? used : (active + 1) % JSON_ROW_LAYOUTS;
+    return json_learn_row(input, &layouts[slot]) ? (int)slot : -1;
+}
+
 int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
-                                     int64_t start, Iron_List_Iron_Json *out) {
+                                     int64_t start, Iron_List_Iron_Json *out, bool *closed) {
+    *closed = false;
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     (void)handle;
     (void)data;
@@ -1345,19 +1386,14 @@ int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle
     while (end - p >= JSON_ROW_BYTES && *p == '[') {
         JsonDecimalRow *row = &layouts[active];
         if (!used || !json_matches_row(p, row)) {
-            unsigned i = 0;
-            for (; i < used; ++i) {
-                JsonDecimalRow *other = &layouts[i];
-                if (i != active && p[other->width - 2] == ']' && p[other->fields[0].end] == ',' &&
-                    json_matches_row(p, other)) break;
-            }
-            if (i == used) {
-                i = used < JSON_ROW_LAYOUTS ? used++ : (active + 1) % JSON_ROW_LAYOUTS;
-                if (!json_learn_row(p, &layouts[i])) break;
-            }
-            active = i;
-            row = &layouts[i];
+            int found = json_find_row_layout(p, layouts, active, used);
+            if (found < 0) break;
+            active = (unsigned)found;
+            if (active == used) ++used;
+            row = &layouts[active];
         }
+        uint8_t separator = p[row->width - 1];
+        if (separator != ',' && separator != ']') break;
         uint64_t a = json_row_bits(p, &row->fields[0]);
         uint64_t b = json_row_bits(p, &row->fields[1]);
         if (filled == window.capacity) {
@@ -1381,6 +1417,10 @@ int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ handle
         block += cell_stride;
         ++filled;
         p += row->width;
+        if (separator == ']') {
+            *closed = true;
+            break;
+        }
     }
     if (filled) {
         iron_rc_finish_cell_window(window, filled, 1);

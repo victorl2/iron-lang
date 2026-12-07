@@ -134,7 +134,7 @@ func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: 
 func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
 func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
 func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
-func JsonNative.decimal_rows(storage: rc JsonBuildContext?, data: Bytes, start: Int, var out: [Json]) -> Int {}
+func JsonNative.decimal_rows(storage: rc JsonBuildContext?, data: Bytes, start: Int, var out: [Json], var closed: Bool) -> Int {}
 func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
 func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
 func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
@@ -1677,15 +1677,21 @@ object JsonTreeReader {
     }
 
     // Consecutive numeric rows can be consumed by their enclosing array.
-    // Check the whole pair and outer comma on a private cursor before
-    // publishing its independently owned cell. Mixed input resumes normally.
-    func pair_run(text: String, bytes: Bytes, var values: [Json]) {
+    // Check the whole pair and enclosing delimiter before
+    // publishing its independently owned cell. A closing bracket finishes
+    // the enclosing array. Mixed input resumes at the first unconsumed value.
+    func pair_run(text: String, bytes: Bytes, var values: [Json]) -> Bool {
         val n = bytes.len()
         var p = self.pos
         while n - p > 5 and bytes[p] == 91 {
-            val next = JsonNative.decimal_rows(self.storage, bytes, p, values)
+            var closed = false
+            val next = JsonNative.decimal_rows(self.storage, bytes, p, values, closed)
+            if closed {
+                self.pos = next
+                return true
+            }
             if next != p {
-                p = next
+                p = Json.skip_space(bytes, next)
                 continue
             }
             val first = Json.skip_space(bytes, p + 1)
@@ -1705,6 +1711,7 @@ object JsonTreeReader {
             p = Json.skip_space(bytes, comma + 1)
         }
         self.pos = p
+        return false
     }
 
     // Read the shape of a plain finite decimal without converting it.
@@ -1814,6 +1821,19 @@ object JsonTreeReader {
         } else {
             while true {
                 val start = self.pos
+                if values.len() == 0 and remaining > 0 and n - start >= 48 and bytes[start] == 91 and
+                   (bytes[start + 1] == 45 or (bytes[start + 1] >= 48 and bytes[start + 1] <= 57)) {
+                    var closed = false
+                    val next = JsonNative.decimal_rows(self.storage, bytes, start, values, closed)
+                    if closed {
+                        self.pos = next
+                        break
+                    }
+                    if next != start {
+                        self.advance(bytes, next)
+                        continue
+                    }
+                }
                 // Amortize the block setup only once the array has several elements.
                 if values.len() >= 4 and self.pos < n and
                    (bytes[self.pos] == 45 or (bytes[self.pos] >= 48 and bytes[self.pos] <= 57)) {
@@ -1824,7 +1844,9 @@ object JsonTreeReader {
                 val end = self.pos
                 if not self.separator(bytes, 93) { break }
                 if bytes[start] == 91 and self.pos < n and bytes[self.pos] == 91 {
-                    if end - start > 24 { self.pair_run(text, bytes, values) }
+                    if end - start > 24 {
+                        if self.pair_run(text, bytes, values) { break }
+                    }
                     else { self.numeric_rows(bytes, start, end, values) }
                 }
             }

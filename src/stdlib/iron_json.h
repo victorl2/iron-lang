@@ -87,7 +87,9 @@ Iron_JsonObject *Iron_jsonnative_take_object(Iron_List_Iron_String *keys, Iron_L
                                             int64_t count, bool more);
 Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b);
 bool Iron_jsonnative_push_digits(Iron_View_uint8_t bytes, int64_t start, int64_t width, int64_t stride, int64_t count, Iron_List_Iron_Json *out);
-int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t data, int64_t start, Iron_List_Iron_Json *out);
+/* Append consecutive decimal rows from start and return the next byte.
+ * A consumed closing bracket completes the enclosing array. */
+int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t data, int64_t start, Iron_List_Iron_Json *out, bool *closed);
 void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out, int64_t k1, uint64_t a, int64_t k2, uint64_t b);
 void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start, Iron_List_Iron_Json *out);
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b);

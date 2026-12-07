@@ -271,15 +271,24 @@ pub func json_flat_capacity(data: Bytes, start: Int) -> Int {
     return 0
 }
 
+// A set bit terminates a run of decimal digits. Bit 48 is a sentinel for
+// a token longer than the validated window.
+//iron:inline
+pub func json_row_punctuation(data: Bytes) -> UInt64 {
+    val first = ((U8x16.load(data, 0) - 48) > 9).bits()
+    val middle = ((U8x16.load(data, 16) - 48) > 9).bits()
+    val last = ((U8x16.load(data, 32) - 48) > 9).bits()
+    return first | (middle << 16) | (last << 32) | (UInt64(1) << 48)
+}
+
 // A row layout gives a minimum byte and a permitted difference per lane.
 // Punctuation has range zero. A leading decimal digit can exclude zero,
 // and lanes past the delimiter accept every byte.
 //iron:inline
 pub func json_row_matches(data: Bytes, low: Bytes, span: Bytes) -> Bool {
-    val first = (U8x16.load(data, 0) - U8x16.load(low, 0)) > U8x16.load(span, 0)
-    val middle = (U8x16.load(data, 16) - U8x16.load(low, 16)) > U8x16.load(span, 16)
-    val last = (U8x16.load(data, 32) - U8x16.load(low, 32)) > U8x16.load(span, 32)
-    return not (first | middle | last).any()
+    val first = (U8x32.load(data, 0) - U8x32.load(low, 0)).sub_sat(U8x32.load(span, 0))
+    val last = (U8x16.load(data, 32) - U8x16.load(low, 32)).sub_sat(U8x16.load(span, 32))
+    return ((first | Simd.concat(last, U8x16.splat(0))) != 0).none()
 }
 
 // Gather the last sixteen digits of a checked decimal around its point.
@@ -305,13 +314,14 @@ pub func json_row_magnitude(data: Bytes, prefix: Bytes, live: Bytes) -> UInt64 {
 // are left to the general converter. The caller has already bounded the
 // significand and exponent to finite normal binary64 results.
 //iron:inline
-pub func json_row_normal_bits(value: UInt64, scale: UInt64, bias: Int, negative: Bool) -> UInt64 {
+pub func json_row_normal_bits(value: UInt64, scale: UInt64, exponent_word: UInt64) -> UInt64 {
     val zeros = value.leading_zeros()
     val (high, _) = (value << zeros).mul_wide(scale)
     if (high & 511) == 511 { return 0 }
-    val upper = Int(high >> 63)
-    val rounded = ((high >> (upper + 9)) + 1) >> 1
-    return (UInt64(negative) << 63) | ((UInt64(bias + upper - zeros) << 52) + rounded)
+    val upper = high >> 63
+    var digits = high >> 9
+    if upper != 0 { digits = high >> 10 }
+    return exponent_word - (UInt64(zeros) << 52) + (upper << 52) + ((digits + 1) >> 1)
 }
 
 // Locate the first raw quote, escape or control and validate every UTF-8
