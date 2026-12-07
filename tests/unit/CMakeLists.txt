@@ -543,6 +543,24 @@ target_link_libraries(test_toml_iron_field unity)
 add_test(NAME test_toml_iron_field COMMAND test_toml_iron_field)
 set_tests_properties(test_toml_iron_field PROPERTIES LABELS "unit")
 
+# Borrow-check enforcement switches (#955)
+add_executable(test_toml_borrow_check
+    test_toml_borrow_check.c
+    ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/fmt/options.c
+)
+target_include_directories(test_toml_borrow_check PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(test_toml_borrow_check unity)
+add_test(NAME test_toml_borrow_check COMMAND test_toml_borrow_check)
+set_tests_properties(test_toml_borrow_check PROPERTIES LABELS "unit")
+
+add_executable(test_borrow_config test_borrow_config.c)
+target_link_libraries(test_borrow_config iron_compiler unity)
+add_test(NAME test_borrow_config COMMAND test_borrow_config)
+set_tests_properties(test_borrow_config PROPERTIES LABELS "unit")
+
 # Phase 97 HELP-04: central help registry tests
 add_executable(test_help_registry
     test_help_registry.c

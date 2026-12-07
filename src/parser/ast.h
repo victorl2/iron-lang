@@ -208,6 +208,7 @@ typedef struct {
 /* Compiler hints recorded from `//iron:<hint>` directives (manual 1.2):
  * code-generation facts that never change what a program does.
  *   IRON_HINT_INLINE / NOINLINE / COLD   on a func or method (hints field)
+ *   IRON_HINT_BORROW / NOBORROW          on a func, method or object
  *   align                                on an object, field, val or var:
  *                                        the alignment in bytes, or
  *                                        IRON_ALIGN_CACHELINE; 0 = none */
@@ -215,6 +216,11 @@ enum {
     IRON_HINT_INLINE   = 1u << 0,
     IRON_HINT_NOINLINE = 1u << 1,
     IRON_HINT_COLD     = 1u << 2,
+    /* Borrow-check enforcement, on a func, a method or an object
+     * (analyzer/borrow_config.h). Unlike the hints above these can make the
+     * compiler reject a program; an accepted one behaves the same without. */
+    IRON_HINT_BORROW   = 1u << 3,
+    IRON_HINT_NOBORROW = 1u << 4,
 };
 
 enum {
@@ -336,6 +342,9 @@ typedef struct Iron_ObjectDecl {
      * implements_names still holds them. The visibility check of an
      * interface named in an `impl` list reads where it was written (#842). */
     int           patch_implements_count;
+    /* IRON_HINT_BORROW / IRON_HINT_NOBORROW above the object: the default
+     * for the methods and blocks declared in its body. */
+    uint8_t       hints;
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {

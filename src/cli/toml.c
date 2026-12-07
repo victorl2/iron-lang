@@ -367,6 +367,18 @@ IronProject *iron_toml_parse(const char *path) {
                  * compared by project_build.c's check_iron_version helper. */
                 free(proj->iron_constraint);
                 proj->iron_constraint = extract_value(val_str);
+            } else if (strcmp(key, "borrow_check") == 0) {
+                free(proj->borrow_check);
+                proj->borrow_check = extract_value(val_str);
+                const char *b = proj->borrow_check;
+                if (!proj->error && (!b || (strcmp(b, "off") != 0 && strcmp(b, "on") != 0 &&
+                                            strcmp(b, "strict") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: borrow_check must be \"off\", \"on\" or \"strict\" (E0373)",
+                             lineno);
+                    proj->error = strdup(msg);
+                }
             }
         } else if (section == 5) {
             if (!strcmp(key, "target_cpu")) {
@@ -503,6 +515,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->type);
     free(proj->description);
     free(proj->iron_constraint);   /* Phase 95 PIN-01 */
+    free(proj->borrow_check);
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->legacy_dep_name);

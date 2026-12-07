@@ -178,6 +178,16 @@ the invalid internal state being reported.
 | E0370 | `IRON_ERR_VIEW_SOURCE` | A view's borrowed source is invalid or changed. | Mutate the source list while the view is live. | emitted |
 | E0371 | `IRON_ERR_SIMD_SHAPE` | The lane type or count is invalid for this vector or mask. | Declare `Simd[UInt8, 3]`. | emitted |
 | E0372 | `IRON_ERR_SIMD_CONDITION` | A lane mask requires a reduction before use as a condition. | Write `if a == b` for two vectors. | emitted |
+| E0373 | `IRON_ERR_BORROW_CONFIG` | The borrow-check enforcement settings contradict each other or are invalid. | `//iron:borrow` and `//iron:noborrow` above one function; `borrow_check = "yes"` in `iron.toml`. | emitted |
+| E0374 | `IRON_ERR_BORROW_RAW_MEMORY` | Raw memory or a direct `extern` call outside a `//iron:noborrow` function. | No current trigger. | reserved |
+| E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed or moved. | No current trigger. | reserved |
+| E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer or view outlives the storage it refers to. | No current trigger. | reserved |
+| E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is restructured while one of its elements is borrowed. | No current trigger. | reserved |
+| E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A borrowed pointer is stored in a global, an rc object, a channel or an escaping closure. | No current trigger. | reserved |
+| E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures a value that cannot cross threads. | No current trigger. | reserved |
+| E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task reaches a mutable global without a lock. | No current trigger. | reserved |
+| E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A strict function calls code that is not verified. | No current trigger. | reserved |
+| E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary is malformed or misplaced. | No current trigger. | reserved |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
 | E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Reserved lowering check for invalid assignment targets. | No current trigger. | reserved |

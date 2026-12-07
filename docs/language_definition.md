@@ -116,15 +116,24 @@ The compiler keeps this metadata on each relevant AST node as its
 only for an object field. This is the representation available to the later
 compile-time reflection work in issue #455. Directives have no meaning of
 their own, except the `iron` key: `//iron:<hint>` is a compiler hint. A hint
-changes only how the compiler represents or optimizes a declaration (a
-function, object or field), never what the program does;
-anything that is part of a type or changes what type checks, such as
-`[T, layout: soa]` or `[I, unordered]`, is language syntax instead. The
-hints are:
+changes how the compiler represents, optimizes or checks a declaration (a
+function, object or field), never what the program does: a hint may make
+the compiler reject a program, but a program that is accepted behaves the
+same with its hints removed. Anything that is part of a type or changes
+the type of an expression, such as `[T, layout: soa]` or `[I, unordered]`,
+is language syntax instead. The hints are:
 
 | Hint | On | Meaning |
 |------|----|---------|
 | `//iron:fusible` | a function or method, on the line above `func` | the function can run inside a fused list loop: no effects, no panics (sections 5.2 and 9.3.2) |
+| `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 10.2) |
+| `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
+
+`//iron:borrow` and `//iron:noborrow` on an object are the default for the
+methods written in its body; a method's own hint comes first, and the
+methods of a `patch object` take only their own. The two together on one
+declaration are an error (`E0373`). A hint that restates the package
+default is accepted silently.
 
 An `//iron:` hint the compiler does not know, or one written above a
 declaration it does not apply to, is warning W0617, so a misspelling such
@@ -4211,6 +4220,7 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
+borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
 ```
 
 Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
@@ -4227,6 +4237,20 @@ clauses are combined with AND (`">= 4.0.0, < 5.0.0"`). A pre-release such
 as `4.4.0-alpha` sorts before `4.4.0`. A mismatch stops the build with the
 version to install. There is no `[dependencies]` table: a manifest that
 declares one fails with a vendoring hint.
+
+`borrow_check` is the package's borrow-check default: with `"on"` or
+`"strict"` a borrow-check failure in the package's own code (`src/` and
+its tests) is a compile error, with `"off"` it is not reported. Any other
+value stops the build (`E0373`). The setting of one function is decided by
+the first of: an `//iron:borrow` or `//iron:noborrow` hint on it, the hint
+on its object (section 1.2), `--borrow-check` or `--no-borrow-check` on
+the command line (section 10.4), `borrow_check`, off. Vendored code
+(section 10.3) does not take the package's default or the command line's:
+a vendored directory with its own `iron.toml` follows the `borrow_check`
+written there, other vendored code is off, and hints apply in both. The
+standard library is never affected. The borrow checker's rules are being
+added (issue #954); until they are, these settings are accepted and no
+program is rejected because of them.
 
 #### 10.2.1 Test blocks
 
@@ -4281,7 +4305,10 @@ before the C compiler), `--dump-ir-passes`, `--report-compression`,
 `--report-bounds-checks`,
 `--warn-fusion-break`, `--force-comptime` (ignore the comptime cache),
 `--target=web` (section 10.5) and `--target=<os>-<arch>` (cross
-compilation, section 10.6). `--no-strict-v3` accepts a few removed syntax forms for
+compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
+`--borrow-check=strict` and `--no-borrow-check`, also accepted by `iron
+check` and `iron test`, replace the package's `borrow_check` for one
+invocation (section 10.2). `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
 with. On Linux and macOS the environment variable `IRON_CFLAGS` adds C
@@ -4454,6 +4481,7 @@ codes cited in this manual:
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
+| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
