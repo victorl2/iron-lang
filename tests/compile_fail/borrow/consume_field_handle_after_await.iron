@@ -1,0 +1,20 @@
+-- B2: a task handle in a field of a local, used after it was awaited.
+object Pending {
+    val handle: Task[Int]
+}
+func start() -> Task[Int] {
+    val h = spawn("job") {
+        return 1
+    }
+    return h.take()
+}
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+//iron:borrow
+func main() {
+    val last = Pending(start())
+    val a = await last.handle
+    println("{a} {peek(last.handle)}")
+}

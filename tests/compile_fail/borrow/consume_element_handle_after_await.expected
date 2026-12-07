@@ -1,0 +1,1 @@
+error[E0375]: `jobs[0]` is used after it was awaited
