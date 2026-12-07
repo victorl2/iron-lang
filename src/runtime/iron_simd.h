@@ -314,9 +314,16 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_reduce_add(a) IRON_SIMD_REDUCE(a, _x + _y)
 #define iron_simd_reduce_min(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_min(_x, _y))
 #define iron_simd_reduce_max(a) IRON_SIMD_REDUCE(a, __builtin_elementwise_max(_x, _y))
+#ifdef IRON_SIMD_SCALAR
 #define iron_simd_reduce_and(a) IRON_SIMD_REDUCE(a, _x & _y)
 #define iron_simd_reduce_or(a) IRON_SIMD_REDUCE(a, _x | _y)
 #define iron_simd_reduce_xor(a) IRON_SIMD_REDUCE(a, _x ^ _y)
+#else
+/* These associative integer reductions can fold whole native registers. */
+#define iron_simd_reduce_and(a) __builtin_reduce_and(a)
+#define iron_simd_reduce_or(a) __builtin_reduce_or(a)
+#define iron_simd_reduce_xor(a) __builtin_reduce_xor(a)
+#endif
 #define IRON_SIMD_SHL(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((uint64_t)(x) << (y)) : 0)
 #define IRON_SIMD_SHR(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((x) >> (y)) : ((x) < 0 ? -1 : 0))
 #ifdef IRON_SIMD_SCALAR

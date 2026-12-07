@@ -57,6 +57,7 @@ names such as `U8x64`, `I16x8`, and `F32x4`.
 | `m.any()`, `m.all()`, `m.none()`, `m.count()` | Test or count set lanes |
 | `m.bits()` | Pack up to 64 lanes into a UInt64, or 128 byte lanes into a pair of UInt64 words |
 | `M8x128.from_bits((lo, hi))` | Restore mask lanes 0 through 63 from lo and lanes 64 through 127 from hi |
+| `v.reduce_and()`, `v.reduce_or()`, `v.reduce_xor()` | Combine all integer lanes with the selected bitwise operation and return one scalar |
 | `v.low()`, `v.high()` | Read the first or second half of the vector in lane order |
 | `m.select(a, b)` | Select a lane from a where set and b where clear |
 | `table.lookup(indices)` | For a U8x16 table, select each result byte with the low four bits of its index |
