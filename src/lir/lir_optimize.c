@@ -3195,9 +3195,27 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 }
             }
 
-            /* Skip array-typed values — companion _len and .items/.count access
-             * requires a named variable declaration */
-            if (in->type && in->type->kind == IRON_TYPE_ARRAY) continue;
+            /* Most array representations have a named length or backing store.
+             * A fixed array or bounded vector stores its length and elements
+             * together. Reading one element can use its local directly when
+             * the receiver cannot change before the subscript below. */
+            bool indexed_bvec_load = false;
+            if (in->type && in->type->kind == IRON_TYPE_ARRAY) {
+                if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
+                    continue;
+                ptrdiff_t use = hmgeti(use_site_pos, in->id);
+                if (use < 0) continue;
+                IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
+                if (user->kind != IRON_LIR_GET_INDEX || user->index.array != in->id)
+                    continue;
+                IronLIR_ValueId local = in->load.ptr;
+                if (local >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
+                IronLIR_Instr *slot = fn->value_table[local];
+                if (!slot || slot->kind != IRON_LIR_ALLOCA ||
+                    slot->alloca.global_name || slot->alloca.is_boxed)
+                    continue;
+                indexed_bvec_load = true;
+            }
 
             /* Skip ordering hazard: if any memory-mutating instruction exists
              * between this value's definition (ii) and its use site within the
@@ -3217,7 +3235,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
 
             bool eligible = false;
-            if (instr_is_inline_expressible(in->kind)) {
+            if (indexed_bvec_load || instr_is_inline_expressible(in->kind)) {
                 eligible = true;
                 /* GET_INDEX/GET_FIELD: if the object/array operand is a function
                  * parameter (not in value_table), emit_expr_to_buf's inline path

@@ -592,6 +592,36 @@ void test_inline_eligible_multi_use_excluded(void) {
     iron_arena_free(&ir_arena);
 }
 
+/* A subscript borrows local inline storage until an intervening mutation. */
+void test_inline_bounded_array_subscript_preserves_snapshot(void) {
+    Iron_Arena arena = iron_arena_create(65536);
+    iron_types_init(&arena);
+    IronLIR_Module *mod = iron_lir_module_create(&arena, "bvec_read");
+    Iron_Type *integer = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *array = iron_type_make_array(&arena, integer, 16, true);
+    IronLIR_Func *fn = iron_lir_func_create(mod, "read", NULL, 0, integer);
+    IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
+    Iron_Span sp = test_span();
+    IronLIR_ValueId slot = iron_lir_alloca(fn, entry, array, "items", sp)->id;
+    IronLIR_ValueId i = iron_lir_const_int(fn, entry, 1, integer, sp)->id;
+    IronLIR_ValueId direct = iron_lir_load(fn, entry, slot, array, sp)->id;
+    IronLIR_ValueId first = iron_lir_get_index(fn, entry, direct, i, integer, sp)->id;
+    IronLIR_ValueId snapshot = iron_lir_load(fn, entry, slot, array, sp)->id;
+    iron_lir_set_index(fn, entry, slot, i, first, sp);
+    IronLIR_ValueId second = iron_lir_get_index(fn, entry, snapshot, i, integer, sp)->id;
+    iron_lir_return(fn, entry, second, false, integer, sp);
+
+    IronLIR_OptimizeInfo info = {0};
+    iron_lir_compute_use_counts(fn, &info);
+    iron_lir_compute_value_block(fn, &info);
+    iron_lir_compute_inline_eligible(fn, &info);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, (int)hmgeti(info.inline_eligible, direct));
+    TEST_ASSERT_LESS_THAN(0, (int)hmgeti(info.inline_eligible, snapshot));
+    iron_lir_optimize_info_free(&info);
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&arena);
+}
+
 /* ── Test 13: Inline eligible — impure CALL result excluded ─────────────── */
 
 void test_inline_eligible_side_effect_excluded(void) {
@@ -1394,6 +1424,7 @@ int main(void) {
     RUN_TEST(test_optimize_extern_function_skipped);
     RUN_TEST(test_use_count_single_use);
     RUN_TEST(test_inline_eligible_multi_use_excluded);
+    RUN_TEST(test_inline_bounded_array_subscript_preserves_snapshot);
     RUN_TEST(test_inline_eligible_side_effect_excluded);
     RUN_TEST(test_inline_cross_block_not_inlined);
     RUN_TEST(test_func_purity_analysis);
