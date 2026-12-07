@@ -307,16 +307,26 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
 
 static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     St head = st_dup(f, s);
+    St out = st_new(f);
     f->quiet++;
     for (int pass = 0;; pass++) {
         if (pass >= FLOW_MAX_PASSES || cancelled(f->cancel)) { f->failed = true; break; }
-        St out = st_new(f), back = st_new(f);
+        St back = st_new(f);
+        out = st_new(f);
         loop_pass(f, n, &head, &out, &back);
         if (f->failed || !st_join(f, &head, &back)) break;
     }
     f->quiet--;
-    St out = st_new(f), back = st_new(f);
-    if (!f->failed) loop_pass(f, n, &head, &out, &back);
+    /* The last pass ran from the state the loop settles on. Inside an
+     * enclosing loop's quiet pass a pass more would do the same again,
+     * and with every level of nesting doing so the body of the innermost
+     * loop would be walked 2^depth times. Only the outermost loop walks
+     * once more, to report. */
+    if (!f->failed && f->quiet == 0) {
+        St back = st_new(f);
+        out = st_new(f);
+        loop_pass(f, n, &head, &out, &back);
+    }
     *s = out;
 }
 
