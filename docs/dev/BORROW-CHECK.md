@@ -48,7 +48,8 @@ stamp says.
 At merge the acceptance corpus had no example of a callback ignored by
 its callee during list iteration, or of two distinct lists bound by one
 destructuring declaration. Both drew E0377. B3 now requires a call of
-the formal parameter before carrying a loop borrow into the callback.
+the formal parameter on a reachable path before carrying a loop borrow
+into the callback. A call inside a zero-iteration loop cannot run it.
 It identifies a local by declaration and binding name. The executable
 near misses under `tests/integration/borrow_accept/review_*.iron` exercise
 these boundaries alongside the rejecting fixtures.

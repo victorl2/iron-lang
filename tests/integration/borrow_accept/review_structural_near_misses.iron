@@ -1,6 +1,7 @@
 -- output: 1
 -- output: 1 0
 func ignore(f: func()) {}
+func no_turns(f: func()) { for i in range(0) { f() } }
 
 var xs: [Int] = [1]
 func grow(n: Int) { xs.push(n) }
@@ -8,6 +9,7 @@ func grow(n: Int) { xs.push(n) }
 func unused_callback() {
     for x in xs {
         ignore(func() { grow(x) })
+        no_turns(func() { grow(x) })
     }
     println("{xs.len()}")
 }
