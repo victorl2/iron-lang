@@ -1,0 +1,906 @@
+/* B7: what may cross a thread boundary
+ * (docs/plans/2026-12-05-borrow-checker-design.md, "Threads").
+ *
+ * A task is the body of a `spawn` or of a parallel `for`. Three checks:
+ *
+ *   E0379  a value the task captures, or a value sent on a channel, must be
+ *          sendable; and a captured `var` may not be written by one thread
+ *          while the other may use it.
+ *   E0380  a task may not write a global, or read one that some function
+ *          writes, unless the global is itself a lock, a channel or an
+ *          atomic.
+ *
+ * Sendable is a property of the type, computed from its fields. A checked
+ * pointer and a view point into storage another thread owns. An `rc`
+ * handle shares one object between threads with nothing ordering their
+ * writes (the count itself is atomic, runtime/iron_rc.c), so it is sendable
+ * when the object cannot be written at all: every field a `val`, all the
+ * way down. `Mutex`, `RWLock`, `Channel`, `Arena`, `Pool` and the atomic
+ * types are what tasks share on purpose, and an `rc` handle directly
+ * inside a `Mutex` or `RWLock` is guarded by it.
+ *
+ * The type alone would reject programs that are correct, so three cases
+ * also look at when the task runs. The window is the statements between
+ * the `spawn` and the statement of the same block that surely awaits it,
+ * or the rest of the function when there is none:
+ *
+ *   - a read-only pointer is let through when the task is surely awaited
+ *     (and in a parallel `for`, which waits for its body);
+ *   - a handle to an object that can be written is reported only when the
+ *     code around the spawn uses the same binding inside the window, and a
+ *     handle sent on a channel only when the sender uses its binding again;
+ *   - a captured `var` is reported when one thread writes it and the other
+ *     uses it inside the window.
+ *
+ * Aliases are not followed (a second binding of the same handle), and what
+ * the type does not show is left alone: a closure (its captures are not in
+ * its type), an interface value (its implementors are not known here) and
+ * a generic parameter count as sendable.
+ *
+ * The capture sets come from capture.c, and which captures must be awaited
+ * (lists, `nocopy` values: E0328, E0286) stays with the passes that already
+ * check it. The window is read off the block structure; the dataflow
+ * engine is not involved. */
+
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_summary.h"
+#include "analyzer/scope.h"
+#include "analyzer/types.h"
+#include "lexer/lexer.h"
+#include "vendor/stb_ds.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* ── Sendable ────────────────────────────────────────────────────────────── */
+
+typedef enum {
+    PART_NONE = 0,
+    PART_POINTER,   /* *T, *var T */
+    PART_VIEW,      /* View[T], ViewMut[T], Bytes */
+    PART_RC,        /* rc T */
+    PART_WEAK       /* weak rc T */
+} PartKind;
+
+#define PATH_MAX_FIELDS 6
+
+/* The first part of a type that is not sendable, and the fields that lead
+ * to it. */
+typedef struct {
+    PartKind         kind;
+    const Iron_Type *type;
+    const char      *fields[PATH_MAX_FIELDS];
+    int              depth;
+} Part;
+
+typedef struct { const Iron_ObjectDecl *key; int value; } DeclMemo;
+typedef struct { const Iron_Node *key; int value; } NodeSet;
+
+typedef struct {
+    const Iron_Node *decl;    /* the global's declaration */
+    Iron_Span        span;    /* where it is written */
+    const char      *writer;  /* the function that writes it */
+} GlobalWrite;
+
+typedef struct { const Iron_Node *key; GlobalWrite value; } WriteMap;
+
+typedef struct {
+    Iron_BorrowFunc            *fn;
+    Iron_Program               *program;
+    const Iron_BorrowSummaries *summaries;
+    Iron_Arena                 *arena;
+    Iron_DiagList              *diags;
+    DeclMemo  *sendable;       /* objects found sendable, or being looked at */
+    DeclMemo  *frozen;         /* objects found frozen, or being looked at */
+    /* A read-only pointer is let through: the task is over before the code
+     * that started it goes on (a sure `await`, a parallel `for`). */
+    bool       allow_ro_ptr;
+
+    /* The tasks around the node being visited, innermost last, and the
+     * blocks around it. */
+    Iron_Node **tasks;
+    Iron_Block **blocks;
+    Iron_Node **loops;
+
+    WriteMap  *written;        /* globals written after initialization */
+    bool       written_built;
+    NodeSet   *seen_idents;    /* identifiers an enclosing node reported on */
+    NodeSet   *reported;       /* one report per global or binding */
+} Ctx;
+
+static bool is_named_object(const Iron_Type *t, const char *name) {
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, name) == 0;
+}
+
+/* The types tasks share on purpose: every operation on them synchronizes. */
+static bool is_sync_type(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name)
+        return false;
+    static const char *const names[] = {
+        "Mutex", "RWLock", "Channel", "Arena", "Pool", "AtomicInt", "AtomicBool",
+        "AtomicCell", "MutexGuard", "RWReadGuard", "RWWriteGuard", "Task", NULL
+    };
+    for (int i = 0; names[i]; i++)
+        if (strcmp(t->object.decl->name, names[i]) == 0) return true;
+    return false;
+}
+
+static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth);
+
+/* Can nothing reached through a shared handle to `t` be written? Every
+ * field is a `val`, and so on through the objects it holds by value and
+ * the handles in it. A `val` list field cannot grow or shrink (E0235), and
+ * a lock or an atomic synchronizes its own writes. */
+static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
+    if (!t) return true;
+    if (depth > 32) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_PTR:
+        case IRON_TYPE_VIEW:
+            return false;
+        case IRON_TYPE_RC:       return frozen(c, t->rc.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return frozen(c, t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_NULLABLE: return frozen(c, t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return frozen(c, t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!frozen(c, t->tuple.elem_types[i], depth + 1)) return false;
+            return true;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (!frozen(c, t->enu.variant_payload_types[v][k], depth + 1)) return false;
+            }
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || is_sync_type(t)) return true;
+            if (!frozen(c, t->object.elem, depth + 1) || !frozen(c, t->object.elem2, depth + 1))
+                return false;
+            if (hmgeti(c->frozen, od) >= 0) return true;
+            hmput(c->frozen, od, 1);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (!f) continue;
+                if (f->is_var || !frozen(c, f->resolved_type, depth + 1)) {
+                    (void)hmdel(c->frozen, od);
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return true;
+    }
+}
+
+/* An `rc` or `weak rc` handle shares one object between the threads that
+ * hold it. That is a race only when the object can be written: a handle to
+ * an object, and not to a list, whose fields are all frozen is sendable. */
+static bool handle_is_frozen(Ctx *c, const Iron_Type *inner) {
+    return inner && inner->kind == IRON_TYPE_OBJECT && inner->object.decl &&
+           !inner->object.elem && frozen(c, inner, 0);
+}
+
+static bool part_leaf(Part *out, PartKind kind, const Iron_Type *t) {
+    out->kind = kind;
+    out->type = t;
+    return true;
+}
+
+static bool part_of_object(Ctx *c, const Iron_Type *t, Part *out, int depth) {
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!od) return false;
+    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock")) {
+        const Iron_Type *inner = t->object.elem;
+        /* The lock guards the object an `rc` handle directly inside it
+         * shares. */
+        if (inner && inner->kind == IRON_TYPE_RC) inner = inner->rc.inner;
+        return part_of(c, inner, out, depth + 1);
+    }
+    if (is_sync_type(t)) return false;
+    /* Box[T], Map[K, V], Set[T]: what they hold. */
+    if (t->object.elem && part_of(c, t->object.elem, out, depth + 1)) return true;
+    if (t->object.elem2 && part_of(c, t->object.elem2, out, depth + 1)) return true;
+
+    /* A type that reaches itself is sendable as far as this visit goes;
+     * what it reaches otherwise decides. */
+    if (hmgeti(c->sendable, od) >= 0) return false;
+    hmput(c->sendable, od, 1);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || !f->resolved_type) continue;
+        int at = out->depth;
+        if (at < PATH_MAX_FIELDS) out->fields[at] = f->name;
+        out->depth = at + 1;
+        if (part_of(c, f->resolved_type, out, depth + 1)) {
+            (void)hmdel(c->sendable, od);
+            return true;
+        }
+        out->depth = at;
+    }
+    return false;
+}
+
+/* True when `t` is not sendable; `out` then says why. */
+static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth) {
+    if (!t || depth > 32) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_PTR:
+            /* An unchecked pointer is the raw memory rule's (E0374). */
+            if (t->ptr.is_unchecked) return false;
+            if (c->allow_ro_ptr && !t->ptr.is_var) return false;
+            return part_leaf(out, PART_POINTER, t);
+        case IRON_TYPE_VIEW:     return part_leaf(out, PART_VIEW, t);
+        case IRON_TYPE_RC:
+            return handle_is_frozen(c, t->rc.inner) ? false : part_leaf(out, PART_RC, t);
+        case IRON_TYPE_WEAK_RC:
+            return handle_is_frozen(c, t->weak_rc.inner) ? false : part_leaf(out, PART_WEAK, t);
+        case IRON_TYPE_NULLABLE: return part_of(c, t->nullable.inner, out, depth + 1);
+        case IRON_TYPE_ARRAY:    return part_of(c, t->array.elem, out, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (part_of(c, t->tuple.elem_types[i], out, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (part_of(c, t->enu.variant_payload_types[v][k], out, depth + 1))
+                        return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT:
+            return part_of_object(c, t, out, depth);
+        default:
+            return false;
+    }
+}
+
+static bool not_sendable(Ctx *c, const Iron_Type *t, Part *out) {
+    memset(out, 0, sizeof(*out));
+    return part_of(c, t, out, 0);
+}
+
+/* "its field `a.b` is a checked pointer (`*Int`)" */
+static void describe_part(Ctx *c, const Part *p, char *buf, size_t n) {
+    char where[160] = "it";
+    if (p->depth > 0) {
+        size_t at = (size_t)snprintf(where, sizeof(where), "its field `");
+        int shown = p->depth < PATH_MAX_FIELDS ? p->depth : PATH_MAX_FIELDS;
+        for (int i = 0; i < shown && at < sizeof(where); i++)
+            at += (size_t)snprintf(where + at, sizeof(where) - at, "%s%s", i ? "." : "",
+                                   p->fields[i] ? p->fields[i] : "?");
+        if (at < sizeof(where)) snprintf(where + at, sizeof(where) - at, "`");
+    }
+    const char *type = iron_type_to_string(p->type, c->arena);
+    const char *what = p->kind == PART_POINTER ? "a checked pointer"
+                     : p->kind == PART_VIEW    ? "a view"
+                     : p->kind == PART_RC      ? "an `rc` handle to a value both can write"
+                                               : "a `weak rc` handle to a value both can write";
+    snprintf(buf, n, "%s is %s (`%s`)", where, what, type ? type : "?");
+}
+
+static const char *part_hint(const Part *p) {
+    switch (p->kind) {
+        case PART_RC:
+        case PART_WEAK:
+            return "nothing orders the writes of the two threads: share it as "
+                   "`Mutex(rc ...)`, or give the task a copy";
+        case PART_VIEW:
+            return "a view borrows elements another thread owns: give the task a copy of them";
+        case PART_POINTER:
+        case PART_NONE:
+        default:
+            return "the pointer refers to storage another thread owns: give the task a copy "
+                   "of the value, or share it as `rc` inside a `Mutex`";
+    }
+}
+
+/* ── Reporting ───────────────────────────────────────────────────────────── */
+
+static bool report_once(Ctx *c, const Iron_Node *key) {
+    if (key && hmgeti(c->reported, key) >= 0) return false;
+    if (key) hmput(c->reported, key, 1);
+    return true;
+}
+
+static const char *task_name(const Iron_Node *task, char *buf, size_t n) {
+    if (task->kind == IRON_NODE_SPAWN) {
+        const Iron_SpawnStmt *s = (const Iron_SpawnStmt *)task;
+        snprintf(buf, n, "task `%s`", s->name ? s->name : "?");
+    } else {
+        snprintf(buf, n, "the parallel `for`");
+    }
+    return buf;
+}
+
+/* ── Globals ─────────────────────────────────────────────────────────────── */
+
+/* The root identifier of a place expression: `g`, `g.f`, `g[i].f`. */
+static const Iron_Ident *place_root(const Iron_Node *n) {
+    while (n) {
+        switch ((int)n->kind) {
+            case IRON_NODE_IDENT:        return (const Iron_Ident *)n;
+            case IRON_NODE_FIELD_ACCESS: n = ((const Iron_FieldAccess *)n)->object; break;
+            case IRON_NODE_INDEX:        n = ((const Iron_IndexExpr *)n)->object; break;
+            default:                     return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* The declaration of the global `id` names, or NULL. */
+static const Iron_Node *global_of(const Iron_Ident *id) {
+    if (!id || !id->resolved_sym || id->resolved_sym->sym_kind != IRON_SYM_VARIABLE) return NULL;
+    const Iron_Node *d = id->resolved_sym->decl_node;
+    if (!d) return NULL;
+    if (d->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)d)->is_global ? d : NULL;
+    if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->is_global ? d : NULL;
+    return NULL;
+}
+
+static bool list_method_mutates(const char *m) {
+    static const char *const k[] = { "push", "pop", "set", "insert", "remove", "clear",
+                                     "reverse", "sort", "take", "set_unchecked", NULL };
+    for (int i = 0; k[i]; i++)
+        if (m && strcmp(m, k[i]) == 0) return true;
+    return false;
+}
+
+/* The place a statement or call writes, when that is certain from the node
+ * alone: an assignment's target, or the receiver of a method that changes a
+ * list, a map or a set. */
+static const Iron_Node *written_place(const Iron_Node *node) {
+    if (node->kind == IRON_NODE_ASSIGN) return ((const Iron_AssignStmt *)node)->target;
+    if (node->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!t || !mc->method) return NULL;
+    if (t->kind == IRON_TYPE_ARRAY) return list_method_mutates(mc->method) ? mc->object : NULL;
+    if (is_named_object(t, "Map"))
+        return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
+               strcmp(mc->method, "clear") == 0 ? mc->object : NULL;
+    if (is_named_object(t, "Set"))
+        return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
+               strcmp(mc->method, "clear") == 0 ? mc->object : NULL;
+    return NULL;
+}
+
+typedef struct {
+    Ctx        *c;
+    const char *writer;
+} WriteScan;
+
+static bool scan_writes_visit(Iron_Visitor *v, Iron_Node *node) {
+    WriteScan *s = (WriteScan *)v->ctx;
+    const Iron_Node *place = written_place(node);
+    const Iron_Node *g = place ? global_of(place_root(place)) : NULL;
+    if (g && hmgeti(s->c->written, g) < 0) {
+        GlobalWrite w = { g, node->span, s->writer };
+        hmput(s->c->written, g, w);
+    }
+    return true;
+}
+
+static const char *decl_name(const Iron_Node *d) {
+    if (d->kind == IRON_NODE_FUNC_DECL) return ((const Iron_FuncDecl *)d)->name;
+    if (d->kind == IRON_NODE_METHOD_DECL) return ((const Iron_MethodDecl *)d)->method_name;
+    return NULL;
+}
+
+/* Every global some function or method writes. An initializer is not
+ * counted: it runs before any task exists. */
+static void build_written(Ctx *c) {
+    if (c->written_built) return;
+    c->written_built = true;
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = c->program->decls[i];
+        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL)) continue;
+        WriteScan s = { c, decl_name(d) };
+        Iron_Visitor v = { &s, scan_writes_visit, NULL };
+        iron_ast_walk(d, &v);
+    }
+}
+
+/* A global every thread may use as it is. */
+static bool global_is_guarded(const Iron_Node *g) {
+    const Iron_Type *t = NULL;
+    if (g->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)g)->declared_type;
+    else if (g->kind == IRON_NODE_VAR_DECL) t = ((const Iron_VarDecl *)g)->declared_type;
+    return is_sync_type(t);
+}
+
+static const char *global_name(const Iron_Node *g) {
+    if (g->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)g)->name;
+    return ((const Iron_VarDecl *)g)->name;
+}
+
+static void report_global(Ctx *c, const Iron_Node *g, Iron_Span span, bool is_write) {
+    if (global_is_guarded(g) || !report_once(c, g)) return;
+    const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
+    char who[160], msg[400], related[200];
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    task_name(task, who, sizeof(who));
+    if (is_write) {
+        snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who,
+                 global_name(g));
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "written here",
+            none, NULL, "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+        return;
+    }
+    build_written(c);
+    ptrdiff_t at = hmgeti(c->written, g);
+    if (at < 0) return;
+    const GlobalWrite *w = &c->written[at].value;
+    snprintf(msg, sizeof(msg), "%s reads the global `%s`, which is written without a lock", who,
+             global_name(g));
+    snprintf(related, sizeof(related), "written here%s%s%s", w->writer ? ", in `" : "",
+             w->writer ? w->writer : "", w->writer ? "`" : "");
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "read here", w->span,
+        related, "keep it in a `Mutex` or an atomic, or pass the task the value it needs");
+}
+
+/* ── Uses while a task may run ───────────────────────────────────────────── */
+
+typedef struct {
+    const Iron_Symbol *sym;
+    const Iron_Node   *skip;     /* a subtree to leave out, or NULL */
+    bool               writes_only;
+    const Iron_Node   *found;
+    /* Only uses that start after this position, when line is not 0. */
+    uint32_t           after_line, after_col;
+} FindUse;
+
+static bool find_use_visit(Iron_Visitor *v, Iron_Node *node) {
+    FindUse *f = (FindUse *)v->ctx;
+    if (f->found || node == f->skip) return false;
+    const Iron_Ident *root = NULL;
+    if (f->writes_only) {
+        const Iron_Node *place = written_place(node);
+        root = place ? place_root(place) : NULL;
+    } else if (node->kind == IRON_NODE_IDENT) {
+        root = (const Iron_Ident *)node;
+    }
+    if (root && root->resolved_sym == f->sym) {
+        bool late = f->after_line == 0 || node->span.line > f->after_line ||
+                    (node->span.line == f->after_line && node->span.col > f->after_col);
+        if (late) { f->found = node; return false; }
+    }
+    return true;
+}
+
+/* The first use (or write) of `sym` under `root`, outside `skip` and, when
+ * `after` is given, starting after it. */
+static const Iron_Node *find_use(Iron_Node *root, const Iron_Symbol *sym, bool writes_only,
+                                 const Iron_Node *skip, const Iron_Node *after) {
+    FindUse f = { sym, skip, writes_only, NULL, after ? after->span.line : 0,
+                  after ? after->span.col : 0 };
+    Iron_Visitor v = { &f, find_use_visit, NULL };
+    if (root) iron_ast_walk(root, &v);
+    return f.found;
+}
+
+typedef struct {
+    const char *handle;
+    bool        found;
+} FindAwait;
+
+static bool find_await_visit(Iron_Visitor *v, Iron_Node *node) {
+    FindAwait *f = (FindAwait *)v->ctx;
+    if (f->found) return false;
+    switch ((int)node->kind) {
+        /* What these hold may not run. */
+        case IRON_NODE_IF:
+        case IRON_NODE_MATCH:
+        case IRON_NODE_WHILE:
+        case IRON_NODE_FOR:
+        case IRON_NODE_LAMBDA:
+        case IRON_NODE_SPAWN:
+        case IRON_NODE_DEFER:
+            return false;
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)node;
+            return b->op != IRON_TOK_AND && b->op != IRON_TOK_OR;
+        }
+        case IRON_NODE_AWAIT: {
+            const Iron_Node *h = ((const Iron_AwaitExpr *)node)->handle;
+            if (h && h->kind == IRON_NODE_IDENT && ((const Iron_Ident *)h)->name &&
+                strcmp(((const Iron_Ident *)h)->name, f->handle) == 0)
+                f->found = true;
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
+/* Does the statement await the handle whenever it runs? An `await h` in a
+ * branch, a loop or a closure does not count. */
+static bool stmt_awaits(Iron_Node *stmt, const char *handle) {
+    if (!stmt || !handle) return false;
+    FindAwait f = { handle, false };
+    Iron_Visitor v = { &f, find_await_visit, NULL };
+    iron_ast_walk(stmt, &v);
+    return f.found;
+}
+
+static bool stmt_is_spawn(const Iron_Node *stmt, const Iron_Node *spawn) {
+    if (stmt == spawn) return true;
+    if (stmt->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)stmt)->init == spawn;
+    if (stmt->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)stmt)->init == spawn;
+    return false;
+}
+
+/* The spawn's statement in its block, and the statement of that block that
+ * surely awaits it. False when there is no such `await`: the task may then
+ * run for as long as the function does, and longer. */
+static bool sure_await(Ctx *c, const Iron_SpawnStmt *spawn, Iron_Block **block_out, int *at_out,
+                       int *awaited_out) {
+    Iron_Block *block = arrlen(c->blocks) ? c->blocks[arrlen(c->blocks) - 1] : NULL;
+    int at = -1, awaited = -1;
+    if (!block) return false;
+    for (int i = 0; i < block->stmt_count && at < 0; i++)
+        if (block->stmts[i] && stmt_is_spawn(block->stmts[i], (const Iron_Node *)spawn)) at = i;
+    for (int i = at + 1; at >= 0 && i < block->stmt_count && awaited < 0; i++) {
+        const Iron_Node *s = block->stmts[i];
+        if (stmt_awaits(block->stmts[i], spawn->handle_name)) awaited = i;
+        /* A way out of the block before the await leaves the task running. */
+        else if (s && (s->kind == IRON_NODE_RETURN || s->kind == IRON_NODE_BREAK ||
+                       s->kind == IRON_NODE_CONTINUE))
+            break;
+    }
+    if (at < 0 || awaited < 0) return false;
+    if (block_out) *block_out = block;
+    if (at_out) *at_out = at;
+    if (awaited_out) *awaited_out = awaited;
+    return true;
+}
+
+/* A use of `sym` that comes after `from` when the function runs: later in
+ * the text, or anywhere in a loop around `from` that `sym` is declared
+ * outside of (one binding, used again on the next turn). */
+static const Iron_Node *later_use(Ctx *c, const Iron_Node *from, const Iron_Symbol *sym,
+                                  bool writes_only) {
+    for (int i = 0; i < arrlen(c->loops); i++) {
+        const Iron_Node *loop = c->loops[i];
+        bool declared_inside = sym->span.line > loop->span.line ||
+                               (sym->span.line == loop->span.line && sym->span.col > loop->span.col);
+        if (declared_inside) continue;
+        const Iron_Node *w = find_use(c->loops[i], sym, writes_only, from, NULL);
+        if (w) return w;
+        break;
+    }
+    return find_use((Iron_Node *)c->fn->decl, sym, writes_only, from, from);
+}
+
+/* A use of `sym` by the code around the spawn at a point where the task
+ * may be running; NULL when there is none this can be sure of. With a sure
+ * `await` in the spawn's own block, that is a use between the two. */
+static const Iron_Node *concurrent_use(Ctx *c, const Iron_SpawnStmt *spawn,
+                                       const Iron_Symbol *sym, bool writes_only) {
+    Iron_Block *block = NULL;
+    int at = 0, awaited = 0;
+    if (!sure_await(c, spawn, &block, &at, &awaited))
+        return later_use(c, (const Iron_Node *)spawn, sym, writes_only);
+    for (int i = at + 1; i < awaited; i++) {
+        const Iron_Node *w = find_use(block->stmts[i], sym, writes_only, NULL, NULL);
+        if (w) return w;
+    }
+    return NULL;
+}
+
+/* ── Captured `var`s ─────────────────────────────────────────────────────── */
+
+/* A captured `var` is one cell both threads see. It races when the task
+ * writes it and the code around uses it while the task may run, or the
+ * other way round. A task that writes it and is awaited before anyone
+ * looks is a way to hand a result back, and is left alone. */
+static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_CaptureEntry *cap) {
+    if (!cap->sym || is_sync_type(cap->type)) return;
+    char who[160], msg[400];
+    task_name((const Iron_Node *)spawn, who, sizeof(who));
+    const Iron_Node *inside = find_use(spawn->body, cap->sym, true, NULL, NULL);
+    if (inside) {
+        const Iron_Node *outside = concurrent_use(c, spawn, cap->sym, false);
+        if (!outside || !report_once(c, inside)) return;
+        snprintf(msg, sizeof(msg),
+                 "%s writes the `var` `%s` while the code that started it may use it", who,
+                 cap->name);
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, inside->span, msg,
+            "written by the task", outside->span, "used here while the task may run",
+            "return the value from the task and `await` it, or share it as a `Mutex` or an "
+            "atomic");
+        return;
+    }
+    const Iron_Node *outside = concurrent_use(c, spawn, cap->sym, true);
+    if (!outside || !report_once(c, outside)) return;
+    snprintf(msg, sizeof(msg), "`%s` is written while %s, which reads it, may be running",
+             cap->name, who);
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, outside->span, msg,
+        "written here", cap->span, "read by the task here",
+        "write it after the `await`, or share it as a `Mutex` or an atomic");
+}
+
+/* ── Captures ────────────────────────────────────────────────────────────── */
+
+/* Where a shared handle the task captured is also used by another thread:
+ * by the code around a spawn while the task may run. The turns of a
+ * parallel `for` all hold the handle, but a write through it there is
+ * E0208 on every build, so nothing is added for one. */
+static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
+    if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
+    return concurrent_use(c, (const Iron_SpawnStmt *)task, cap->sym, false);
+}
+
+static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
+    char who[160], why[320], msg[640];
+    bool waited = task->kind != IRON_NODE_SPAWN ||
+                  sure_await(c, (const Iron_SpawnStmt *)task, NULL, NULL, NULL);
+    for (int i = 0; i < count; i++) {
+        const Iron_CaptureEntry *cap = &caps[i];
+        Part part;
+        c->allow_ro_ptr = waited;
+        bool bad = not_sendable(c, cap->type, &part);
+        c->allow_ro_ptr = false;
+        if (bad) {
+            const Iron_Node *other = NULL;
+            bool handle = part.kind == PART_RC || part.kind == PART_WEAK;
+            if (handle) {
+                other = shared_use(c, task, cap);
+                if (!other) bad = false;
+            }
+            if (bad) {
+                task_name(task, who, sizeof(who));
+                describe_part(c, &part, why, sizeof(why));
+                snprintf(msg, sizeof(msg), "%s captures `%s`, which cannot cross threads: %s",
+                         who, cap->name ? cap->name : "?", why);
+                Iron_Span at = cap->span.line ? cap->span : task->span;
+                if (other)
+                    iron_borrow_violation_labeled(
+                        c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
+                        "used by the task here", other->span, "used here while the task may run",
+                        part_hint(&part));
+                else
+                    iron_borrow_violation_labeled(
+                        c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
+                        "used by the task here", cap->sym ? cap->sym->span : task->span,
+                        cap->sym ? "declared here" : NULL, part_hint(&part));
+                continue;
+            }
+        }
+        /* A parallel `for` waits for its body, and writing an outer binding
+         * from it is E0208 on every build. */
+        if (cap->is_mutable && task->kind == IRON_NODE_SPAWN)
+            check_captured_var(c, (Iron_SpawnStmt *)task, cap);
+    }
+}
+
+/* ── Calls ───────────────────────────────────────────────────────────────── */
+
+typedef struct {
+    const Iron_Symbol *sym;
+    bool               shared;
+    int                task_depth;
+    const Iron_Node   *receiver;   /* the use being looked at is a receiver */
+} ChannelScan;
+
+static bool channel_scan_visit(Iron_Visitor *v, Iron_Node *node) {
+    ChannelScan *s = (ChannelScan *)v->ctx;
+    if (s->shared) return false;
+    if (node->kind == IRON_NODE_SPAWN ||
+        (node->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)node)->is_parallel) ||
+        node->kind == IRON_NODE_LAMBDA)
+        s->task_depth++;
+    if (node->kind == IRON_NODE_METHOD_CALL)
+        s->receiver = ((const Iron_MethodCallExpr *)node)->object;
+    if (node->kind == IRON_NODE_IDENT && ((const Iron_Ident *)node)->resolved_sym == s->sym &&
+        (s->task_depth > 0 || node != s->receiver))
+        s->shared = true;
+    return true;
+}
+
+static void channel_scan_post(Iron_Visitor *v, Iron_Node *node) {
+    ChannelScan *s = (ChannelScan *)v->ctx;
+    if (node->kind == IRON_NODE_SPAWN ||
+        (node->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)node)->is_parallel) ||
+        node->kind == IRON_NODE_LAMBDA)
+        s->task_depth--;
+}
+
+/* A channel that never leaves the thread: a local every use of which is
+ * the receiver of a method call, none of them in a task or a closure. What
+ * is sent on it is received by the same thread. */
+static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
+    if (!receiver || receiver->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node) return false;
+    if (global_of((const Iron_Ident *)receiver)) return false;
+    ChannelScan s = { sym, false, 0, NULL };
+    Iron_Visitor v = { &s, channel_scan_visit, channel_scan_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return !s.shared;
+}
+
+/* A value sent on a channel is received by another thread. A pointer or a
+ * view in it points back into this one. A shared handle is fine when it is
+ * handed over, and a race when the sender goes on using its own: that is
+ * what is reported, for a handle sent from a binding used again later. */
+static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
+    const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+        mc->arg_count < 1 || !mc->args[0])
+        return;
+    Part part;
+    const Iron_Node *arg = mc->args[0];
+    if (!not_sendable(c, ((const Iron_ExprNode *)arg)->resolved_type, &part)) return;
+    if (channel_stays_local(c, mc->object)) return;
+    const Iron_Node *later = NULL;
+    if (part.kind == PART_RC || part.kind == PART_WEAK) {
+        const Iron_Symbol *sym =
+            arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
+        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return;
+        later = later_use(c, (const Iron_Node *)mc, sym, false);
+        if (!later) return;
+    }
+    char why[320], msg[480];
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    describe_part(c, &part, why, sizeof(why));
+    snprintf(msg, sizeof(msg), "the value sent on this channel cannot cross threads: %s", why);
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
+                                  arg->span, msg, NULL, later ? later->span : none,
+                                  later ? "used again here, after it was sent" : NULL,
+                                  part_hint(&part));
+}
+
+/* The declaration a call names directly, or NULL (a function value, an
+ * interface method). */
+static const Iron_Node *callee_decl(const Iron_Node *call) {
+    if (call->kind != IRON_NODE_CALL) return NULL;
+    const Iron_Node *callee = ((const Iron_CallExpr *)call)->callee;
+    if (!callee || callee->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)callee)->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node) return NULL;
+    return sym->decl_node;
+}
+
+/* A call made by a task to a function whose summary says it writes mutable
+ * globals. Today only a declared summary (`//iron:summary globals(w)`) says
+ * so; once summaries are inferred (#964) the same test covers Iron callees,
+ * and the summary should then name the globals so this can report a read of
+ * one that is written elsewhere, as report_global does for a direct read. */
+static void check_call_globals(Ctx *c, const Iron_Node *call) {
+    const Iron_Node *callee = callee_decl(call);
+    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
+    if (!s || !s->writes_globals || !report_once(c, callee)) return;
+    const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
+    char who[160], msg[400];
+    task_name(task, who, sizeof(who));
+    snprintf(msg, sizeof(msg), "%s calls `%s`, which writes mutable globals without a lock", who,
+             decl_name(callee) ? decl_name(callee) : "?");
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, NULL,
+        s->hint_span, s->declared ? "its summary says so" : NULL,
+        "call it from one thread only, or guard what it writes with a `Mutex`");
+}
+
+/* ── Walk ────────────────────────────────────────────────────────────────── */
+
+static bool is_task(const Iron_Node *n) {
+    return n->kind == IRON_NODE_SPAWN ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool is_loop(const Iron_Node *n) {
+    return n->kind == IRON_NODE_WHILE ||
+           (n->kind == IRON_NODE_FOR && !((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    bool in_task = arrlen(c->tasks) > 0;
+    switch ((int)node->kind) {
+        case IRON_NODE_SPAWN: {
+            Iron_SpawnStmt *s = (Iron_SpawnStmt *)node;
+            check_captures(c, node, s->captures, s->capture_count);
+            break;
+        }
+        case IRON_NODE_FOR: {
+            Iron_ForStmt *f = (Iron_ForStmt *)node;
+            if (f->is_parallel) check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
+            break;
+        }
+        case IRON_NODE_METHOD_CALL:
+            check_send(c, (const Iron_MethodCallExpr *)node);
+            break;
+        case IRON_NODE_CALL:
+            if (in_task) check_call_globals(c, node);
+            break;
+        case IRON_NODE_IDENT: {
+            if (!in_task || hmgeti(c->seen_idents, node) >= 0) break;
+            const Iron_Node *g = global_of((const Iron_Ident *)node);
+            if (g) report_global(c, g, node->span, false);
+            break;
+        }
+        default:
+            break;
+    }
+    if (in_task) {
+        /* A write names its root once: as a write, not again as a read. */
+        const Iron_Node *place = written_place(node);
+        const Iron_Ident *root = place ? place_root(place) : NULL;
+        const Iron_Node *g = root ? global_of(root) : NULL;
+        if (g) {
+            hmput(c->seen_idents, (const Iron_Node *)root, 1);
+            report_global(c, g, node->span, true);
+        }
+    }
+    if (is_task(node)) arrput(c->tasks, node);
+    else if (is_loop(node)) arrput(c->loops, node);
+    if (node->kind == IRON_NODE_BLOCK) arrput(c->blocks, (Iron_Block *)node);
+    return true;
+}
+
+static void threads_post(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    if (is_task(node)) (void)arrpop(c->tasks);
+    else if (is_loop(node)) (void)arrpop(c->loops);
+    if (node->kind == IRON_NODE_BLOCK) (void)arrpop(c->blocks);
+}
+
+/* Does the function start a task or send on a channel at all? Most do
+ * neither, and the rule then has nothing to look at. */
+static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
+    bool *found = (bool *)v->ctx;
+    if (*found) return false;
+    if (is_task(node)) *found = true;
+    if (node->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+        if (mc->method && strcmp(mc->method, "send") == 0) *found = true;
+    }
+    return !*found;
+}
+
+void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
+    if (!fn || !fn->decl || !program || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
+
+    bool relevant = false;
+    Iron_Visitor pre = { &relevant, relevant_visit, NULL };
+    iron_ast_walk((Iron_Node *)fn->decl, &pre);
+    if (!relevant) return;
+
+    Ctx c;
+    memset(&c, 0, sizeof(c));
+    c.fn = fn;
+    c.program = program;
+    c.summaries = summaries;
+    c.arena = arena;
+    c.diags = diags;
+    Iron_Visitor v = { &c, threads_visit, threads_post };
+    iron_ast_walk((Iron_Node *)fn->decl, &v);
+
+    hmfree(c.sendable);
+    hmfree(c.frozen);
+    hmfree(c.written);
+    hmfree(c.seen_idents);
+    hmfree(c.reported);
+    arrfree(c.tasks);
+    arrfree(c.blocks);
+    arrfree(c.loops);
+}

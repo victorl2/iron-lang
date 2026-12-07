@@ -1,0 +1,23 @@
+-- B7: a pointer the task can write through, even when the task is awaited.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+func bump(p: *var P) {
+    p.hp = p.hp + 1
+}
+
+//iron:borrow
+func main() {
+    var x = P(9)
+    val p: *var P = &x
+    val t = spawn("writer") {
+        bump(p)
+        return 0
+    }
+    await t
+    println("{x.hp}")
+}

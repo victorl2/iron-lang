@@ -1,0 +1,188 @@
+-- B7: programs that share between threads and stay within the rule.
+import atomic
+
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Config {
+    val name: String
+    val limit: Int
+}
+
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+object Job {
+    var done: Bool
+    init() {
+        self.done = false
+    }
+}
+
+val greeting = "hello"
+var started = 3
+val total = Mutex(0)
+
+func plain_copy() {
+    val x = P(4)
+    val t = spawn("copy") {
+        return x.hp
+    }
+    println("{await t}")
+}
+
+-- An rc object nobody can write is shared freely.
+func frozen_handle() {
+    val cfg = rc Config("a", 2)
+    val t = spawn("reader") {
+        return cfg.limit
+    }
+    println("{cfg.name} {await t}")
+}
+
+-- The lock orders the writes of both threads.
+func locked_handle() {
+    val c = Mutex(rc Counter())
+    val t = spawn("worker") {
+        val g = c.lock()
+        val cur: rc Counter = g.get()
+        cur.n = cur.n + 1
+        return 0
+    }
+    {
+        val g = c.lock()
+        val cur: rc Counter = g.get()
+        cur.n = cur.n + 1
+    }
+    await t
+}
+
+-- The task has the object to itself until it is awaited.
+func handle_used_after_await() {
+    val c = rc Counter()
+    val t = spawn("worker") {
+        c.n = 5
+        return 0
+    }
+    await t
+    println("{c.n}")
+}
+
+func atomics() {
+    val hits = AtomicInt.new(0)
+    val t = spawn("worker") {
+        hits.add(1)
+        return 0
+    }
+    hits.add(1)
+    await t
+    println("{hits.get()}")
+}
+
+-- A read-only pointer, and a task that is over before the function goes on.
+func pointer_awaited() {
+    val x = P(9)
+    val p = &x
+    val t = spawn("reader") {
+        return p.hp
+    }
+    println("{await t}")
+}
+
+func list_borrowed() {
+    val xs = [1, 2, 3]
+    val t = spawn("sum") {
+        var s = 0
+        for x in xs {
+            s += x
+        }
+        return s
+    }
+    println("{await t}")
+}
+
+-- The task hands its result back through the `var`; nobody looks before the
+-- await.
+func var_after_await() {
+    var x = 1
+    val t = spawn("writer") {
+        x = x + 41
+        return 0
+    }
+    await t
+    println("{x}")
+}
+
+func var_written_before_spawn() {
+    var n = 0
+    n = 4
+    val t = spawn("reader") {
+        return n
+    }
+    println("{await t}")
+}
+
+func globals() {
+    val t = spawn("reader") {
+        val g = total.lock()
+        g.set(g.get() + started)
+        return greeting.len()
+    }
+    println("{await t}")
+}
+
+-- The handle is handed over: the sender keeps none.
+func send_handed_over() {
+    val ch = Channel[rc Job](2)
+    val t = spawn("worker") {
+        val job: rc Job = ch.recv()
+        job.done = true
+        return 0
+    }
+    ch.send(rc Job())
+    val mine = rc Job()
+    ch.send(mine)
+    await t
+}
+
+-- A channel that never leaves the thread.
+func local_channel() {
+    var p = P(4)
+    val ptrs = Channel[*P](1)
+    ptrs.send(&p)
+    val back: *P = ptrs.recv()
+    println("{back.hp}")
+}
+
+func parallel_reads() {
+    val c = rc Counter()
+    val sum = Mutex(0)
+    for i in range(4) parallel {
+        val g = sum.lock()
+        g.set(g.get() + c.n + i)
+    }
+}
+
+func main() {
+    plain_copy()
+    frozen_handle()
+    locked_handle()
+    handle_used_after_await()
+    atomics()
+    pointer_awaited()
+    list_borrowed()
+    var_after_await()
+    var_written_before_spawn()
+    globals()
+    send_handed_over()
+    local_channel()
+    parallel_reads()
+}

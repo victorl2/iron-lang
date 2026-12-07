@@ -1,0 +1,17 @@
+-- B7: a task that is not awaited keeps a pointer to a local of another thread.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val x = P(9)
+    val p = &x
+    spawn("reader") {
+        println("{p.hp}")
+        return 0
+    }
+}

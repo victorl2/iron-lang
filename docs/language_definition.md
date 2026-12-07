@@ -2962,7 +2962,8 @@ await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
 block; to hand one to a thread that may outlive the block, make it `rc`
 (and guard it with a `Mutex` when both threads use it). Writing a captured
-`var` from a thread is a data race and warns (`W0604`). A thread keeps what
+`var` from a thread is a data race and warns (`W0604`; an error, `E0379`,
+in a borrow-checked function, 10.2). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
 ends first (always possible for a spawn that is never awaited): it holds its
 own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `rc`
@@ -4317,6 +4318,33 @@ function the body calls, through another `rc` handle or through a pointer
 is not followed yet; the run-time pin of sections 4.6 and 6.4 still covers
 it.
 
+What a task (the body of a `spawn` or of a parallel `for`) shares with
+other threads must be safe to share (`E0379`). A value the task captures
+may not hold a checked pointer or a view, which point into storage another
+thread owns; a read-only pointer (`*T`) is allowed when the task is over
+before the code that started it goes on, that is in a parallel `for` and in
+a spawn surely awaited in its own block. An `rc` or `weak rc` handle shares
+one object, so when that object can be written (it has a `var` field, or it
+is a list, a map or a set) the code that started the task may not use the
+same binding while the task may run: between the `spawn` and its sure
+`await`, or anywhere after a spawn that has none. A handle to an object
+whose fields are all `val`, a `Mutex`, `RWLock`, `Channel`, `Arena`, `Pool`
+and the atomic types are shared freely, and an `rc` handle inside a `Mutex`
+or `RWLock` is guarded by it. A captured `var` is one cell both threads
+see: it may not be written by the task while the code around it may use
+it, nor written by that code while the task may read it; a task that
+writes it and is awaited before anyone looks is allowed. In a
+borrow-checked function this replaces the warning `W0604`. A value sent on
+a channel may not hold a checked pointer or a view, and an `rc` handle to
+an object that can be written may not be sent from a binding the sender
+uses again; a channel that stays a local of one thread is exempt. A task
+may not write a global, and may not read a global that some function
+writes, unless the global is a lock, a channel or an atomic (`E0380`); a
+global only its initializer writes is free to read. A closure, an
+interface value and a value of a generic type count as safe to share, and
+what a function called from a task does with globals is known only for a
+function that declares it (`//iron:summary globals(w)`).
+
 A function with no Iron body (an `extern func`, a function of the runtime, a
 declaration of a library stub) cannot be analyzed, so the checker assumes
 the default about it: it uses its arguments during the call and keeps
@@ -4595,6 +4623,8 @@ codes cited in this manual:
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |

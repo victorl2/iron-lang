@@ -1,0 +1,1 @@
+error[E0379]: `w` is written while task `bg`, which reads it, may be running
