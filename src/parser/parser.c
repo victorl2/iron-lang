@@ -547,6 +547,22 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above an `extern func` or a stub declaration");
             continue;
         }
+        if (vl >= 5 && memcmp(v, "stamp", 5) == 0 &&
+            (vl == 5 || v[5] == ' ' || v[5] == '\t')) {
+            /* The stamp a library's build recorded in its stub. Like a
+             * summary it stays in the directives: iron_borrow_stub_check
+             * validates it, since only a stub may carry one. */
+            if (!dirs[i].trailing &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           dirs[i].trailing
+                               ? "`//iron:stamp` must be above the function it describes"
+                               : "`//iron:stamp` applies to a function or method of a library stub",
+                           "the compiler writes it in the `.iron-stub` of a library");
+            continue;
+        }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {
             const char *av = v + 6;
             size_t al = vl - 6;

@@ -1,0 +1,9 @@
+// A stamp describes one function or method.
+//iron:stamp verified
+object Counter {
+    val n: Int
+}
+
+func main() {
+    println("{Counter(1).n}")
+}

@@ -1,5 +1,6 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
 
@@ -23,6 +24,7 @@ const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp) {
 
 static const char *group_name(Iron_BorrowGroup g) {
     return g == IRON_BORROW_GROUP_STDLIB ? "stdlib"
+         : g == IRON_BORROW_GROUP_LIBRARY ? "library"
          : g == IRON_BORROW_GROUP_VENDOR ? "vendor" : "package";
 }
 
@@ -104,6 +106,9 @@ static const char *unit_name(const Iron_Node *d, Iron_Arena *arena) {
 
 static Iron_BorrowGroup unit_group(const char *filename) {
     if (!filename) return IRON_BORROW_GROUP_PACKAGE;
+    size_t len = strlen(filename);
+    if (len >= 10 && strcmp(filename + len - 10, ".iron-stub") == 0)
+        return IRON_BORROW_GROUP_LIBRARY;
     if (iron_stdlib_origin_classify(filename) == 1) return IRON_BORROW_GROUP_STDLIB;
     if (strncmp(filename, "vendor/", 7) == 0) return IRON_BORROW_GROUP_VENDOR;
     return IRON_BORROW_GROUP_PACKAGE;
@@ -183,7 +188,8 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
                        Iron_Arena *arena, Iron_DiagList *diags, const _Atomic bool *cancel_flag,
                        Iron_BorrowCache *cache, const Iron_BorrowKeys *keys) {
     Iron_BorrowFunc *fn = &result->funcs[u];
-    if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    /* No body: a library function keeps the stamp its stub recorded. */
+    if (fn->stamp == IRON_BORROW_STAMP_FOREIGN || fn->library) return;
     bool cacheable = cache && keys && iron_borrow_keys_cacheable(keys, u);
     uint64_t key = 0;
     if (cacheable) {
@@ -219,6 +225,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t started = trace ? clock() : 0;
 
     int total = program->decl_count + program->prelude_decl_count;
+    iron_borrow_stub_check(program, arena, diags);
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
     clock_t infer_started = trace ? clock() : 0;
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
@@ -249,6 +256,8 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         fn->stamp = iron_borrow_decl_is_foreign(d)       ? IRON_BORROW_STAMP_FOREIGN
                   : fn->enforcement.vouched  ? IRON_BORROW_STAMP_VOUCHED
                                              : IRON_BORROW_STAMP_VERIFIED;
+        if (fn->stamp == IRON_BORROW_STAMP_FOREIGN)
+            fn->library = iron_borrow_stub_stamp(d, &fn->stamp, &fn->full);
         const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, d);
         fn->summary = iron_borrow_summary_text(summary, arena);
         fn->summary_declared = summary && summary->declared;
@@ -343,12 +352,21 @@ static void json_string(FILE *out, const char *s) {
     fputc('"', out);
 }
 
+/* The text report lists what its reader can act on: their own code, and
+ * of a library the functions it did not verify. The rest is in the totals. */
+static bool listed_in_text(const Iron_BorrowFunc *f) {
+    if (f->group == IRON_BORROW_GROUP_STDLIB) return false;
+    if (f->group == IRON_BORROW_GROUP_LIBRARY)
+        return f->library && f->stamp == IRON_BORROW_STAMP_UNVERIFIED;
+    return true;
+}
+
 void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
     int count = result ? result->count : 0;
     const Iron_BorrowFunc **sorted =
         (const Iron_BorrowFunc **)malloc(sizeof(*sorted) * (size_t)(count ? count : 1));
     if (!sorted) return;
-    int totals[3][4] = {{0}};
+    int totals[IRON_BORROW_GROUP_COUNT][4] = {{0}};
     for (int i = 0; i < count; i++) {
         sorted[i] = &result->funcs[i];
         totals[sorted[i]->group][sorted[i]->stamp]++;
@@ -365,6 +383,8 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             fprintf(out, ", \"line\": %u", (unsigned)f->line);
             fputs(", \"name\": ", out);       json_string(out, f->name);
             fputs(", \"stamp\": ", out);      json_string(out, iron_borrow_stamp_name(f->stamp));
+            if (f->library)
+                fprintf(out, ", \"library\": true, \"full\": %s", f->full ? "true" : "false");
             fputs(", \"enforcement\": ", out);
             json_string(out, iron_borrow_mode_name(f->enforcement.mode));
             fputs(", \"summary\": ", out);
@@ -382,7 +402,11 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         }
         fputs(count ? "\n  ],\n" : "],\n", out);
         fputs("  \"totals\": {", out);
-        for (int g = 0; g < 3; g++) {
+        for (int g = 0; g < IRON_BORROW_GROUP_COUNT; g++) {
+            /* Present only for a program that consumes a library. */
+            if (g == IRON_BORROW_GROUP_LIBRARY &&
+                totals[g][0] + totals[g][1] + totals[g][2] + totals[g][3] == 0)
+                continue;
             fprintf(out, "%s\n    \"%s\": {\"verified\": %d, \"vouched\": %d, "
                          "\"unverified\": %d, \"foreign\": %d}",
                     g ? "," : "", group_name((Iron_BorrowGroup)g),
@@ -402,18 +426,20 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
      * some 1,400 lines of someone else's code, so it gets totals only. */
     int width = 4;
     for (int i = 0; i < count; i++) {
-        if (sorted[i]->group == IRON_BORROW_GROUP_STDLIB) continue;
+        if (!listed_in_text(sorted[i])) continue;
         int w = (int)strlen(sorted[i]->name);
         if (w > width) width = w;
     }
     if (width > 48) width = 48;
     for (int i = 0; i < count; i++) {
         const Iron_BorrowFunc *f = sorted[i];
-        if (f->group == IRON_BORROW_GROUP_STDLIB) continue;
+        if (!listed_in_text(f)) continue;
         char where[600];
         snprintf(where, sizeof(where), "%s:%u", f->file, (unsigned)f->line);
         fprintf(out, "%-10s  %-*s  %s", iron_borrow_stamp_name(f->stamp), width, f->name, where);
-        if (f->enforcement.mode != IRON_BORROW_OFF)
+        if (f->library)
+            fprintf(out, "  [library%s]", f->full ? ", full" : "");
+        else if (f->enforcement.mode != IRON_BORROW_OFF)
             fprintf(out, "  [%s]", iron_borrow_mode_name(f->enforcement.mode));
         fputc('\n', out);
         if (f->summary_declared || (f->summary && strcmp(f->summary, "none") != 0))
@@ -422,8 +448,9 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");
     }
-    static const char *const labels[3] = { "package", "vendored", "standard library" };
-    for (int g = 0; g < 3; g++) {
+    static const char *const labels[IRON_BORROW_GROUP_COUNT] = { "package", "vendored",
+                                                                 "standard library", "libraries" };
+    for (int g = 0; g < IRON_BORROW_GROUP_COUNT; g++) {
         int sum = totals[g][0] + totals[g][1] + totals[g][2] + totals[g][3];
         if (sum == 0 && g != IRON_BORROW_GROUP_PACKAGE) continue;
         fprintf(out, "%s: %d verified, %d vouched, %d unverified, %d foreign\n", labels[g],

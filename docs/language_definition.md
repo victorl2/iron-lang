@@ -129,6 +129,7 @@ is language syntax instead. The hints are:
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 10.2) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
 | `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 10.2) |
+| `//iron:stamp STAMP` | a function or method of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified` (section 10.2) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -4407,6 +4408,24 @@ function without an Iron body (a function with a body has its summary
 inferred; an interface method takes those of its implementors) are errors
 (`E0382`), whatever the borrow-check setting.
 
+A `type = "lib"` package is used through its `.iron-stub`, which has no
+bodies, so its build writes there what the checker found: the second line
+of the stub is `-- iron-stub-borrow: 1`, the version of this format, and
+above each public function and method stand `//iron:stamp verified`,
+`//iron:stamp vouched` or `//iron:stamp unverified` and, when the summary
+is not the default, the `//iron:summary` that was inferred. A program that
+uses the stub checks its calls into the library with those summaries, as
+it does calls into its own code, and reports each library function with
+the stamp the library's build gave it. A stub with no such lines (one
+written by an older compiler) is used as before: its functions are
+`foreign` and get the default summary. So is a stub that states a newer
+format than the compiler reads, with one warning (`W0617`). The compiler
+writes `//iron:stamp`; anywhere but above a function or method of a stub,
+or with another value, it is an error (`E0382`). A change to a public
+function's stamp or summary changes the stub, so it is a change to the
+library's interface: code that the old stub let through may be rejected
+against the new one.
+
 #### 10.2.1 Test blocks
 
 A `test "name" { ... }` declaration, at the top level of any file, is a
@@ -4473,7 +4492,10 @@ under `//iron:noborrow`), `unverified` (it fails a rule and is not
 enforced; the first failure follows on the next line) or `foreign` (it has
 no Iron body: an `extern func` or a function of the runtime, about which
 nothing is claimed). A function whose summary, declared or inferred, is
-not the default has it on the next line. `--report-borrow=json` prints every function, the standard library's
+not the default has it on the next line. The functions of a library used
+through its stub are counted on a line of their own, `libraries:`, with
+the stamps their stub states; those the library did not verify are listed
+too, marked `[library]`. `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `summary` in the syntax
 of the hint (`none` for the default).
 In a package the borrow checker keeps each function's result in
@@ -4665,7 +4687,7 @@ codes cited in this manual:
 | E0378 | a value that borrows from a local stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
-| E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body |
+| E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
