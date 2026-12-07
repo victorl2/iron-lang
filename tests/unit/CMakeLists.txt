@@ -562,6 +562,12 @@ target_link_libraries(test_borrow_stamps iron_compiler unity)
 add_test(NAME test_borrow_stamps COMMAND test_borrow_stamps)
 set_tests_properties(test_borrow_stamps PROPERTIES LABELS "unit")
 
+# Borrow-check dataflow engine (#958)
+add_executable(test_borrow_flow test_borrow_flow.c)
+target_link_libraries(test_borrow_flow iron_compiler unity)
+add_test(NAME test_borrow_flow COMMAND test_borrow_flow)
+set_tests_properties(test_borrow_flow PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)
