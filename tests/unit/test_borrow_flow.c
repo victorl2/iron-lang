@@ -779,8 +779,25 @@ void test_liveness_return_break_and_match_free_paths(void) {
     TEST_ASSERT_FALSE(iron_flow_live_after(lv, stmt_at(t, 2), local(t, 0)));
 }
 
+void test_binding_indices_follow_parameter_order(void) {
+    Iron_Param params[] = {
+        { .kind = IRON_NODE_PARAM, .name = "b" },
+        { .kind = IRON_NODE_PARAM, .name = "a" }
+    };
+    Iron_Node *args[] = { (Iron_Node *)&params[1], (Iron_Node *)&params[0] };
+    Iron_FuncDecl fn = { .kind = IRON_NODE_FUNC_DECL, .params = args, .param_count = 2 };
+    Iron_FlowBindings *bindings = iron_flow_bindings((Iron_Node *)&fn, &arena);
+    TEST_ASSERT_EQUAL_INT(2, iron_flow_binding_count(bindings));
+    for (int i = 0; i < 2; i++) {
+        Iron_FlowBinding b = iron_flow_binding_at(bindings, i);
+        TEST_ASSERT_EQUAL_PTR(args[i], b.decl);
+        TEST_ASSERT_EQUAL_INT(i, iron_flow_binding_index(bindings, b));
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_binding_indices_follow_parameter_order);
     RUN_TEST(test_evaluation_order);
     RUN_TEST(test_assignment_reads_before_it_writes);
     RUN_TEST(test_defers_run_at_every_exit_last_first_before_locals);

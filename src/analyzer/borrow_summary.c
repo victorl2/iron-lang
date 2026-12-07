@@ -6,6 +6,8 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 
+#include "vendor/stb_ds.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -399,8 +401,8 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
 /* ── Table ───────────────────────────────────────────────────────────────── */
 
 typedef struct {
-    const Iron_Node    *decl;
-    Iron_BorrowSummary *summary;
+    const Iron_Node    *key;
+    Iron_BorrowSummary *value;
 } Entry;
 
 typedef struct {
@@ -412,8 +414,7 @@ typedef struct {
 } MethodEntry;
 
 struct Iron_BorrowSummaries {
-    Entry       *entries;   /* sorted by decl */
-    int          count;
+    Entry       *entries;   /* keyed by declaration identity */
     MethodEntry *methods;   /* sorted by type name, then method name */
     int          method_count;
 };
@@ -510,22 +511,18 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     return NULL;
 }
 
-static int cmp_entries(const void *a, const void *b) {
-    const Iron_Node *x = ((const Entry *)a)->decl, *y = ((const Entry *)b)->decl;
-    return x < y ? -1 : x > y;
+static void free_summary_index(void *ctx) {
+    Iron_BorrowSummaries *table = ctx;
+    hmfree(table->entries);
 }
 
 Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
                                             const Iron_Node *callee_decl) {
-    if (!table || !callee_decl) return NULL;
-    int lo = 0, hi = table->count;
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (table->entries[mid].decl == callee_decl) return table->entries[mid].summary;
-        if (table->entries[mid].decl < callee_decl) lo = mid + 1;
-        else hi = mid;
-    }
-    return NULL;
+    if (!table || !table->entries || !callee_decl) return NULL;
+    ptrdiff_t at;
+    Entry *entries = table->entries;
+    (void)hmgeti_ts(entries, callee_decl, at);
+    return at >= 0 ? entries[at].value : NULL;
 }
 
 const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *table,
@@ -1006,7 +1003,6 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
                                                   Iron_DiagList *diags) {
     Iron_BorrowSummaries *table = ARENA_ALLOC(arena, Iron_BorrowSummaries);
     table->entries = NULL;
-    table->count = 0;
     table->methods = NULL;
     table->method_count = 0;
     if (!program) return table;
@@ -1021,8 +1017,8 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             capacity += ((const Iron_InterfaceDecl *)d)->method_count;
     }
     if (capacity == 0) return table;
-    table->entries = (Entry *)iron_arena_alloc(arena, sizeof(Entry) * (size_t)capacity,
-                                               _Alignof(Entry));
+    if (!iron_arena_on_free(arena, free_summary_index, table))
+        iron_oom_abort("borrow summary index");
     table->methods = (MethodEntry *)iron_arena_alloc(
         arena, sizeof(MethodEntry) * (size_t)capacity, _Alignof(MethodEntry));
     for (int i = 0; i < total; i++) {
@@ -1033,7 +1029,7 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             read_decl_hints(d, s, iron_borrow_decl_is_foreign(d) ? HINT_ACCEPTED
                                                                  : HINT_ON_IRON_BODY,
                             program, arena, diags);
-            table->entries[table->count++] = (Entry){ d, s };
+            hmput(table->entries, d, s);
             if (d->kind == IRON_NODE_METHOD_DECL) {
                 const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
                 if (md->type_name && md->method_name)
@@ -1049,7 +1045,7 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
                 if (!sig_shape(sig, &shape)) continue;
                 Iron_BorrowSummary *s = summary_for_shape(&shape, arena);
                 read_decl_hints(sig, s, HINT_ON_IFACE_SIG, program, arena, diags);
-                table->entries[table->count++] = (Entry){ sig, s };
+                hmput(table->entries, sig, s);
                 const char *sig_name = ((const Iron_FuncDecl *)sig)->name;
                 if (id->name && sig_name)
                     table->methods[table->method_count++] =
@@ -1057,7 +1053,6 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             }
         }
     }
-    qsort(table->entries, (size_t)table->count, sizeof(Entry), cmp_entries);
     qsort(table->methods, (size_t)table->method_count, sizeof(MethodEntry), cmp_methods);
     return table;
 }
