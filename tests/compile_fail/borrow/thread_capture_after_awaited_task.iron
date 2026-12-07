@@ -1,0 +1,29 @@
+-- B7: an object holding a read-only pointer may go to a task that is awaited
+-- while the pointer is valid, not to one that is left running. The first
+-- answer is not the second.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object W {
+    val p: *P
+}
+
+//iron:borrow
+func main() {
+    val x = P(9)
+    val a = W(&x)
+    val b = W(&x)
+    val t = spawn("waited") {
+        println("{a.p.hp}")
+        return 0
+    }
+    println("{await t}")
+    spawn("detached") {
+        println("{b.p.hp}")
+        return 0
+    }
+}
