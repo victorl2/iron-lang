@@ -22,6 +22,11 @@
 #include "runtime/iron_errors.h"
 #include "iron_json_ryu.h"
 
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasm__)
+#include <pthread.h>
+#define IRON_JSON_THREAD_PAGES 1
+#endif
+
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -183,14 +188,85 @@ static inline JsonBuilder *json_builder(Iron_Optional_Iron_JsonBuildContext_ han
     return state->thread == &json_builder_thread ? state : NULL;
 }
 
-static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext_ handle) {
+/* One cursor per object size keeps adjacent similarly sized requests close
+ * together. Long-lived but sparsely retained children must not pin a page
+ * for every few requests. Sample how many cells actually remain in use. */
+enum { JSON_SHORT_CLASSES = 12 };
+#ifdef IRON_JSON_THREAD_PAGES
+typedef struct {
+    IronRcPage *page;
+    unsigned skip, retry, probe;
+} JsonShortClass;
+
+typedef struct { JsonShortClass sizes[JSON_SHORT_CLASSES]; } JsonShortPages;
+static pthread_key_t json_short_key;
+static pthread_once_t json_short_once = PTHREAD_ONCE_INIT;
+static bool json_short_available;
+
+static void json_short_drop(void *ptr) {
+    JsonShortPages *pages = ptr;
+    for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) iron_rc_page_seal(&pages->sizes[i].page);
+    free(pages);
+}
+
+static void json_short_exit(void) {
+    JsonShortPages *pages = pthread_getspecific(json_short_key);
+    if (pages && !pthread_setspecific(json_short_key, NULL)) json_short_drop(pages);
+}
+
+static void json_short_start(void) {
+    if (!pthread_key_create(&json_short_key, json_short_drop)) {
+        json_short_available = true;
+        atexit(json_short_exit);
+    }
+}
+
+static IronRcPage **json_short_page(unsigned index) {
+    pthread_once(&json_short_once, json_short_start);
+    if (!json_short_available) return NULL;
+    JsonShortPages *pages = pthread_getspecific(json_short_key);
+    if (!pages) {
+        pages = calloc(1, sizeof *pages);
+        if (!pages) return NULL;
+        if (pthread_setspecific(json_short_key, pages)) {
+            free(pages);
+            return NULL;
+        }
+        /* A one-off parse on a new thread needs no backing pages. */
+        for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) pages->sizes[i].skip = 16;
+    }
+    JsonShortClass *group = &pages->sizes[index];
+    if (group->skip) {
+        --group->skip;
+        return NULL;
+    }
+    if (++group->probe == 8) {
+        group->probe = 0;
+        IronPageOccupancy occupancy = iron_rc_page_occupancy(group->page);
+        if (occupancy == IRON_PAGE_SPARSE) {
+            iron_rc_page_seal(&group->page);
+            group->skip = group->retry ? group->retry : 64;
+            group->retry = group->skip < 4096 ? 2 * group->skip : group->skip;
+            return NULL;
+        }
+        if (occupancy == IRON_PAGE_DENSE) group->retry = 0;
+    }
+    if (!group->page) iron_rc_page_open_batch(&group->page);
+    return &group->page;
+}
+#else
+static IronRcPage **json_short_page(unsigned index) { (void)index; return NULL; }
+#endif
+
+static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext_ handle, unsigned group) {
+    if (!handle.has_value) return json_short_page(group);
     JsonBuilder *state = json_builder(handle);
     return state ? &state->page : NULL;
 }
 
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     void *items;
-    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state), sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
+    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state, 0), sizeof(*array), 2 * sizeof(Iron_Json), 1, json_drop_pair, &items);
     array->items = (Iron_List_Iron_Json){.items = items, .count = 2, .capacity = 2, .storage_align = IRON_LIST_PACKED};
     array->items.items[0] = json_number_value(k1, a);
     array->items.items[1] = json_number_value(k2, b);
@@ -203,7 +279,7 @@ Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64
 
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state) {
     void *unused;
-    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state), sizeof(*array), 0, 0, json_drop_array, &unused);
+    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state, 0), sizeof(*array), 0, 0, json_drop_array, &unused);
     array->items = (Iron_List_Iron_Json){0};
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
 }
@@ -211,10 +287,6 @@ Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state
 /* The common case releases both fields in place. Bound direct callbacks:
  * user mutation can create deeper graphs than the input parser accepted. */
 static _Thread_local unsigned json_object_drop_depth;
-
-static size_t json_object_values_offset(size_t n) {
-    return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;
-}
 
 static void json_drop_packed_object(void *p) {
     Iron_JsonObject *obj = p;
@@ -247,12 +319,13 @@ static void json_drop_packed_object(void *p) {
 static Iron_JsonObject *json_packed_object(IronRcPage **page, size_t n) {
     if (n > (PTRDIFF_MAX - 16) / (sizeof(Iron_String) + sizeof(Iron_Json)))
         iron_oom_abort("JSON object members");
-    const size_t offset = json_object_values_offset(n);
-    void *items;
-    Iron_JsonObject *obj = iron_rc_page_alloc_with_list(page, sizeof(*obj), offset + n * sizeof(Iron_Json),
-                                                   2, json_drop_packed_object, &items);
-    void *values = (char *)items + offset;
-    ((void **)values)[-1] = obj;
+    /* The value tags follow the header. Keys occupy the second list. */
+    const size_t offset = (n * sizeof(Iron_Json) + sizeof(void *) + 7) & ~(size_t)7;
+    void *values;
+    Iron_JsonObject *obj = iron_rc_page_alloc_with_list(page, sizeof(*obj), offset + n * sizeof(Iron_String),
+                                                   2, json_drop_packed_object, &values);
+    void *items = (char *)values + offset;
+    ((void **)items)[-1] = obj;
     obj->keys = (Iron_List_Iron_String){.items = items, .count = (int64_t)n, .capacity = (int64_t)n,
                                         .storage_align = IRON_LIST_PACKED};
     obj->values = (Iron_List_Iron_Json){.items = values, .count = (int64_t)n, .capacity = (int64_t)n,
@@ -368,7 +441,8 @@ Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildConte
                                            .count = count, .capacity = cap};
         if (!obj->keys.items || !obj->values.items) iron_oom_abort("JSON object members");
     } else {
-        obj = json_packed_object(json_builder_page(state), (size_t)count);
+        unsigned group = count >= JSON_SHORT_CLASSES ? JSON_SHORT_CLASSES - 1 : (unsigned)count - 1;
+        obj = json_packed_object(json_builder_page(state, group), (size_t)count);
     }
     keys->count -= count;
     values->count -= count;
@@ -908,7 +982,7 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
     Iron_String out = {0};
     char *dst = out.sso.data;
     if (capacity <= IRON_STRING_SSO_MAX) out.sso.len = (uint8_t)capacity;
-    else iron_string_alloc_paged(&out, capacity, &dst, json_builder_page(handle));
+    else iron_string_alloc_paged(&out, capacity, &dst, capacity <= 1024 ? json_builder_page(handle, 0) : NULL);
     size_t used = i - start;
     if (used) memcpy(dst, p + start, used);
     while (i < close) {

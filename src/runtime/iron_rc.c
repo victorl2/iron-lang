@@ -263,12 +263,14 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
 /* Each published container has its ordinary strong and weak counts. A
  * small backing page is reclaimed after its last independent cell dies,
  * including cells whose original inline list has moved elsewhere. */
-enum { RC_PAGE_SIZE = 8192 };
+enum { RC_PAGE_SIZE = 8192, RC_BATCH_PAGE_SIZE = 32768 };
+_Static_assert(RC_BATCH_PAGE_SIZE <= UINT16_MAX, "page capacity must fit its header");
 struct IronRcPage {
     iron_atomic_u64 live;
     iron_atomic_u64 exposed_weak;
     unsigned used;
-    unsigned issued;
+    uint16_t issued;
+    uint16_t capacity;
     _Alignas(8) unsigned char storage[];
 };
 
@@ -305,21 +307,41 @@ void iron_page_release(void *page) {
     rc_page_release(page, 1);
 }
 
+static IronRcPage *rc_page_new(unsigned capacity) {
+    IronRcPage *page = malloc(capacity);
+    if (!page) iron_oom_abort("packed container page");
+    IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
+    IRON_ATOMIC_U64_INIT(page->exposed_weak, 0);
+    page->used = 0;
+    page->issued = 0;
+    page->capacity = (uint16_t)capacity;
+    return page;
+}
+
+/* Independently owned objects created over many requests can share a
+ * larger page when the application keeps most of its cells alive. */
+void iron_rc_page_open_batch(IronRcPage **cursor) {
+    if (!*cursor) *cursor = rc_page_new(RC_BATCH_PAGE_SIZE);
+}
+
+IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page) {
+    if (!page || page->used < page->capacity / 2) return IRON_PAGE_FILLING;
+    /* Only the allocating thread reads issued. The remaining construction
+     * credit is constant while it samples the independently released cells. */
+    uint64_t live = IRON_ATOMIC_U64_LOAD_ACQUIRE(page->live) - (UINT32_MAX - page->issued);
+    return live * 4 >= (unsigned)page->issued * 3 ? IRON_PAGE_DENSE : IRON_PAGE_SPARSE;
+}
+
 /* Each returned allocation contributes one page reference; the caller
  * releases it only once its own object or string lifetime ends. */
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
     if (!cursor || !size || size > RC_PAGE_SIZE / 3) return NULL;
     const size_t stride = (size + 7) & ~(size_t)7;
     IronRcPage *page = *cursor;
-    if (!page || page->used + stride > RC_PAGE_SIZE - sizeof(*page)) {
+    if (!page || page->used + stride > page->capacity - sizeof(*page)) {
+        unsigned capacity = page ? page->capacity : RC_PAGE_SIZE;
         iron_rc_page_seal(cursor);
-        page = malloc(RC_PAGE_SIZE);
-        if (!page) iron_oom_abort("packed container page");
-        IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
-        IRON_ATOMIC_U64_INIT(page->exposed_weak, 0);
-        page->used = 0;
-        page->issued = 0;
-        *cursor = page;
+        *cursor = page = rc_page_new(capacity);
     }
     char *block = (char *)page->storage + page->used;
     page->used += (unsigned)stride;

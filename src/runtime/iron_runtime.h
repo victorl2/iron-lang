@@ -1315,6 +1315,9 @@ typedef struct IronRcPage IronRcPage;
 void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
                                   unsigned lists, void (*drop)(void *), void **items);
 void iron_rc_page_seal(IronRcPage **cursor);
+typedef enum { IRON_PAGE_FILLING, IRON_PAGE_SPARSE, IRON_PAGE_DENSE } IronPageOccupancy;
+void iron_rc_page_open_batch(IronRcPage **cursor);
+IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page);
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
 void iron_page_release(void *owner);
 void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage **cursor);
