@@ -148,6 +148,36 @@ func numbers(t: Tally) {
     ok(t, "as_int of float", parsed("3.0").as_int() == null, "as_int does not convert a Float")
 }
 
+func scaled_pair_writing(t: Tally) {
+    val sides = [0.00000001, 0.0000001, 0.125, 1.25, -1.25, 9.999999999999998,
+                 10.000000000000002, 43.42027300000001, -65.61361699999998,
+                 9999999.999999998, 10000000.000000002, 70368744177663.99]
+    for i in range(sides.len()) {
+        val value = sides[i]
+        val outer = Json.array()
+        val expected = JsonWriter.compact()
+        expected.begin_array()
+        for right in [value, -value, value, 32.0, -0.0, Float.from_bits(UInt64(1)), Float.from_bits(UInt64(0x54b249ad2594c37d))] {
+            val pair = Json.array()
+            pair.push(Json.float(value))
+            pair.push(Json.float(right))
+            outer.push(pair)
+            expected.begin_array()
+            expected.float(value)
+            expected.float(right)
+            expected.end_array()
+        }
+        expected.end_array()
+        ok(t, "paired binary64 exponent boundary {i}", outer.to_string() == expected.finish(), "decimal spelling")
+    }
+
+    val edited = parsed("[[1.25,1.75],[1.5,1.875],[1.625,1.125],[1.25,1.75]]")
+    val alias = edited.at(2)
+    alias.set_at(1, Json.str("moved"))
+    ok(t, "paired writer rechecks mutable element tags",
+       edited.to_string() == "[[1.25,1.75],[1.5,1.875],[1.625,\"moved\"],[1.25,1.75]]", edited.to_string())
+}
+
 func writer_boundaries(t: Tally) {
     val floats = "[0.0000001,1e-8,1e-10,-1e-100,1e+21,1e+100,5e-324,1.7976931348623157e+308,9007199254740991.0]"
     ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
@@ -1363,6 +1393,7 @@ func main() {
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)
+    scaled_pair_writing(t)
     multibyte_string_blocks(t)
     vector_stage_two(t)
     repeated_validation(t)
