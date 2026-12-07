@@ -61,6 +61,11 @@ B5 originally stopped at object and enum boundaries. It follows resolved
 field and payload types and cuts cycles when a type recurs on the current
 path.
 
+At merge B2 revisited singleton loops, forgot awaited list elements after
+a read-only method, and skipped consumptions inside a spawned body. Flow
+now distinguishes zero, one, and potentially repeated iterations. A worker
+gets its own flow state, and observing a local list preserves its slots.
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed

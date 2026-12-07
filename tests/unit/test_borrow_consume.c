@@ -445,8 +445,20 @@ void test_lambda_a_callee_keeps(void) {
     expect_verified(res, "only_run");
 }
 
+void test_read_of_list_after_await_in_worker(void) {
+    Iron_BorrowResult *res = analyze(
+        "func peek(t: *Task[Int]) -> Bool { return true }\n"
+        "func start() -> Task[Int] { val t = spawn(\"job\") { return 1 }\n return t.take() }\n"
+        "func f() { val t = spawn(\"worker\") {\n"
+        "    val jobs = [start()]\n    val n = await jobs[0]\n"
+        "    val count = jobs.len()\n    return peek(jobs[0])\n"
+        "}\n await t\n}\n");
+    expect_reason(res, "f", 8, "`jobs[0]` is used after it was awaited");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_read_of_list_after_await_in_worker);
     RUN_TEST(test_handle_used_after_await);
     RUN_TEST(test_handle_used_after_take);
     RUN_TEST(test_handle_awaited_on_one_path);

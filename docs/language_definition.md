@@ -3166,6 +3166,10 @@ build (section 4.2).
 
 #### 6.9.4 A freed binding is not used again
 
+Reading the length of a local list preserves the consumed state of its
+elements. Task bodies are checked independently. A loop with a known
+single iteration carries its final state to the code after the loop.
+
 A local binding that was freed, by `free x` or by `defer free x` when its
 block ends (section 6.2), is not read, written, passed, captured or freed a
 second time until it is assigned a new value (`E0375`). This holds on every
