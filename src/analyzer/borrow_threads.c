@@ -395,6 +395,52 @@ static const char *decl_name(const Iron_Node *d) {
     return NULL;
 }
 
+typedef struct {
+    uint64_t    h;
+    const char *writer;
+} WriteHash;
+
+static uint64_t wh_mix(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h * 0xff51afd7ed558ccdull;
+}
+
+static uint64_t wh_str(uint64_t h, const char *s) {
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) h = wh_mix(h, *p);
+    return wh_mix(h, 0x7c);
+}
+
+static const char *decl_name(const Iron_Node *d);
+static const char *global_name(const Iron_Node *g);
+
+static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
+    WriteHash *s = (WriteHash *)v->ctx;
+    const Iron_Node *place = written_place(node);
+    const Iron_Node *g = place ? global_of(place_root(place)) : NULL;
+    if (!g) return true;
+    s->h = wh_str(s->h, global_name(g));
+    s->h = wh_str(s->h, s->writer);
+    s->h = wh_str(s->h, node->span.filename);
+    s->h = wh_mix(s->h, ((uint64_t)node->span.line << 32) | node->span.col);
+    s->h = wh_mix(s->h, ((uint64_t)node->span.end_line << 32) | node->span.end_col);
+    return true;
+}
+
+/* What build_written reads, as one number: the result cache keys every
+ * function that starts a task on it. */
+uint64_t iron_borrow_global_writes_hash(Iron_Program *program) {
+    WriteHash s = { 0x676c6f62, NULL };
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL)) continue;
+        s.writer = decl_name(d);
+        Iron_Visitor v = { &s, hash_writes_visit, NULL };
+        iron_ast_walk(d, &v);
+    }
+    return s.h;
+}
+
 /* Every global some function or method writes. An initializer is not
  * counted: it runs before any task exists. */
 static void build_written(Ctx *c) {

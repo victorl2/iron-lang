@@ -326,6 +326,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_builtins.c
+    src/analyzer/borrow_cache.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -1722,7 +1723,22 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_stdlib_summaries PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
+    )
+    add_test(
+        NAME test_borrow_cache_package
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_cache_package PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache OK"
         TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_cache_corpus
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_cache_corpus PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
+        TIMEOUT 600
     )
 endif()
 

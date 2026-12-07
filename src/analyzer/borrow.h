@@ -30,6 +30,17 @@ typedef enum {
     IRON_BORROW_GROUP_STDLIB        /* the prepended standard library */
 } Iron_BorrowGroup;
 
+/* One violation a rule found, as it was reported. */
+typedef struct {
+    int         code;
+    Iron_Span   span;
+    const char *message;
+    const char *label;          /* under the caret, or NULL */
+    Iron_Span   related_span;   /* line 0 when there is none */
+    const char *related_label;
+    const char *hint;
+} Iron_BorrowViolation;
+
 typedef struct {
     const Iron_Node       *decl;
     const char            *name;      /* `f`, `T.m`, `test "n"`, `global x` */
@@ -50,6 +61,11 @@ typedef struct {
      * (borrow_summary.h). */
     const char            *summary;
     bool                   summary_declared;
+    /* Set by iron_borrow_check while it runs the rules: the violations are
+     * kept here and reported once every function is done, so that a result
+     * can be stored and replayed (borrow_cache.h). NULL for a caller that
+     * runs a rule on its own: a violation is then reported at once. */
+    struct Iron_BorrowLog *log;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {
@@ -57,6 +73,12 @@ typedef struct Iron_BorrowResult {
     int              count;
     /* The summary of every function and method (borrow_summary.h). */
     struct Iron_BorrowSummaries *summaries;
+    /* How many functions had their body analyzed in this run and how many
+     * results came from the cache (borrow_cache.h); `cached` is false when
+     * the run used no cache, and `loaded` is then 0. */
+    int              analyzed;
+    int              loaded;
+    bool             cached;
 } Iron_BorrowResult;
 
 /* Stamps every analyzable declaration of `program`. Returns an arena-owned
@@ -64,6 +86,12 @@ typedef struct Iron_BorrowResult {
 Iron_BorrowResult *iron_borrow_check(Iron_Program *program, Iron_Arena *arena,
                                      Iron_DiagList *diags,
                                      const _Atomic bool *cancel_flag);
+
+/* The same, saying where results are cached: `in_memory` is the language
+ * server, which keeps them in memory and reads no file. */
+Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *arena,
+                                            Iron_DiagList *diags,
+                                            const _Atomic bool *cancel_flag, bool in_memory);
 
 /* No Iron body to analyze: an `extern func`, a runtime stub of the standard
  * library, a declaration read from a library's `.iron-stub`. */
@@ -109,6 +137,16 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program, Iro
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
+
+/* Facts a rule reads outside the function it checks; the result cache keys
+ * on them (borrow_cache.c).
+ *
+ * B3: does `decl` do nothing with its parameter `param` but call it, in
+ * its own body (borrow_structural.c)? */
+bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param);
+/* B7: a hash of every write of a global by a function or a method, with its
+ * position and the writer's name (borrow_threads.c). */
+uint64_t iron_borrow_global_writes_hash(Iron_Program *program);
 
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
 
