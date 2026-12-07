@@ -168,6 +168,7 @@ typedef struct {
     const Iron_Node   **spawned;     /* stb_ds: the spawns that have a handle */
     uint8_t            *spawn_seen;  /* stb_ds: 1 mentioned */
     Iron_Node         **pending;     /* stb_ds: closures to analyze on their own */
+    NodeSet            *changed_marks;
     int                *marks;       /* stb_ds: bindings that hold a save point */
     const Iron_Node    *cur_return;
     const char *const  *drop_types;
@@ -1680,6 +1681,16 @@ static void refine_fields(Loans *c, void *state, int idx, const Iron_Node *from)
     }
 }
 
+/* The same binding can get a new save point on assignment or on the
+ * next loop turn. Loans tagged with its previous point predate this save. */
+static void forget_mark_age(Loans *c, void *state, int idx) {
+    int col = c->col_of[idx];
+    if (col < 0) return;
+    for (int row = 0; row < c->rows; row++) clear(row_loans(c, state, row), col);
+    for (int k = 0; k < (int)hmlen(c->item_sets); k++)
+        clear(item_loans(c, state, c->item_sets[k].key), col);
+}
+
 static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     int idx = iron_flow_binding_index(c->table, b);
@@ -1707,6 +1718,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     if (from && (c->kind[idx] == KIND_ARENA_VALUE || c->kind[idx] == KIND_MARK ||
                  !c->type[idx] || can_carry(c->type[idx], 0)))
         loans_of(c, state, from, loans, 0);
+    if (c->kind[idx] == KIND_MARK) forget_mark_age(c, state, idx);
     uint64_t *items = item_loans(c, state, b.decl);
     if (items && from && from->kind == IRON_NODE_ARRAY_LIT) {
         const Iron_ArrayLit *list = (const Iron_ArrayLit *)from;
@@ -2109,7 +2121,8 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
         or_into(c, kept, from.carried);
         if (iron_borrow_summary_direct(k.s, slot, IRON_BORROW_FACT_TO_PARAM))
             or_into(c, kept, from.own);
-        if (!any(c, kept) && !p->replaces) continue;
+        const char *field = iron_borrow_direct_store_field(k.decl);
+        if (!any(c, kept) && !p->replaces && !field) continue;
         for (int b = IRON_LOAN_RECEIVER; b < argc; b++) {
             const Iron_Node *y = b < 0 ? recv : args[b];
             const Iron_Param *to_param;
@@ -2128,7 +2141,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             }
             bool replaced = !c->infer && to < IRON_BORROW_SUMMARY_MAX_SLOTS &&
                             ((p->replaces >> to) & 1u);
-            if (!any(c, kept)) continue;
+            if (!any(c, kept) && !field) continue;
             if (dst.row_count == 0) {
                 Via via = { k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM], IRON_BORROW_FACT_TO_PARAM,
                             p->name, iron_borrow_summary_param(k.s, to)->name };
@@ -2136,11 +2149,25 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             }
             for (int r = 0; r < dst.row_count; r++) {
                 int row = dst.rows[r];
-                const char *field = iron_borrow_direct_store_field(k.decl);
-                int fr = frow_of(c, row, field);
+                const Iron_Node *dest = y;
+                if (dest->kind == IRON_NODE_UNARY &&
+                    ((const Iron_UnaryExpr *)dest)->op == (Iron_OpKind)IRON_TOK_AMP)
+                    dest = ((const Iron_UnaryExpr *)dest)->operand;
+                bool direct = dest->kind == IRON_NODE_IDENT && binding_of(c, dest) == row;
+                const Iron_Type *target = strip(expr_type(y));
+                if (target && target->kind == IRON_TYPE_PTR) target = strip(target->ptr.pointee);
+                const Iron_Type *owner = row < c->n ? strip(c->type[row]) : NULL;
+                bool same_object = owner && target && owner->kind == IRON_TYPE_OBJECT &&
+                    target->kind == IRON_TYPE_OBJECT && owner->object.decl == target->object.decl;
+                int fr = direct || same_object ? frow_of(c, row, field) : -1;
                 if (fr >= 0) {
-                    rebind(c, state, fr, kept);
+                    if (direct) rebind(c, state, fr, kept);
+                    else or_into(c, row_loans(c, state, fr), kept);
                     sum_fields(c, state, row);
+                } else if (field && direct && row < c->n && c->kind[row] == KIND_STACK &&
+                           c->type[row] && c->type[row]->kind == IRON_TYPE_OBJECT &&
+                           !ambiguous_fields(c->type[row])) {
+                    rebind(c, state, row, kept);
                 } else {
                     or_into(c, row_loans(c, state, row), kept);
                 }
@@ -2481,6 +2508,13 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
             if (idx < c->n && c->rc_col && c->rc_col[idx] >= 0 && !c->rc_field[idx] &&
                 c->rc_state[idx] == RC_SOLE_BORROWED)
                 end_handle(c, state, idx, n->span);
+            if (c->kind[idx] == KIND_MARK) {
+                if (binding_of(c, a->value) == idx) return;
+                forget_mark_age(c, state, idx);
+                if (arena_call(c, a->value, "save") >= 0) loans_of(c, state, a->value, loans, 0);
+                rebind(c, state, idx, loans);
+                return;
+            }
             /* B3: a nullable that may now be null has no payload to point into. */
             if (c->payload_col[idx] >= 0 && a->value) {
                 const Iron_Type *vt = expr_type(a->value);
@@ -2967,23 +3001,25 @@ static void classify_ident(Loans *c, const Iron_Node *ident) {
                     return;
                 }
     }
-    if (i >= 0 && c->parents[i]->kind == IRON_NODE_FIELD_ACCESS &&
-        ((const Iron_FieldAccess *)c->parents[i])->object == ident &&
-        ambiguous_fields(expr_type(ident)) && is_value_aggregate(expr_type(ident))) {
-        int idx = binding_of(c, ident);
-        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)c->parents[i];
-        if (idx >= 0) hmput(c->field_of, ident, frow_of(c, idx, fa->field));
-    }
     for (; i >= 0; i--) {
         const Iron_Node *p = c->parents[i];
         const Iron_Node *obj = p->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)p)->object
                              : p->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)p)->object
                                                                  : NULL;
         if (obj != cur) break;
-        if (!is_value_aggregate(expr_type(cur))) return;
+        if (!is_value_aggregate(expr_type(cur))) break;
         cur = p;
     }
     if (cur == ident) return;
+    int idx = binding_of(c, ident);
+    if (idx >= 0) {
+        int selected = projected_row(c, cur, idx);
+        if (selected != idx) hmput(c->field_of, ident, selected);
+    }
+    /* A further step through a pointer reads the pointer itself, even
+     * if the ultimate field is plain or is being assigned. */
+    if (i >= 0 && (c->parents[i]->kind == IRON_NODE_FIELD_ACCESS ||
+                   c->parents[i]->kind == IRON_NODE_INDEX)) return;
     const Iron_Node *parent = i >= 0 ? c->parents[i] : NULL;
     if (parent && parent->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)parent)->target == cur)
         hmput(c->nonuse, ident, NONUSE_WRITE);
@@ -3280,6 +3316,27 @@ static void rc_note_use(Loans *c, const Iron_Node *ident, int idx) {
     if (!ok) c->rc_state[idx] = RC_SHARED;
 }
 
+/* A mutable checkpoint passed by value still names the original save.
+ * Direct assignments are handled in flow. An address taken or an
+ * unresolved call can hide a later replacement. */
+static bool original_mark_use(Loans *c, const Iron_Node *id, const Iron_Node *parent) {
+    if (!parent) return false;
+    if (parent->kind == IRON_NODE_ASSIGN) return true;
+    if (parent->kind == IRON_NODE_VAL_DECL || parent->kind == IRON_NODE_VAR_DECL ||
+        parent->kind == IRON_NODE_RETURN) return true;
+    if (parent->kind != IRON_NODE_CALL && parent->kind != IRON_NODE_METHOD_CALL) return false;
+    Callee k = callee_of(c, parent);
+    if (!k.decl) return false;
+    int count = parent->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)parent)->arg_count
+                                               : ((const Iron_MethodCallExpr *)parent)->arg_count;
+    for (int i = 0; i < count; i++) {
+        if (call_arg(parent, i) != id) continue;
+        const Iron_Param *param;
+        return arg_slot(&k, i, &param) >= 0 && param && !param_by_ref(param);
+    }
+    return false;
+}
+
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     switch ((int)n->kind) {
@@ -3299,6 +3356,11 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!c->type[idx] && ((Iron_Ident *)n)->resolved_sym)
                     c->type[idx] = ((Iron_Ident *)n)->resolved_sym->type;
                 break;
+            }
+            if (b.decl->kind == IRON_NODE_VAR_DECL &&
+                arena_call(c, ((const Iron_VarDecl *)b.decl)->init, "save") >= 0) {
+                const Iron_Node *parent = arrlen(c->parents) ? c->parents[arrlen(c->parents) - 1] : NULL;
+                if (!original_mark_use(c, n, parent)) hmput(c->changed_marks, b.decl, 1);
             }
             const Iron_Type *list = expr_type(n);
             if (list && list->kind == IRON_TYPE_ARRAY && can_carry(list->array.elem, 0)) {
@@ -3479,7 +3541,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 int holder = iron_flow_binding_index(c->table, hb);
                 if (holder >= 0) hmput(c->held_by, init, holder);
             }
-            if (n->kind != IRON_NODE_VAL_DECL || !name || arena_call(c, init, "save") < 0) break;
+            if (!name || arena_call(c, init, "save") < 0) break;
             Iron_FlowBinding b = { n, name };
             int idx = iron_flow_binding_index(c->table, b);
             if (idx < 0) break;
@@ -3591,6 +3653,7 @@ static void loans_free(Loans *c) {
     arrfree(c->cell_uses);
     arrfree(c->lambda_ends);
     arrfree(c->pending);
+    hmfree(c->changed_marks);
     arrfree(c->marks);
     arrfree(c->col_owner);
     arrfree(c->col_slot);
@@ -3828,6 +3891,10 @@ static void loans_run(Loans *c) {
     /* Nothing is borrowed in most functions: look before building a state. */
     Iron_Visitor scan = { c, scan_visit, scan_leave };
     iron_ast_walk(root, &scan);
+    for (int i = (int)arrlen(c->marks) - 1; i >= 0; i--) {
+        const Iron_Node *decl = iron_flow_binding_at(c->table, c->marks[i]).decl;
+        if (hmgeti(c->changed_marks, decl) >= 0) arrdelswap(c->marks, i);
+    }
     if (c->infer) {
         for (int i = 0; i < (int)arrlen(c->spawned); i++)
             if (!c->spawn_seen[i]) own_flag(c, &c->own->detaches);

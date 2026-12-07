@@ -9,8 +9,11 @@ func checkpoint(a: *var Arena) {
 func rewind(a: *var Arena, mark: ArenaSave) { a.restore(mark) }
 func main() {
     var a = Arena(4096)
+    var changed = a.save()
     val item = heap(in: a) Item(3)
     val p: *Item = &item
+    changed = a.save()
+    rewind(&a, changed)
     checkpoint(&a)
     val newer = a.save()
     rewind(&a, newer)

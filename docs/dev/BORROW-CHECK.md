@@ -69,11 +69,15 @@ gets its own flow state, and observing a local list preserves its slots.
 At merge, overwriting a pointer field left the old loan in the owner,
 and reading a sibling could falsely transfer that loan. Direct field stores
 now replace the field, and field reads use origins known for that field.
+A nested field read stops at the first dereference. A direct setter can
+replace a known field even when its new value borrows from no local.
 A list extraction uses origins shared by all its possible elements.
 
 At merge a helper that saved and restored an arena appeared to reset
 the entire arena. Restore summaries now name the save point. A caller
-ends only loans allocated after that known point.
+ends only loans allocated after that known point. A mutable checkpoint
+passed by value retains its age until code could replace it. Each loop turn
+that declares a checkpoint creates a fresh point.
 
 At merge B7 treated a deferred read as a read at registration, missed a
 read to the left of an await in the same interpolation, and treated a

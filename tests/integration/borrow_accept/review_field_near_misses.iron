@@ -1,5 +1,7 @@
 -- output: true
 -- output: 1
+-- output: true
+-- output: 1
 object Slot {
     var p: ?*Int
     init() { self.p = null }
@@ -13,6 +15,18 @@ func clear_slot() {
         slot.p = null
     }
     println("{slot.p == null}")
+}
+
+func set_pointer(slot: *var Slot, p: *Int) { slot.p = p }
+val forever = 4
+func replace_through_helper() {
+    var slot = Slot()
+    {
+        val x = 1
+        set_pointer(&slot, &x)
+        set_pointer(&slot, &forever)
+    }
+    println("{slot.p != null}")
 }
 
 object Item { val n: Int }
@@ -34,7 +48,23 @@ object Explicit {
     }
 }
 
+object Envelope {
+    var pair: Pair
+    init(pair: Pair) { self.pair = pair }
+}
+
+func read_nested_sibling() {
+    var envelope = Envelope(Pair(&permanent, &permanent))
+    {
+        val local = Item(3)
+        envelope.pair = Pair(&local, &permanent)
+    }
+    println("{envelope.pair.stable.n}")
+}
+
 func main() {
+    replace_through_helper()
+    read_nested_sibling()
     val x = Item(2)
     val pair = Pair(&x, &permanent)
     clear_slot()
