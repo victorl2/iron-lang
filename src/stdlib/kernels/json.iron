@@ -437,6 +437,37 @@ pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
     return p
 }
 
+// Find the first nondigit in a complete little-endian word. Carry between
+// bytes can only affect bytes after the first nondigit.
+//iron:inline
+pub func json_record_digit_count(word: UInt64) -> Int {
+    val high = ((word + 0x4646464646464646) | (word - 0x3030303030303030)) &
+               0x8080808080808080
+    return high.trailing_zeros() >> 3
+}
+
+// Skip the four JSON whitespace characters. Scan long runs of ordinary
+// ASCII spaces a word at a time, with a bounded read at the document tail.
+//iron:inline
+pub func json_record_space_end(data: Bytes, start: Int) -> Int {
+    var at = start
+    val end = data.len()
+    while UInt64(at) < UInt64(end) {
+        val byte = data[at]
+        if byte != 32 and byte != 9 and byte != 10 and byte != 13 { break }
+        at += 1
+        while end - at >= 8 {
+            val other = data.load_u64_le_or(at, 0) ^ 0x2020202020202020
+            if other != 0 {
+                at += other.trailing_zeros() >> 3
+                break
+            }
+            at += 8
+        }
+    }
+    return at
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.

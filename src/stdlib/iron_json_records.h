@@ -3,39 +3,23 @@
 #ifndef IRON_JSON_RECORDS_H
 #define IRON_JSON_RECORDS_H
 
+static int64_t Iron_json_record_space_end(Iron_View_uint8_t data, int64_t start);
+
 static inline size_t json_record_skip_space(const uint8_t *p, size_t n, size_t i) {
-    while (i < n) {
-        uint8_t c = p[i];
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
-            break;
-        ++i;
-        while (n - i >= 8) {
-            uint64_t w;
-            memcpy(&w, p + i, 8);
-            w ^= UINT64_C(0x2020202020202020);
-            if (w) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-                w = __builtin_bswap64(w);
-#endif
-                i += (unsigned)__builtin_ctzll(w) / 8;
-                break;
-            }
-            i += 8;
-        }
-    }
-    return i;
+    Iron_View_uint8_t data = {(uint8_t *)(uintptr_t)p, (int64_t)n};
+    return (size_t)Iron_json_record_space_end(data, (int64_t)i);
 }
 
 /* Count the leading ASCII digits of one checked, little-endian word. */
+static int64_t Iron_json_record_digit_count(uint64_t word);
+
 static inline unsigned json_record_digits(const uint8_t *p) {
     uint64_t w;
     memcpy(&w, p, 8);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     w = __builtin_bswap64(w);
 #endif
-    w = ((w + UINT64_C(0x4646464646464646)) | (w - UINT64_C(0x3030303030303030))) &
-        UINT64_C(0x8080808080808080);
-    return w ? (unsigned)__builtin_ctzll(w) / 8 : 8;
+    return (unsigned)Iron_json_record_digit_count(w);
 }
 
 static const uint64_t json_record_powers[] = {
