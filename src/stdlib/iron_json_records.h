@@ -169,6 +169,7 @@ typedef struct {
     uint32_t length, hash;
 } JsonRecordSpelling;
 typedef struct {
+    IronRcPayloadCursor allocation;
     JsonRecordSpelling *recent;
     /* Publish these borrowed object pointers only when the parent list owns
      * the complete record. A failed partial parse never enters the table. */
@@ -608,6 +609,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         values->items[values->count - 2].node.data.Obj._0->keys.count != sample->node.data.Obj._0->keys.count)
         return next;
     JsonRecordLayout layout;
+    layout.allocation = (IronRcPayloadCursor){0};
     layout.handle = handle;
     layout.state = state;
     layout.data = data;
@@ -630,6 +632,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         size_t at = pos;
         Iron_String key = {0};
         if (keys) {
+            iron_rc_commit_payload(&layout.allocation);
             int64_t k = (int64_t)at;
             bool ok;
             key = Iron_jsonnative_read_string(data, &k, &ok, handle);
@@ -647,6 +650,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         Iron_Json value;
         bool ok = have_program && json_program_parse(&layout, &program, &at, depth, &value);
         if (!ok) {
+            iron_rc_commit_payload(&layout.allocation);
             layout.pending_count = 0;
             ok = layout.nodes[0].repeated_text
                       ? json_record_with_literals(&layout, layout.nodes, &at, depth, &value)
@@ -680,6 +684,7 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         }
         pos = json_record_skip_space(data.ptr, n, end + 1);
     }
+    iron_rc_commit_payload(&layout.allocation);
     json_forget_tiles(&layout);
     free(layout.recent);
     return (int64_t)pos;

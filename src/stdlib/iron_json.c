@@ -1199,8 +1199,9 @@ static inline bool json_inline_string(const uint8_t *p, size_t start, size_t *ne
     return false;
 }
 
-static bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
-                                  Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result) {
+static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *position,
+                                         Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result,
+                                         IronRcPayloadCursor *allocation) {
     const size_t n = (size_t)bytes.len, quote = (size_t)*position;
     const uint8_t *p = bytes.ptr;
     if (quote >= n || p[quote] != '"') goto bad;
@@ -1251,7 +1252,10 @@ static bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
     *result = (Iron_String){0};
     char *dst = result->sso.data;
     if (capacity <= IRON_STRING_SSO_MAX) result->sso.len = (uint8_t)capacity;
-    else iron_string_alloc_paged(result, capacity, &dst, json_builder_page(handle));
+    else {
+        if (allocation) iron_rc_commit_payload(allocation);
+        iron_string_alloc_paged(result, capacity, &dst, json_builder_page(handle));
+    }
     size_t used = i - start;
     if (used) memcpy(dst, p + start, used);
     while (i < close) {
@@ -1285,6 +1289,11 @@ bad_owned:
 bad:
     *result = (Iron_String){0};
     return false;
+}
+
+static inline bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
+                                         Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result) {
+    return json_read_string_with_window(bytes, position, handle, result, NULL);
 }
 
 Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle) {

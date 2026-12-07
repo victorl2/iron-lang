@@ -29,6 +29,39 @@ IronRcPayloadWindow iron_rc_open_payload_window(IronRcPage **cursor, size_t mini
 void iron_rc_finish_payload_window(IronRcPayloadWindow window, size_t bytes, unsigned cells, unsigned strings);
 void iron_rc_release_page_references(void *page, size_t count);
 
+/* An exclusive cursor can initialize multiple different public cells or
+ * strings in the window before publishing their individual page credits. */
+typedef struct {
+    IronRcPayloadWindow window;
+    char *next;
+    unsigned cells, strings;
+} IronRcPayloadCursor;
+
+static inline void iron_rc_commit_payload(IronRcPayloadCursor *cursor) {
+    if (!cursor->window.page) return;
+    iron_rc_finish_payload_window(cursor->window, (size_t)(cursor->next - cursor->window.begin),
+                                  cursor->cells, cursor->strings);
+    *cursor = (IronRcPayloadCursor){0};
+}
+
+/* Zero cells denotes a single immutable string. Compound cells each need
+ * one backing credit. Only RC headers require eight-byte alignment. */
+static inline char *iron_rc_reserve_payload(IronRcPayloadCursor *cursor, IronRcPage **page,
+                                           size_t bytes, unsigned cells) {
+    char *next = cursor->next;
+    if (next && cells) next += (-(uintptr_t)next) & 7;
+    if (!next || bytes > cursor->window.available - (size_t)(next - cursor->window.begin)) {
+        iron_rc_commit_payload(cursor);
+        cursor->window = iron_rc_open_payload_window(page, bytes);
+        if (!cursor->window.page) return NULL;
+        next = cursor->window.begin;
+    }
+    cursor->next = next + bytes;
+    cursor->cells += cells;
+    cursor->strings += cells == 0;
+    return next;
+}
+
 /* Page-backed immutable strings store their owner offset after the concat
  * metadata byte. Their character pointer addresses ordinary terminated text. */
 static inline void *iron_string_storage_page(const Iron_String *string) {

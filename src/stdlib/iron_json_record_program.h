@@ -184,6 +184,64 @@ static bool json_program_prepare(JsonRecordLayout *layout, JsonRecordProgram *pr
     program->tail_len = (uint16_t)(end - program->previous);
     return true;
 }
+static void json_program_drop_array(void *payload) {
+    const Iron_List_Iron_Json *list = &((Iron___RcList__Json *)payload)->items;
+    if (list->storage_align == IRON_LIST_PACKED && list->items && ((void **)list->items)[-1] == payload) {
+        int64_t i = 0;
+        for (; i < list->count; ++i) {
+            const Iron_JsonNode *node = &list->items[i].node;
+            if ((unsigned)node->tag > Iron_JsonNode_TAG_Str ||
+                (node->tag == Iron_JsonNode_TAG_Str && (node->data.Str._0.heap.flags & 1u))) break;
+        }
+        if (i == list->count) {
+            iron_rc_finish_inline_lists(payload, 1);
+            return;
+        }
+    }
+    json_drop_array(payload);
+}
+
+/* Validate a bounded run of inline strings before reserving its ordinary
+ * mutable array. Equal-sized rows normally fit the example's capacity. A
+ * longer array grows through the same list operation as a user mutation. */
+static bool json_program_string_array(JsonRecordLayout *layout, const JsonRecordNode *example,
+                                      size_t *position, Iron_Json *out) {
+    const uint8_t *bytes = layout->bytes;
+    size_t n = layout->length, p = json_record_skip_space(bytes, n, *position + 1);
+    Iron_Json strings[8];
+    unsigned count = 0;
+    if (p == n) return false;
+    if (bytes[p] != ']') {
+        for (;;) {
+            if (p >= n || bytes[p] != '"' || n - p < 25 || count == sizeof(strings) / sizeof(strings[0]))
+                return false;
+            if (!json_inline_string(bytes, p + 1, &p, &strings[count].node.data.Str._0)) return false;
+            strings[count++].node.tag = Iron_JsonNode_TAG_Str;
+            p = json_record_skip_space(bytes, n, p);
+            if (p == n) return false;
+            if (bytes[p] == ']') break;
+            if (bytes[p++] != ',') return false;
+            p = json_record_skip_space(bytes, n, p);
+        }
+    }
+    unsigned capacity = count ? (example->count ? example->count : 4) : 0;
+    const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
+    size_t offset = sizeof(Iron___RcList__Json);
+    if (count) offset = (offset + sizeof(void *) + 7) & ~(size_t)7;
+    size_t size = header + offset + capacity * sizeof(Iron_Json);
+    char *block = iron_rc_reserve_payload(&layout->allocation, &layout->state->page, size, 1);
+    if (!block) return false;
+    Iron___RcList__Json *array = iron_rc_init_page_cell(block, layout->allocation.window.page,
+                                                       sizeof(*array), count ? 1 : 0, json_program_drop_array);
+    array->items = (Iron_List_Iron_Json){.items = count ? iron_rc_inline_items(array, offset) : NULL,
+                                          .capacity = capacity, .storage_align = count ? IRON_LIST_PACKED : 0};
+    if (count) memcpy(json_slots(&array->items, count), strings, count * sizeof(strings[0]));
+    out->node.tag = Iron_JsonNode_TAG_Arr;
+    out->node.data.Arr._0 = array;
+    *position = p + 1;
+    return true;
+}
+
 static inline bool json_program_hint_string(JsonRecordLayout *layout, const JsonProgramStep *step,
                                             size_t *position, Iron_Json *out) {
     size_t p = *position, width = step->value_width, n = layout->length;
@@ -203,11 +261,11 @@ static inline bool json_program_hint_string(JsonRecordLayout *layout, const Json
     if (bad)
         return false;
     Iron_String *v = &out->node.data.Str._0;
-    char *dst;
-    iron_string_alloc_paged(v, width, &dst, &layout->state->page);
-    v->heap.codepoint_count = (uint32_t)width;
+    char *dst = iron_rc_reserve_payload(&layout->allocation, &layout->state->page, width + 1, 0);
+    if (!dst) return false;
+    iron_string_init_on_page(v, dst, width, layout->allocation.window.page, (uint32_t)width,
+                             IRON_STRING_JSON_PLAIN);
     memcpy(dst, s, width);
-    v->heap.flags |= IRON_STRING_JSON_PLAIN;
     out->node.tag = Iron_JsonNode_TAG_Str;
     *position = p + width + 2;
     return true;
@@ -231,7 +289,8 @@ static bool json_program_value(JsonRecordLayout *layout, const JsonProgramStep *
             }
         }
         int64_t end = (int64_t)at;
-        if (!json_read_string_into(layout->data, &end, layout->handle, &out->node.data.Str._0))
+        if (!json_read_string_with_window(layout->data, &end, layout->handle, &out->node.data.Str._0,
+                                          &layout->allocation))
             return false;
         out->node.tag = Iron_JsonNode_TAG_Str;
         *p = (size_t)end;
@@ -239,8 +298,11 @@ static bool json_program_value(JsonRecordLayout *layout, const JsonProgramStep *
     }
     if ((unsigned)(c - '0') < 10 || c == '-')
         return json_record_number(layout, p, out);
-    if (c == '[' && depth > (int64_t)step->depth)
+    if (c == '[' && depth > (int64_t)step->depth) {
+        if (json_program_string_array(layout, step->node, p, out)) return true;
+        iron_rc_commit_payload(&layout->allocation);
         return json_record_array(layout, step->node, p, depth - (int64_t)step->depth, out);
+    }
     if (c == 't' && n - at >= 4 && !memcmp(layout->bytes + at, "true", 4)) {
         out->node.tag = Iron_JsonNode_TAG_Bool;
         out->node.data.Bool._0 = true;
@@ -258,15 +320,17 @@ static bool json_program_value(JsonRecordLayout *layout, const JsonProgramStep *
         *p = at + 4;
         return true;
     }
+    iron_rc_commit_payload(&layout->allocation);
     return json_record_value(layout, step->node, p, depth - (int64_t)step->depth, out);
 }
 static unsigned char *json_program_allocate(JsonRecordLayout *layout, const JsonRecordProgram *program,
                                             Iron_JsonObject **root) {
-    IronRcCellWindow w = iron_rc_open_cell_window(&layout->state->page, program->width, 1);
-    unsigned char *raw = (void *)w.block;
+    unsigned char *raw = (void *)iron_rc_reserve_payload(&layout->allocation, &layout->state->page,
+                                                       program->width, program->objects);
+    if (!raw) return NULL;
     memcpy(raw, program->image, program->width);
     for (unsigned i = 0; i < program->objects; ++i) {
-        Iron_JsonObject *o = iron_rc_init_page_cell((char *)raw + program->object[i].offset, w.page,
+        Iron_JsonObject *o = iron_rc_init_page_cell((char *)raw + program->object[i].offset, layout->allocation.window.page,
                                                     sizeof(*o), 2, json_drop_packed_object);
         if (!i)
             *root = o;
@@ -277,7 +341,6 @@ static unsigned char *json_program_allocate(JsonRecordLayout *layout, const Json
     }
     for (unsigned i = 0; i < program->heap_keys; ++i)
         iron_string_retain((void *)(raw + program->key_refs[i]));
-    iron_rc_finish_cell_window(w, 1, program->objects);
     return raw;
 }
 static bool json_program_parse(JsonRecordLayout *layout, const JsonRecordProgram *program, size_t *position,
@@ -287,6 +350,7 @@ static bool json_program_parse(JsonRecordLayout *layout, const JsonRecordProgram
     size_t p = *position, n = layout->length;
     Iron_JsonObject *object;
     unsigned char *raw = json_program_allocate(layout, program, &object);
+    if (!raw) return false;
     for (unsigned k = 0; k < program->steps; ++k) {
         const JsonProgramStep *step = program->step + k;
         if (step->length && !json_record_match_bytes(layout->bytes + p, n - p, program->raw + step->start,

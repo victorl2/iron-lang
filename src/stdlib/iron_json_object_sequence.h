@@ -15,9 +15,7 @@ typedef struct {
     uint64_t *marks;
     size_t mark_capacity, window_begin, window_end;
     uint16_t capacities[JSON_STREAM_HINTS];
-    IronRcPayloadWindow window;
-    char *cursor;
-    unsigned cells, strings;
+    IronRcPayloadCursor allocation;
     bool sample_objects;
 } JsonObjectStream;
 
@@ -86,31 +84,12 @@ static inline size_t json_stream_stop(JsonObjectStream *stream, size_t start) {
     return end < stream->window_end ? end : stream->length;
 }
 
-static void json_stream_commit(JsonObjectStream *stream) {
-    if (stream->window.page) {
-        iron_rc_finish_payload_window(stream->window, (size_t)(stream->cursor - stream->window.begin),
-                                      stream->cells, stream->strings);
-        stream->window.page = NULL;
-        stream->cursor = NULL;
-        stream->cells = stream->strings = 0;
-    }
+static inline void json_stream_commit(JsonObjectStream *stream) {
+    iron_rc_commit_payload(&stream->allocation);
 }
 
-/* Only this reader allocates on the cursor until commit. Character data
- * can start at any byte. Each independently owned RC cell is aligned. */
 static inline char *json_stream_reserve(JsonObjectStream *stream, size_t bytes, bool cell) {
-    char *next = stream->cursor;
-    if (next && cell) next += (-(uintptr_t)next) & 7;
-    if (!next || bytes > stream->window.available - (size_t)(next - stream->window.begin)) {
-        json_stream_commit(stream);
-        stream->window = iron_rc_open_payload_window(&stream->builder->page, bytes);
-        if (!stream->window.page) return NULL;
-        next = stream->window.begin;
-    }
-    stream->cursor = next + bytes;
-    if (cell) ++stream->cells;
-    else ++stream->strings;
-    return next;
+    return iron_rc_reserve_payload(&stream->allocation, &stream->builder->page, bytes, cell ? 1 : 0);
 }
 
 static inline Iron_JsonObject *json_stream_new_object(JsonObjectStream *stream, size_t capacity) {
@@ -122,7 +101,7 @@ static inline Iron_JsonObject *json_stream_new_object(JsonObjectStream *stream, 
         json_stream_commit(stream);
         return json_packed_object(&stream->builder->page, capacity);
     }
-    Iron_JsonObject *obj = iron_rc_init_page_cell(block, stream->window.page, sizeof(*obj), 2, json_drop_packed_object);
+    Iron_JsonObject *obj = iron_rc_init_page_cell(block, stream->allocation.window.page, sizeof(*obj), 2, json_drop_packed_object);
     return json_init_object_lists(obj, iron_rc_inline_items(obj, members), capacity, values);
 }
 
@@ -139,7 +118,7 @@ static inline void json_stream_inline(const uint8_t *bytes, size_t length, Iron_
 static void json_stream_copy_long(JsonObjectStream *stream, size_t start, size_t length, Iron_String *out) {
     char *destination = length <= 2048 ? json_stream_reserve(stream, length + 1, false) : NULL;
     if (destination) {
-        iron_string_init_on_page(out, destination, length, stream->window.page, (uint32_t)length, IRON_STRING_JSON_PLAIN);
+        iron_string_init_on_page(out, destination, length, stream->allocation.window.page, (uint32_t)length, IRON_STRING_JSON_PLAIN);
     } else {
         json_stream_commit(stream);
         iron_string_alloc_paged(out, length, &destination, &stream->builder->page);
@@ -258,9 +237,9 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
     size_t p = *position, n = stream->length, fields = *count;
     Iron_String *keys = object->keys.items;
     Iron_Json *values = object->values.items;
-    char *text = stream->cursor;
-    char *limit = text ? stream->window.begin + stream->window.available : NULL;
-    void *page = stream->window.page;
+    char *text = stream->allocation.next;
+    char *limit = text ? stream->allocation.window.begin + stream->allocation.window.available : NULL;
+    void *page = stream->allocation.window.page;
     unsigned strings = 0;
     bool at_delimiter = false;
     while (fields < capacity && n - p >= 32) {
@@ -304,13 +283,13 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
             } else {
                 /* The slow allocation may close this page. Publish its
                  * initialized bytes and references before updating it. */
-                stream->cursor = text;
-                stream->strings += strings;
+                stream->allocation.next = text;
+                stream->allocation.strings += strings;
                 strings = 0;
                 json_stream_copy_long(stream, first, bytes, out);
-                text = stream->cursor;
-                limit = text ? stream->window.begin + stream->window.available : NULL;
-                page = stream->window.page;
+                text = stream->allocation.next;
+                limit = text ? stream->allocation.window.begin + stream->allocation.window.available : NULL;
+                page = stream->allocation.window.page;
             }
             node->tag = Iron_JsonNode_TAG_Str;
             ++end;
@@ -350,8 +329,8 @@ static bool json_stream_scalar_members(JsonObjectStream *stream, Iron_JsonObject
         at_delimiter = true;
         break;
     }
-    stream->cursor = text;
-    stream->strings += strings;
+    stream->allocation.next = text;
+    stream->allocation.strings += strings;
     *position = p;
     *count = fields;
     return at_delimiter;

@@ -434,6 +434,38 @@ func full_inline_keys(t: Tally) {
 }
 
 
+func compiled_string_arrays(t: Tally) {
+    val start = "\{\"a\":true,\"b\":null,\"c\":17,\"s\":\"text\",\"obj\":\{\"x\":1,\"y\":2,\"z\":\{\"p\":3,\"q\":4}},\"items\":"
+    val example = start + "[\"one\",\"two\"]}"
+    val prefix = "[" + (example + ",").repeat(40)
+    val expanded = start + "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\"]}"
+    val escaped = start + "[\"é\",\"a\\u0000b\",\"a string that exceeds the inline capacity\"]}"
+    val mixed = start + "[\"before\",\{\"a\":[1,2]},false]}"
+    val text = prefix + expanded + "," + escaped + "," + mixed + "," + start + "[]}]"
+    var kept = Json.null()
+    {
+        val res = Json.parse(text)
+        ok(t, "compiled string arrays keep actual lengths and types", res.error == 0 and
+           res.value.equals(JsonDoc.vector(text).value()), "empty, short, grown, escaped and mixed rows")
+        kept = res.value.at(40).get("items")
+        kept.set_at(1, Json.obj())
+        kept.at(1).set("changed", Json.int(73))
+        res.value.at(41).get("items").push(kept)
+        ok(t, "compiled string array edits preserve other rows", res.value.at(39).get("items").at(1).string_or("") == "two" and
+           res.value.at(41).get("items").at(3).at(1).get("changed").int_or(0) == 73,
+           "new object and independent string storage in adjacent rows")
+    }
+    kept.push(Json.str("kept after root release"))
+    ok(t, "compiled string array retains its members", kept.len() == 9 and kept.at(1).get("changed").int_or(0) == 73 and
+       kept.at(8).string_or("") == "kept after root release", "separate mutable list lifetime")
+    val wrong = prefix + expanded + "," + start + "[\"ok\",\"bad\\xtext\"]}]"
+    val fail = Json.parse(wrong)
+    val tape = JsonDoc.vector(wrong)
+    ok(t, "compiled string array fallback retains exact diagnostics", fail.error != 0 and
+       fail.error == tape.error() and fail.offset == tape.offset() and fail.column == tape.column(),
+       "an invalid escape after an already completed row")
+}
+
 func compiled_records(t: Tally) {
     val long_key = "a member name that owns heap storage"
     val long_value = "a value that outlives the source text"
@@ -945,6 +977,7 @@ func main() {
     learned_records(t)
     record_scalars(t)
     compiled_records(t)
+    compiled_string_arrays(t)
     full_inline_keys(t)
     flat_record_arrays(t)
     contextual_objects(t)
