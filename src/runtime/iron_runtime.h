@@ -1311,6 +1311,13 @@ void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
  * Phase 27 will add weak rc + upgrade; Iron_RcHeader will grow a
  * weak_count field but the refcount@0 + drop_fn@8 layout is ABI-frozen. */
 void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists, void (*drop)(void *), void **items);
+typedef struct IronRcPage IronRcPage;
+void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
+                                  unsigned lists, void (*drop)(void *), void **items);
+void iron_rc_page_seal(IronRcPage **cursor);
+void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
+void iron_page_release(void *owner);
+void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage **cursor);
 void iron_rc_finish_inline_lists(void *cell, unsigned lists);
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
 void          *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *));

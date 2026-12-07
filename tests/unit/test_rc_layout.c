@@ -31,6 +31,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 void setUp(void)    {}
 void tearDown(void) {}
@@ -119,6 +120,73 @@ void test_iron_rc_retain_release_balanced_one_drop(void) {
 
 /* ── Unity entrypoint ────────────────────────────────────────────────────── */
 
+static void finish_one_inline_list(void *cell) {
+    iron_rc_finish_inline_lists(cell, 1);
+    ++g_probe_drop_count;
+}
+
+void test_paged_cells_have_independent_weak_and_list_lifetimes(void) {
+    g_probe_drop_count = 0;
+    IronRcPage *page = NULL;
+    void *items;
+    int *a = iron_rc_page_alloc_with_list(&page, sizeof(*a), 24, 1, finish_one_inline_list, &items);
+    int *b = iron_rc_page_alloc_with_list(&page, sizeof(*b), 24, 1, probe_drop, &items);
+    *a = 17;
+    *(int *)items = 29;
+    void *weak = iron_rc_downgrade(a);
+    uint64_t gen = iron_rc_ptr_gen(a);
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_NULL(page);
+    void *strong = iron_rc_upgrade(weak);
+    TEST_ASSERT_EQUAL_PTR(a, strong);
+    iron_rc_release(a);
+    TEST_ASSERT_EQUAL_INT(17, *(int *)strong);
+    iron_rc_release(strong);
+    TEST_ASSERT_FALSE(iron_gen_live(gen));
+    TEST_ASSERT_NULL(iron_rc_upgrade(weak));
+    iron_weak_rc_release(weak);
+    iron_rc_release(b);
+    TEST_ASSERT_EQUAL_INT(2, g_probe_drop_count);
+    /* This list outlives its owner and the weak handle to its neighbor. */
+    TEST_ASSERT_EQUAL_INT(29, *(int *)items);
+    iron_weak_rc_release(b);
+}
+
+void test_partial_page_release_before_seal(void) {
+    g_probe_drop_count = 0;
+    IronRcPage *page = NULL;
+    for (int i = 0; i < 200; ++i) {
+        void *items;
+        void *cell = iron_rc_page_alloc_with_list(&page, 8, 0, 0, probe_drop, &items);
+        TEST_ASSERT_NULL(items);
+        iron_rc_release(cell);
+    }
+    iron_rc_page_seal(&page);
+    TEST_ASSERT_NULL(page);
+    TEST_ASSERT_EQUAL_INT(200, g_probe_drop_count);
+}
+
+void test_string_page_survives_seal_and_concat(void) {
+    static const char original[] = "a heap string that shares a bounded page";
+    IronRcPage *page = NULL;
+    Iron_String parsed;
+    char *dst;
+    iron_string_alloc_paged(&parsed, sizeof(original) - 1, &dst, &page);
+    memcpy(dst, original, sizeof(original) - 1);
+    iron_string_seal_bytes(&parsed, sizeof(original) - 1);
+    iron_rc_page_seal(&page);
+    Iron_String alias = parsed;
+    iron_string_retain(&alias);
+    iron_string_release(&parsed);
+    Iron_String suffix = iron_string_from_cstr("!", 1);
+    Iron_String combined = iron_string_concat_append(&alias, &suffix);
+    TEST_ASSERT_EQUAL_STRING(original, iron_string_cstr(&alias));
+    TEST_ASSERT_EQUAL_STRING("a heap string that shares a bounded page!", iron_string_cstr(&combined));
+    iron_string_release(&alias);
+    iron_string_release(&combined);
+    iron_string_release(&suffix);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_iron_rc_header_size_24_bytes);
@@ -128,5 +196,8 @@ int main(void) {
     RUN_TEST(test_iron_rc_alloc_returns_non_null);
     RUN_TEST(test_iron_rc_alloc_initial_refcount_one);
     RUN_TEST(test_iron_rc_retain_release_balanced_one_drop);
+    RUN_TEST(test_paged_cells_have_independent_weak_and_list_lifetimes);
+    RUN_TEST(test_partial_page_release_before_seal);
+    RUN_TEST(test_string_page_survives_seal_and_concat);
     return UNITY_END();
 }

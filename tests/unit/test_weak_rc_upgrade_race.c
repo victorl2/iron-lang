@@ -189,7 +189,14 @@ void test_upgrade_mid_destructor_race_returns_null_or_success(void) {
 
     for (int iter = 0; iter < UPGRADE_RACE_ITERS; iter++) {
         race_ctx_t ctx;
-        ctx.strong = iron_rc_alloc(sizeof(int64_t), race_drop);
+        if (iter & 1) {
+            IronRcPage *page = NULL;
+            void *items;
+            ctx.strong = iron_rc_page_alloc_with_list(&page, sizeof(int64_t), 0, 0, race_drop, &items);
+            iron_rc_page_seal(&page);
+        } else {
+            ctx.strong = iron_rc_alloc(sizeof(int64_t), race_drop);
+        }
         TEST_ASSERT_NOT_NULL(ctx.strong);
         *(int64_t *)ctx.strong = (int64_t)0xDEADBEEFull;
 
