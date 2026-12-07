@@ -184,8 +184,8 @@ the invalid internal state being reported.
 | E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone. | `p = &inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
 | E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is added to, removed from or replaced while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set loses entries in a loop over it; a pointer into a nullable is used after it was set to a value that may be null. | `for x in self.items { self.items.push(x) }` in a function compiled with `--borrow-check`. | emitted |
 | E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A borrowed pointer is stored in a global, an rc object, a channel or an escaping closure. | No current trigger. | reserved |
-| E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures a value that cannot cross threads. | No current trigger. | reserved |
-| E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task reaches a mutable global without a lock. | No current trigger. | reserved |
+| E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures, or a channel is sent, a value that cannot cross threads; or a captured `var` is written while the other thread may use it. | A `spawn` that is not awaited reads `p`, a `*P` to a local, in a function compiled with `--borrow-check`. | emitted |
+| E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task writes a mutable global, or reads one that a function writes, without a lock. | `hits = hits + 1` on a global `var` in a `spawn` body, in a function compiled with `--borrow-check`. | emitted |
 | E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A strict function calls code that is not verified. | No current trigger. | reserved |
 | E0382 | `IRON_ERR_BORROW_SUMMARY` | A declared borrow summary is malformed or misplaced. | `//iron:summary value>result` above an `extern func` with no parameter `value`; `//iron:summary` above a function with a body. | emitted |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
@@ -197,7 +197,7 @@ the invalid internal state being reported.
 | W0600 | `IRON_WARN_SPAWN_NO_HANDLE` | Old warning for detached spawn. | No current trigger; detached spawn is intentional. | retired |
 | W0601 | `IRON_WARN_NARROWING_CAST` | Conversion narrows the source range. | Convert a run-time `Int` to `Int8`. | emitted |
 | W0603 | `IRON_WARN_POSSIBLE_OVERFLOW` | Arithmetic may overflow the destination type. | Add run-time `Int8` values. | emitted |
-| W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. | Capture a mutable outer binding in a spawn. | emitted |
+| W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
 | W0607 | `IRON_WARN_UNREACHABLE_FREE` | `free` cannot be reached. | Put `free p` after an unconditional return. | emitted |

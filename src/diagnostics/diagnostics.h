@@ -699,8 +699,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone */
 #define IRON_ERR_BORROW_STRUCTURAL        377   /* B3: a list changed while a `for` loop over it runs or a call holds a pointer to one of its elements; a pointer into a nullable used after it may be null */
 #define IRON_ERR_BORROW_LONG_LIVED        378   /* reserved (#954) B4: a loan that is not of a global stored in a long-lived place */
-#define IRON_ERR_BORROW_NOT_SENDABLE      379   /* reserved (#954) B7: a task captures or sends a value that is not sendable, or writes a captured `var` */
-#define IRON_ERR_BORROW_GLOBAL_RACE       380   /* reserved (#954) B7: unsynchronized access to a mutable global from a task */
+#define IRON_ERR_BORROW_NOT_SENDABLE      379   /* B7: a task captures, or a channel is sent, a value that is not sendable; a captured `var` written while the other thread may use it */
+#define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* reserved (#954) strict: a call can reach an unverified function */
 #define IRON_ERR_BORROW_SUMMARY           382   /* a malformed `//iron:summary`, or one on a declaration that is not a function without an Iron body (`//iron:stamp`: reserved, #965) */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
