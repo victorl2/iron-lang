@@ -545,4 +545,31 @@ pack silent.stub keeper_app.iron
 out="$(check)" && { echo "${out}"; fail "keeper: accepted with nothing stated about the global"; }
 grep -qF "${released}" <<< "${out}" || { echo "${out}"; fail "keeper: no E0376 with nothing stated"; }
 
+# ── A type with many fields, and a long chain of them ────────────────────
+# The stamp of a public type's `drop` covers the blocks of every private
+# type its fields reach: the 70th field's, and the 20th link's.
+mkdir -p "${WORK}/wide/src"
+cd "${WORK}/wide"
+printf '[package]\nname = "wide"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+{
+    bad() {
+        printf 'object %s {\n    val id: Int\n    drop {\n        val b = heap Buf(1)\n        free b\n        println("{b.id}")\n    }\n}\n' "$1"
+    }
+    printf 'pub object Buf {\n    pub val id: Int\n}\n'
+    for i in $(seq 0 68); do printf 'object Part%d {\n    val id: Int\n}\n' "$i"; done
+    bad Part69
+    printf 'pub object Wide {\n'
+    for i in $(seq 0 69); do printf '    val f%d: Part%d\n' "$i" "$i"; done
+    printf '    drop {\n        println("wide")\n    }\n}\n'
+    bad Link20
+    for i in $(seq 19 -1 1); do printf 'object Link%d {\n    val next: Link%d\n}\n' "$i" "$((i + 1))"; done
+    printf 'pub object Deep {\n    val next: Link1\n    drop {\n        println("deep")\n    }\n}\n'
+    printf 'pub object Plain {\n    val id: Int\n    drop {\n        println("plain")\n    }\n}\n'
+} > src/lib.iron
+iron build > build.log 2>&1 || { cat build.log; fail "wide library build"; }
+STUB=target/wide.iron-stub
+expect_above "pub object Wide " "//iron:stamp drop unverified"
+expect_above "pub object Deep " "//iron:stamp drop unverified"
+expect_above "pub object Plain " "//iron:stamp drop verified full"
+
 echo "borrow_stub OK"

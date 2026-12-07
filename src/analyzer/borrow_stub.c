@@ -3,6 +3,7 @@
 
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
+#include "vendor/stb_ds.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -259,71 +260,83 @@ static void block_write(const BlockJoin *j, const char *block, const char *inden
             !j->unverified && j->full ? " full" : "");
 }
 
+typedef struct { const Iron_Type *key; int value; } TypeSeen;
+
 /* The `drop` and `copy` blocks a value of type `t` may run that a consumer
  * of the stub cannot see for itself: those of `root`, and those of the
  * types reached from it, up to another public object, which states its
  * own. Blocks of other packages are units of the consumer's build too. */
-static void type_blocks(const Iron_BorrowResult *r, const Iron_Type *t, const Iron_ObjectDecl *root,
-                        BlockJoin *drop, BlockJoin *copy, const Iron_Type **seen, int *seen_count,
-                        int depth) {
-    if (!t || depth > 16) return;
-    for (int i = 0; i < *seen_count; i++)
-        if (seen[i] == t) return;
-    if (*seen_count >= 64) return;
-    seen[(*seen_count)++] = t;
-    #define INTO(x) type_blocks(r, (x), root, drop, copy, seen, seen_count, depth + 1)
-    switch ((int)t->kind) {
-        case IRON_TYPE_NULLABLE: INTO(t->nullable.inner); break;
-        case IRON_TYPE_RC:       INTO(t->rc.inner); break;
-        case IRON_TYPE_WEAK_RC:  INTO(t->weak_rc.inner); break;
-        case IRON_TYPE_PTR:      INTO(t->ptr.pointee); break;
-        case IRON_TYPE_ARRAY:    INTO(t->array.elem); break;
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++) INTO(t->tuple.elem_types[i]);
-            break;
-        case IRON_TYPE_ENUM:
-            for (int i = 0; i < t->enu.type_arg_count; i++) INTO(t->enu.type_args[i]);
-            if (t->enu.decl && t->enu.variant_payload_types) {
-                for (int i = 0; i < t->enu.decl->variant_count; i++) {
-                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
-                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-                        INTO(t->enu.variant_payload_types[i][k]);
+static void type_blocks(const Iron_BorrowResult *r, const Iron_Type *first,
+                        const Iron_ObjectDecl *root, BlockJoin *drop, BlockJoin *copy,
+                        TypeSeen **seen) {
+    /* A list of types still to look at, not recursion, and a set that
+     * grows: a type with many fields or a long chain of them is looked at
+     * to the end. A stamp that left a block out would be a claim nobody
+     * checked. */
+    const Iron_Type **todo = NULL;
+    #define INTO(x) do { const Iron_Type *x_ = (x);                          \
+                         if (x_ && hmgeti(*seen, x_) < 0) {                  \
+                             hmput(*seen, x_, 1);                            \
+                             arrput(todo, x_);                               \
+                         } } while (0)
+    INTO(first);
+    while (arrlen(todo) > 0) {
+        const Iron_Type *t = arrpop(todo);
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: INTO(t->nullable.inner); break;
+            case IRON_TYPE_RC:       INTO(t->rc.inner); break;
+            case IRON_TYPE_WEAK_RC:  INTO(t->weak_rc.inner); break;
+            case IRON_TYPE_PTR:      INTO(t->ptr.pointee); break;
+            case IRON_TYPE_ARRAY:    INTO(t->array.elem); break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; i < t->tuple.elem_count; i++) INTO(t->tuple.elem_types[i]);
+                break;
+            case IRON_TYPE_ENUM:
+                for (int i = 0; i < t->enu.type_arg_count; i++) INTO(t->enu.type_args[i]);
+                if (t->enu.decl && t->enu.variant_payload_types) {
+                    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                        const Iron_EnumVariant *ev =
+                            (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                        for (int k = 0; ev && t->enu.variant_payload_types[i] &&
+                                        k < ev->payload_count; k++)
+                            INTO(t->enu.variant_payload_types[i][k]);
+                    }
                 }
+                break;
+            case IRON_TYPE_OBJECT: {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (!od || !od->name) break;
+                INTO(t->object.elem);
+                INTO(t->object.elem2);
+                if (od != root && od->is_pub) break;
+                for (int i = 0; i < r->count; i++) {
+                    const Iron_BorrowFunc *fn = &r->funcs[i];
+                    if (fn->group != IRON_BORROW_GROUP_PACKAGE || !fn->decl ||
+                        fn->decl->kind != IRON_NODE_METHOD_DECL)
+                        continue;
+                    const Iron_MethodDecl *md = (const Iron_MethodDecl *)fn->decl;
+                    if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
+                    if (md->is_drop) block_join(drop, fn);
+                    if (md->is_copy) block_join(copy, fn);
+                }
+                for (int i = 0; i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (fd) INTO(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+                }
+                break;
             }
-            break;
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || !od->name) break;
-            INTO(t->object.elem);
-            INTO(t->object.elem2);
-            if (od != root && od->is_pub) break;
-            for (int i = 0; i < r->count; i++) {
-                const Iron_BorrowFunc *fn = &r->funcs[i];
-                if (fn->group != IRON_BORROW_GROUP_PACKAGE || !fn->decl ||
-                    fn->decl->kind != IRON_NODE_METHOD_DECL)
-                    continue;
-                const Iron_MethodDecl *md = (const Iron_MethodDecl *)fn->decl;
-                if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
-                if (md->is_drop) block_join(drop, fn);
-                if (md->is_copy) block_join(copy, fn);
-            }
-            for (int i = 0; i < od->field_count; i++) {
-                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
-                if (fd) INTO(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
-            }
-            break;
+            default: break;
         }
-        default: break;
     }
     #undef INTO
+    arrfree(todo);
 }
 
 static void writer_emit_object(const Iron_BorrowResult *r, const Iron_ObjectDecl *od,
                                const char *indent, FILE *out) {
     if (!od->name) return;
     BlockJoin drop = { 0 }, copy = { 0 }, hash = { 0 }, equals = { 0 };
-    const Iron_Type *seen[64];
-    int seen_count = 0;
+    TypeSeen *seen = NULL;
     /* The object's own blocks and fields: the same walk as for a field of
      * its type, started inside it. */
     for (int i = 0; i < r->count; i++) {
@@ -344,8 +357,9 @@ static void writer_emit_object(const Iron_BorrowResult *r, const Iron_ObjectDecl
         const Iron_Field *fd = (const Iron_Field *)od->fields[i];
         if (fd)
             type_blocks(r, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, od,
-                        &drop, &copy, seen, &seen_count, 0);
+                        &drop, &copy, &seen);
     }
+    hmfree(seen);
     block_write(&drop, "drop", indent, out);
     block_write(&copy, "copy", indent, out);
     block_write(&hash, "hash", indent, out);
