@@ -2601,7 +2601,7 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     /* 12. Write generated C to temp file */
-    char *c_file_path = write_temp_c(c_src, opts.debug_build, binary_name);
+    char *c_file_path = write_temp_c(c_src, opts.debug_build || opts.emit_c, binary_name);
     if (!c_file_path) {
         free(derived_output);
         iron_diaglist_free(&diags);

@@ -10,8 +10,26 @@ from pathlib import Path
 ironc = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    (work / "scan.iron").write_text('import json\nfunc main() { assert(Json.validate("[]"), "valid array") }\n')
-    subprocess.run([ironc, "build", "--release", "--emit-c", "scan.iron"], cwd=work, check=True)
+    (work / "scan.iron").write_text(
+        'import json\n'
+        'func sum(input: Bytes) -> Int {\n'
+        '    var i = 0\n'
+        '    var result = 0\n'
+        '    while i < input.len() {\n'
+        '        result += Int(input[i])\n'
+        '        i += 1\n'
+        '    }\n'
+        '    return result\n'
+        '}\n'
+        'func main() { assert(Json.validate("[]") and sum("abc".bytes()) == 294, "valid") }\n'
+    )
+    # Keep the generated C and require its optimization mode to match the
+    # executable. The application loop has one ordinary, provable subscript.
+    for flags in ([], ["--emit-c"]):
+        run = subprocess.run([ironc, "build", "--release", "--report-bounds-checks", *flags, "scan.iron"],
+                             cwd=work, capture_output=True, text=True)
+        if run.returncode or "--report-bounds-checks: 0 bounds checks left" not in run.stderr:
+            sys.exit(run.stderr)
     emitted = (work / ".iron-build" / "scan.c").read_text()
 
 # --report-bounds-checks excludes stdlib modules. Check emitted subscripts
