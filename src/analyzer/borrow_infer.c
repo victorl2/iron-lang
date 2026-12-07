@@ -204,14 +204,12 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     int *order = NULL, *queue = NULL;
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
-    for (int i = 0; i < (int)arrlen(order); i++) enqueue(&x, &queue, order[i]);
-
-    /* Each run adds at least one fact or ends the function's turn, so this
-     * ends on its own; the bound is for a defect, not for the design. */
-    long budget = 64L * (long)arrlen(x.nodes) + 1024;
-    for (int head = 0; head < (int)arrlen(queue) && budget-- > 0; head++) {
+    /* Pop callees first on the initial walk. Only pending nodes occupy
+     * the worklist. Each revisit follows growth in a finite set of facts. */
+    for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
+    while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
-        int at = queue[head];
+        int at = arrpop(queue);
         x.nodes[at].queued = false;
         Iron_Arena scratch = iron_arena_create(32 * 1024);
         bool changed = iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
@@ -223,7 +221,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
 
-    /* A function whose turn never came (the budget, a cancelled run) has a
+    /* A function whose turn never came (a cancelled run) has a
      * summary that may lack facts, and so has every function that reads
      * it: whoever calls it, and whoever calls through an interface
      * signature it implements. */

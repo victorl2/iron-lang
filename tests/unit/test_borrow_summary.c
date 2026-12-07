@@ -1055,8 +1055,32 @@ void test_a_declared_summary_is_not_inferred_over(void) {
     TEST_ASSERT_EQUAL_STRING("none", find(res, "find_in")->summary);
 }
 
+/* Each visit to rotate exposes one more possible origin. Its callers must
+ * keep their turns even when a module needs over 64 visits per function. */
+void test_recursive_rotation_reaches_every_result_parameter(void) {
+    enum { slots = 224, callers = 32 };
+    char source[32768], *out = source;
+    out += sprintf(out, "func rotate(");
+    for (int i = 0; i < slots; i++) out += sprintf(out, "p%d: *Int, ", i);
+    out += sprintf(out, "n: Int) -> *Int {\n    if n == 0 {\n        return p0\n    }\n    return rotate(");
+    for (int i = 0; i < slots; i++) out += sprintf(out, "p%d, ", (i + 1) % slots);
+    out += sprintf(out, "n - 1)\n}\n");
+    for (int f = 0; f < callers; f++) {
+        out += sprintf(out, "func caller%d(p: *Int, n: Int) -> *Int {\n    return rotate(", f);
+        for (int i = 0; i < slots; i++) out += sprintf(out, "p, ");
+        out += sprintf(out, "n)\n}\n");
+    }
+    strcpy(out, "func main() {}\n");
+    Iron_BorrowResult *res = analyze(source, "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "rotate");
+    TEST_ASSERT_FALSE(s->incomplete);
+    for (int i = 0; i < slots; i++) TEST_ASSERT_TRUE(s->params[i].to_result);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_recursive_rotation_reaches_every_result_parameter);
     RUN_TEST(test_call_order_guarded_and_stale_are_read_and_printed);
     RUN_TEST(test_call_order_is_inferred_into_the_text);
     RUN_TEST(test_main_thread_is_read_printed_and_inferred);
