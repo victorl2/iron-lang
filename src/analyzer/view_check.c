@@ -17,7 +17,8 @@
  *     view of it is live. A view is live from its creation to its last use
  *     in the function; a use inside a loop that does not contain the
  *     view's creation keeps it live to the end of that loop. A `for` loop
- *     over a view keeps it live for the whole loop. */
+ *     over a view keeps it live for the whole loop. A use in a `defer`
+ *     body keeps it live to the end of the block that runs the body. */
 
 #include "analyzer/view_check.h"
 #include "analyzer/intrinsics.h"
@@ -233,13 +234,23 @@ static uint64_t subtree_end(Iron_Node *n) {
  * a use inside a loop that starts after the binding's declaration keeps
  * the binding live to that loop's end. */
 typedef struct { uint64_t start, end; } LoopSpan;
-typedef struct { FnCtx *f; LoopSpan *loops; } UsesCtx;
+/* `blocks`: the end of each enclosing block. `defers`: for each enclosing
+ * `defer`, where it is written and the end of the block that runs it: a
+ * deferred body runs when that block is left, so a view it mentions is
+ * live until then. */
+typedef struct { FnCtx *f; LoopSpan *loops; uint64_t *blocks; LoopSpan *defers; } UsesCtx;
 
 static bool uses_visit(Iron_Visitor *v, Iron_Node *n) {
     UsesCtx *u = (UsesCtx *)v->ctx;
     if (n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR) {
         LoopSpan ls = { pos_of(n->span), subtree_end(n) };
         arrput(u->loops, ls);
+    }
+    if (n->kind == IRON_NODE_BLOCK) arrput(u->blocks, subtree_end(n));
+    if (n->kind == IRON_NODE_DEFER) {
+        LoopSpan ds = { pos_of(n->span),
+                        arrlen(u->blocks) > 0 ? u->blocks[arrlen(u->blocks) - 1] : 0 };
+        arrput(u->defers, ds);
     }
     if (n->kind == IRON_NODE_IDENT) {
         Iron_Symbol *s = ((Iron_Ident *)n)->resolved_sym;
@@ -250,6 +261,8 @@ static bool uses_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (u->loops[i].start > decl && u->loops[i].start <= at &&
                     u->loops[i].end >= at && u->loops[i].end > at)
                     at = at < u->loops[i].end ? u->loops[i].end : at;
+            for (ptrdiff_t i = 0; i < arrlen(u->defers); i++)
+                if (u->defers[i].start > decl && u->defers[i].end > at) at = u->defers[i].end;
             note_use(u->f, s, at);
         }
     }
@@ -259,6 +272,8 @@ static void uses_post(Iron_Visitor *v, Iron_Node *n) {
     UsesCtx *u = (UsesCtx *)v->ctx;
     if ((n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR) && arrlen(u->loops) > 0)
         (void)arrpop(u->loops);
+    if (n->kind == IRON_NODE_BLOCK && arrlen(u->blocks) > 0) (void)arrpop(u->blocks);
+    if (n->kind == IRON_NODE_DEFER && arrlen(u->defers) > 0) (void)arrpop(u->defers);
 }
 
 /* ── Borrows and conflicts ─────────────────────────────────────────────── */
@@ -539,10 +554,12 @@ static void check_function(ViewCtx *ctx, const char *fname, Iron_Node **params, 
 
     FnCtx f = { 0 };
     f.ctx = ctx;
-    UsesCtx u = { &f, NULL };
+    UsesCtx u = { &f, NULL, NULL, NULL };
     Iron_Visitor uv = { .ctx = &u, .visit_node = uses_visit, .post_visit = uses_post };
     iron_ast_walk(body, &uv);
     arrfree(u.loops);
+    arrfree(u.blocks);
+    arrfree(u.defers);
 
     BorrowCtx bc = { &f };
     Iron_Visitor bv = { .ctx = &bc, .visit_node = borrow_visit, .post_visit = NULL };

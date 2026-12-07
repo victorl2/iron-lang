@@ -1,0 +1,10 @@
+-- The deferred body runs when the inner block ends, so the change inside
+-- that block, after the `defer`, is rejected.
+func main() {
+    var xs = [1, 2, 3]
+    val v = xs.view()
+    if xs.len() > 0 {
+        defer println("{v.len()}")
+        xs.clear()
+    }
+}

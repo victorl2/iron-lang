@@ -1,0 +1,8 @@
+-- A view mentioned in a `defer` body is live until the block that runs the
+-- deferred statement ends: the body reads it then.
+func main() {
+    var xs = [1, 2, 3]
+    val v = xs.view()
+    defer println("{v.len()}")
+    xs.push(4)
+}
