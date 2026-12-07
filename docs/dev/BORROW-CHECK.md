@@ -150,6 +150,81 @@ uncached, cold and warm for every borrow fixture. A change to a rule, to
 the summary format or to what a rule reads must bump
 `IRON_BORROW_RULES_VERSION`.
 
+## Cost
+
+`scripts/bench_borrow_check.py build/ironc --markdown` measures the pass
+on a fixed corpus: the two standard-library fixtures (every module
+imported) and every program under `examples/`. Times are milliseconds,
+medians of 9 runs of `ironc check` with a release build on Linux x86-64
+(24 cores, load average about 22 from other jobs while it ran). The pass
+columns are the CPU time of the borrow pass alone, summary inference
+included; "check" is the wall time of the whole process.
+
+| Program | Functions | Check, off | Pass, no cache | Pass, cold | Pass, warm |
+|---|---|---|---|---|---|
+| `borrow_stdlib/all_modules.iron` | 388 | 53.1 | 6.35 | 11.17 | 3.76 |
+| `borrow_stdlib/raylib.iron` | 34 | 17.3 | 0.59 | 1.02 | 1.06 |
+| `examples/http_crud/client.iron` | 14 | 5.1 | 0.25 | 0.42 | 0.27 |
+| `examples/http_crud/client_verify.iron` | 14 | 3.9 | 0.21 | 0.37 | 0.24 |
+| `examples/http_crud/server.iron` | 32 | 9.7 | 0.65 | 0.98 | 0.59 |
+| `examples/model_viewer/model_viewer.iron` | 34 | 23.2 | 1.01 | 1.39 | 1.16 |
+| `examples/networking/file_operations.iron` | 5 | 3.9 | 0.23 | 0.44 | 0.29 |
+| `examples/networking/http_keep_alive.iron` | 18 | 5.1 | 0.38 | 0.65 | 0.42 |
+| `examples/networking/https_client.iron` | 17 | 4.4 | 0.34 | 0.57 | 0.39 |
+| `examples/networking/https_server.iron` | 17 | 5.0 | 0.41 | 0.65 | 0.44 |
+| `examples/networking/rest_server.iron` | 18 | 5.9 | 0.44 | 0.71 | 0.47 |
+| `examples/networking/websocket_client.iron` | 17 | 5.5 | 0.41 | 0.64 | 0.44 |
+| `examples/networking/websocket_echo_secure_server.iron` | 18 | 5.8 | 0.50 | 0.80 | 0.53 |
+| `examples/networking/websocket_echo_server.iron` | 18 | 5.7 | 0.48 | 0.79 | 0.51 |
+| `examples/pong/pong.iron` | 34 | 39.8 | 1.15 | 1.79 | 1.25 |
+| `examples/post_fx/post_fx.iron` | 34 | 26.4 | 1.13 | 1.54 | 1.20 |
+| `examples/raylib_showcase/raylib_showcase.iron` | 34 | 24.8 | 1.28 | 1.71 | 1.23 |
+| `examples/rotating_cube/rotating_cube.iron` | 34 | 22.5 | 0.96 | 1.35 | 1.13 |
+| all 18 | | 267.0 | 16.79 | 26.99 | 15.38 |
+
+What the numbers say:
+
+- The pass is 6.3% of an unchecked `check` over the corpus, and about
+  1 ms or less on every example.
+- A cold cache costs more than no cache (the results are also written):
+  1.6 times over the corpus.
+- A warm cache pays only on the large program (6.35 ms to 3.76 ms on the
+  standard-library fixture). On the examples it is no faster than
+  analyzing again, because inferring the summaries, which every run does,
+  and reading the table cost as much as the rules save. The cache is
+  correct (I6) and not yet worth its I/O on small programs.
+
+`test_borrow_cost` runs the script in the test suite with wide limits
+(the uncached pass at most half of the unchecked check over the corpus,
+and no single pass over 250 ms), so it fails on a rule that becomes
+quadratic and not on a loaded machine.
+
+## Nothing set changes nothing
+
+With no flag, manifest key or hint the compiler must behave as it did
+before the checker existed. `scripts/compare_compiler_output.sh OLD NEW
+CORPUS OUT` runs two compiler builds over every `.iron` file under
+`tests/` and `examples/` of a tree and compares the output and exit status
+of `check`, and the C that `build --emit-c` writes for each file the old
+compiler accepts. Against `main` at 4e8bf0f3, over `main`'s 2,291 files:
+
+| | Files |
+|---|---|
+| accepted, C byte-identical | 1,705 |
+| rejected, diagnostics byte-identical | 585 |
+| different | 1 |
+
+The one difference is `tests/integration/diagnostics/iron_hints.iron`,
+whose `W0617` help text lists the known hints and so now names `borrow`,
+`noborrow` and `summary`. The comparison was run twice: with both
+compilers reading `main`'s standard library, and with each reading its
+own, ignoring the path and line number of standard-library sites in the C
+(`NORMALISE=1`). The second matters because the hints and comments added
+to `src/stdlib` move later lines down, which changes the line a run-time
+error in the library reports and nothing else: the diff of `src/stdlib`
+against `main` is 39 added lines, every one a `//iron:` hint or a comment,
+so no library function was rewritten and no benchmark can move.
+
 ## Not followed
 
 The gaps, by rule; each is covered by a run-time check.

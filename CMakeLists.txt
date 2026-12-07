@@ -1840,6 +1840,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 120
         PASS_REGULAR_EXPRESSION "borrow_stdlib_gate OK")
 
+    # The cost of the borrow pass on the standard library and examples/
+    # (#959). The limits are wide: they catch a rule that stops scaling,
+    # not a loaded machine. The measured numbers are in
+    # docs/dev/BORROW-CHECK.md.
+    add_test(NAME test_borrow_cost
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
+            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 --max-pass-ms 250)
+    set_tests_properties(test_borrow_cost PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "total: check off"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).
