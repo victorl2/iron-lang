@@ -1766,6 +1766,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
         TIMEOUT 600
     )
+    # Programs shaped to cost more than their size: long call chains,
+    # recursive rings, deep types.
+    add_test(
+        NAME test_borrow_scale
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_scale.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_scale PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_scale OK"
+        TIMEOUT 300
+    )
     # Strict mode and the fully verified fact (#966).
     add_test(
         NAME test_borrow_strict
