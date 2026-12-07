@@ -140,7 +140,8 @@ void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList 
 
 /* B2: use after `free`, double free, a task handle used after `await` or
  * `take()`, a Box unwrapped after `free()` (borrow_consume.c). */
-void iron_borrow_rule_consume(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
+                              Iron_Arena *arena, Iron_DiagList *diags,
                               const _Atomic bool *cancel_flag);
 
 /* B1: a pointer, or a value holding one, is not used or returned after the

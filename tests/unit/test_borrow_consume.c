@@ -257,6 +257,120 @@ void test_free_while_the_task_may_run(void) {
     expect_reason(res, "handle_moved_away", 31, msg);
 }
 
+/* ── Handles in places, lambdas a callee keeps ───────────────────────────── */
+
+static const char *PLACE_SRC =
+    "object Pending {\n"                              /* 1 */
+    "    val handle: Task[Int]\n"
+    "    val tag: Int\n"
+    "}\n"
+    "func start() -> Task[Int] {\n"                   /* 5 */
+    "    val h = spawn(\"job\") { return 1 }\n"
+    "    return h.take()\n"
+    "}\n"
+    "func peek(task: *Task[Int]) -> Bool {\n"         /* 9 */
+    "    return true\n"
+    "}\n"
+    "func field_after_await() -> Bool {\n"            /* 12 */
+    "    val last = Pending(start(), 4)\n"
+    "    val a = await last.handle\n"
+    "    return peek(last.handle)\n"                  /* 15 */
+    "}\n"
+    "func element_after_await() -> Bool {\n"          /* 17 */
+    "    val jobs = [start(), start()]\n"
+    "    val a = await jobs[0]\n"
+    "    return peek(jobs[0])\n"                      /* 20 */
+    "}\n"
+    "func other_parts() -> Int {\n"                   /* 22 */
+    "    val last = Pending(start(), 4)\n"
+    "    val a = await last.handle\n"
+    "    val jobs = [start(), start()]\n"
+    "    val b = await jobs[0]\n"
+    "    val seen = peek(jobs[1])\n"
+    "    return a + b + last.tag + jobs.len()\n"
+    "}\n"
+    "func index_moves_on(n: Int) -> Bool {\n"         /* 30 */
+    "    val jobs = [start(), start()]\n"
+    "    var i = 0\n"
+    "    val a = await jobs[i]\n"
+    "    i += 1\n"
+    "    return peek(jobs[i])\n"
+    "}\n"
+    "func list_changed() -> Bool {\n"                 /* 37 */
+    "    var jobs = [start(), start()]\n"
+    "    val a = await jobs[0]\n"
+    "    jobs[0] = start()\n"
+    "    return peek(jobs[0])\n"
+    "}\n";
+
+void test_handle_in_a_field_or_an_element(void) {
+    Iron_BorrowResult *res = analyze(PLACE_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_reason(res, "field_after_await", 15, "`last.handle` is used after it was awaited");
+    expect_reason(res, "element_after_await", 20, "`jobs[0]` is used after it was awaited");
+    expect_verified(res, "other_parts");
+    expect_verified(res, "index_moves_on");
+    expect_verified(res, "list_changed");
+}
+
+static const char *KEPT_SRC =
+    "object Buffer {\n"                               /* 1 */
+    "    val id: Int\n"
+    "}\n"
+    "object Hub {\n"                                  /* 4 */
+    "    var cb: func() -> Int\n"
+    "    init() {\n"
+    "        self.cb = func() -> Int { return 0 }\n"
+    "    }\n"
+    "    func on(f: func() -> Int) {\n"               /* 9 */
+    "        self.cb = f\n"
+    "    }\n"
+    "    func run(f: func() -> Int) -> Int {\n"       /* 12 */
+    "        return f()\n"
+    "    }\n"
+    "}\n"
+    "var saved: [func() -> Int] = []\n"               /* 16 */
+    "func register(f: func() -> Int) {\n"
+    "    saved.push(f)\n"
+    "}\n"
+    "func kept_in_a_global() {\n"                     /* 20 */
+    "    val buf = heap Buffer(5)\n"
+    "    register(func() -> Int { return buf.id })\n"
+    "    free buf\n"                                  /* 23 */
+    "}\n"
+    "func kept_in_the_receiver() -> Int {\n"          /* 25 */
+    "    val buf = heap Buffer(5)\n"
+    "    var hub = Hub()\n"
+    "    hub.on(func() -> Int { return buf.id })\n"
+    "    free buf\n"                                  /* 29 */
+    "    return hub.cb()\n"
+    "}\n"
+    "func keeper_no_longer_used() -> Int {\n"         /* 32 */
+    "    val buf = heap Buffer(5)\n"
+    "    var hub = Hub()\n"
+    "    hub.on(func() -> Int { return buf.id })\n"
+    "    val n = hub.cb()\n"
+    "    free buf\n"
+    "    return n\n"
+    "}\n"
+    "func only_run() -> Int {\n"                      /* 40 */
+    "    val buf = heap Buffer(5)\n"
+    "    var hub = Hub()\n"
+    "    val n = hub.run(func() -> Int { return buf.id })\n"
+    "    free buf\n"
+    "    return n + hub.cb()\n"
+    "}\n";
+
+void test_lambda_a_callee_keeps(void) {
+    Iron_BorrowResult *res = analyze(KEPT_SRC);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const char *msg = "`buf` is freed while a closure that uses it may still run";
+    expect_reason(res, "kept_in_a_global", 23, msg);
+    expect_reason(res, "kept_in_the_receiver", 29, msg);
+    expect_verified(res, "keeper_no_longer_used");
+    expect_verified(res, "only_run");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_handle_used_after_await);
@@ -268,5 +382,7 @@ int main(void) {
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);
+    RUN_TEST(test_handle_in_a_field_or_an_element);
+    RUN_TEST(test_lambda_a_callee_keeps);
     return UNITY_END();
 }

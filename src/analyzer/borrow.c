@@ -129,7 +129,7 @@ static void run_rules(Iron_BorrowFunc *fn, Iron_Program *program,
                       struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                       Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     iron_borrow_rule_raw(fn, arena, diags);
-    iron_borrow_rule_consume(fn, arena, diags, cancel_flag);
+    iron_borrow_rule_consume(fn, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_loans(fn, program, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_structural(fn, program, summaries, arena, diags);
     iron_borrow_rule_threads(fn, program, summaries, arena, diags, cancel_flag);
