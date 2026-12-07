@@ -124,7 +124,7 @@ object JsonWriter {
 // object layouts for a single parse. Its finalizer seals the last page.
 object JsonBuildContext { val reserved: Int }
 object JsonNative {}
-func JsonNative.builder() -> rc JsonBuildContext {}
+func JsonNative.builder(input: String) -> rc JsonBuildContext {}
 func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
 func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
@@ -1908,7 +1908,7 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         // full depth limit and builds deeper documents iteratively.
         if depth > 32 { depth = 32 }
         var reader = JsonTreeReader()
-        if bytes.len() >= 2048 { reader.storage = JsonNative.builder() }
+        if bytes.len() >= 2048 { reader.storage = JsonNative.builder(text) }
         reader.advance(bytes, 0)
         val value = reader.value(text, bytes, depth)
         reader.advance(bytes, reader.pos)

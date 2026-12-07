@@ -284,6 +284,33 @@ func parsed_page_ownership(t: Tally) {
     ok(t, "moved lists grow independently", values[1].to_string() == "[1,2,3]" and keys.len() == 3, "mutable after page release")
 }
 
+func repeated_parsed_text(t: Tally) {
+    val body = ("a\"b\\c∫" + String.from_byte(0)).repeat(60)
+    val spelling = Json.str(body).to_string()
+    val other = body + " distinct tail"
+    val changed = Json.str(other).to_string()
+    val row = "[" + spelling + "," + spelling + "," + changed + "]"
+    var survivor = ""
+    {
+        val text = "[" + (row + ",").repeat(140) + row + "]"
+        val doc = parsed(text)
+        val first = doc.at(0)
+        val second = doc.at(1)
+        survivor = second.at(1).string_or("")
+        first.set_at(0, Json.str("changed"))
+        ok(t, "repeated decoded text has independent fields", first.at(0).string_or("") == "changed" and
+           first.at(1).string_or("") == body and second.at(0).string_or("") == body and
+           second.at(2).string_or("") == other, "same prefix with a different tail")
+        val corrupt = spelling.byte_slice(0, spelling.byte_len() - 1) + "\\q\""
+        val invalid = Json.parse("[" + (row + ",").repeat(140) + corrupt + "]")
+        ok(t, "repeated text validates the entire spelling", invalid.error != 0, "bad escape following a known prefix")
+    }
+    var appended = survivor
+    appended += "!"
+    ok(t, "retained repeated text outlives source and sibling fields", appended == body + "!" and
+       survivor == body and survivor.len() == body.len(), "Unicode, embedded NUL and independently growing alias")
+}
+
 func vector_stage_two(t: Tally) {
     val decimals = ["0.1", "0.1234567", "0.12345678", "0.123456789", "-12.123456789012345", "123.1234567890123456", "999.9999999999999999", "9999999999999999.31", "0.12345678e-23", "-0.0000000000000000", "5e-324", "10.0000000000000000000000001"]
     val expected: [UInt64] = [
@@ -515,6 +542,7 @@ func main() {
     duplicate_keys(t)
     parsed_container_ownership(t)
     parsed_page_ownership(t)
+    repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)

@@ -240,6 +240,19 @@ pub func json_plain_span(data: Bytes, start: Int, var ascii: Bool) -> Int {
     var p = start
     var carry: UInt64 = 0
     while p < data.len() {
+        if carry == 0 and p - start >= 64 and data.len() - p >= 128 {
+            val a = U8x64.load(data, p)
+            val b = U8x64.load(data, p + 64)
+            val x = (a < 32) | (a == 34) | (a == 92) | (a >= 128)
+            val y = (b < 32) | (b == 34) | (b == 92) | (b >= 128)
+            if not (x | y).any() {
+                p += 128
+                continue
+            }
+            if x.any() { p += x.bits().trailing_zeros() }
+            else { p += 64 + y.bits().trailing_zeros() }
+            if data[p] < 128 { return p }
+        }
         // A plain ASCII run needs only one classification. Skip all 64
         // bytes together, then restart at the first multibyte sequence.
         if carry == 0 and data.len() - p >= 64 and data[p] < 128 {

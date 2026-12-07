@@ -89,7 +89,7 @@ Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b);
 Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_String *keys,
                                               Iron_List_Iron_Json *values, int64_t count, bool more);
-Iron_JsonBuildContext *Iron_jsonnative_builder(void);
+Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input);
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state);
 Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot);
 void Iron_jsonnative_remember_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot, Iron_Json value);

@@ -155,10 +155,22 @@ static void json_drop_pair(void *p) {
 }
 
 typedef struct {
+    uint32_t offset, length;
+    Iron_String decoded;
+} JsonOwnedText;
+
+enum { JSON_TEXT_FIRST = 16, JSON_TEXT_MAX = 4096, JSON_TEXT_MIN_INPUT = 128 * 1024 };
+
+typedef struct {
     Iron_JsonBuildContext exposed;
     IronRcPage *page;
     const void *thread;
     Iron_JsonObject *shapes[32];
+    Iron_String source;
+    JsonOwnedText *texts;
+    uint16_t *text_index;
+    uint32_t text_slots, text_count, text_capacity;
+    unsigned text_hits;
 } JsonBuilder;
 
 static _Thread_local char json_builder_thread;
@@ -166,13 +178,21 @@ static _Thread_local char json_builder_thread;
 static void json_drop_builder(void *ptr) {
     JsonBuilder *state = ptr;
     iron_rc_page_seal(&state->page);
+    for (size_t i = 0; i < state->text_count; ++i) json_drop_string(&state->texts[i].decoded);
+    free(state->texts);
+    free(state->text_index);
+    json_drop_string(&state->source);
     for (size_t i = 0; i < 32; ++i)
         if (state->shapes[i]) iron_rc_release(state->shapes[i]);
 }
 
-Iron_JsonBuildContext *Iron_jsonnative_builder(void) {
+Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input) {
     JsonBuilder *state = iron_rc_alloc(sizeof(*state), json_drop_builder);
     *state = (JsonBuilder){.thread = &json_builder_thread};
+    if ((input.heap.flags & 1u) && input.heap.byte_length >= JSON_TEXT_MIN_INPUT) {
+        state->source = input;
+        iron_string_retain(&state->source);
+    }
     return &state->exposed;
 }
 
@@ -855,12 +875,78 @@ static size_t json_escape_bytes(const uint8_t *p, size_t *i, size_t close, char 
     return js_put_utf8(out, cp);
 }
 
+/* Hash only chooses a candidate. The entire original spelling, including
+ * escapes and its terminating quote, must match before sharing an immutable
+ * decoded value. The retained source and dictionary die with this parse. */
+static uint32_t json_text_hash(const uint8_t *p) {
+    uint64_t a, b, c;
+    memcpy(&a, p, 8);
+    memcpy(&b, p + 8, 8);
+    memcpy(&c, p + 16, 8);
+    uint64_t mixed = (a ^ (b << 23 | b >> 41) ^ c * UINT64_C(0xd6e8feb86659fd93)) * UINT64_C(0x9e3779b97f4a7c15);
+    return (uint32_t)(mixed >> 32);
+}
+
+/* Keep a small table until actual duplicate text justifies a larger one.
+ * Bound the table by the input size and a fixed maximum. */
+static void json_grow_texts(JsonBuilder *state, const uint8_t *source) {
+    uint32_t slots = JSON_TEXT_FIRST;
+    while (slots < JSON_TEXT_MAX && slots < state->source.heap.byte_length / 768) slots *= 2;
+    if (slots == state->text_slots) return;
+    uint16_t *index = calloc(slots, sizeof(*index));
+    if (!index) return;
+    for (uint32_t i = 0; i < state->text_count; ++i) {
+        size_t slot = json_text_hash(source + state->texts[i].offset) & (slots - 1);
+        index[slot] = (uint16_t)(i + 1);
+    }
+    free(state->text_index);
+    state->text_index = index;
+    state->text_slots = slots;
+}
+
+/* Buckets hold compact one-based indices. Only present entries retain a
+ * string or need to be dropped at the end of the document. */
+static void json_remember_text(JsonBuilder *state, const uint8_t *source, size_t start,
+                               size_t length, uint32_t hash, const Iron_String *decoded) {
+    if (!state->text_index) {
+        state->text_index = calloc(JSON_TEXT_FIRST, sizeof(*state->text_index));
+        if (!state->text_index) return;
+        state->text_slots = JSON_TEXT_FIRST;
+        hash = json_text_hash(source + start);
+    }
+    uint16_t *slot = &state->text_index[hash & (state->text_slots - 1)];
+    if (*slot) {
+        JsonOwnedText *previous = &state->texts[*slot - 1];
+        /* Keeping a stable sample lets us discover repeats even when their
+         * reuse distance exceeds the initial table. Unique text creates no
+         * further dictionary references once the sampled ranks settle. */
+        if (state->text_hits < 2 && hash >= json_text_hash(source + previous->offset)) return;
+        json_drop_string(&previous->decoded);
+    } else {
+        if (state->text_count == state->text_capacity) {
+            uint32_t cap = state->text_capacity ? state->text_capacity * 2 : JSON_TEXT_FIRST;
+            JsonOwnedText *entries = realloc(state->texts, cap * sizeof(*entries));
+            if (!entries) return;
+            state->texts = entries;
+            state->text_capacity = cap;
+        }
+        *slot = (uint16_t)++state->text_count;
+    }
+    JsonOwnedText *entry = &state->texts[*slot - 1];
+    entry->offset = (uint32_t)start;
+    entry->length = (uint32_t)length;
+    entry->decoded = *decoded;
+    if (decoded->heap.flags & 1u) iron_string_retain(&entry->decoded);
+}
+
 Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle) {
     const size_t n = (size_t)bytes.len, quote = (size_t)*position;
     const uint8_t *p = bytes.ptr;
     if (quote >= n || p[quote] != '"') goto bad;
     const size_t start = quote + 1;
     bool ascii = true, plain = true;
+    JsonBuilder *text_owner = NULL;
+    uint32_t hash = 0;
     int64_t stop;
     if (n - start >= 24) {
         /* Decode a complete inline ASCII string without an allocation, a
@@ -894,6 +980,29 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
             }
             chunks[k] = word;
             at += 8;
+        }
+        if (n >= JSON_TEXT_MIN_INPUT && n - start >= 256 && handle.has_value) {
+            text_owner = json_builder(handle);
+            if (text_owner && (text_owner->source.heap.data != (const char *)p ||
+                               text_owner->source.heap.byte_length != n)) text_owner = NULL;
+            if (text_owner && text_owner->text_index) {
+                hash = json_text_hash(p + start);
+                uint16_t id = text_owner->text_index[hash & (text_owner->text_slots - 1)];
+                if (id) {
+                    const JsonOwnedText *entry = &text_owner->texts[id - 1];
+                    size_t len = entry->length;
+                    if (len <= n - start && p[start + len - 1] == '"' &&
+                        !memcmp(p + entry->offset, p + start, len)) {
+                        Iron_String out = entry->decoded;
+                        if (out.heap.flags & 1u) iron_string_retain(&out);
+                        if (text_owner->text_hits < 2 && ++text_owner->text_hits == 2)
+                            json_grow_texts(text_owner, p);
+                        *position = (int64_t)(start + len);
+                        *ok = true;
+                        return out;
+                    }
+                }
+            }
         }
         stop = at < n && p[at] < 128 && (p[at] == '"' || p[at] == '\\' || p[at] < 32)
                 ? (int64_t)at : Iron_json_plain_span(bytes, (int64_t)at, &ascii);
@@ -933,6 +1042,8 @@ Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *positi
     } else iron_string_seal_bytes(&out, used);
     if (used != IRON_STRING_SSO_MAX)
         out.heap.flags |= plain ? IRON_STRING_JSON_PLAIN : IRON_STRING_JSON_UTF8;
+    if (text_owner && capacity >= 256 && capacity < 16384)
+        json_remember_text(text_owner, p, start, capacity + 1, hash, &out);
     *position = (int64_t)(close + 1);
     *ok = true;
     return out;
