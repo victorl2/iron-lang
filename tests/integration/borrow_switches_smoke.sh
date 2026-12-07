@@ -22,6 +22,13 @@ expect_ok() {
 }
 cd "${WORK}"
 
+# On Linux, sysfs reports a page of storage for this short text file.
+# The checker must fail the short read before parsing the partial source.
+if [ -r /sys/devices/system/cpu/online ]; then
+    ln -s /sys/devices/system/cpu/online short.iron
+    expect_fail 'cannot read complete source file' "${IRONC}" check short.iron
+fi
+
 # ── Single file: flags and hints ──────────────────────────────────────────
 cat > ok.iron <<'IRON'
 //iron:borrow
