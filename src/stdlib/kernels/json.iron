@@ -243,6 +243,34 @@ pub func json_group_magnitude(word: UInt64, width: Int) -> UInt64 {
     return (groups & 65535) * 10000 + (groups >> 32)
 }
 
+// Size a flat array using actual separators. The first nested container or
+// quoted string ends this probe. The normal grammar validates every value.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+pub func json_flat_capacity(data: Bytes, start: Int) -> Int {
+    val n = data.len()
+    if start < 0 or start > n or n - start < 8192 { return 0 }
+    var pos = start
+    var commas = 0
+    while pos < n and pos - start < 1048576 {
+        val block = U8x64.load_or(data, pos, UInt8(34))
+        // JSON's two opening brackets and two closing brackets differ by bit 5.
+        val folded = block | U8x64.splat(32)
+        val structural = (folded == 123) | (folded == 125) | (block == 34)
+        val separators = (block == 44).bits()
+        if structural.any() {
+            val lane = structural.bits().trailing_zeros()
+            if lane >= n - pos or pos - start + lane < 8192 or data[pos + lane] != 93 { return 0 }
+            val before = (UInt64(1) << lane) - 1
+            val count = commas + (separators & before).count_ones() + 1
+            if count > 65536 { return 65536 }
+            return count
+        }
+        commas += separators.count_ones()
+        pos += 64
+    }
+    return 0
+}
+
 // Locate the first raw quote, escape or control and validate every UTF-8
 // byte in the preceding span. Carry newly required continuation lanes into
 // the next block, including when a truncated tail ends the input.

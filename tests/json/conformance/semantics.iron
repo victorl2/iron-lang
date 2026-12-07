@@ -301,6 +301,24 @@ func parsed_integer_batches(t: Tally) {
     }
 }
 
+func nested_numeric_runs(t: Tally) {
+    val many = "1234,".repeat(4400)
+    val prefix = "[[1,2],[0,1,2,3," + many
+    val outer = parsed(prefix + "9000],[7]]")
+    val nums = outer.at(1)
+    nums.push(Json.int(9001))
+    ok(t, "long nested numeric run stays mutable", outer.at(0).at(1).int_or(0) == 2 and nums.len() == 4406 and
+       nums.at(4404).int_or(0) == 9000 and nums.at(4405).int_or(0) == 9001 and outer.at(2).len() == 1,
+       "count, trailing partial block and reallocation")
+    val mixed = parsed(prefix + "[4],\{\"a\":5},\"]\"]]")
+    ok(t, "long numeric run before other JSON values", mixed.at(1).at(4404).is_array() and
+       mixed.at(1).at(4405).get("a").int_or(0) == 5 and mixed.at(1).at(4406).string_or("") == "]",
+       "a nested bracket or a quoted bracket ends the capacity probe")
+    val bad = Json.parse(prefix + "01]]")
+    ok(t, "long numeric run still rejects a leading zero", bad.error != 0 and bad.offset >= prefix.byte_len(),
+       "a reservation cannot accept a malformed tail")
+}
+
 func variable_numeric_rows(t: Tally) {
     val long_row = "[123.456789012345678, -456.123456789012345]"
     val inputs = "[" + (long_row + ",").repeat(64) + "[1, -0.0], [ 8.5, 17 ], " +
@@ -580,6 +598,7 @@ func main() {
     parsed_page_ownership(t)
     variable_numeric_rows(t)
     parsed_integer_batches(t)
+    nested_numeric_runs(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

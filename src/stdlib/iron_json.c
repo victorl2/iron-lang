@@ -224,6 +224,27 @@ Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_cell(state, k1, a, k2, b)}};
 }
 
+static int64_t Iron_json_flat_capacity(Iron_View_uint8_t data, int64_t start);
+
+/* A lone growing numeric list is already efficient. With other parsed
+ * allocations live, moving a large list repeatedly can churn glibc's top
+ * heap. Count its remaining entries before growing a second large buffer. */
+void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t bytes,
+                                     int64_t start, Iron_List_Iron_Json *out) {
+    JsonBuilder *state = json_builder(handle);
+    if (!state || !state->page || out->count != 4) return;
+    int64_t count = Iron_json_flat_capacity(bytes, start);
+    if (count < 256 || count > 65536) return;
+    int64_t capacity = out->count + count;
+    if (capacity <= out->capacity) return;
+    IRON_LIST_CANCEL_SPARE(out);
+    void *items = IRON_LIST_REALLOC(Iron_Json, out->storage_align, out->items,
+        (size_t)out->capacity * sizeof(Iron_Json), (size_t)capacity * sizeof(Iron_Json));
+    if (!items) iron_oom_abort("JSON numeric array reservation");
+    out->items = items;
+    out->capacity = capacity;
+}
+
 static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
     IRON_LIST_CANCEL_SPARE(out);
     size_t limit = PTRDIFF_MAX / sizeof(Iron_Json);

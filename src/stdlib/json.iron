@@ -135,6 +135,7 @@ func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
 func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
 func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
 func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
+func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
 func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
 func JsonNative.pooled_object(storage: rc JsonBuildContext?, var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.own_array(var values: [Json]) -> Json {}
@@ -1594,6 +1595,7 @@ object JsonTreeReader {
     func numeric_run(text: String, bytes: Bytes, var values: [Json]) {
         val n = bytes.len()
         var p = self.pos
+        if values.len() == 4 and n - p >= 8192 { JsonNative.reserve_numeric(self.storage, bytes, p, values) }
         var base = p - 64
         var separators: UInt64 = 0
         var last_integer = false
