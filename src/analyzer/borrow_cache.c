@@ -571,6 +571,8 @@ struct Iron_BorrowKeys {
      * remembered. */
     const void **open;
     int          cut_low;
+    /* A hash stopped before the end of a type: no unit is cacheable. */
+    bool         truncated;
 
     /* Per unit. */
     uint64_t *local;      /* everything but the stamps of what it calls */
@@ -582,6 +584,9 @@ struct Iron_BorrowKeys {
     int *group_start;     /* group g is order[group_start[g] .. group_start[g + 1]) */
     int *order;
     int  group_count;
+    int      *ordinal;     /* per unit: its place among its group's members */
+    uint64_t *group_hash;  /* per group: what its members' keys share */
+    bool     *group_hashed;
 
     /* The unit being read. */
     int      cur;
@@ -592,6 +597,10 @@ struct Iron_BorrowKeys {
 };
 
 static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth);
+
+/* How deep a type is hashed. A rule reads fields at most 32 objects deep
+ * (borrow_threads.c) and one object takes two levels here. */
+#define TYPE_SIG_MAX_DEPTH 256
 
 static const Iron_Type *field_type(const Iron_Field *fd) {
     return fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
@@ -646,7 +655,12 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
 static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
     if (!t) return 0x6e756c;
     if (t == k->last_type) return k->last_sig;
-    if (depth > 24) return 0x64656570;
+    /* Deeper than any type a rule follows: the hash would leave something
+     * out, so nothing of this program is cached. */
+    if (depth > TYPE_SIG_MAX_DEPTH) {
+        k->truncated = true;
+        return 0x64656570;
+    }
     ptrdiff_t at = hmgeti(k->type_memo, (const void *)t);
     if (at >= 0) {
         k->last_type = t;
@@ -1025,25 +1039,19 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
 typedef struct {
     Iron_BorrowKeys *k;
     int *index, *low, *stack;
+    int *path, *edge;      /* the search's own stack: a unit and its next edge */
     bool *on_stack;
     int next, top, placed;
 } Scc;
 
-static void scc_visit(Scc *s, int u) {
+static int int_cmp(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+
+/* One group is complete: `u` and what is above it on the stack. */
+static void scc_close(Scc *s, int u) {
     Iron_BorrowKeys *k = s->k;
-    s->index[u] = s->low[u] = s->next++;
-    s->stack[s->top++] = u;
-    s->on_stack[u] = true;
-    for (ptrdiff_t i = 0; i < arrlen(k->edges[u]); i++) {
-        int w = k->edges[u][i];
-        if (s->index[w] < 0) {
-            scc_visit(s, w);
-            if (s->low[w] < s->low[u]) s->low[u] = s->low[w];
-        } else if (s->on_stack[w] && s->index[w] < s->low[u]) {
-            s->low[u] = s->index[w];
-        }
-    }
-    if (s->low[u] != s->index[u]) return;
     int g = k->group_count++;
     k->group_start[g] = s->placed;
     for (;;) {
@@ -1058,10 +1066,39 @@ static void scc_visit(Scc *s, int u) {
      * search happened to reach them in. */
     int *m = &k->order[k->group_start[g]];
     int n = s->placed - k->group_start[g];
-    for (int i = 1; i < n; i++) {
-        int x = m[i], j = i;
-        for (; j > 0 && m[j - 1] > x; j--) m[j] = m[j - 1];
-        m[j] = x;
+    if (n > 1) qsort(m, (size_t)n, sizeof(int), int_cmp);
+    for (int i = 0; i < n; i++) k->ordinal[m[i]] = i;
+}
+
+/* The search from `root`, with its own stack: a chain of calls as long as
+ * the program has functions must not be as deep in the compiler's. */
+static void scc_visit(Scc *s, int root) {
+    Iron_BorrowKeys *k = s->k;
+    int depth = 0;
+    s->path[depth] = root;
+    s->edge[depth] = 0;
+    s->index[root] = s->low[root] = s->next++;
+    s->stack[s->top++] = root;
+    s->on_stack[root] = true;
+    while (depth >= 0) {
+        int u = s->path[depth];
+        if (s->edge[depth] < (int)arrlen(k->edges[u])) {
+            int w = k->edges[u][s->edge[depth]++];
+            if (s->index[w] < 0) {
+                depth++;
+                s->path[depth] = w;
+                s->edge[depth] = 0;
+                s->index[w] = s->low[w] = s->next++;
+                s->stack[s->top++] = w;
+                s->on_stack[w] = true;
+            } else if (s->on_stack[w] && s->index[w] < s->low[u]) {
+                s->low[u] = s->index[w];
+            }
+            continue;
+        }
+        if (s->low[u] == s->index[u]) scc_close(s, u);
+        depth--;
+        if (depth >= 0 && s->low[u] < s->low[s->path[depth]]) s->low[s->path[depth]] = s->low[u];
     }
 }
 
@@ -1092,6 +1129,9 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
     k->group_of = (int *)calloc(n, sizeof(int));
     k->group_start = (int *)calloc(n + 1, sizeof(int));
     k->order = (int *)calloc(n, sizeof(int));
+    k->ordinal = (int *)calloc(n, sizeof(int));
+    k->group_hash = (uint64_t *)calloc(n, sizeof(uint64_t));
+    k->group_hashed = (bool *)calloc(n, sizeof(bool));
     Scc s;
     memset(&s, 0, sizeof(s));
     s.k = k;
@@ -1099,9 +1139,12 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
     s.low = (int *)calloc(n, sizeof(int));
     s.stack = (int *)calloc(n, sizeof(int));
     s.on_stack = (bool *)calloc(n, sizeof(bool));
+    s.path = (int *)calloc(n, sizeof(int));
+    s.edge = (int *)calloc(n, sizeof(int));
     if (!k->local || !k->cacheable || !k->edges || !k->same_method || !k->group_of ||
-        !k->group_start || !k->order || !s.index || !s.low || !s.stack || !s.on_stack) {
-        free(s.index); free(s.low); free(s.stack); free(s.on_stack);
+        !k->group_start || !k->order || !k->ordinal || !k->group_hash || !k->group_hashed ||
+        !s.index || !s.low || !s.stack || !s.on_stack || !s.path || !s.edge) {
+        free(s.index); free(s.low); free(s.stack); free(s.on_stack); free(s.path); free(s.edge);
         iron_borrow_keys_free(k);
         return NULL;
     }
@@ -1134,7 +1177,8 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
     for (int u = 0; u < count; u++) s.index[u] = -1;
     for (int u = 0; u < count; u++)
         if (s.index[u] < 0) scc_visit(&s, u);
-    free(s.index); free(s.low); free(s.stack); free(s.on_stack);
+    free(s.index); free(s.low); free(s.stack); free(s.on_stack); free(s.path); free(s.edge);
+    if (k->truncated) memset(k->cacheable, 0, n * sizeof(bool));
     return k;
 }
 
@@ -1151,6 +1195,7 @@ void iron_borrow_keys_free(Iron_BorrowKeys *k) {
     arrfree(k->open);
     free(k->local); free(k->cacheable); free(k->edges);
     free(k->group_of); free(k->group_start); free(k->order);
+    free(k->ordinal); free(k->group_hash); free(k->group_hashed);
     free(k);
 }
 
@@ -1187,26 +1232,27 @@ uint64_t iron_borrow_key_layout(const Iron_BorrowKeys *k, int u) {
 
 uint64_t iron_borrow_key(const Iron_BorrowKeys *k, int u) {
     int g = k->group_of[u];
-    int n;
-    const int *members = iron_borrow_keys_group(k, g, &n);
-    uint64_t h = mix(0x6b6579, (uint64_t)n);
-    int ordinal = 0;
-    for (int i = 0; i < n; i++) {
-        int m = members[i];
-        if (m == u) ordinal = i;
-        h = mix(h, k->local[m]);
-        for (ptrdiff_t e = 0; e < arrlen(k->edges[m]); e++) {
-            int w = k->edges[m][e];
-            if (k->group_of[w] == g) {
-                /* Its stamp follows from the group's own key: say which
-                 * member it is. */
-                int at = 0;
-                while (at < n && members[at] != w) at++;
-                h = mix(h, 0x100u + (uint64_t)at);
-            } else {
-                h = mix(h, (uint64_t)k->funcs[w].stamp);
+    /* What the members of a group share is hashed once, when the first of
+     * them is asked for: the stamps of what the group calls outside itself
+     * are known by then (callees first), and a ring of n functions would
+     * otherwise cost n times the group for each of its n members. */
+    if (!k->group_hashed[g]) {
+        int n;
+        const int *members = iron_borrow_keys_group(k, g, &n);
+        uint64_t h = mix(0x6b6579, (uint64_t)n);
+        for (int i = 0; i < n; i++) {
+            int m = members[i];
+            h = mix(h, k->local[m]);
+            for (ptrdiff_t e = 0; e < arrlen(k->edges[m]); e++) {
+                int w = k->edges[m][e];
+                /* A member's stamp follows from the group's own key: say
+                 * which member it is. */
+                if (k->group_of[w] == g) h = mix(h, 0x100u + (uint64_t)k->ordinal[w]);
+                else h = mix(h, (uint64_t)k->funcs[w].stamp);
             }
         }
+        k->group_hash[g] = h;
+        k->group_hashed[g] = true;
     }
-    return mix(h, (uint64_t)ordinal);
+    return mix(k->group_hash[g], (uint64_t)k->ordinal[u]);
 }

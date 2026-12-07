@@ -210,7 +210,17 @@ uncached, cold and warm for every borrow fixture. A change to a rule, to
 the summary format or to what a rule reads must bump
 `IRON_BORROW_RULES_VERSION`.
 
+A type hashed for a key is followed 256 levels deep, well past what any
+rule follows; a program with a deeper one is not cached at all rather
+than keyed on part of a type.
+
 ## Cost
+
+The pass follows the size of the program, not its shape: the call graph
+is walked with explicit stacks (cache keys, B3's effects), what the
+members of a recursive group share in their keys is hashed once per
+group, and `tests/integration/borrow_scale.sh` holds a chain of 100000
+calls, a ring of 3000 functions and 20 nested loops to that.
 
 `scripts/bench_borrow_check.py build/ironc --markdown` measures the pass
 on a fixed corpus: the two standard-library fixtures (every module
