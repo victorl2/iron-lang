@@ -75,13 +75,12 @@
 #else
 #define IRON_CHECK_FN static inline
 #endif
-/* An implicit constructor receiver is initialized on the user's call line.
- * In an unoptimized Windows build Clang can turn even an eight-byte {0}
- * into a CRT call. Keep that setup inline so Step In reaches the constructor. */
-#if defined(IRON_DEBUG_TRAPS_ON) && defined(_WIN32)
+/* Initialize even a fieldless synthetic receiver on the caller's line.
+ * Keep it inline so stepping reaches the constructor on Windows. */
+#if defined(__clang__)
 #define IRON_DEBUG_ZERO_RECEIVER(v) __builtin_memset_inline(&(v), 0, sizeof(v))
 #else
-#define IRON_DEBUG_ZERO_RECEIVER(v) ((v) = (__typeof__(v)){0})
+#define IRON_DEBUG_ZERO_RECEIVER(v) iron_mem_set(&(v), 0, sizeof(v))
 #endif
 
 /* True when a debugger is attached and the panic at site_file:site_line
