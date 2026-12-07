@@ -843,11 +843,29 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
 }
 
+/* `f(&xs[i], xs)` with `xs` given to a `var` parameter, and `s.grow(&s.xs[i])`
+ * on a method that changes its receiver, are E0330 on every build
+ * (list_ownership.c, which runs first), reported at the borrowed element. */
+static bool already_e0330(const Structural *c, const Hold *hold) {
+    if (!c->diags || hold->kind != HOLD_ELEMENT) return false;
+    for (int i = 0; i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_PTR_INTO_LIST && d->span.line == hold->span.line &&
+            d->span.col == hold->span.col &&
+            (d->span.filename == hold->span.filename ||
+             (d->span.filename && hold->span.filename &&
+              strcmp(d->span.filename, hold->span.filename) == 0)))
+            return true;
+    }
+    return false;
+}
+
 /* A change the callee of `call` makes was found to land on `hold`. */
 static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                         const Effect *e, const Hold *hold) {
     if (hmgeti(c->reported, call) >= 0) return;
     hmput(c->reported, call, 1);
+    if (already_e0330(c, hold)) return;
     char name[160], who[200], label[480], msg[400], where[320];
     place_text(&hold->place, name, sizeof(name));
     callee_text(callee, who, sizeof(who));
