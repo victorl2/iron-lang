@@ -154,7 +154,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_tsan.sh` (`test_borrow_tsan`, and a step of `tsan.yml`) | every thread fixture B7 accepts, built with the thread sanitizer and run: no report. Skipped where the C compiler has no usable libtsan |
 | `tests/integration/borrow_cache_corpus.sh` | I6 |
 | `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
-| `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included |
+| `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict` |
 
 ## I6. The cache changes nothing

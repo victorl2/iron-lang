@@ -436,4 +436,99 @@ fresh="$(check --no-borrow-cache)" || { echo "${fresh}"; fail "the consumer is s
 cached="$(check --borrow-cache-dir="${CACHE}")" || { echo "${cached}"; fail "cache: a stale result was replayed"; }
 [ "${fresh}" = "${cached}" ] || fail "cache: differs from an uncached run after the library changed"
 
+# ── A handle a library keeps in a global ─────────────────────────────────
+# The rule that follows an `rc` object one local alone holds reads from the
+# stub whether an `init` puts a second handle somewhere. A global the
+# library reaches through a guard (a `Mutex`, an atomic) is stated as
+# `globals(guarded)`. A library build does not prepend the standard
+# library (src/cli/build.c, `emit_archive`), so a library cannot hold a
+# `Mutex` itself yet: the stub of one that keeps the handle in a plain
+# global is rewritten to the item a guarded one would state.
+mkdir -p "${WORK}/keeper/src"
+cd "${WORK}/keeper"
+cat > iron.toml <<'TOML'
+[package]
+name = "keeper"
+version = "0.1.0"
+type = "lib"
+TOML
+cat > src/lib.iron <<'IRON'
+pub object Q {
+    pub var hp: Int
+    pub init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+pub object Wrap {
+    pub var inner: Q
+    pub init(inner: Q) {
+        self.inner = inner
+    }
+}
+
+var registry: [rc Wrap] = []
+
+-- Keeps a second handle to what it is built from.
+pub object Leaky {
+    pub var r: rc Wrap
+    pub init(r: rc Wrap) {
+        self.r = r
+        registry.push(r)
+    }
+}
+
+pub object Sole {
+    pub var r: rc Wrap
+    pub init(r: rc Wrap) {
+        self.r = r
+    }
+}
+
+pub func kept() -> Int {
+    return registry.len()
+}
+IRON
+iron build > build.log 2>&1 || { cat build.log; fail "keeper library build"; }
+KEEPER=target/keeper.iron-stub
+STATED='//iron:summary restructures-shared(rc Wrap), globals(r: registry), globals(w: registry)'
+grep -qxF "    ${STATED}" "${KEEPER}" || { cat "${KEEPER}"; fail "keeper: the stub does not state what \`Leaky.init\` keeps"; }
+cd "${WORK}"
+keeper_app() {   # $1: the type that holds the handle
+cat > keeper_app.iron <<IRON
+object Holder {
+    val p: *Q
+}
+
+//iron:borrow
+func main() {
+    var h = $1(rc Wrap(Q(3)))
+    val v = Holder(&h.r.inner)
+    h.r = rc Wrap(Q(9))
+    println("{v.p.hp} {kept()}")
+}
+IRON
+}
+released='error[E0376]: `v` is used after the `rc` object it points into was released: `h.r` held the only handle to it'
+# No second handle: the object is gone when the field is assigned.
+keeper_app Sole
+pack keeper/target/keeper.iron-stub keeper_app.iron
+out="$(check)" && { echo "${out}"; fail "keeper: a sole handle from a library type is not followed"; }
+grep -qF "${released}" <<< "${out}" || { echo "${out}"; fail "keeper: no E0376 for a sole handle"; }
+# The stub says the `init` writes a global: another handle may exist.
+keeper_app Leaky
+pack keeper/target/keeper.iron-stub keeper_app.iron
+out="$(check)" || { echo "${out}"; fail "keeper: an object a library global may hold is reported"; }
+# The same, kept behind a guard.
+sed "s|${STATED}|//iron:summary restructures-shared(rc Wrap), globals(guarded)|" keeper/target/keeper.iron-stub > guarded.stub
+grep -q 'globals(guarded)' guarded.stub || fail "keeper: the stub was not rewritten"
+pack guarded.stub keeper_app.iron
+out="$(check)" || { echo "${out}"; fail "keeper: \`globals(guarded)\` in a stub is not read"; }
+grep -q 'W0617\|E0382' <<< "${out}" && { echo "${out}"; fail "keeper: \`globals(guarded)\` is not accepted in a stub"; }
+# The item is what is read: without it the same program is reported.
+grep -vxF "    ${STATED}" keeper/target/keeper.iron-stub > silent.stub
+pack silent.stub keeper_app.iron
+out="$(check)" && { echo "${out}"; fail "keeper: accepted with nothing stated about the global"; }
+grep -qF "${released}" <<< "${out}" || { echo "${out}"; fail "keeper: no E0376 with nothing stated"; }
+
 echo "borrow_stub OK"
