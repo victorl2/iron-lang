@@ -415,15 +415,16 @@ IRON_INTR_FN int64_t iron_bytes_index_of(Iron_View_uint8_t b, uint8_t x) {
  * `fill`. i must be inside the view (checked by the caller's emitted
  * bounds check). The fast path is one unaligned load. */
 IRON_INTR_FN uint64_t iron_bytes_load_u64_le_or(Iron_View_uint8_t b, int64_t i, uint8_t fill) {
-    uint8_t buf[8];
-    if (b.len - i >= 8) {
-        __builtin_memcpy(buf, b.ptr + i, 8);
-    } else {
-        for (int k = 0; k < 8; k++) buf[k] = (i + k < b.len) ? b.ptr[i + k] : fill;
+    const int64_t remaining = b.len - i;
+    if (remaining >= 8) {
+        uint64_t word;
+        __builtin_memcpy(&word, b.ptr + i, sizeof word);
+        const uint16_t one = 1;
+        return *(const uint8_t *)&one ? word : __builtin_bswap64(word);
     }
-    uint64_t w = 0;
-    for (int k = 7; k >= 0; k--) w = (w << 8) | buf[k];
-    return w;
+    uint64_t word = (uint64_t)fill * UINT64_C(0x0101010101010101);
+    for (int k = (int)remaining - 1; k >= 0; --k) word = (word << 8) | b.ptr[i + k];
+    return word;
 }
 
 /* ── StringBuilder ───────────────────────────────────────────────────────────
