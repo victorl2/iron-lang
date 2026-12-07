@@ -10847,9 +10847,12 @@ typedef struct {
 static const SimdTarget simd_targets[] = {
     {IRON_CPU_X86_V2, "defined(__x86_64__)", "arch=x86-64-v2", 3},
     {IRON_CPU_X86_V3, "defined(__x86_64__)", "arch=x86-64-v3", 7},
+    {IRON_CPU_X86_V3_PCLMUL, "defined(__x86_64__)", "arch=x86-64-v3,pclmul", 135},
     {IRON_CPU_X86_V4, "defined(__x86_64__)", "arch=x86-64-v4", 15},
     {IRON_CPU_ARM_AES, "defined(__aarch64__)", "aes", 48},
 };
+
+enum { SIMD_TARGET_COUNT = sizeof(simd_targets) / sizeof(simd_targets[0]) };
 
 /* The Win64 ABI passes these aggregates indirectly. Both Windows LLDB PDB
  * readers can lose their parameter locations. Give a source-named argument
@@ -10867,7 +10870,7 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     const char *c_name = fn->is_extern && fn->extern_c_name
                         ? fn->extern_c_name
                         : emit_mangle_func_name(fn->name, ctx->arena);
-    for (size_t i = 0; fn->target_features && i < 4; i++) {
+    for (size_t i = 0; fn->target_features && i < SIMD_TARGET_COUNT; i++) {
         if (fn->target_features != simd_targets[i].feature) continue;
         iron_strbuf_appendf(sb, "\n#if %s && !defined(IRON_SIMD_SCALAR)\n"
                             "__attribute__((target(\"%s\")))\n#endif\n",
@@ -11906,7 +11909,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     Iron_StrBuf *out = &ctx->implementations;
     IronLIR_Func **callees = simd_direct_callees(ctx, fn);
     iron_strbuf_appendf(out, "\n#if defined(IRON_SIMD_BASELINE) || !(0");
-    for (size_t i = 0; i < 4; i++)
+    for (size_t i = 0; i < SIMD_TARGET_COUNT; i++)
         if (fn->multiversion & simd_targets[i].feature)
             iron_strbuf_appendf(out, " || %s", simd_targets[i].arch);
     iron_strbuf_appendf(out, ")\n#define IRON_SIMD_CLONE\n");
@@ -11915,7 +11918,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
                              "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static\n", name, name);
     emit_simd_clone_body(ctx, out, &raw, callees, "base");
     iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n", name);
-    for (size_t i = 0; i < 4; i++) {
+    for (size_t i = 0; i < SIMD_TARGET_COUNT; i++) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
@@ -11937,7 +11940,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
                              "    if (!__iron_simd_f) {\n"
                              "        unsigned __iron_simd_caps = iron_simd_cpu_features();\n"
                              "        __iron_simd_f = iron__simd_%s_base;\n", name, name);
-    for (size_t i = 0; i < 4; i++) {
+    for (size_t i = 0; i < SIMD_TARGET_COUNT; i++) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n        if (__iron_simd_caps & %u) __iron_simd_f = iron__simd_%s_%u;\n#endif\n",
@@ -11967,7 +11970,7 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
         return;
     }
     if (!is_lifted_func(fn->name)) {
-        for (size_t i = 0; fn->target_features && i < 4; i++) {
+        for (size_t i = 0; fn->target_features && i < SIMD_TARGET_COUNT; i++) {
             const SimdTarget *t = &simd_targets[i];
             if (t->feature != fn->target_features) continue;
             iron_strbuf_appendf(&ctx->implementations,

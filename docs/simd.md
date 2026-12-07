@@ -115,6 +115,13 @@ support. Other architectures use the baseline. Add `x86-64-v4` to request
 an AVX-512 copy. Use `IRON_CPU=baseline` when running a binary to test its
 baseline copy. The override can cap the detected CPU capabilities.
 
+For x86 kernels that use `prefix_xor` or `carryless_mul`, add
+`x86-64-v3+pclmul` to the function's target list. That copy can use AVX2
+and the PCLMULQDQ instruction. Include `x86-64-v3` to give v3 processors
+without PCLMULQDQ an AVX2 implementation. A portable build can exercise the
+two copies on a capable host with `IRON_CPU=x86-64-v3+pclmul` and
+`IRON_CPU=x86-64-v3`.
+
 ```sh
 iron build --simd=dispatch scan.iron
 iron build --simd=baseline scan.iron

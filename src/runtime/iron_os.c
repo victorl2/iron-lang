@@ -71,8 +71,10 @@ static unsigned iron_x86_levels(void) {
         !__get_cpuid_count(7, 0, &a, &b, &c, &d) || (b & v3_leaf7) != v3_leaf7) return 1u;
     unsigned long long xcr0 = iron_xcr0();
     if ((xcr0 & 0x6u) != 0x6u) return 1u; /* SSE and YMM state */
-    if ((b & v4) != v4 || (xcr0 & 0xe6u) != 0xe6u) return 3u; /* opmask and ZMM state */
-    return 7u;
+    unsigned levels = 3u;
+    if (leaf1 & bit_PCLMUL) levels |= 16u;
+    if ((b & v4) == v4 && (xcr0 & 0xe6u) == 0xe6u) levels |= 4u; /* opmask and ZMM state */
+    return levels;
 }
 #endif
 
@@ -84,6 +86,8 @@ unsigned iron_simd_cpu_features(void) {
     features = iron_x86_levels();
     if (cap && !strcmp(cap, "x86-64-v2")) return features & 1u;
     if (cap && !strcmp(cap, "x86-64-v3")) return features & 3u;
+    if (cap && !strcmp(cap, "x86-64-v3+pclmul")) return features & (3u | 16u);
+    if (cap && !strcmp(cap, "x86-64-v4")) return features & 7u;
 #elif defined(__aarch64__) || defined(_M_ARM64)
     if (cap && (!strcmp(cap, "armv8-a") || !strcmp(cap, "baseline"))) return 0;
 #if defined(__linux__)

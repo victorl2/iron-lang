@@ -85,6 +85,10 @@ static int iron_sat_appendf(char *buf, int pos, size_t bufsz,
 
 /* ── Type checker context ────────────────────────────────────────────────── */
 
+/* A multiversion body includes a baseline implementation. It can select
+ * target-dependent intrinsics, but cannot call a target-only function. */
+enum { IRON_CPU_DISPATCH_CONTEXT = 1u << 8 };
+
 typedef struct {
     char        *key;   /* stb_ds strdup key */
     Iron_Type   *value;
@@ -6251,9 +6255,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_Symbol *target_sym = tc_lookup(ctx, id->name);
             if (target_sym && target_sym->decl_node && target_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
                 unsigned required = ((Iron_FuncDecl *)target_sym->decl_node)->target_features;
-                bool compatible = ctx->target_features == required ||
-                    (required < IRON_CPU_ARM_AES && ctx->target_features < IRON_CPU_ARM_AES &&
-                     ctx->target_features >= required);
+                /* The optional carryless multiply tier and v4 both include
+                 * v3. Neither one guarantees the other. */
+                unsigned available = ctx->target_features;
+                if (available & (IRON_CPU_X86_V3 | IRON_CPU_X86_V4 | IRON_CPU_X86_V3_PCLMUL))
+                    available |= IRON_CPU_X86_V2 | IRON_CPU_X86_V3;
+                bool compatible = (available & required) == required;
                 if (required && (node != ctx->call_callee || !compatible)) {
                     emit_error(ctx, IRON_ERR_SIMD_TARGET, node->span,
                                "target-specific function cannot be called or captured from this context",
@@ -14073,7 +14080,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
 
     unsigned saved_target = ctx->target_features;
     /* A dispatched body may call baseline helpers, but its clones use differing vector ABIs. */
-    ctx->target_features = fd->multiversion ? 16u : fd->target_features;
+    ctx->target_features = fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT : fd->target_features;
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
         check_block_stmts(ctx, body->stmts, body->stmt_count);

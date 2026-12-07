@@ -462,6 +462,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                 unsigned feature = n == 9 && !memcmp(pos, "x86-64-v2", n) ? IRON_CPU_X86_V2 :
                                    n == 9 && !memcmp(pos, "x86-64-v3", n) ? IRON_CPU_X86_V3 :
                                    n == 9 && !memcmp(pos, "x86-64-v4", n) ? IRON_CPU_X86_V4 :
+                                   n == 16 && !memcmp(pos, "x86-64-v3+pclmul", n) ? IRON_CPU_X86_V3_PCLMUL :
                                    n == 9 && !memcmp(pos, "arm64+aes", n) ? IRON_CPU_ARM_AES : 0;
                 valid = feature && !(features & feature) && (!comma || (multi && comma + 1 < end));
                 features |= feature;
