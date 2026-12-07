@@ -3481,6 +3481,10 @@ func main() {
 
 #### 6.9.6 A long-lived place holds no pointer to a local
 
+Reading a field carries the origins known for that field. Replacing its
+value ends its previous borrow. Removing an element from a list can return
+a pointer that still borrows its original storage.
+
 Some places the checker cannot follow at all, because anything may read
 them at any later time: a global, and an `rc` object, reached through any
 handle or just being built. Such a place may not be given a value that

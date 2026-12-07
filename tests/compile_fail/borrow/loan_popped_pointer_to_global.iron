@@ -1,0 +1,11 @@
+-- The result of popping a local pointer still points into the current frame.
+var saved: ?*Int = null
+
+//iron:borrow
+func remember() {
+    val x = 1
+    var xs: [*Int] = [&x]
+    saved = xs.pop()
+}
+
+func main() {}

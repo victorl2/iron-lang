@@ -477,6 +477,28 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
     return NULL;
 }
 
+/* Refine a parameter-to-parameter summary when the entire body is a
+ * direct store. There is then exactly one destination field for that flow. */
+const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
+                                                               : NULL;
+    if (!body || body->kind != IRON_NODE_BLOCK) return NULL;
+    const Iron_Block *block = (const Iron_Block *)body;
+    if (block->stmt_count != 1 || block->stmts[0]->kind != IRON_NODE_ASSIGN) return NULL;
+    const Iron_AssignStmt *a = (const Iron_AssignStmt *)block->stmts[0];
+    if (!a->target || a->target->kind != IRON_NODE_FIELD_ACCESS || !a->value ||
+        a->value->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a->target;
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *dst = ((const Iron_Ident *)fa->object)->resolved_sym;
+    const Iron_Symbol *src = ((const Iron_Ident *)a->value)->resolved_sym;
+    if (!src || !src->decl_node || src->decl_node->kind != IRON_NODE_PARAM || !dst ||
+        !dst->decl_node || (dst->decl_node->kind != IRON_NODE_PARAM && dst->decl_node != decl))
+        return NULL;
+    return fa->field;
+}
+
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call) {
     if (!table || !call) return NULL;
     if (call->kind == IRON_NODE_CALL) {
