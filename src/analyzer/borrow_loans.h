@@ -19,8 +19,10 @@
  * every row that borrows from it stops doing so and becomes dangling. B1
  * reports the next use of a dangling row.
  *
- * B3 adds one origin, the payload of a nullable `var` (`&opt.field`), which
- * ends when the binding is assigned a value that may be null. The borrows
+ * B3 adds one origin, the payload of a nullable `var` (`&opt.field`, or the
+ * `var` passed by reference where it is known not to be null), which ends
+ * when the binding is assigned a value that may be null; and the value an
+ * interface `var` holds, which ends at any assignment. The borrows
  * of list elements last for one loop or one call and are checked on the
  * tree (borrow_structural.c). */
 #ifndef IRON_BORROW_LOANS_H
@@ -74,7 +76,8 @@ typedef enum {
     IRON_LOAN_END_FREE,     /* `free` */
     IRON_LOAN_END_RESET,    /* `arena.reset()` */
     IRON_LOAN_END_RESTORE,  /* `arena.restore(point)` */
-    IRON_LOAN_END_REPLACED  /* B3: the nullable it points into was set to a value that may be null */
+    IRON_LOAN_END_REPLACED  /* B3: the nullable it points into was set to a value that may be
+                               null, or the interface variable it points into was assigned */
 } Iron_LoanEnd;
 
 #endif /* IRON_BORROW_LOANS_H */

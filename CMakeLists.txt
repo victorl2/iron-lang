@@ -327,6 +327,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
     src/analyzer/borrow_infer.c
+    src/analyzer/borrow_callorder.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
     src/analyzer/unused_var.c

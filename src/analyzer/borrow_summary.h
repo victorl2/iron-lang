@@ -51,6 +51,12 @@ typedef struct Iron_BorrowParamSummary {
     uint8_t     direct;
     /* The parameter is a pointer or a view (after any `?`). */
     bool        pointer;
+    /* A parameter that holds a function: the body may call it (`calls`),
+     * and bit j of `then_uses`: slot j may be used after it returned. Read
+     * off the body (borrow_callorder.c); a declared summary states neither,
+     * so a function without an Iron body has them clear. */
+    bool        calls;
+    uint64_t    then_uses;
     /* Where each fact comes from, for the note of a diagnostic that depends
      * on it: the `//iron:summary` line of a declared summary (line 0 when
      * the fact does not hold). */
@@ -161,6 +167,12 @@ const Iron_Node *iron_borrow_method_decl(const Iron_BorrowSummaries *table, cons
  * when the type has none (construction is then positional). */
 const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const char *type_name,
                                        int arg_count);
+
+/* ── Call order ──────────────────────────────────────────────────────────── */
+
+/* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
+ * (a function or a method with a body) in its summary `s`. */
+void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s);
 
 /* ── Inference ───────────────────────────────────────────────────────────── */
 

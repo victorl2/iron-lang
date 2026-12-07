@@ -734,6 +734,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                        (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) |
                        ((uint64_t)p->direct << 8));
         h = mix(h, p->to_param);
+        h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
     }
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);

@@ -193,6 +193,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
                                 p->cause[IRON_BORROW_FACT_RESETS]);
         uint8_t direct = p->direct;
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
+        if (p->calls && !d->calls) { d->calls = true; changed = true; }
+        if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
         if (p->to_param & ~d->to_param) {
             if (!d->to_param)
                 d->cause[IRON_BORROW_FACT_TO_PARAM] = p->cause[IRON_BORROW_FACT_TO_PARAM];
