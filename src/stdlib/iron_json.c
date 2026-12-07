@@ -336,6 +336,22 @@ static inline Iron_Json *json_slots(Iron_List_Iron_Json *out, size_t n) {
     return slots;
 }
 
+/* Each array has an ordinary RC cell. Its initial list, when present,
+ * owns an independent weak reference and can move or grow normally. */
+static inline Iron___RcList__Json *json_array_in_window(IronRcPayloadCursor *cursor, IronRcPage **page,
+                                                        unsigned capacity, void (*drop)(void *)) {
+    const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
+    size_t offset = sizeof(Iron___RcList__Json);
+    if (capacity) offset = (offset + sizeof(void *) + 7) & ~(size_t)7;
+    char *block = iron_rc_reserve_payload(cursor, page, header + offset + capacity * sizeof(Iron_Json), 1);
+    if (!block) return NULL;
+    Iron___RcList__Json *array = iron_rc_init_page_cell(block, cursor->window.page, sizeof(*array),
+                                                       capacity ? 1 : 0, drop);
+    array->items = (Iron_List_Iron_Json){.items = capacity ? iron_rc_inline_items(array, offset) : NULL,
+                                         .capacity = capacity, .storage_align = capacity ? IRON_LIST_PACKED : 0};
+    return array;
+}
+
 void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out,
                                int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     Iron_Json *slot = json_slots(out, 1);

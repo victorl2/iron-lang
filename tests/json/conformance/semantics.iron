@@ -623,6 +623,26 @@ func nested_stream_records(t: Tally) {
        "malformed final objects and depth limits")
 }
 
+func streamed_array_storage(t: Tally) {
+    val row = "\{\"empty\":[],\"pair\":[\"owned immutable string longer than inline\",-0.0],\"many\":[1,2,3,4,5]}"
+    var empty = Json.null()
+    var pair = Json.null()
+    {
+        val rows = parsed("[" + (row + ",").repeat(60) + row + "]")
+        empty = rows.at(9).get("empty")
+        pair = rows.at(10).get("pair")
+        empty.push(Json.bool(true))
+        pair.push(rows.at(11).get("many"))
+        ok(t, "streamed empty and short arrays grow independently", empty.len() == 1 and
+           rows.at(10).get("empty").len() == 0 and rows.at(11).get("pair").len() == 2,
+           "adjacent record cells keep independent capacity and contents")
+    }
+    ok(t, "streamed array contents outlive their source and parent",
+       empty.at(0).bool_or(false) and pair.at(0).string_or("") == "owned immutable string longer than inline" and
+       pair.at(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and pair.at(2).at(4).int_or(0) == 5,
+       "owned string, signed zero and reparented child")
+}
+
 func repeated_nested_objects(t: Tally) {
     val text = "Unicode ∫ with an escaped quote \" and a newline\n".repeat(33)
     val spelling = Json.str(text).to_string()
@@ -1007,6 +1027,7 @@ func main() {
     repeated_flat_records(t)
     repeated_nested_objects(t)
     nested_stream_records(t)
+    streamed_array_storage(t)
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)

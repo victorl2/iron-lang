@@ -437,18 +437,18 @@ bad:
 
 static bool json_stream_array(JsonObjectStream *stream, size_t *position, unsigned depth,
                               uint64_t parent, Iron_Json *out) {
-    json_stream_commit(stream);
     size_t p = json_stream_space(stream, *position + 1);
     if (p == stream->length) return false;
-    if (stream->bytes[p] == ']') {
-        *out = Iron_jsonnative_empty_array(stream->handle);
+    unsigned capacity = stream->bytes[p] == ']' ? 0 : 2;
+    Iron___RcList__Json *array = json_array_in_window(&stream->allocation, &stream->builder->page,
+                                                      capacity, json_drop_array);
+    if (!array) return false;
+    if (!capacity) {
+        out->node.tag = Iron_JsonNode_TAG_Arr;
+        out->node.data.Arr._0 = array;
         *position = p + 1;
         return true;
     }
-    void *items;
-    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(&stream->builder->page, sizeof(*array),
-                                      4 * sizeof(Iron_Json), 1, json_drop_array, &items);
-    array->items = (Iron_List_Iron_Json){.items = items, .capacity = 4, .storage_align = IRON_LIST_PACKED};
     for (;;) {
         Iron_Json *slot = json_slots(&array->items, 1);
         if (!json_stream_value(stream, &p, depth - 1, parent, slot)) {

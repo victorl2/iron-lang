@@ -225,16 +225,9 @@ static bool json_program_string_array(JsonRecordLayout *layout, const JsonRecord
         }
     }
     unsigned capacity = count ? (example->count ? example->count : 4) : 0;
-    const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
-    size_t offset = sizeof(Iron___RcList__Json);
-    if (count) offset = (offset + sizeof(void *) + 7) & ~(size_t)7;
-    size_t size = header + offset + capacity * sizeof(Iron_Json);
-    char *block = iron_rc_reserve_payload(&layout->allocation, &layout->state->page, size, 1);
-    if (!block) return false;
-    Iron___RcList__Json *array = iron_rc_init_page_cell(block, layout->allocation.window.page,
-                                                       sizeof(*array), count ? 1 : 0, json_program_drop_array);
-    array->items = (Iron_List_Iron_Json){.items = count ? iron_rc_inline_items(array, offset) : NULL,
-                                          .capacity = capacity, .storage_align = count ? IRON_LIST_PACKED : 0};
+    Iron___RcList__Json *array = json_array_in_window(&layout->allocation, &layout->state->page,
+                                                      capacity, json_program_drop_array);
+    if (!array) return false;
     if (count) memcpy(json_slots(&array->items, count), strings, count * sizeof(strings[0]));
     out->node.tag = Iron_JsonNode_TAG_Arr;
     out->node.data.Arr._0 = array;
