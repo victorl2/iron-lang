@@ -2876,24 +2876,13 @@ static bool json_pair_scale(unsigned exponent, JsonPairScale *scale) {
     return true;
 }
 
-/* For a normal, non-power-of-two input, both binary neighbors are one
- * ulp away. Multiplying the significand by 5^places gives the exact scaled
- * decimal numerator. Test the two adjacent multiples of ten first. At most
- * one lies in the binary rounding interval, whose doubled radius is odd.
- * Otherwise the nearest integer gives the shortest rounded significand. */
+static uint64_t Iron_json_pair_decimal_digits(uint64_t bits, uint64_t power, uint64_t mask,
+                                              uint64_t half_ulp, uint64_t next_ten,
+                                              uint64_t midpoint, int64_t shift);
+
 static inline uint64_t json_pair_digits(uint64_t bits, const JsonPairScale *scale) {
-    uint64_t mantissa = (bits & ((UINT64_C(1) << 52) - 1)) | (UINT64_C(1) << 52);
-    __uint128_t product = (__uint128_t)mantissa * scale->power;
-    uint64_t integer = (uint64_t)(product >> scale->shift);
-    uint64_t fraction = (uint64_t)product & scale->mask;
-    uint64_t last = integer % 10;
-    uint64_t distance = (last << scale->shift) | fraction;
-    bool lower = distance <= scale->half_ulp;
-    bool upper = scale->next_ten - distance <= scale->half_ulp;
-    uint64_t shorter = integer - last + 10 * (uint64_t)upper;
-    bool round_up = fraction > scale->midpoint ||
-                    (fraction == scale->midpoint && (integer & 1));
-    return lower || upper ? shorter : integer + round_up;
+    return Iron_json_pair_decimal_digits(bits, scale->power, scale->mask, scale->half_ulp,
+                                         scale->next_ten, scale->midpoint, scale->shift);
 }
 
 static inline size_t json_write_pair_digits(char *out, uint64_t sig, int decimal, bool negative) {

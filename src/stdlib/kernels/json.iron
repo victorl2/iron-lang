@@ -468,6 +468,116 @@ pub func json_record_space_end(data: Bytes, start: Int) -> Int {
     return at
 }
 
+val JSON_RECORD_POWERS: [UInt64; 17] = [
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000,
+    1000000000, 10000000000, 100000000000, 1000000000000,
+    10000000000000, 100000000000000, 1000000000000000, 10000000000000000,
+]
+
+// Read at most two complete words. The caller reserves space for both
+// words and for the delimiter or exponent that follows.
+//iron:inline
+func json_record_digits(data: Bytes, at: Int, var value: UInt64) -> Int {
+    val word = data.load_u64_le_or(at, 0)
+    val count = json_record_digit_count(word)
+    if count == 0 { return 0 }
+    value = json_group_magnitude(word, count)
+    if count < 8 { return count }
+    val next = data.load_u64_le_or(at + 8, 0)
+    val tail = json_record_digit_count(next)
+    if tail != 0 {
+        value = value * JSON_RECORD_POWERS[tail & 15] + json_group_magnitude(next, tail)
+    }
+    return count + tail
+}
+
+// Classify one decimal with a short significand. A result of zero leaves
+// the general decoder responsible for the token, including its diagnosis.
+//iron:inline
+pub func json_record_decimal(data: Bytes, start: Int, var magnitude: UInt64,
+                            var exponent: Int, var real: Bool, var negative: Bool) -> Int {
+    val end = data.len()
+    if start < 0 or start >= end { return 0 }
+    negative = data[start] == 45
+    var at = start + Int(negative)
+    if end - at < 17 { return 0 }
+    var significand: UInt64 = 0
+    val whole = json_record_digits(data, at, significand)
+    if whole == 0 or (whole > 1 and data[at] == 48) { return 0 }
+    at += whole
+    var fraction = 0
+    real = data[at] == 46
+    if real {
+        if end - at < 18 { return 0 }
+        at += 1
+        var part: UInt64 = 0
+        fraction = json_record_digits(data, at, part)
+        if fraction == 0 or whole + fraction > 19 { return 0 }
+        significand = significand * JSON_RECORD_POWERS[fraction & 31] + part
+        at += fraction
+        if fraction == 16 {
+            while at < end {
+                val byte = data[at]
+                if byte < 48 or byte > 57 { break }
+                if whole + fraction >= 19 { return 0 }
+                significand = significand * 10 + UInt64(byte - 48)
+                at += 1
+                fraction += 1
+            }
+        }
+        if at == end { return 0 }
+    }
+    var scale = -fraction
+    if (data[at] | 32) == 101 {
+        real = true
+        at += 1
+        if at == end { return 0 }
+        val minus = data[at] == 45
+        if minus or data[at] == 43 { at += 1 }
+        val exponent_start = at
+        var e = 0
+        while at < end {
+            val byte = data[at]
+            if byte < 48 or byte > 57 { break }
+            if e > 400 { return 0 }
+            e = e * 10 + Int(byte - 48)
+            at += 1
+        }
+        if at == exponent_start or at == end { return 0 }
+        if minus { scale -= e }
+        else { scale += e }
+    }
+    val delimiter = data[at]
+    if delimiter != 44 and delimiter != 125 and delimiter != 93 and delimiter != 32 and
+       delimiter != 9 and delimiter != 13 and delimiter != 10 { return 0 }
+    magnitude = significand
+    exponent = scale
+    return at
+}
+
+// The caller has selected an ordinary binary64 value with neither unequal
+// neighboring distances nor a subnormal exponent. The cached power gives
+// the exact scaled numerator. Try the two nearest multiples of ten first.
+// If neither fits in the interval, round the integer to even.
+//iron:inline
+pub func json_pair_decimal_digits(bits: UInt64, power: UInt64, mask: UInt64,
+                                  half_ulp: UInt64, next_ten: UInt64,
+                                  midpoint: UInt64, shift: Int) -> UInt64 {
+    val hidden = UInt64(1) << 52
+    val mantissa = (bits & (hidden - 1)) | hidden
+    val (high, low) = mantissa.mul_wide(power)
+    val integer = (low >> (shift & 63)) | (high << ((64 - shift) & 63))
+    val fraction = low & mask
+    val last = integer % 10
+    val distance = (last << (shift & 63)) | fraction
+    val lower = UInt64(distance <= half_ulp)
+    val upper = UInt64(next_ten - distance <= half_ulp)
+    val shorter = integer - last + 10 * upper
+    val round_up = UInt64(fraction > midpoint) | (UInt64(fraction == midpoint) & (integer & 1))
+    val use_shorter = UInt64(0) - (lower | upper)
+    return (shorter & use_shorter) | ((integer + round_up) & ~use_shorter)
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.

@@ -626,6 +626,23 @@ func compiled_records(t: Tally) {
     retained.set("extra", Json.bool(true))
     ok(t, "compiled record members survive the document", keys[2] == long_key and values[2].string_or("") == long_value and
        keys.len() == 5 and values.len() == 5 and retained.get("extra").bool_or(false), "independent page and string ownership")
+    val number_prefix = prefix + start + Json.str(long_value).to_string() + ",\"xy\":\{\"x\":"
+    val number_suffix = ",\"y\":21}},\"items\":[1,2]}]"
+    val numbers = ["-0.0e+003", "9.123456789012345678", "8.12345678901234567e-09",
+                   "9.0000000000000E+4", "01.0", "8.e2", "1.8e+", "3.2e-4x"]
+    for i in range(numbers.len()) {
+        val text = number_prefix + numbers[i] + number_suffix
+        val eager = Json.parse(text)
+        val tape = JsonDoc.vector(text)
+        var agrees = eager.error != 0 and eager.error == tape.error() and eager.offset == tape.offset()
+        if i < 4 {
+            val parsed_number = eager.value.at(55).get("payload").get("xy").get("x")
+            val tape_number = tape.value().at(55).get("payload").get("xy").get("x")
+            agrees = eager.error == 0 and tape.error() == 0 and parsed_number.is_float() and tape_number.is_float() and
+                     parsed_number.float_or(0.0).to_bits() == tape_number.float_or(0.0).to_bits()
+        }
+        ok(t, "compiled numeric record {numbers[i]}", agrees, "exact binary64 or matching diagnostic")
+    }
     val rewritten = "\{ \"a\":true,\"b\":null,\"c\":4,\"s\":\{\"different\":2},\"payload\":false,\"items\":[[1]]}"
     val varied = parsed(prefix + rewritten + "," + row + "]")
     ok(t, "compiled record falls back at changed punctuation and types", varied.at(55).get("s").get("different").int_or(0) == 2 and
