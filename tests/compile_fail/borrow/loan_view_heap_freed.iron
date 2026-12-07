@@ -1,0 +1,16 @@
+-- B1: a view of a list inside a heap value, read after the value was freed.
+-- (A view kept past the block of its source is E0369 on every build.)
+object Bag {
+    var items: [Int]
+    init() {
+        self.items = [1, 2, 3]
+    }
+}
+
+//iron:borrow
+func main() {
+    val h = heap Bag()
+    val v = h.items.view()
+    free h
+    println("{v.len()}")
+}

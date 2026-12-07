@@ -65,7 +65,12 @@ a loop body is not final until the fixed point is reached.
 
 `borrow_loans.c` reads a call through `call_effect`, which reads the
 callee's entry in the summaries table (`borrow_summary.c`): declared with
-`//iron:summary` or inferred by `borrow_infer.c`. Built-in methods with
+`//iron:summary` or inferred by `borrow_infer.c`. Two facts of a summary
+are not part of its text: for a parameter that holds a function, whether
+the body may call it and which other parameters it may use afterwards
+(`calls`, `then_uses`, read off the body by `borrow_callorder.c`). B1
+reads them at a call that is given a lambda; a declared summary states
+neither, so a function without a body never has them. Built-in methods with
 no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
 the rules themselves; `borrow_builtins.c` holds their summaries as a table
 that no rule reads yet. A declaration of a library stub carries the stamp
@@ -113,10 +118,10 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | pointers into `rc` objects; what a closure passed to a callee does when it runs, unless it is written at the call; a pointer into the value of a narrowed `var` kept by a callee; a pointer to a captured `val` taken inside the lambda, and to a captured `var` after its cell is gone; a `drop` value in a list destroyed after a local it points to |
-| B2 | handles that are not local identifiers (`await jobs[i]`); a callee that keeps a lambda it was given |
-| B3 | a pointer to a list element that a callee keeps past the call; lists reached through a pointer stored in an object or through a function value whose body is not known |
-| B4 | a lambda that stores its own parameter in a global, seen from the caller; a `var` parameter left holding `&local` at return |
+| B1 | pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function keeps in storage of its caller, seen from the caller; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
+| B2 | a handle in an element whose index is computed, or returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
+| B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
+| B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
 | B7 | a second binding of the same `rc` handle; closures, interface values and generic values count as safe to share |
 | reach | calls the compiler inserts (`drop`, `copy`, `to_string()` in an interpolation, operator methods) |
 

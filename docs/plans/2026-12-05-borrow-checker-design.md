@@ -29,7 +29,7 @@ the two differ the manual is right. The differences:
 - **Not built**: folding the existing view, list and `nocopy` checks into
   the loan model (#971), and the flows listed in manual section 6.9.12.
 
-Measured on the repository's own fixtures: 84 of the 107 programs written
+Measured on the repository's own fixtures: all 107 programs written
 to show a memory error at run time are rejected at compile time, and no
 correct program is rejected other than for raw memory outside a vouched
 function.
