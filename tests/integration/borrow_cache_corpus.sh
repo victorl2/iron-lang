@@ -6,6 +6,8 @@
 # another shows up here.
 # Usage: borrow_cache_corpus.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
+# Small programs keep no table by default; these tests are about the table.
+export IRON_BORROW_CACHE_MIN_FUNCS=0
 IRONC="$1"
 TESTS="$2"
 WORK="$(mktemp -d -t iron-borrow-cache-corpus-XXXXXX)"

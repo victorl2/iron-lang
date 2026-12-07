@@ -5,6 +5,8 @@
 # with it and reports the functions with the stamps the library gave them.
 # Usage: borrow_stub.sh IRON_BIN
 set -uo pipefail
+# Small programs keep no table by default; these tests are about the table.
+export IRON_BORROW_CACHE_MIN_FUNCS=0
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"

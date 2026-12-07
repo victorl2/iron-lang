@@ -161,7 +161,9 @@ def report_of(ironc, path, flags):
     try:
         proc = subprocess.run([ironc, "check", path, "--borrow-check=on", "--report-borrow=json"]
                               + flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              errors="replace", timeout=120)
+                              errors="replace", timeout=120,
+                              # Small programs keep no table by default; this compares it.
+                              env=dict(os.environ, IRON_BORROW_CACHE_MIN_FUNCS="0"))
     except subprocess.TimeoutExpired:
         return None
     try:

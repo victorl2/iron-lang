@@ -173,49 +173,70 @@ the summary format or to what a rule reads must bump
 `scripts/bench_borrow_check.py build/ironc --markdown` measures the pass
 on a fixed corpus: the two standard-library fixtures (every module
 imported) and every program under `examples/`. Times are milliseconds,
-medians of 9 runs of `ironc check` with a release build on Linux x86-64
-(24 cores, load average about 22 from other jobs while it ran). The pass
-columns are the CPU time of the borrow pass alone, summary inference
-included; "check" is the wall time of the whole process.
+medians of 15 runs of `ironc check` with a release build on Linux x86-64
+(24 cores, load average about 2 while it ran). The pass columns are the
+CPU time of the borrow pass alone, summary inference included; "check" is
+the wall time of the whole process. "Table" says whether the program is
+large enough to keep stored results (below).
 
-| Program | Functions | Check, off | Pass, no cache | Pass, cold | Pass, warm |
-|---|---|---|---|---|---|
-| `borrow_stdlib/all_modules.iron` | 388 | 53.1 | 6.35 | 11.17 | 3.76 |
-| `borrow_stdlib/raylib.iron` | 34 | 17.3 | 0.59 | 1.02 | 1.06 |
-| `examples/http_crud/client.iron` | 14 | 5.1 | 0.25 | 0.42 | 0.27 |
-| `examples/http_crud/client_verify.iron` | 14 | 3.9 | 0.21 | 0.37 | 0.24 |
-| `examples/http_crud/server.iron` | 32 | 9.7 | 0.65 | 0.98 | 0.59 |
-| `examples/model_viewer/model_viewer.iron` | 34 | 23.2 | 1.01 | 1.39 | 1.16 |
-| `examples/networking/file_operations.iron` | 5 | 3.9 | 0.23 | 0.44 | 0.29 |
-| `examples/networking/http_keep_alive.iron` | 18 | 5.1 | 0.38 | 0.65 | 0.42 |
-| `examples/networking/https_client.iron` | 17 | 4.4 | 0.34 | 0.57 | 0.39 |
-| `examples/networking/https_server.iron` | 17 | 5.0 | 0.41 | 0.65 | 0.44 |
-| `examples/networking/rest_server.iron` | 18 | 5.9 | 0.44 | 0.71 | 0.47 |
-| `examples/networking/websocket_client.iron` | 17 | 5.5 | 0.41 | 0.64 | 0.44 |
-| `examples/networking/websocket_echo_secure_server.iron` | 18 | 5.8 | 0.50 | 0.80 | 0.53 |
-| `examples/networking/websocket_echo_server.iron` | 18 | 5.7 | 0.48 | 0.79 | 0.51 |
-| `examples/pong/pong.iron` | 34 | 39.8 | 1.15 | 1.79 | 1.25 |
-| `examples/post_fx/post_fx.iron` | 34 | 26.4 | 1.13 | 1.54 | 1.20 |
-| `examples/raylib_showcase/raylib_showcase.iron` | 34 | 24.8 | 1.28 | 1.71 | 1.23 |
-| `examples/rotating_cube/rotating_cube.iron` | 34 | 22.5 | 0.96 | 1.35 | 1.13 |
-| all 18 | | 267.0 | 16.79 | 26.99 | 15.38 |
+| Program | Functions | Table | Check, off | Pass, no cache | Pass, cold | Pass, warm |
+|---|---|---|---|---|---|---|
+| `borrow_stdlib/all_modules.iron` | 388 | yes | 36.3 | 5.82 | 6.87 | 3.49 |
+| `borrow_stdlib/raylib.iron` | 34 | no | 15.6 | 0.53 | 0.54 | 0.53 |
+| `examples/http_crud/client.iron` | 14 | no | 5.9 | 0.23 | 0.23 | 0.23 |
+| `examples/http_crud/client_verify.iron` | 14 | no | 3.9 | 0.19 | 0.27 | 0.20 |
+| `examples/http_crud/server.iron` | 32 | no | 7.6 | 0.43 | 0.43 | 0.44 |
+| `examples/model_viewer/model_viewer.iron` | 34 | no | 16.0 | 0.65 | 0.65 | 0.65 |
+| `examples/networking/file_operations.iron` | 5 | no | 2.9 | 0.21 | 0.21 | 0.21 |
+| `examples/networking/http_keep_alive.iron` | 18 | no | 3.9 | 0.36 | 0.36 | 0.26 |
+| `examples/networking/https_client.iron` | 17 | no | 3.4 | 0.27 | 0.31 | 0.32 |
+| `examples/networking/https_server.iron` | 17 | no | 3.5 | 0.27 | 0.27 | 0.28 |
+| `examples/networking/rest_server.iron` | 18 | no | 4.1 | 0.28 | 0.30 | 0.32 |
+| `examples/networking/websocket_client.iron` | 17 | no | 4.0 | 0.26 | 0.32 | 0.34 |
+| `examples/networking/websocket_echo_secure_server.iron` | 18 | no | 4.1 | 0.33 | 0.33 | 0.46 |
+| `examples/networking/websocket_echo_server.iron` | 18 | no | 4.0 | 0.38 | 0.31 | 0.33 |
+| `examples/pong/pong.iron` | 34 | no | 27.9 | 0.75 | 0.74 | 0.75 |
+| `examples/post_fx/post_fx.iron` | 34 | no | 16.6 | 0.71 | 0.72 | 0.71 |
+| `examples/raylib_showcase/raylib_showcase.iron` | 34 | no | 16.5 | 0.82 | 0.82 | 0.81 |
+| `examples/rotating_cube/rotating_cube.iron` | 34 | no | 15.1 | 0.61 | 0.62 | 0.61 |
+| all 18 | | | 191.4 | 13.09 | 14.30 | 10.94 |
 
 What the numbers say:
 
-- The pass is 6.3% of an unchecked `check` over the corpus, and about
-  1 ms or less on every example.
-- A cold cache costs more than no cache (the results are also written):
-  1.6 times over the corpus.
-- A warm cache pays only on the large program (6.35 ms to 3.76 ms on the
-  standard-library fixture). On the examples it is no faster than
-  analyzing again, because inferring the summaries, which every run does,
-  and reading the table cost as much as the rules save. The cache is
-  correct (I6) and not yet worth its I/O on small programs.
+- The pass is 6.8% of an unchecked `check` over the corpus, and under
+  1 ms on every example.
+- The stored results pay where they are used: 5.82 ms to 3.49 ms warm on
+  the standard-library fixture, and 1.18 times the uncached pass on the
+  first run, when the keys are made and the table is written.
+- A program of fewer than 64 functions (`IRON_BORROW_CACHE_MIN_FUNCS`)
+  keeps no table, so its three pass columns are the same run: every
+  example is one.
+
+Where the time of the large fixture goes, from the breakdown
+`IRON_BORROW_TRACE=1` prints after the totals (milliseconds):
+
+| | Summaries | Keys | Rules | Table read | Table write | Reach |
+|---|---|---|---|---|---|---|
+| no cache | 1.6 | 0 | 3.3 | 0 | 0 | 0.5 |
+| cold | 1.6 | 0.8 | 3.4 | 0.02 | 0.13 | 0.4 |
+| warm | 1.6 | 0.8 | 0.02 | 0.05 | 0 | 0.4 |
+
+The stored results save the rules and nothing else: summaries are inferred
+on every build, since the keys read them. A key costs about a quarter of
+running the rules on its function, and opening, reading and writing the
+file a fixed tenth of a millisecond. On `examples/pong/pong.iron` that was
+0.17 ms of keys and 0.09 ms of writing against 0.17 ms of rules, so a
+table made the first run slower and no later run faster; before the
+threshold a cold cache cost 1.6 times no cache over this corpus. The
+threshold is where the saving is clear of the fixed cost, and it applies
+to the table on disk only: the language server's table has no file.
 
 `test_borrow_cost` runs the script in the test suite with wide limits
-(the uncached pass at most half of the unchecked check over the corpus,
-and no single pass over 250 ms), so it fails on a rule that becomes
-quadratic and not on a loaded machine.
+(the uncached pass at most half of the unchecked check over the corpus, no
+single pass over 250 ms, the warm pass at most 1.25 times and the cold
+pass at most 1.75 times the uncached one), so it fails on a rule that
+becomes quadratic, or on stored results that stop paying, and not on a
+loaded machine.
 
 ## Nothing set changes nothing
 

@@ -12,6 +12,9 @@ ways and reports the median over N runs:
     cold       --borrow-check=on with an empty cache directory
     warm       --borrow-check=on with the cache the cold run wrote
 
+A program below IRON_BORROW_CACHE_MIN_FUNCS functions keeps no table, so
+its cold and warm runs are runs without one ("Table: no").
+
 For the three checked runs it reports the time of the borrow pass itself
 (what IRON_BORROW_TRACE=1 prints, which is CPU time) and the total wall
 time of the process.
@@ -57,6 +60,12 @@ def main():
     ap.add_argument("--max-share", type=float, default=None,
                     help="fail if the uncached pass exceeds this share of the unchecked "
                          "check, summed over the corpus")
+    ap.add_argument("--max-warm-ratio", type=float, default=None,
+                    help="fail if the warm pass exceeds this multiple of the uncached pass, "
+                         "summed over the corpus")
+    ap.add_argument("--max-cold-ratio", type=float, default=None,
+                    help="fail if the cold pass exceeds this multiple of the uncached pass, "
+                         "summed over the corpus")
     args = ap.parse_args()
     ironc = os.path.abspath(args.ironc)
     env = dict(os.environ, IRON_BORROW_TRACE="1")
@@ -94,10 +103,11 @@ def main():
         })
 
     if args.markdown:
-        print("| Program | Functions | Check, off | Pass, no cache | Pass, cold | Pass, warm | Check, on (no cache) |")
-        print("|---|---|---|---|---|---|---|")
+        print("| Program | Functions | Table | Check, off | Pass, no cache | Pass, cold | Pass, warm | Check, on (no cache) |")
+        print("|---|---|---|---|---|---|---|---|")
         for r in rows:
-            print(f"| `{r['file']}` | {r['functions']} | {r['off']:.1f} | {r['nocache_pass']:.2f} | "
+            table = "yes" if r["loaded"] else "no"
+            print(f"| `{r['file']}` | {r['functions']} | {table} | {r['off']:.1f} | {r['nocache_pass']:.2f} | "
                   f"{r['cold_pass']:.2f} | {r['warm_pass']:.2f} | {r['nocache_wall']:.1f} |")
     else:
         for r in rows:
@@ -120,6 +130,14 @@ def main():
     if args.max_share is not None and share > args.max_share:
         print(f"FAIL: pass share {share * 100:.1f}% > {args.max_share * 100:.1f}%", file=sys.stderr)
         failed = True
+    for name, limit in (("warm", args.max_warm_ratio), ("cold", args.max_cold_ratio)):
+        if limit is None or not tot["nocache_pass"]:
+            continue
+        ratio = tot[name + "_pass"] / tot["nocache_pass"]
+        if ratio > limit:
+            print(f"FAIL: {name} pass is {ratio:.2f} times the uncached pass > {limit}",
+                  file=sys.stderr)
+            failed = True
     return 1 if failed else 0
 
 

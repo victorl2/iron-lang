@@ -4,6 +4,8 @@
 # diagnostics of a run that does not, and an edit analyzes what it should.
 # Usage: borrow_cache.sh IRON_BIN
 set -uo pipefail
+# Small programs keep no table by default; these tests are about the table.
+export IRON_BORROW_CACHE_MIN_FUNCS=0
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 export PATH="$(dirname "${IRON}"):${PATH}"
 WORK="$(mktemp -d -t iron-borrow-cache-XXXXXX)"

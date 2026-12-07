@@ -312,11 +312,26 @@ static void table_save(Table *t, const char *dir) {
 
 static _Thread_local char *g_dir;
 static _Thread_local bool  g_disabled;
+static _Thread_local int   g_min_funcs = -1;
 
 void iron_borrow_cache_config_reset(void) {
     free(g_dir);
     g_dir = NULL;
     g_disabled = false;
+    g_min_funcs = -1;
+}
+
+void iron_borrow_cache_config_set_min_funcs(int n) { g_min_funcs = n < 0 ? -1 : n; }
+
+int iron_borrow_cache_min_funcs(void) {
+    if (g_min_funcs >= 0) return g_min_funcs;
+    const char *env = getenv("IRON_BORROW_CACHE_MIN_FUNCS");
+    if (env && env[0]) {
+        char *end = NULL;
+        long n = strtol(env, &end, 10);
+        if (end && *end == '\0' && n >= 0 && n <= 1000000) return (int)n;
+    }
+    return IRON_BORROW_CACHE_MIN_FUNCS;
 }
 
 void iron_borrow_cache_config_set_dir(const char *dir) {
@@ -352,9 +367,10 @@ struct Iron_BorrowCache {
     uint32_t generation;
 };
 
-Iron_BorrowCache *iron_borrow_cache_open(bool in_memory) {
+Iron_BorrowCache *iron_borrow_cache_open(bool in_memory, int funcs) {
     if (g_disabled) return NULL;
     if (!in_memory && !g_dir) return NULL;
+    if (!in_memory && funcs < iron_borrow_cache_min_funcs()) return NULL;
     Iron_BorrowCache *c = (Iron_BorrowCache *)calloc(1, sizeof(*c));
     if (!c) return NULL;
     c->in_memory = in_memory;

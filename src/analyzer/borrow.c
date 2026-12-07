@@ -269,7 +269,16 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
      * reads the stamps of what the function calls. No rule reads another
      * function's result while it runs, so without one the order does not
      * matter and no key is computed. */
-    Iron_BorrowCache *cache = iron_borrow_cache_open(in_memory);
+    clock_t open_started = trace ? clock() : 0;
+    int bodies = 0;
+    for (int u = 0; u < result->count; u++) {
+        const Iron_BorrowFunc *fn = &result->funcs[u];
+        if (fn->stamp != IRON_BORROW_STAMP_FOREIGN && !fn->library &&
+            (fn->decl->kind == IRON_NODE_FUNC_DECL || fn->decl->kind == IRON_NODE_METHOD_DECL))
+            bodies++;
+    }
+    Iron_BorrowCache *cache = iron_borrow_cache_open(in_memory, bodies);
+    clock_t keys_started = trace ? clock() : 0;
     Iron_BorrowKeys *keys = cache ? iron_borrow_keys_build(program, result->funcs,
                                                            result->count, result->summaries,
                                                            arena) : NULL;
@@ -278,6 +287,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         cache = NULL;
     }
     result->cached = cache != NULL;
+    clock_t rules_started = trace ? clock() : 0;
     if (keys) {
         int groups = iron_borrow_keys_group_count(keys);
         for (int g = 0; g < groups && !cancel_requested(cancel_flag); g++) {
@@ -290,8 +300,10 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         for (int u = 0; u < result->count && !cancel_requested(cancel_flag); u++)
             check_unit(result, u, program, arena, diags, cancel_flag, NULL, NULL);
     }
+    clock_t close_started = trace ? clock() : 0;
     iron_borrow_keys_free(keys);
     iron_borrow_cache_close(cache);
+    clock_t close_done = trace ? clock() : 0;
 
     /* Reported in declaration order, whatever order they were found in. */
     for (int u = 0; u < result->count; u++) {
@@ -299,13 +311,20 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         for (int i = 0; i < fn->log->count; i++) emit(fn, arena, diags, &fn->log->items[i]);
         fn->log = NULL;
     }
+    clock_t reach_started = trace ? clock() : 0;
     iron_borrow_reach(program, result, arena, diags, cancel_flag);
 
-    if (trace)
-        fprintf(stderr, "borrow-check: %.3f ms (summaries %.3f ms), %d analyzed, %d loaded\n",
-                (double)(clock() - started) * 1000.0 / (double)CLOCKS_PER_SEC,
-                (double)(infer_done - infer_started) * 1000.0 / (double)CLOCKS_PER_SEC,
-                result->analyzed, result->loaded);
+    if (trace) {
+#define BORROW_MS(a, b) ((double)((b) - (a)) * 1000.0 / (double)CLOCKS_PER_SEC)
+        clock_t done = clock();
+        fprintf(stderr, "borrow-check: %.3f ms (summaries %.3f ms), %d analyzed, %d loaded; "
+                "table read %.3f, keys %.3f, rules %.3f, table write %.3f, reach %.3f ms\n",
+                BORROW_MS(started, done), BORROW_MS(infer_started, infer_done),
+                result->analyzed, result->loaded, BORROW_MS(open_started, keys_started),
+                BORROW_MS(keys_started, rules_started), BORROW_MS(rules_started, close_started),
+                BORROW_MS(close_started, close_done), BORROW_MS(reach_started, done));
+#undef BORROW_MS
+    }
     return result;
 }
 
