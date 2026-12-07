@@ -3054,8 +3054,9 @@ shortest chain of calls to a function that is not verified with that
 function's first failure. Then come the totals for the package, the
 vendored code and the part of the standard library the program uses, how
 many of the verified functions of each are fully verified, and the foreign
-boundary: how many functions of the runtime and how many `extern`
-functions the package's own code can reach.
+boundary: how many functions of the runtime (built-in functions such as
+`println` included) and how many `extern` functions the package's own code
+can reach.
 
 ```text
 foreign     getpid      src/main.iron:1
@@ -3073,7 +3074,7 @@ package: 4 verified, 1 vouched, 1 unverified, 1 foreign
 standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
 package: 2 of 4 verified functions are fully verified
 standard library: 2 of 2 verified functions are fully verified
-foreign boundary: the package reaches 0 runtime functions and 1 extern functions
+foreign boundary: the package reaches 1 runtime functions and 1 extern functions
 cache: 10 analyzed, 0 loaded
 ```
 
@@ -3086,9 +3087,12 @@ loaded from the stored results (section 10.4).
 `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `stamp`, its
 `enforcement`, its `summary` in the syntax of the hint (`none` for the
-default), the first failure, if any, `fully_verified`, and
-`unverified_path` where there is one; the totals and the two counts follow
-as `totals`, `fully_verified` and `foreign_boundary`. This is how a package
+default), the first failure, if any, `fully_verified`,
+`unverified_path` where there is one, and `foreign`, the names of the
+functions without an Iron body it calls itself; the totals and the two
+counts follow as `totals`, `fully_verified` and `foreign_boundary`, whose
+`functions` names each function of the boundary with its `kind`
+(`runtime` or `extern`). This is how a package
 that has the checker off finds what would have to change before turning it
 on.
 
@@ -3790,8 +3794,18 @@ vouched; a function with no Iron body is outside the claim. A call reaches:
   in the program and every function that writes a lambda, with the same
   number of parameters.
 
-Calls the compiler inserts (a `drop` or `copy` block, `to_string()` in an
-interpolation, an operator method) are not followed.
+Calls the compiler inserts count as well: `to_string()` in an
+interpolation, a deferred call, the `drop` block of a value whose scope
+ends or that is overwritten, the `copy` block of a value that is copied,
+and `hash` and `equals` of the key of a `Map` or a `Set`. For the last
+three there is no call in the source, so a function is taken to reach the
+blocks of every type one of its expressions has, looking through fields,
+elements, payloads and handles. That may be more than what runs, never
+less. The error is then reported at the first such expression:
+
+```text
+error[E0381]: the compiler runs `Res.drop` for a value used here, and it can reach `bad_read`, which is not verified
+```
 
 With `"strict"`, a call in the package's own code that can reach a function
 that is not verified is an error at the call (`E0381`). The message names

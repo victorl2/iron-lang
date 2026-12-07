@@ -14,6 +14,7 @@
 #include "diagnostics/diagnostics.h"
 #include "stb_ds.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static Iron_Arena    arena;
@@ -280,6 +281,49 @@ void test_standard_library_is_never_enforced(void) {
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_OFF, iron_borrow_mode_for_file("stdlib/list.iron"));
 }
 
+/* ── The whole matrix ────────────────────────────────────────────────────── */
+
+/* Every combination of project default (the manifest key or the flag),
+ * path rule, object hint and function hint, against the rule stated in the
+ * manual: the function's hint, else its object's, decides; `noborrow`
+ * vouches and switches enforcement off; `borrow` raises the mode of the
+ * file to at least `on`; with no hint the file's mode stands, which is the
+ * longest path rule that matches, else the default. */
+void test_matrix_of_default_path_object_and_function_hints(void) {
+    static const char *const HINT[] = { "", "//iron:borrow\n", "//iron:noborrow\n" };
+    static const Iron_BorrowMode MODE[] = { IRON_BORROW_OFF, IRON_BORROW_ON, IRON_BORROW_STRICT };
+    int checked = 0;
+    for (int def = 0; def < 3; def++)
+    for (int path = 0; path < 4; path++)        /* 0: no rule for the file */
+    for (int oh = 0; oh < 3; oh++)
+    for (int fh = 0; fh < 3; fh++) {
+        char src[512];
+        snprintf(src, sizeof(src),
+                 "%sobject T {\n    val x: Int\n    %sfunc m() -> Int { return self.x }\n}\n"
+                 "%sfunc f() {}\n", HINT[oh], HINT[fh], HINT[fh]);
+        iron_borrow_config_reset();
+        Iron_Program *pr = parse_file(src, "vendor/lib/a.iron");
+        TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+        iron_borrow_config_set_default(MODE[def]);
+        if (path > 0) TEST_ASSERT_TRUE(iron_borrow_config_add_path("vendor/", MODE[path - 1]));
+        Iron_BorrowMode base = path > 0 ? MODE[path - 1] : MODE[def];
+        for (int method = 0; method < 2; method++) {
+            int hint = (method && fh == 0) ? oh : fh;
+            Iron_BorrowMode want = hint == 2 ? IRON_BORROW_OFF
+                                 : (hint == 1 && base == IRON_BORROW_OFF) ? IRON_BORROW_ON : base;
+            Iron_BorrowEnforcement e = iron_borrow_enforcement(
+                pr, method ? find_method(pr, "T", "m") : find_func(pr, "f"));
+            char what[96];
+            snprintf(what, sizeof(what), "default %d path %d object %d function %d %s", def, path,
+                     oh, fh, method ? "method" : "function");
+            TEST_ASSERT_EQUAL_INT_MESSAGE(want, e.mode, what);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(hint == 2, e.vouched, what);
+            checked++;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(216, checked);
+}
+
 void test_reset_restores_the_default(void) {
     iron_borrow_config_set_default(IRON_BORROW_STRICT);
     iron_borrow_config_add_path("vendor/", IRON_BORROW_ON);
@@ -306,6 +350,7 @@ int main(void) {
     RUN_TEST(test_path_rule_argument);
     RUN_TEST(test_vendored_declaration_follows_its_path_rule_and_its_hint);
     RUN_TEST(test_standard_library_is_never_enforced);
+    RUN_TEST(test_matrix_of_default_path_object_and_function_hints);
     RUN_TEST(test_reset_restores_the_default);
     return UNITY_END();
 }

@@ -1,0 +1,1 @@
+error[E0381]: `cleanup` can reach `bad_read`, which is not verified

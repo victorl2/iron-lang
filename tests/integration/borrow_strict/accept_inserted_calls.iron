@@ -1,0 +1,58 @@
+-- Accepted under strict: the calls the compiler inserts (`drop`, `copy`,
+-- `hash` and `equals` of a Map key, `to_string()` of an interpolation, a
+-- deferred call) all reach verified code.
+object Res {
+    val id: Int
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+object Tag {
+    val id: Int
+    copy {
+        println("copy {self.id}")
+    }
+    readonly func to_string() -> String {
+        return "tag {self.id}"
+    }
+}
+
+object Pt impl Hashable {
+    val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x
+        }
+        return false
+    }
+}
+
+-- Not verified, but only the key of a Map is hashed and compared.
+//iron:noborrow
+object Odd impl Hashable {
+    val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        return false
+    }
+}
+
+func done() {
+    println("done")
+}
+
+func main() {
+    defer done()
+    val r = Res(1)
+    val a = Tag(1)
+    val b = a
+    var seen = Map[Pt, Int]()
+    seen.put(Pt(3), 4)
+    println("{r.id} {a} {b} {seen.len()}")
+}

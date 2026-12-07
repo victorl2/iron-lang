@@ -215,7 +215,7 @@ package: 4 verified, 1 vouched, 1 unverified, 1 foreign
 standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
 package: 2 of 4 verified functions are fully verified
 standard library: 2 of 2 verified functions are fully verified
-foreign boundary: the package reaches 0 runtime functions and 1 extern functions
+foreign boundary: the package reaches 1 runtime functions and 1 extern functions
 cache: 10 analyzed, 0 loaded
 ```
 
@@ -297,7 +297,8 @@ reaches unverified code.
 A strict package whose `--report-borrow` says every verified function is
 fully verified has no path from its own code to Iron code the checker
 rejected. What remains outside is C code and what you vouched for; the
-`foreign boundary` line of the report counts the former.
+`foreign boundary` line of the report counts the former, and
+`--report-borrow=json` names each function of it.
 
 ## Libraries
 

@@ -1,0 +1,32 @@
+-- Strict: a Map hashes and compares its keys with the key type's methods.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Pt impl Hashable {
+    pub val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x + bad_read()
+        }
+        return false
+    }
+}
+
+-- @file: src/main.iron
+func main() {
+    var seen = Map[Pt, Int]()
+    seen.put(Pt(1), 2)
+    println("{seen.len()}")
+}

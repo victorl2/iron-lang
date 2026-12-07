@@ -270,6 +270,63 @@ void test_strict_through_an_interface_and_a_value(void) {
     TEST_ASSERT_TRUE(value);
 }
 
+/* ── Calls the compiler inserts ──────────────────────────────────────────── */
+
+/* A second file of the dependency: types whose blocks reach `bad_read`.
+ * (`hash` and `equals` of a Map key need the standard library: they are in
+ * tests/integration/borrow_strict.) */
+#define BLOCKS                                                               \
+    "-- @file: dep/blocks.iron\n"                                            \
+    "pub object Res {\n    pub val id: Int\n"                                \
+    "    drop {\n        println(\"{bad_read()}\")\n    }\n}\n"               \
+    "pub object Tag {\n    pub val id: Int\n"                                \
+    "    copy {\n        println(\"{bad_read()}\")\n    }\n}\n"               \
+    "pub object Holder {\n    pub val res: Res\n    pub val n: Int\n}\n"      \
+    "pub object Label {\n    pub val id: Int\n"                              \
+    "    pub readonly func to_string() -> String {\n        return \"{bad_read()}\"\n    }\n}\n" \
+    "pub object Calm {\n    pub val id: Int\n"                               \
+    "    drop {\n        println(\"calm\")\n    }\n}\n"                        \
+    "-- @file: src/main.iron\n"
+
+void test_inserted_calls_count_for_fully_verified(void) {
+    Iron_BorrowResult *res = analyze_mode(
+        BLOCKS
+        "func dropped() -> Int {\n    val r = Res(1)\n    return r.id\n}\n"
+        "func copied() -> Int {\n    val a = Tag(1)\n    val b = a\n    return b.id\n}\n"
+        "func in_field(h: Holder) -> Int {\n    return h.n\n}\n"
+        "func in_list(hs: [Holder?]) -> Int {\n    return hs.len()\n}\n"
+        "func shown(l: Label) -> String {\n    return \"{l}\"\n}\n"
+        "func deferred() {\n    defer bad_read()\n}\n"
+        "func calm() -> Int {\n    val c = Calm(1)\n    return c.id\n}\n",
+        IRON_BORROW_OFF);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("Res.drop -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "dropped")->unverified_path);
+    TEST_ASSERT_EQUAL_STRING("Tag.copy -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "copied")->unverified_path);
+    TEST_ASSERT_EQUAL_STRING("Res.drop -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "in_field")->unverified_path);
+    TEST_ASSERT_FALSE(find(res, "in_list")->fully_verified);
+    TEST_ASSERT_EQUAL_STRING("Label.to_string -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "shown")->unverified_path);
+    TEST_ASSERT_FALSE(find(res, "deferred")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "calm")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "Calm.drop")->fully_verified);
+}
+
+void test_strict_reports_an_inserted_call_once(void) {
+    analyze_mode(
+        BLOCKS
+        "func dropped() -> Int {\n    val r = Res(1)\n    val s = Res(2)\n"
+        "    return r.id + s.id\n}\n",
+        IRON_BORROW_STRICT);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    const Iron_Diagnostic *d = first_code(IRON_ERR_BORROW_STRICT_CALL);
+    TEST_ASSERT_EQUAL_STRING("the compiler runs `Res.drop` for a value used here, and it can reach "
+                             "`bad_read`, which is not verified", d->message);
+    TEST_ASSERT_EQUAL_STRING("src/main.iron", d->span.filename);
+}
+
 void test_vouched_caller_is_not_checked(void) {
     analyze_mode("//iron:noborrow\nfunc b() -> Int {\n    return deep()\n}\n", IRON_BORROW_STRICT);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
@@ -307,7 +364,14 @@ void test_report(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"fully_verified\": {\"package\": 3, \"vendor\": 0, \"stdlib\": 0}"), json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
-        "\"foreign_boundary\": {\"runtime\": 0, \"extern\": 1}"), json);
+        "\"foreign_boundary\": {\"runtime\": 0, \"extern\": 1, "
+        "\"functions\": [{\"name\": \"getpid\", \"kind\": \"extern\"}]}"), json);
+    /* What a function calls there itself. */
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"foreign\": [\"getpid\"]"), json);
+    TEST_ASSERT_EQUAL_INT(1, find(res, "pid")->foreign_call_count);
+    TEST_ASSERT_EQUAL_INT(0, find(res, "a")->foreign_call_count);
+    TEST_ASSERT_EQUAL_INT(1, res->foreign_count);
+    TEST_ASSERT_TRUE(res->foreign[0].is_extern);
     free(json);
 }
 
@@ -325,6 +389,8 @@ int main(void) {
     RUN_TEST(test_strict_accepts_verified_vouched_and_foreign);
     RUN_TEST(test_strict_does_not_repeat_an_enforced_failure);
     RUN_TEST(test_strict_through_an_interface_and_a_value);
+    RUN_TEST(test_inserted_calls_count_for_fully_verified);
+    RUN_TEST(test_strict_reports_an_inserted_call_once);
     RUN_TEST(test_vouched_caller_is_not_checked);
     RUN_TEST(test_report);
     return UNITY_END();
