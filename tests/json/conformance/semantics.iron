@@ -497,7 +497,10 @@ func repeated_span_validation(t: Tally) {
     val matched = "a".repeat(512)
     for lane in [128, 159, 160, 191, 192, 223, 224, 255, 256, 287, 288, 319, 320] {
         val changed = "a".repeat(lane) + "b" + "a".repeat(511 - lane)
-        ok(t, "span difference at {lane}", json_matching_prefix(matched.bytes(), changed.bytes()) == lane,
+        ok(t, "span difference at {lane}", json_matching_prefix(matched.bytes(), changed.bytes(), 0) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 1) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 17) == lane and
+           json_matching_prefix(matched.bytes(), changed.bytes(), 31) == lane,
            "the first unequal byte selects the last reusable checkpoint")
     }
     val nested = "[".repeat(63) + "false" + "]".repeat(63)

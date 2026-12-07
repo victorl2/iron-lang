@@ -811,7 +811,7 @@ object JsonValidatedSpans {
         if limit < 128 { return (0, UInt64(0)) }
         val left = prior.slice(0, limit)
         val right = here.slice(0, limit)
-        val same = json_matching_prefix(left, right)
+        val same = json_matching_prefix(left, right, pos)
         if same < 128 { return (0, UInt64(0)) }
         val last = previous + same
         var i = 0
@@ -872,7 +872,7 @@ func Json.flat_string_grammar(strings: UInt64, commas: UInt64, colons: UInt64, g
 // final tail can be left for the caller to validate at its next checkpoint.
 //iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
 //iron:noinline
-func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
+func json_matching_prefix(left: Bytes, right: Bytes, offset: Int) -> Int {
     if left.len() != right.len() or left.len() < 128 { return 0 }
     if (U8x128.load(left, 0) != U8x128.load(right, 0)).any() { return 0 }
     var same = 128
@@ -880,6 +880,9 @@ func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
     // positions only in the group that differs.
     val n = left.len()
     if Target.has(CpuFeature.Avx2) and n >= 192 {
+        // Overlap the verified prefix by up to 31 bytes so every following
+        // destination load starts at a 32-byte document offset.
+        same -= offset & 31
         val end = UInt64(n - 192)
         while UInt64(same) <= end {
             val first = U8x32.load(left, same) ^ U8x32.load(right, same)
