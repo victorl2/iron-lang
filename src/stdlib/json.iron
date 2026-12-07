@@ -1334,6 +1334,13 @@ func Json.number_end(text: String, start: Int) -> Int {
     return p
 }
 
+// One comparison to resume, including the next group of array elements.
+object JsonEqualPair {
+    val a: Json
+    val b: Json
+    val start: Int
+}
+
 // Fixed, signed or unsigned decimal fields observed in a numeric row.
 object JsonRowNumber {
     val start: Int
@@ -2561,11 +2568,11 @@ patch object Json {
     /// as for lookups); an Int and a Float are equal when they have exactly
     /// the same numeric value. Works without recursion.
     readonly func equals(other: Json) -> Bool {
-        var xs: [Json] = [self]
-        var ys: [Json] = [other]
-        while xs.len() > 0 {
-            val a = xs.pop()
-            val b = ys.pop()
+        var pending = [JsonEqualPair(self, other, 0)]
+        while pending.len() > 0 {
+            val pair = pending.pop()
+            val a = pair.a
+            val b = pair.b
             match a.node {
                 JsonNode.Null -> {
                     if not b.is_null() {
@@ -2620,9 +2627,17 @@ patch object Json {
                             if ax.len() != bx.len() {
                                 return false
                             }
-                            for i in range(ax.len()) {
-                                xs.push(ax[i])
-                                ys.push(bx[i])
+                            // Keep a bounded group of siblings on the work stack.
+                            // Comparing two flat arrays then uses constant spare space.
+                            var end = ax.len()
+                            if end - pair.start > 64 {
+                                end = pair.start + 64
+                                pending.push(JsonEqualPair(a, b, end))
+                            }
+                            var i = pair.start
+                            while i < end {
+                                pending.push(JsonEqualPair(ax[i], bx[i], 0))
+                                i += 1
                             }
                         }
                         else -> return false
@@ -2640,8 +2655,7 @@ patch object Json {
                                 if not bm.has(k) {
                                     return false
                                 }
-                                xs.push(ao.values[i])
-                                ys.push(bo.values[bm.get(k)])
+                                pending.push(JsonEqualPair(ao.values[i], bo.values[bm.get(k)], 0))
                             }
                         }
                         else -> return false

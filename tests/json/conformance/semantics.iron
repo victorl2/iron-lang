@@ -366,15 +366,32 @@ func tape_word_pages(t: Tally) {
     ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native reader")
 }
 
+func array_equality(t: Tally) {
+    for changed in [0, 63, 64, 65, 129] {
+        val a = Json.array()
+        val b = Json.array()
+        for i in range(130) {
+            a.push(Json.int(i))
+            b.push(Json.float(Float(i)))
+        }
+        ok(t, "grouped array numeric equality {changed}", a.equals(b), "all 130 values agree")
+        b.set_at(changed, Json.int(-1))
+        ok(t, "grouped array difference {changed}", not a.equals(b), "the changed element is visited")
+    }
+}
+
 func limits(t: Tally) {
-    val max = 67108864
-    val fits = " ".repeat(max - 2) + "[]"
-    val r1 = Json.parse(fits)
-    ok(t, "64 MiB fits", r1.error == 0, "a document of exactly 64 MiB is accepted: {r1.error_message}")
-    val r2 = Json.parse(fits + " ")
-    ok(t, "64 MiB + 1", r2.error == 4002, "one byte more is too large: {r2.error}")
-    val r3 = Json.parse_with(fits + " ", JsonLimits(512, -1))
-    ok(t, "no size limit", r3.error == 0, "bytes -1 removes the limit: {r3.error_message}")
+    // Release the size-limit fixture before exercising deeply indented output.
+    {
+        val max = 67108864
+        val fits = " ".repeat(max - 2) + "[]"
+        val r1 = Json.parse(fits)
+        ok(t, "64 MiB fits", r1.error == 0, "a document of exactly 64 MiB is accepted: {r1.error_message}")
+        val r2 = Json.parse(fits + " ")
+        ok(t, "64 MiB + 1", r2.error == 4002, "one byte more is too large: {r2.error}")
+        val r3 = Json.parse_with(fits + " ", JsonLimits(512, -1))
+        ok(t, "no size limit", r3.error == 0, "bytes -1 removes the limit: {r3.error_message}")
+    }
     val r4 = Json.parse_with("[[1]]", JsonLimits(0, -1))
     ok(t, "depth 0", r4.error == 4001, "a depth limit below 1 behaves as 1: {r4.error}")
     -- Depth limits above the maximum are clamped to it.
@@ -502,6 +519,7 @@ func main() {
     writer_boundaries(t)
     vector_stage_two(t)
     tape_word_pages(t)
+    array_equality(t)
     limits(t)
     built_deep(t)
     large(t)
