@@ -30,8 +30,9 @@
  * (`await last.handle`, `await jobs[i]`). Such a place is followed like a
  * Box in a field; a second `await` or `take()` under the same name is
  * E0325 here too. An element is followed when its
- * index is an integer literal or a local binding, and is forgotten when
- * that binding gets a new value. When the place is inside a local value
+ * index is an integer literal, a local binding or `+`, `-`, `*` over those
+ * (`jobs[i + 1]`), and is forgotten when a binding it names gets a new
+ * value. When the place is inside a local value
  * that no closure mentions and whose address is never taken, only a call
  * or a write that names that local can change it, so it is kept across the
  * others, and across a `spawn`.
@@ -43,7 +44,8 @@
  * used.
  *
  * A client of the flow engine (borrow_flow.h). What it does not follow,
- * and so does not report: an element whose index is computed, a handle
+ * and so does not report: an element whose index is computed by anything
+ * but that arithmetic, a handle
  * returned by a call, and a lambda kept by a function value or by a
  * callee without a summary. */
 
@@ -230,11 +232,22 @@ static const Iron_Node *index_step(const Iron_Node *x, bool *many) {
     return found;
 }
 
-/* An index this rule can tell from another: an integer literal, or a local
- * binding that no closure can change. */
+/* `a + b`, `a - b`, `a * b`: arithmetic that has one value for the same
+ * operands. */
+static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
+    if (index->kind != IRON_NODE_BINARY) return NULL;
+    const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)index;
+    if (b->is_string_concat || !b->left || !b->right) return NULL;
+    return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR) ? b : NULL;
+}
+
+/* An index this rule can tell from another: an integer literal, a local
+ * binding that no closure can change, or arithmetic over those. */
 static bool index_known(const Consume *c, const Iron_Node *index) {
     if (!index) return false;
     if (index->kind == IRON_NODE_INT_LIT) return ((const Iron_IntLit *)index)->value != NULL;
+    const Iron_BinaryExpr *arith = index_arith(index);
+    if (arith) return index_known(c, arith->left) && index_known(c, arith->right);
     if (index->kind != IRON_NODE_IDENT) return false;
     int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(index));
     return idx >= 0 && !(c->shared && test(c->shared, idx));
@@ -248,6 +261,10 @@ static bool same_index(const Iron_Node *a, const Iron_Node *b) {
         const char *x = ((const Iron_IntLit *)a)->value, *y = ((const Iron_IntLit *)b)->value;
         return x && y && strcmp(x, y) == 0;
     }
+    const Iron_BinaryExpr *p = index_arith(a), *q = index_arith(b);
+    if (p || q)
+        return p && q && p->op == q->op && same_index(p->left, q->left) &&
+               same_index(p->right, q->right);
     if (a->kind != IRON_NODE_IDENT) return false;
     Iron_FlowBinding x = iron_flow_ident_binding(a), y = iron_flow_ident_binding(b);
     return x.decl && iron_flow_binding_eq(x, y);
@@ -321,8 +338,7 @@ static void forget_slots(Consume *c, void *state, const Iron_Node *by) {
 static void forget_slots_of(Consume *c, void *state, Iron_FlowBinding root) {
     for (int i = 0; i < (int)arrlen(c->slots); i++) {
         const Iron_Node *index = c->slots[i].index;
-        bool indexes = index && index->kind == IRON_NODE_IDENT &&
-                       iron_flow_binding_eq(iron_flow_ident_binding(index), root);
+        bool indexes = index && mentions(index, root);
         if (indexes || iron_flow_binding_eq(c->slots[i].place.root, root))
             forget(c, state, c->locals + i);
     }
@@ -753,6 +769,26 @@ static bool local_place(const Consume *c, const Iron_Node *x) {
 }
 
 /* `jobs[i]`, `last.handle`: the text of a place for a message. */
+/* An index as it is written: `2`, `i`, `i + 1`. */
+static int index_text(const Iron_Node *index, char *buf, size_t cap) {
+    if (cap == 0) return 0;
+    const Iron_BinaryExpr *arith = index ? index_arith(index) : NULL;
+    if (arith) {
+        int n = index_text(arith->left, buf, cap);
+        if ((size_t)n < cap)
+            n += snprintf(buf + n, cap - (size_t)n, " %s ",
+                          arith->op == IRON_TOK_PLUS ? "+" : arith->op == IRON_TOK_MINUS ? "-" : "*");
+        if ((size_t)n < cap) n += index_text(arith->right, buf + n, cap - (size_t)n);
+        return (size_t)n < cap ? n : (int)cap - 1;
+    }
+    const char *text = !index ? "?"
+                     : index->kind == IRON_NODE_INT_LIT ? ((const Iron_IntLit *)index)->value
+                     : index->kind == IRON_NODE_IDENT   ? ((const Iron_Ident *)index)->name
+                                                        : "?";
+    int n = snprintf(buf, cap, "%s", text ? text : "?");
+    return (size_t)n < cap ? n : (int)cap - 1;
+}
+
 static const char *place_text(Consume *c, const Iron_Node *x) {
     char parts[IRON_FLOW_PLACE_MAX + 1][96];
     int count = 0;
@@ -764,12 +800,9 @@ static const char *place_text(Consume *c, const Iron_Node *x) {
                      ((const Iron_FieldAccess *)e)->field ? ((const Iron_FieldAccess *)e)->field : "?");
             e = ((const Iron_FieldAccess *)e)->object;
         } else {
-            const Iron_Node *index = ((const Iron_IndexExpr *)e)->index;
-            const char *text = !index ? "?"
-                             : index->kind == IRON_NODE_INT_LIT ? ((const Iron_IntLit *)index)->value
-                             : index->kind == IRON_NODE_IDENT   ? ((const Iron_Ident *)index)->name
-                                                                : "?";
-            snprintf(parts[count++], sizeof(parts[0]), "[%s]", text ? text : "?");
+            char text[80];
+            index_text(((const Iron_IndexExpr *)e)->index, text, sizeof(text));
+            snprintf(parts[count++], sizeof(parts[0]), "[%s]", text);
             e = ((const Iron_IndexExpr *)e)->object;
         }
     }
