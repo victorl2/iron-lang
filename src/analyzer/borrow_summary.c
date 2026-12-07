@@ -126,7 +126,7 @@ bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_Borr
 
 bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
     if (!s || slot < 0 || slot >= s->param_count) return false;
-    if (s->params[slot].restructures) return true;
+    if (s->params[slot].restructures || s->params[slot].writes) return true;
     for (int i = 0; i < s->param_count && slot < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
         if (i != slot && ((s->params[i].to_param >> slot) & 1u)) return true;
     return false;
@@ -140,7 +140,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
-            p->stale || p->calls)
+            p->stale || p->calls || p->writes || p->lent || p->replaces)
             return false;
     }
     return true;
@@ -271,6 +271,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         uint8_t direct = p->direct;
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
+        if (p->writes && !d->writes) { d->writes = true; changed = true; }
+        if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
         if (p->to_param & ~d->to_param) {
             if (!d->to_param)
@@ -374,6 +376,11 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         if (p->resets) text_add(&t, "resets(%s)", p->name);
         if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
+        if (p->writes) text_add(&t, "writes(%s)", p->name);
+        if (p->lent) text_add(&t, "result>%s", p->name);
+        for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+            if ((p->replaces >> j) & 1u)
+                text_add(&t, "replaces(%s>%s)", p->name, s->params[j].name);
     }
     for (int i = 0; i < s->shared_type_count; i++)
         text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
@@ -526,8 +533,8 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, escapes(a), restructures(a), resets(a), stale(a), "
-    "calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), "
+    "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, none";
 
 typedef struct {
@@ -755,6 +762,31 @@ static void read_item(Hint *h, const char *s, size_t len) {
             read_calls(h, arg, arg_len, s, shown);
             return;
         }
+        if (is_word(name, name_len, "replaces")) {
+            const char *mid = memchr(arg, '>', arg_len);
+            const char *from = arg, *to = mid ? mid + 1 : NULL;
+            size_t from_len = mid ? (size_t)(mid - arg) : 0;
+            size_t to_len = mid ? arg_len - from_len - 1 : 0;
+            if (mid) {
+                trim(&from, &from_len);
+                trim(&to, &to_len);
+            }
+            if (!mid || from_len == 0 || to_len == 0) {
+                hint_error(h, "name what is stored and where: replaces(a>self)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            int src = slot_of(h, from, from_len);
+            int dst = src >= 0 ? slot_of(h, to, to_len) : -1;
+            if (src >= 0 && dst >= 0 && dst < IRON_BORROW_SUMMARY_MAX_SLOTS)
+                sum->params[src].replaces |= (uint64_t)1 << dst;
+            return;
+        }
+        if (is_word(name, name_len, "writes")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].writes = true;
+            return;
+        }
         if (is_word(name, name_len, "globals")) {
             bool r = is_word(arg, arg_len, "r") || is_word(arg, arg_len, "rw");
             bool w = is_word(arg, arg_len, "w") || is_word(arg, arg_len, "rw");
@@ -796,6 +828,19 @@ static void read_item(Hint *h, const char *s, size_t len) {
         trim(&to, &to_len);
         if (from_len == 0 || to_len == 0) {
             hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
+            return;
+        }
+        if (is_word(from, from_len, "result") && !is_word(to, to_len, "result")) {
+            /* `result>a`: the result stands for `a`. */
+            if (!h->shape.has_result) {
+                char label[256];
+                hint_error(h, "only a function that returns a value has a result",
+                           "`//iron:summary` names `result`, but `%s` returns nothing",
+                           decl_label(&h->shape, label, sizeof(label)));
+                return;
+            }
+            int dst = slot_of(h, to, to_len);
+            if (dst >= 0) sum->params[dst].lent = true;
             return;
         }
         bool own = take_amp(&from, &from_len);

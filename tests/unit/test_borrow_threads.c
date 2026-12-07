@@ -400,6 +400,29 @@ void test_task_calls_a_function_that_writes_a_global(void) {
     TEST_ASSERT_TRUE(f->reason_span.line > 0);
 }
 
+void test_task_calls_a_function_whose_callee_assigns_a_field_of_a_global(void) {
+    expect_b7(
+        "object Tally {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n    func bump() {\n        self.n = self.n + 1\n    }\n}\n"
+        "var tally = Tally(0)\n"
+        "func tick() {\n    tally.bump()\n}\n"
+        "func f() {\n"
+        "    val t = spawn(\"w\") {\n        tick()\n        return 0\n    }\n"
+        "    tick()\n"
+        "    await t\n"
+        "}\n",
+        IRON_ERR_BORROW_GLOBAL_RACE,
+        "task `w` calls `tick`, which writes the global `tally` without a lock");
+    /* A counter of its own is nobody else's. */
+    expect_verified(
+        "object Tally {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n    func bump() {\n        self.n = self.n + 1\n    }\n}\n"
+        "func tick() -> Int {\n    var mine = Tally(0)\n    mine.bump()\n    return mine.n\n}\n"
+        "func f() {\n"
+        "    val t = spawn(\"w\") {\n        return tick()\n    }\n"
+        "    val n = tick()\n"
+        "    await t\n"
+        "}\n");
+}
+
 void test_task_calls_a_function_that_reads_a_written_global(void) {
     expect_b7("func f() -> Int {\n"
               "    val t = spawn(\"t\") {\n"
@@ -543,6 +566,7 @@ int main(void) {
     RUN_TEST(test_global_used_outside_a_task_is_not_this_rule);
     RUN_TEST(test_parallel_for_reads_a_written_global);
     RUN_TEST(test_task_calls_a_function_that_writes_a_global);
+    RUN_TEST(test_task_calls_a_function_whose_callee_assigns_a_field_of_a_global);
     RUN_TEST(test_task_calls_a_function_that_reads_a_written_global);
     RUN_TEST(test_task_calls_the_function_that_reads_it_itself);
     RUN_TEST(test_task_calls_a_reader_of_globals_nobody_writes);

@@ -52,7 +52,7 @@ func Mutex.new[T](value: T) -> Mutex[T] {}
 -- a guard cannot be returned, stored or moved, so it never outlives its
 -- lock, and that form would make every value read through the guard look
 -- like a pointer into the lock.
-//iron:summary self>result
+//iron:summary self>result, result>self
 func Mutex.lock[T]() -> MutexGuard[T] {}
 
 -- guard.get() -> T   (receiver-form)
@@ -62,5 +62,5 @@ func MutexGuard.get[T]() -> T {}
 
 -- guard.set(value: T)   (receiver-form)
 -- Writes the guarded value while the lock is held.
-//iron:summary value>self
+//iron:summary value>self, replaces(value>self)
 func MutexGuard.set[T](value: T) {}

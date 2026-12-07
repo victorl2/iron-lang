@@ -192,6 +192,12 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             iron_borrow_call_order_infer(x.nodes[i].decl,
                                          iron_borrow_summary_mut(table, x.nodes[i].decl));
 
+    /* A setter that replaces all its receiver held: read off the body too. */
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (x.nodes[i].body)
+            iron_borrow_replaces_infer(x.nodes[i].decl,
+                                       iron_borrow_summary_mut(table, x.nodes[i].decl), program);
+
     /* What is declared, or default, is known from the start. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++) join_sigs(&x, i, arena, NULL);
 
