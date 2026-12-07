@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as directory:
         sys.exit("objdump or llvm-objdump is required to inspect the native JSON scanner")
     assembly = subprocess.check_output([objdump, "-d", work / "scan"], text=True)
 
-native_functions = {"validate_blocks", "validate_blocks_impl", "validate_string_bytes", "matching_prefix"}
+native_functions = {"validate_blocks", "validate_blocks_impl", "validate_string_bytes", "matching_prefix", "object_string_tail"}
 checked = set()
 current = None
 for line in assembly.splitlines():
@@ -58,7 +58,7 @@ if checked != native_functions:
 # directly so an unchanged importing application cannot accidentally pass.
 functions = (
     ("json", ("ascii_run", "ascii_stop", "utf8_run", "utf8_width", "string_end",
-              "simple_string_tail", "plain_hex_quad", "validate_blocks", "validate_blocks_impl",
+              "simple_string_tail", "object_string_tail", "plain_hex_quad", "validate_blocks", "validate_blocks_impl",
               "validate_string_bytes", "reuse_strategy", "validated_match",
               "object_strings_worthwhile", "string_object_depth", "complete_word_atoms", "matching_prefix",
               "restore_span", "flat_string_grammar")),

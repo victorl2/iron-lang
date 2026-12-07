@@ -491,6 +491,37 @@ func Json.simple_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
     return base
 }
 
+// Skip runs of simple ASCII in object strings, including newline escapes.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func json_object_string_tail(data: Bytes, start: Int, var string_carry: UInt64) -> Int {
+    val n = data.len()
+    if n <= 64 { return start }
+    var base = start
+    val end = UInt64(n - 64)
+    while UInt64(base) < end {
+        if UInt64(base + 1) > end { return base }
+        val block = U8x64.load(data, base)
+        val following = U8x64.load(data, base + 1)
+        // A complete newline escape contains neither a quote nor a control byte.
+        // An earlier backslash in a longer run stays visible to the full validator.
+        val stops = ((block - 32 >= 96) | (block == 34) |
+                     ((block == 92) & (following != 110))).bits()
+        if stops == 0 {
+            base += 64
+            continue
+        }
+        val lane = stops.trailing_zeros() & 63
+        val at = base + lane
+        if block[lane] == 34 {
+            string_carry = 0
+            return at + 1
+        }
+        return Json.simple_string_tail(data, at, string_carry)
+    }
+    return base
+}
+
 enum JsonBlockGrammar {
     General, StringObjects, RepeatedContainers, RepeatedSpans,
 }
@@ -847,6 +878,35 @@ func json_matching_prefix(left: Bytes, right: Bytes) -> Int {
     if left.len() != right.len() or left.len() < 128 { return 0 }
     if (U8x128.load(left, 0) != U8x128.load(right, 0)).any() { return 0 }
     var same = 128
+    // Check 192 bytes with one reduction on AVX2. Extract mismatch
+    // positions only in the group that differs.
+    val n = left.len()
+    if Target.has(CpuFeature.Avx2) and n >= 192 {
+        val end = UInt64(n - 192)
+        while UInt64(same) <= end {
+            val first = U8x32.load(left, same) ^ U8x32.load(right, same)
+            val second = U8x32.load(left, same + 32) ^ U8x32.load(right, same + 32)
+            val third = U8x32.load(left, same + 64) ^ U8x32.load(right, same + 64)
+            val fourth = U8x32.load(left, same + 96) ^ U8x32.load(right, same + 96)
+            val fifth = U8x32.load(left, same + 128) ^ U8x32.load(right, same + 128)
+            val sixth = U8x32.load(left, same + 160) ^ U8x32.load(right, same + 160)
+            val differences = first | second | third | fourth | fifth | sixth
+            if not (differences == 0).all() {
+                val first_mask = (first != 0).bits()
+                if first_mask != 0 { return same + first_mask.trailing_zeros() }
+                val second_mask = (second != 0).bits()
+                if second_mask != 0 { return same + 32 + second_mask.trailing_zeros() }
+                val third_mask = (third != 0).bits()
+                if third_mask != 0 { return same + 64 + third_mask.trailing_zeros() }
+                val fourth_mask = (fourth != 0).bits()
+                if fourth_mask != 0 { return same + 96 + fourth_mask.trailing_zeros() }
+                val fifth_mask = (fifth != 0).bits()
+                if fifth_mask != 0 { return same + 128 + fifth_mask.trailing_zeros() }
+                return same + 160 + (sixth != 0).bits().trailing_zeros()
+            }
+            same += 192
+        }
+    }
     val final = left.len() - 64
     while UInt64(same) <= UInt64(final) {
         val diff = (U8x64.load(left, same) != U8x64.load(right, same)).bits()
@@ -931,12 +991,27 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         val non_ascii_or_slash = ((block >= 128) | (block == 92)).bits()
         val pending = escape_carry | utf8_carry
         if string_carry != 0 and (pending | raw_quotes | control | non_ascii_or_slash) == 0 {
-            base = Json.simple_string_tail(data, base + 64, string_carry)
+            if objects_only and Target.has(CpuFeature.Avx2) {
+                base = json_object_string_tail(data, base + 64, string_carry)
+            } else {
+                base = Json.simple_string_tail(data, base + 64, string_carry)
+            }
             continue
         }
         var escaped: UInt64 = 0
         if (pending | non_ascii_or_slash) != 0 {
-            if not json_validate_string_bytes(text, data, non_ascii_or_slash, base, escape_carry, utf8_carry, last_unicode, escaped) { return 0 }
+            // E1..EF (except ED) accepts every pair of continuation bytes.
+            // Other leads and escapes use their full range and surrogate checks.
+            val continuation = ((block & 192) == 128).bits()
+            val ordinary_three = (((block - 225) < 15) & (block != 237)).bits()
+            if checked_spans and escape_carry == 0 and (continuation | ordinary_three) == non_ascii_or_slash {
+                val needed = utf8_carry | (ordinary_three << 1) | (ordinary_three << 2)
+                if continuation != needed { return 0 }
+                utf8_carry = (ordinary_three >> 63) | (ordinary_three >> 62)
+            } elif not json_validate_string_bytes(text, data, non_ascii_or_slash, base,
+                                                  escape_carry, utf8_carry, last_unicode, escaped) {
+                return 0
+            }
         }
 
         val quotes = raw_quotes & ~escaped

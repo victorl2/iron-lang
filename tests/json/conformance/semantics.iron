@@ -461,6 +461,33 @@ func repeated_span_validation(t: Tally) {
        Json.validate("[  " + row + separator + row + following) and
        not Json.validate("[  " + row + separator + invalid_row + following),
        "a long ASCII string cannot carry unchecked hex digits into a resumed block")
+    -- Exercise block carries at a known byte offset, including a fallback
+    -- from the common three-byte case to a restricted or escaped character.
+    val utf8_tail = "x".repeat(70) + "\"]"
+    val continuation = String.from_byte(128)
+    val bad_surrogate = String.from_byte(237) + String.from_byte(160) + continuation
+    for lane in [60, 61, 62, 63, 64, 65] {
+        val head = "[\"" + "a".repeat(lane - 2)
+        val normal = head + "中é中😀\\n" + utf8_tail
+        val missing = head + String.from_byte(228) + continuation + "x" + utf8_tail
+        val stray = head + "中" + continuation + utf8_tail
+        val restricted = head + "中" + bad_surrogate + utf8_tail
+        ok(t, "three-byte UTF-8 at {lane}",
+           json_validate_blocks_impl(normal, 3, JsonBlockGrammar.RepeatedSpans) == 1 and
+           json_validate_blocks_impl(missing, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(stray, 3, JsonBlockGrammar.RepeatedSpans) == 0 and
+           json_validate_blocks_impl(restricted, 3, JsonBlockGrammar.RepeatedSpans) == 0,
+           "ordinary leads, split continuations, an escape and a restricted lead")
+    }
+    ok(t, "repeated document UTF-8", Json.validate(member + "\"next\":\"中😀é中\"}]") and
+       not Json.validate(member + "\"next\":\"中" + bad_surrogate + "\"}]"),
+       "the public validator checks UTF-8 in a final object member")
+    val matched = "a".repeat(512)
+    for lane in [128, 159, 160, 191, 192, 223, 224, 255, 256, 287, 288, 319, 320] {
+        val changed = "a".repeat(lane) + "b" + "a".repeat(511 - lane)
+        ok(t, "span difference at {lane}", json_matching_prefix(matched.bytes(), changed.bytes()) == lane,
+           "the first unequal byte selects the last reusable checkpoint")
+    }
     val nested = "[".repeat(63) + "false" + "]".repeat(63)
     ok(t, "span fallback at depth 64", Json.validate_with(prefix + nested + "]", JsonLimits(64, -1)) and
        not Json.validate_with(prefix + nested + "]", JsonLimits(63, -1)),
