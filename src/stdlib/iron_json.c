@@ -1112,6 +1112,42 @@ static void json_remember_text(JsonBuilder *state, const uint8_t *source, size_t
     if (decoded->heap.flags & 1u) iron_string_retain(&entry->decoded);
 }
 
+/* With 24 readable bytes, decode an entire inline ASCII string or return
+ * the first exceptional byte for the general decoder to resume at. */
+static inline bool json_inline_string(const uint8_t *p, size_t start, size_t *next, Iron_String *result) {
+    uint64_t chunks[3] = {0};
+    size_t at = start;
+    for (unsigned k = 0; k < 3; ++k) {
+        uint64_t word;
+        memcpy(&word, p + at, 8);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        word = __builtin_bswap64(word);
+#endif
+        uint64_t stop_bits = json_special8(word);
+        if (stop_bits) {
+            unsigned lane = (unsigned)__builtin_ctzll(stop_bits) >> 3;
+            at += lane;
+            if (p[at] == '"') {
+                chunks[k] = word & ~(UINT64_MAX << (8 * lane));
+                *result = (Iron_String){0};
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+                for (unsigned j = 0; j <= k; ++j) chunks[j] = __builtin_bswap64(chunks[j]);
+#endif
+                memcpy(result->sso.data, chunks, sizeof(chunks));
+                result->sso.len = (uint8_t)(at - start);
+                if (result->sso.len < IRON_STRING_SSO_MAX) result->heap.flags = IRON_STRING_JSON_PLAIN;
+                *next = at + 1;
+                return true;
+            }
+            break;
+        }
+        chunks[k] = word;
+        at += 8;
+    }
+    *next = at;
+    return false;
+}
+
 static bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
                                   Iron_Optional_Iron_JsonBuildContext_ handle, Iron_String *result) {
     const size_t n = (size_t)bytes.len, quote = (size_t)*position;
@@ -1123,36 +1159,10 @@ static bool json_read_string_into(Iron_View_uint8_t bytes, int64_t *position,
     uint32_t hash = 0;
     int64_t stop;
     if (n - start >= 24) {
-        /* Decode a complete inline ASCII string without an allocation, a
-         * variable-size copy, or a second search for its closing quote. */
-        uint64_t chunks[3] = {0};
-        size_t at = start;
-        for (unsigned k = 0; k < 3; ++k) {
-            uint64_t word;
-            memcpy(&word, p + at, 8);
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-            word = __builtin_bswap64(word);
-#endif
-            uint64_t stop_bits = json_special8(word);
-            if (stop_bits) {
-                unsigned lane = (unsigned)__builtin_ctzll(stop_bits) >> 3;
-                at += lane;
-                if (p[at] == '"') {
-                    chunks[k] = word & ~(UINT64_MAX << (8 * lane));
-                    *result = (Iron_String){0};
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-                    for (unsigned j = 0; j <= k; ++j) chunks[j] = __builtin_bswap64(chunks[j]);
-#endif
-                    memcpy(result->sso.data, chunks, sizeof(chunks));
-                    result->sso.len = (uint8_t)(at - start);
-                    if (result->sso.len < IRON_STRING_SSO_MAX) result->heap.flags = IRON_STRING_JSON_PLAIN;
-                    *position = (int64_t)(at + 1);
-                    return true;
-                }
-                break;
-            }
-            chunks[k] = word;
-            at += 8;
+        size_t at;
+        if (json_inline_string(p, start, &at, result)) {
+            *position = (int64_t)at;
+            return true;
         }
         if (n >= JSON_TEXT_MIN_INPUT && n - start >= 256 && handle.has_value) {
             text_owner = json_builder(handle);

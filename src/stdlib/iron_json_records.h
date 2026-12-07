@@ -189,11 +189,7 @@ static bool json_record_learn(JsonRecordLayout *layout, const Iron_Json *value, 
     if (layout->used == JSON_RECORD_NODES || level > 8)
         return false;
     JsonRecordNode *node = &layout->nodes[layout->used++];
-    node->kind = (uint8_t)value->node.tag;
-    node->count = 0;
-    node->prefix_length = 0;
-    node->has_heap_keys = 0;
-    node->repeated_text = 0;
+    *node = (JsonRecordNode){.kind = (uint8_t)value->node.tag};
     if (value->node.tag == Iron_JsonNode_TAG_Obj) {
         node->object = value->node.data.Obj._0;
         if (!node->object || node->object->keys.count < 0 || node->object->keys.count > 32 ||
@@ -307,12 +303,12 @@ static size_t json_record_learn_prefixes(JsonRecordLayout *layout, JsonRecordNod
     return json_record_skip(s, n, pos);
 }
 
-static inline bool json_record_prefix_matches(const uint8_t *s, size_t available, const JsonRecordNode *child) {
-    unsigned len = child->prefix_length;
+static inline bool json_record_match_bytes(const uint8_t *s, size_t available, const uint8_t *expected,
+                                           unsigned len, uint64_t first, uint64_t last) {
     if (!len || available < len)
         return false;
     if (len <= 8 && available >= 8) {
-        uint64_t u, v = child->first_word;
+        uint64_t u, v = first;
         memcpy(&u, s, 8);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         return !((u ^ v) >> (8 * (8 - len)));
@@ -321,19 +317,20 @@ static inline bool json_record_prefix_matches(const uint8_t *s, size_t available
 #endif
     }
     if (len >= 8 && len <= 16) {
-        uint64_t a, b = child->first_word, c, d = child->last_word;
+        uint64_t a, b = first, c, d = last;
         memcpy(&a, s, 8);
         memcpy(&c, s + len - 8, 8);
         return !((a ^ b) | (c ^ d));
     }
-    return !memcmp(s, child->prefix, len);
+    return !memcmp(s, expected, len);
 }
 
 static inline int64_t json_record_member(JsonRecordLayout *layout, const JsonRecordNode *obj,
                                          const JsonRecordNode *child, unsigned j, size_t p) {
     if (p >= layout->length)
         return -1;
-    if (json_record_prefix_matches(layout->bytes + p, layout->length - p, child))
+    if (json_record_match_bytes(layout->bytes + p, layout->length - p, child->prefix,
+                                child->prefix_length, child->first_word, child->last_word))
         return (int64_t)(p + child->prefix_length);
     p = json_record_skip_space(layout->bytes, layout->length, p);
     if (p == layout->length || layout->bytes[p++] != (j ? ',' : '{'))
@@ -576,6 +573,8 @@ static bool json_record_value(JsonRecordLayout *layout, const JsonRecordNode *no
     }
 }
 
+#include "iron_json_record_program.h"
+
 /* Once a container establishes a run of records, compile its last example
  * into this bounded stack layout. A layout mismatch, an unsupported nesting
  * shape or unusual punctuation hands the current record back at its first
@@ -608,6 +607,8 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
         return next;
     if (next - start <= 32768)
         json_record_learn_prefixes(&layout, layout.nodes, (size_t)start, 0);
+    JsonRecordProgram program;
+    bool have_program = json_program_prepare(&layout, &program, (size_t)start);
     size_t pos = (size_t)next, n = (size_t)data.len;
     while (pos < n && data.ptr[pos] == (keys ? '"' : '{')) {
         size_t at = pos;
@@ -628,9 +629,13 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
             }
         }
         Iron_Json value;
-        bool ok = layout.nodes[0].repeated_text
+        bool ok = have_program && json_program_parse(&layout, &program, &at, depth, &value);
+        if (!ok) {
+            layout.pending_count = 0;
+            ok = layout.nodes[0].repeated_text
                       ? json_record_with_literals(&layout, layout.nodes, &at, depth, &value)
                       : json_record_object(&layout, layout.nodes, &at, depth, &value);
+        }
         if (!ok) {
             json_drop_string(&key);
             break;

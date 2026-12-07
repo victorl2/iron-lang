@@ -340,6 +340,58 @@ func learned_records(t: Tally) {
     ok(t, "record layout enforces nesting limits", limited.error != 0, "nested objects still consume depth")
 }
 
+func compiled_records(t: Tally) {
+    val long_key = "a member name that owns heap storage"
+    val long_value = "a value that outlives the source text"
+    val start = "\{\"a\":true,\"b\":null,\"c\":4,\"s\":\"abc\",\"payload\":\{\"id\":1,\"id\":2,\"{long_key}\":"
+    val finish = ",\"xy\":\{\"x\":-0.0,\"y\":21}},\"items\":[1,2]}"
+    val row = start + Json.str(long_value).to_string() + finish
+    val prefix = "[" + (row + ",").repeat(55)
+    var retained = Json.null()
+    var keys: [String] = []
+    var values: [Json] = []
+    {
+        val changed = start + "\"new\\u0000value\"" + finish
+        val result = Json.parse(prefix + changed + "," + row + "]")
+        val a = result.value.at(42)
+        val b = result.value.at(43)
+        val payload = a.get("payload")
+        retained = b.get("payload").get("xy")
+        ok(t, "compiled records preserve each duplicate key", result.error == 0 and payload.len() == 4 and
+           payload.key_at(0) == "id" and payload.key_at(1) == "id" and payload.get("id").int_or(0) == 2,
+           "both independently stored member slots remain in source order")
+        ok(t, "compiled records decode current strings and numbers", result.value.at(55).get("payload").get(long_key).string_or("").byte_len() == 9
+           and retained.get("x").float_or(1.0).to_bits() == 0x8000000000000000,
+           "an escaped NUL and negative zero in the final eager DOM")
+        payload.get("xy").set("y", Json.int(99))
+        a.get("items").push(Json.int(3))
+        match payload.node {
+            JsonNode.Obj(o) -> {
+                keys = o.keys.take()
+                values = o.values.take()
+            }
+            else -> {}
+        }
+        ok(t, "compiled records preserve nested mutation isolation", retained.get("y").int_or(0) == 21 and
+           b.get("items").len() == 2 and values[3].get("y").int_or(0) == 99, "a sibling and detached lists")
+    }
+    keys.push("extra")
+    values.push(Json.int(4))
+    retained.set("extra", Json.bool(true))
+    ok(t, "compiled record members survive the document", keys[2] == long_key and values[2].string_or("") == long_value and
+       keys.len() == 5 and values.len() == 5 and retained.get("extra").bool_or(false), "independent page and string ownership")
+    val rewritten = "\{ \"a\":true,\"b\":null,\"c\":4,\"s\":\{\"different\":2},\"payload\":false,\"items\":[[1]]}"
+    val varied = parsed(prefix + rewritten + "," + row + "]")
+    ok(t, "compiled record falls back at changed punctuation and types", varied.at(55).get("s").get("different").int_or(0) == 2 and
+       varied.at(55).get("items").at(0).at(0).int_or(0) == 1 and varied.at(56).get("payload").get("id").int_or(0) == 2, "a mixed row followed by an unchanged row")
+    val broken = Json.parse(prefix + start + "\"broken\\q\"" + finish + "]")
+    ok(t, "compiled record reports the bad escape in a partial row", broken.error != 0 and broken.offset >= prefix.byte_len() + start.byte_len(),
+       "the unfinished eager object can release every initialized member")
+    val limited = Json.parse_with(prefix + row + "]", JsonLimits(3, -1))
+    ok(t, "compiled nested records enforce depth", limited.error == 4001, "the innermost fixed object consumes depth")
+}
+
+
 func contextual_objects(t: Tally) {
     val left = "\{\"identifier\":1,\"city\":\"Recife\",\"city\":\"Lima\"}"
     val right = "\{\"identifier\":2,\"point\":\{\"x\":-0.0},\"name\":\"right\"}"
@@ -764,6 +816,7 @@ func main() {
     nested_numeric_runs(t)
     learned_records(t)
     record_scalars(t)
+    compiled_records(t)
     contextual_objects(t)
     repeated_flat_records(t)
     repeated_nested_objects(t)
