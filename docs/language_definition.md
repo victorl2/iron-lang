@@ -2975,6 +2975,8 @@ as an error.
 
 #### 6.9.1 Turning it on
 
+Strict reachability includes instance methods added to primitive types.
+
 There are three switches, from the most to the least specific:
 
 | Switch | Where | Effect |
