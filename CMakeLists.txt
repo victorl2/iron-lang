@@ -1824,6 +1824,17 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 120
         PASS_REGULAR_EXPRESSION "borrow_stdlib_gate OK")
 
+    # The checker against existing code: the fixtures written to show a
+    # memory error must be rejected as traps.txt says, and every program
+    # that passes `ironc check` must be accepted, bar rejections.txt (#970).
+    add_test(NAME test_borrow_corpora
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_borrow_corpora PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
+        PASS_REGULAR_EXPRESSION "borrow_corpora OK")
+
     add_test(NAME test_local_ci_contract
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_local_ci_contract.py
