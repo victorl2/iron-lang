@@ -2934,6 +2934,12 @@ A handle can be awaited once (`E0325`). Its `take()` method transfers the
 right to await to a new handle. This lets a function return a handle or
 store it in a field or a list. For example, `jobs.push(h.take())` moves a
 handle into a `[Task[Int]]` list and `await jobs.pop()` collects its result.
+Handles in a list or in fields are separate handles: `await jobs[0]` and
+`await jobs[1]` await two tasks, and so does `await jobs[i]` in a loop
+whose `i` is the variable of a `range` loop or is only increased by a
+constant between awaits. Where the compiler cannot tell two elements
+apart (a computed index, two index variables, a list changed in between)
+it treats them as the same handle.
 Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
 the initializer of a `val` or `var`, or as a statement (its result is then
 discarded and the task is never awaited). A bound spawn (`val h = spawn`)

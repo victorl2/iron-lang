@@ -1,0 +1,17 @@
+-- @expected-error: E0325
+-- Removing an element moves the others: index 0 now holds the handle that
+-- was awaited at index 1.
+func start(i: Int) -> Task[Int] {
+    var h = spawn("job") { return i }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(1))
+    jobs.push(start(2))
+    val a = await jobs[1]
+    jobs.remove(0)
+    val b = await jobs[0]
+    println("{a} {b}")
+}

@@ -1,0 +1,21 @@
+-- @expected-error: E0325
+-- The index does not change between iterations, so the second iteration
+-- awaits the element the first one awaited.
+func start(i: Int) -> Task[Int] {
+    var h = spawn("job") { return i }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(1))
+    jobs.push(start(2))
+    var i = 0
+    var n = 0
+    var total = 0
+    while n < 2 {
+        total += await jobs[i]
+        n += 1
+    }
+    println("{total}")
+}

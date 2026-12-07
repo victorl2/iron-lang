@@ -13,6 +13,7 @@
 #include "analyzer/concurrency.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
+#include "lexer/lexer.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@ static inline bool iron_cancel_requested(const _Atomic bool *flag) {
 
 typedef struct {
     Iron_Arena    *arena;
+    const char   **aw_unstable; /* stb_ds: bindings a lambda or task assigns */
     Iron_DiagList *diags;
 
     /* Names of variables local to the current parallel-for body.
@@ -832,26 +834,135 @@ static void walk_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) {
  * declaring a binding makes it a fresh handle) and reports an await of a
  * handle in that set. */
 
+/* A handle is tracked as a place: a root binding followed by fields and
+ * indices, written as a string. An index is one of
+ *
+ *     [#3]   an integer literal
+ *     [$i]   the current value of the binding `i`
+ *     [!i]   some value `i` had earlier and cannot have now: `i` has only
+ *            been incremented since, or is the variable of a `range` loop
+ *            in a later iteration
+ *     [?]    unknown
+ *
+ * Two places overlap unless they differ in a field name, in two integer
+ * literals, or in `[$i]` against `[!i]` of the same binding. So awaiting
+ * `jobs[0]` and `jobs[1]`, or `jobs[i]` once per iteration, is accepted,
+ * and anything not provably distinct is treated as the same handle. */
 typedef struct {
-    const char **names;   /* stb_ds: handles that may have been awaited */
+    const char **names;   /* stb_ds: places that may have been awaited */
     bool         dead;    /* the path has returned */
 } AwaitState;
 
 typedef struct { Iron_Node *key; bool value; } AwaitReported;
 
+/* Length of the root name of a place. */
+static size_t aw_root_len(const char *p) {
+    size_t n = 0;
+    while (p[n] && p[n] != '.' && p[n] != '[') n++;
+    return n;
+}
+
+static bool aw_root_is(const char *p, const char *root) {
+    size_t n = aw_root_len(p);
+    return strlen(root) == n && strncmp(p, root, n) == 0;
+}
+
+/* Length of the component starting at p ('.' or '['), 0 at the end. */
+static size_t aw_comp_len(const char *p) {
+    if (!*p) return 0;
+    size_t n = 1;
+    if (p[0] == '[') {
+        while (p[n] && p[n] != ']') n++;
+        return p[n] ? n + 1 : n;
+    }
+    while (p[n] && p[n] != '.' && p[n] != '[') n++;
+    return n;
+}
+
+static bool aw_overlap(const char *a, const char *b) {
+    size_t ra = aw_root_len(a), rb = aw_root_len(b);
+    if (ra != rb || strncmp(a, b, ra) != 0) return false;
+    a += ra; b += rb;
+    for (;;) {
+        size_t la = aw_comp_len(a), lb = aw_comp_len(b);
+        if (la == 0 || lb == 0) return true;      /* one contains the other */
+        if (a[0] != b[0]) return true;            /* field against index: unknown */
+        if (a[0] == '.') {
+            if (la != lb || strncmp(a, b, la) != 0) return false;
+        } else {
+            char ka = a[1], kb = b[1];
+            bool same_text = la == lb && strncmp(a + 2, b + 2, la - 2) == 0;
+            if (ka == '#' && kb == '#' && !same_text) return false;
+            if (((ka == '$' && kb == '!') || (ka == '!' && kb == '$')) && same_text)
+                return false;
+        }
+        a += la; b += lb;
+    }
+}
+
 static bool aw_has(const AwaitState *s, const char *n) {
     for (ptrdiff_t i = 0; i < arrlen(s->names); i++)
-        if (strcmp(s->names[i], n) == 0) return true;
+        if (aw_overlap(s->names[i], n)) return true;
     return false;
 }
 
 static void aw_add(AwaitState *s, const char *n) {
-    if (!aw_has(s, n)) arrput(s->names, n);
+    for (ptrdiff_t i = 0; i < arrlen(s->names); i++)
+        if (strcmp(s->names[i], n) == 0) return;
+    arrput(s->names, n);
 }
 
-static void aw_remove(AwaitState *s, const char *n) {
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++)
-        if (strcmp(s->names[i], n) == 0) { arrdelswap(s->names, i); return; }
+/* Forget every place rooted at the binding `root`. */
+static void aw_remove(AwaitState *s, const char *root) {
+    for (ptrdiff_t i = arrlen(s->names) - 1; i >= 0; i--)
+        if (aw_root_is(s->names[i], root)) arrdelswap(s->names, i);
+}
+
+/* The places rooted at `root`, removed from the state (stb_ds array). */
+static const char **aw_take_root(AwaitState *s, const char *root) {
+    const char **out = NULL;
+    for (ptrdiff_t i = arrlen(s->names) - 1; i >= 0; i--)
+        if (aw_root_is(s->names[i], root)) {
+            arrput(out, s->names[i]);
+            arrdelswap(s->names, i);
+        }
+    return out;
+}
+
+/* Rewrite the indices that name the binding `var`: `[$var]` becomes
+ * `[!var]` when `earlier` (its value moved on to one it has not had), and
+ * both become `[?]` otherwise (its value is no longer known). */
+static void aw_index_changed(ConcurrencyCtx *ctx, AwaitState *s, const char *var,
+                             bool earlier) {
+    size_t vl = strlen(var);
+    for (ptrdiff_t i = 0; i < arrlen(s->names); i++) {
+        const char *p = s->names[i];
+        if (!strchr(p, '[')) continue;
+        size_t len = strlen(p);
+        char *out = (char *)iron_arena_alloc(ctx->arena, len + 1, 1);
+        if (!out) continue;
+        size_t o = 0;
+        bool changed = false;
+        const char *q = p;
+        size_t rl = aw_root_len(q);
+        memcpy(out, q, rl); o += rl; q += rl;
+        for (size_t cl; (cl = aw_comp_len(q)) != 0; q += cl) {
+            bool names_var = q[0] == '[' && (q[1] == '$' || q[1] == '!') &&
+                             cl == vl + 3 && strncmp(q + 2, var, vl) == 0;
+            if (!names_var) { memcpy(out + o, q, cl); o += cl; continue; }
+            if (earlier) {
+                if (q[1] == '$') changed = true;
+                out[o++] = '['; out[o++] = '!';
+                memcpy(out + o, var, vl); o += vl;
+                out[o++] = ']';
+            } else {
+                changed = true;
+                out[o++] = '['; out[o++] = '?'; out[o++] = ']';
+            }
+        }
+        out[o] = '\0';
+        if (changed) s->names[i] = out;
+    }
 }
 
 static AwaitState aw_copy(const AwaitState *s) {
@@ -874,18 +985,119 @@ static void aw_join(AwaitState *dst, const AwaitState *src) {
 static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     AwaitReported **reported);
 
+/* A parameter or a binding declared in a function body: only this body
+ * changes it (a global may be changed by any call). */
+static bool aw_is_local(const Iron_Symbol *sym) {
+    if (!sym) return false;
+    if (sym->sym_kind == IRON_SYM_PARAM) return true;
+    if (sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node) return false;
+    switch ((int)sym->decl_node->kind) {
+        case IRON_NODE_VAL_DECL: return !((Iron_ValDecl *)sym->decl_node)->is_global;
+        case IRON_NODE_VAR_DECL: return !((Iron_VarDecl *)sym->decl_node)->is_global;
+        case IRON_NODE_FOR:      return true;
+        default:                 return false;
+    }
+}
+
+/* Append the place text of `n` to buf; false if `n` is not a place. */
+static bool aw_place_text(ConcurrencyCtx *ctx, Iron_Node *n, char *buf, size_t cap, size_t *len) {
+    if (!n) return false;
+    const char *piece = NULL;
+    char idx[160];
+    switch ((int)n->kind) {
+        case IRON_NODE_IDENT:
+            piece = ((Iron_Ident *)n)->name;
+            break;
+        case IRON_NODE_FIELD_ACCESS: {
+            Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
+            if (!aw_place_text(ctx, fa->object, buf, cap, len)) return false;
+            snprintf(idx, sizeof(idx), ".%s", fa->field ? fa->field : "");
+            piece = idx;
+            break;
+        }
+        case IRON_NODE_INDEX: {
+            Iron_IndexExpr *ie = (Iron_IndexExpr *)n;
+            if (!aw_place_text(ctx, ie->object, buf, cap, len)) return false;
+            Iron_Node *ix = ie->index;
+            const char *v = NULL;
+            char kind = '?';
+            if (ix && ix->kind == IRON_NODE_INT_LIT) { kind = '#'; v = ((Iron_IntLit *)ix)->value; }
+            else if (ix && ix->kind == IRON_NODE_IDENT && aw_is_local(((Iron_Ident *)ix)->resolved_sym)) {
+                kind = '$';
+                v = ((Iron_Ident *)ix)->name;
+            }
+            /* A lambda or a task may assign it at a time this walk does
+             * not see. */
+            for (ptrdiff_t k = 0; kind == '$' && v && k < arrlen(ctx->aw_unstable); k++)
+                if (strcmp(ctx->aw_unstable[k], v) == 0) v = NULL;
+            if (v && strlen(v) < sizeof(idx) - 4 && !strpbrk(v, "[]."))
+                snprintf(idx, sizeof(idx), "[%c%s]", kind, v);
+            else
+                snprintf(idx, sizeof(idx), "[?]");
+            piece = idx;
+            break;
+        }
+        default:
+            return false;
+    }
+    if (!piece) return false;
+    size_t pl = strlen(piece);
+    if (*len + pl + 1 > cap) return false;
+    memcpy(buf + *len, piece, pl + 1);
+    *len += pl;
+    return true;
+}
+
 static void aw_consume(ConcurrencyCtx *ctx, Iron_Node *handle, Iron_Node *n,
                        AwaitState *s, AwaitReported **reported) {
     const char *h = expr_ident_name(handle);
     if (!h) return;
-    if (aw_has(s, h) && hmgeti(*reported, n) < 0) {
+    char buf[512];
+    size_t len = 0;
+    const char *place = h;   /* too long to describe: the whole root */
+    if (aw_place_text(ctx, handle, buf, sizeof(buf), &len))
+        place = iron_arena_strdup(ctx->arena, buf, len);
+    if (!place) return;
+    if (aw_has(s, place) && hmgeti(*reported, n) < 0) {
         hmput(*reported, n, true);
         char msg[256];
         snprintf(msg, sizeof(msg),
                  "handle '%s' may already have been awaited or moved", h);
         emit_err(ctx, IRON_ERR_AWAIT_TWICE, n->span, msg);
     }
-    aw_add(s, h);
+    aw_add(s, place);
+}
+
+/* The elements under the binding `root` may have been moved or replaced:
+ * which index holds which handle is no longer known. */
+static void aw_root_disturbed(ConcurrencyCtx *ctx, AwaitState *s, const char *root) {
+    for (ptrdiff_t i = 0; i < arrlen(s->names); i++) {
+        const char *p = s->names[i];
+        if (!aw_root_is(p, root) || !strchr(p, '[')) continue;
+        char *out = (char *)iron_arena_alloc(ctx->arena, strlen(p) + 1, 1);
+        if (!out) continue;
+        size_t o = aw_root_len(p);
+        memcpy(out, p, o);
+        const char *q = p + o;
+        for (size_t cl; (cl = aw_comp_len(q)) != 0; q += cl) {
+            if (q[0] == '[') { memcpy(out + o, "[?]", 3); o += 3; }
+            else { memcpy(out + o, q, cl); o += cl; }
+        }
+        out[o] = '\0';
+        s->names[i] = out;
+    }
+}
+
+/* A value handed to a call, or the receiver of a method, may be changed by
+ * it: an index that names the binding is no longer known, and neither is
+ * the position of the handles under it. */
+static void aw_arg_may_change(ConcurrencyCtx *ctx, Iron_Node *arg, AwaitState *s) {
+    if (!arg) return;
+    if (arg->kind == IRON_NODE_UNARY) arg = ((Iron_UnaryExpr *)arg)->operand;
+    const char *root = expr_ident_name(arg);
+    if (!root) return;
+    aw_root_disturbed(ctx, s, root);
+    if (arg->kind == IRON_NODE_IDENT) aw_index_changed(ctx, s, root, false);
 }
 
 static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
@@ -906,6 +1118,7 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
         case IRON_NODE_CALL: {
             Iron_CallExpr *c = (Iron_CallExpr *)n;
             for (int i = 0; i < c->arg_count; i++) aw_expr(ctx, c->args[i], s, reported);
+            for (int i = 0; i < c->arg_count; i++) aw_arg_may_change(ctx, c->args[i], s);
             break;
         }
         case IRON_NODE_METHOD_CALL: {
@@ -913,6 +1126,10 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             aw_expr(ctx, mc->object, s, reported);
             if (mc->is_task_take) aw_consume(ctx, mc->object, n, s, reported);
             for (int i = 0; i < mc->arg_count; i++) aw_expr(ctx, mc->args[i], s, reported);
+            for (int i = 0; i < mc->arg_count; i++) aw_arg_may_change(ctx, mc->args[i], s);
+            if (!mc->is_task_take && !(mc->method && (strcmp(mc->method, "len") == 0 ||
+                                                      strcmp(mc->method, "is_empty") == 0)))
+                aw_arg_may_change(ctx, mc->object, s);
             break;
         }
         case IRON_NODE_INTERP_STRING: {
@@ -947,23 +1164,66 @@ static void aw_block(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
     aw_stmt(ctx, n, s, reported);
 }
 
+static bool aw_positive_literal(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_INT_LIT) return false;
+    const char *v = ((Iron_IntLit *)n)->value;
+    if (!v || !*v) return false;
+    bool nonzero = false;
+    for (const char *c = v; *c; c++) {
+        if (*c == '_') continue;
+        if (*c < '0' || *c > '9') return false;
+        if (*c != '0') nonzero = true;
+    }
+    return nonzero;
+}
+
+/* `i += 1` or `i = i + 1` with a positive literal: `i` takes a value it
+ * has not had since it was last set any other way. */
+static bool aw_is_increment(Iron_AssignStmt *as, const char *name) {
+    if (as->op == IRON_TOK_PLUS_ASSIGN) return aw_positive_literal(as->value);
+    if (as->op != IRON_TOK_ASSIGN || !as->value || as->value->kind != IRON_NODE_BINARY)
+        return false;
+    Iron_BinaryExpr *b = (Iron_BinaryExpr *)as->value;
+    if (b->op != IRON_TOK_PLUS) return false;
+    Iron_Node *var = b->left, *lit = b->right;
+    if (var && var->kind == IRON_NODE_INT_LIT) { var = b->right; lit = b->left; }
+    return var && var->kind == IRON_NODE_IDENT && ((Iron_Ident *)var)->name &&
+           strcmp(((Iron_Ident *)var)->name, name) == 0 && aw_positive_literal(lit);
+}
+
+/* `for i in range(...)`: the variable has a different value in each
+ * iteration. */
+static bool aw_is_range_loop(Iron_ForStmt *fs) {
+    if (!fs || fs->var_name2 || !fs->iterable || fs->iterable->kind != IRON_NODE_CALL)
+        return false;
+    Iron_CallExpr *c = (Iron_CallExpr *)fs->iterable;
+    return c->callee && c->callee->kind == IRON_NODE_IDENT &&
+           ((Iron_Ident *)c->callee)->name &&
+           strcmp(((Iron_Ident *)c->callee)->name, "range") == 0 &&
+           (c->arg_count == 1 || c->arg_count == 2);
+}
+
 /* Each iteration binds new values, even when a loop variable shadows an
- * already consumed handle. Its state never escapes into the enclosing block. */
+ * already consumed handle. Its state never escapes into the enclosing block.
+ * `later` marks the simulated second iteration: an index naming the
+ * variable of a `range` loop then refers to an earlier value. */
 static void aw_loop_body(ConcurrencyCtx *ctx, Iron_Node *loop, Iron_Node *body,
-                         AwaitState *s, AwaitReported **reported) {
+                         AwaitState *s, AwaitReported **reported, bool later) {
     Iron_ForStmt *fs = loop->kind == IRON_NODE_FOR ? (Iron_ForStmt *)loop : NULL;
     const char *names[] = {fs ? fs->var_name : NULL, fs ? fs->var_name2 : NULL};
-    bool outer[2] = { false, false };
+    const char **outer[2] = { NULL, NULL };
+    bool range = aw_is_range_loop(fs);
     for (int i = 0; i < 2; i++) {
         if (!names[i]) continue;
-        outer[i] = aw_has(s, names[i]);
-        aw_remove(s, names[i]);
+        outer[i] = aw_take_root(s, names[i]);
+        aw_index_changed(ctx, s, names[i], later && range);
     }
     aw_block(ctx, body, s, reported);
     for (int i = 0; i < 2; i++) {
         if (!names[i]) continue;
-        if (outer[i]) aw_add(s, names[i]);
-        else aw_remove(s, names[i]);
+        aw_remove(s, names[i]);
+        for (ptrdiff_t k = 0; k < arrlen(outer[i]); k++) aw_add(s, outer[i][k]);
+        arrfree(outer[i]);
     }
 }
 
@@ -978,7 +1238,7 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
              * `h`). */
             Iron_Block *b = (Iron_Block *)n;
             const char **shadowed = NULL;
-            bool *was = NULL;
+            const char ***was = NULL;
             for (int i = 0; i < b->stmt_count; i++) {
                 Iron_Node *st = b->stmts[i];
                 const char *dn = NULL;
@@ -990,17 +1250,27 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     for (ptrdiff_t k = 0; k < arrlen(shadowed); k++)
                         if (strcmp(shadowed[k], dn) == 0) { seen = true; break; }
                     if (!seen) {
+                        /* The outer binding's places come back when the
+                         * block ends; until the declaration they are still
+                         * the outer ones, so they stay in the state too. */
+                        const char **saved = NULL;
+                        for (ptrdiff_t k = 0; k < arrlen(s->names); k++)
+                            if (aw_root_is(s->names[k], dn)) arrput(saved, s->names[k]);
                         arrput(shadowed, dn);
-                        arrput(was, aw_has(s, dn));
+                        arrput(was, saved);
                     }
                 }
                 aw_stmt(ctx, st, s, reported);
             }
-            if (!s->dead) {
-                for (ptrdiff_t k = 0; k < arrlen(shadowed); k++) {
-                    if (was[k]) aw_add(s, shadowed[k]);
-                    else aw_remove(s, shadowed[k]);
+            for (ptrdiff_t k = 0; k < arrlen(shadowed); k++) {
+                if (!s->dead) {
+                    aw_remove(s, shadowed[k]);
+                    for (ptrdiff_t j = 0; j < arrlen(was[k]); j++) aw_add(s, was[k][j]);
+                    /* The inner binding is gone: an index naming it is
+                     * not the outer binding of that name. */
+                    aw_index_changed(ctx, s, shadowed[k], false);
                 }
+                arrfree(was[k]);
             }
             arrfree(shadowed);
             arrfree(was);
@@ -1009,25 +1279,39 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)n;
             aw_expr(ctx, vd->init, s, reported);
-            if (vd->name) aw_remove(s, vd->name);   /* a fresh binding */
+            if (vd->name) {   /* a fresh binding */
+                aw_remove(s, vd->name);
+                aw_index_changed(ctx, s, vd->name, false);
+            }
             break;
         }
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)n;
             aw_expr(ctx, vd->init, s, reported);
-            if (vd->name) aw_remove(s, vd->name);
+            if (vd->name) {
+                aw_remove(s, vd->name);
+                aw_index_changed(ctx, s, vd->name, false);
+            }
             break;
         }
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *sp = (Iron_SpawnStmt *)n;
-            if (sp->handle_name) aw_remove(s, sp->handle_name);
+            if (sp->handle_name) {
+                aw_remove(s, sp->handle_name);
+                aw_index_changed(ctx, s, sp->handle_name, false);
+            }
             break;
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
             aw_expr(ctx, as->value, s, reported);
             const char *t = expr_ident_name(as->target);
-            if (t && as->target && as->target->kind == IRON_NODE_IDENT) aw_remove(s, t);
+            if (t && as->target && as->target->kind == IRON_NODE_IDENT) {
+                aw_remove(s, t);
+                aw_index_changed(ctx, s, t, aw_is_increment(as, t));
+            } else if (t) {
+                aw_root_disturbed(ctx, s, t);
+            }
             break;
         }
         case IRON_NODE_RETURN:
@@ -1090,17 +1374,29 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                 aw_expr(ctx, ((Iron_ForStmt *)n)->iterable, s, reported);
                 body = ((Iron_ForStmt *)n)->body;
             }
+            /* The loop's own variables hide outer bindings of the same
+             * name: an index that named one is not known inside. */
+            if (n->kind == IRON_NODE_FOR) {
+                Iron_ForStmt *fs = (Iron_ForStmt *)n;
+                if (fs->var_name) aw_index_changed(ctx, s, fs->var_name, false);
+                if (fs->var_name2) aw_index_changed(ctx, s, fs->var_name2, false);
+            }
             /* Two passes: the second iteration sees handles the first
              * awaited. The loop may also run zero times. */
             AwaitState it = aw_copy(s);
             it.dead = false;
-            aw_loop_body(ctx, n, body, &it, reported);
+            aw_loop_body(ctx, n, body, &it, reported, false);
             AwaitState it2 = aw_copy(&it);
             it2.dead = false;
             aw_join(&it2, s);
-            aw_loop_body(ctx, n, body, &it2, reported);
+            aw_loop_body(ctx, n, body, &it2, reported, true);
             aw_join(s, &it);
             aw_join(s, &it2);
+            if (n->kind == IRON_NODE_FOR) {
+                Iron_ForStmt *fs = (Iron_ForStmt *)n;
+                if (fs->var_name) aw_index_changed(ctx, s, fs->var_name, false);
+                if (fs->var_name2) aw_index_changed(ctx, s, fs->var_name2, false);
+            }
             arrfree(it.names);
             arrfree(it2.names);
             break;
@@ -1115,10 +1411,41 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
     }
 }
 
+typedef struct {
+    Iron_Visitor    base;
+    ConcurrencyCtx *ctx;
+    int             depth;   /* lambdas and task bodies entered */
+} AwUnstableScan;
+
+static bool aw_unstable_visit(Iron_Visitor *v, Iron_Node *node) {
+    AwUnstableScan *sc = (AwUnstableScan *)v;
+    if (node->kind == IRON_NODE_LAMBDA || node->kind == IRON_NODE_SPAWN) sc->depth++;
+    if (sc->depth > 0 && node->kind == IRON_NODE_ASSIGN) {
+        Iron_Node *t = ((Iron_AssignStmt *)node)->target;
+        if (t && t->kind == IRON_NODE_IDENT && ((Iron_Ident *)t)->name)
+            arrput(sc->ctx->aw_unstable, ((Iron_Ident *)t)->name);
+    }
+    return true;
+}
+
+static void aw_unstable_leave(Iron_Visitor *v, Iron_Node *node) {
+    AwUnstableScan *sc = (AwUnstableScan *)v;
+    if (node->kind == IRON_NODE_LAMBDA || node->kind == IRON_NODE_SPAWN) sc->depth--;
+}
+
 static void check_await_once(ConcurrencyCtx *ctx, Iron_Node *body) {
     AwaitState s = { NULL, false };
     AwaitReported *reported = NULL;
+    AwUnstableScan sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.base.visit_node = aw_unstable_visit;
+    sc.base.post_visit = aw_unstable_leave;
+    sc.ctx = ctx;
+    ctx->aw_unstable = NULL;
+    iron_ast_walk(body, &sc.base);
     aw_stmt(ctx, body, &s, &reported);
+    arrfree(ctx->aw_unstable);
+    ctx->aw_unstable = NULL;
     arrfree(s.names);
     hmfree(reported);
 }
