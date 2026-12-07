@@ -3,6 +3,7 @@
 typedef struct Iron_Json Iron_Json;
 typedef struct Iron_JsonObject Iron_JsonObject;
 typedef struct Iron___RcList__Json Iron___RcList__Json;
+typedef struct Iron_JsonBuildContext Iron_JsonBuildContext;
 typedef struct Iron_JsonNode Iron_JsonNode;
 
 typedef struct Iron_List_Iron_Json {
@@ -56,3 +57,11 @@ struct Iron_JsonObject {
 struct Iron___RcList__Json {
         Iron_List_Iron_Json items;
 };
+
+struct Iron_JsonBuildContext {
+        int64_t reserved;
+};
+
+typedef struct { Iron_JsonBuildContext* value; bool has_value; } Iron_Optional_Iron_JsonBuildContext_;
+
+typedef struct { Iron_JsonObject* value; bool has_value; } Iron_Optional_Iron_JsonObject_;

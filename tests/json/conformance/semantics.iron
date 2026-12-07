@@ -246,6 +246,44 @@ func writer_boundaries(t: Tally) {
     }
 }
 
+func retained_paged_pair() -> Json {
+    val doc = parsed("[" + "[12.75,-1],".repeat(35000) + "[1.5,9]]")
+    return doc.at(12000)
+}
+
+func parsed_page_ownership(t: Tally) {
+    val child = retained_paged_pair()
+    child.push(Json.str("after release"))
+    ok(t, "retained numeric row after releasing large document", child.to_string() == "[12.75,-1,\"after release\"]", "owned, mutable row")
+
+    val input = "[" + "\{\"same\":\"long shared-looking string with independent ownership\",\"x\":[1,2]},".repeat(70) +
+                "\{\"same\":\"last\",\"x\":[8,9]}]"
+    var keys: [String] = []
+    var values: [Json] = []
+    var observer: weak rc JsonObject = weak rc null
+    {
+        val doc = parsed(input)
+        val first = doc.at(0)
+        val second = doc.at(1)
+        match first.node {
+            JsonNode.Obj(o) -> {
+                observer = o.downgrade()
+                keys = o.keys.take()
+                values = o.values.take()
+            }
+            else -> {}
+        }
+        second.set("same", Json.int(99))
+        ok(t, "reused object shape has independent fields", second.get("same").int_or(0) == 99 and
+           doc.at(2).get("same").string_or("") == "long shared-looking string with independent ownership", "independent key and value lists")
+    }
+    ok(t, "moved fields survive their paged object", observer.upgrade() == null and keys[0] == "same" and
+       values[0].string_or("") == "long shared-looking string with independent ownership", "weak expires while both lists live")
+    values[1].push(Json.int(3))
+    keys.push("extra")
+    ok(t, "moved lists grow independently", values[1].to_string() == "[1,2,3]" and keys.len() == 3, "mutable after page release")
+}
+
 func vector_stage_two(t: Tally) {
     val decimals = ["0.1", "0.1234567", "0.12345678", "0.123456789", "-12.123456789012345", "123.1234567890123456", "999.9999999999999999", "9999999999999999.31", "0.12345678e-23", "-0.0000000000000000", "5e-324", "10.0000000000000000000000001"]
     val expected: [UInt64] = [
@@ -266,6 +304,18 @@ func vector_stage_two(t: Tally) {
         val doc = JsonDoc.vector(decimals[i])
         val f = doc.float()
         ok(t, "vector decimal {decimals[i]}", doc.error() == 0 and f != null and f.to_bits() == expected[i], "binary64 value")
+    }
+    // Four leading elements reach the eager reader's numeric-array loop.
+    // The punctuation in preceding lanes is outside the token.
+    val fixed = Json.parse("[0,1,2,3,9.12345678,-0.00000000000000,7.12345678901234,0.123456789012345]")
+    ok(t, "eager vector fixed-point array", fixed.error == 0 and
+       fixed.value.at(4).float_or(0.0).to_bits() == 9.12345678.to_bits() and
+       fixed.value.at(5).float_or(1.0).to_bits() == 0x8000000000000000 and
+       fixed.value.at(6).float_or(0.0).to_bits() == 7.12345678901234.to_bits() and
+       fixed.value.at(7).float_or(0.0).to_bits() == 0.123456789012345.to_bits(), "rounded binary64 payloads")
+    for invalid in ["1.12345:78901", "3.12345678901x", "6.12345678/901"] {
+        val doc = Json.parse("[0,1,2,3," + invalid + "]")
+        ok(t, "eager numeric-array invalid digit {invalid}", doc.error != 0, "bad digit rejected")
     }
     val min = -9223372036854775807 - 1
     ok(t, "vector signed integer payload", is_int(JsonDoc.vector("-9223372036854775808").int(), min), "minimum signed integer")
@@ -447,6 +497,7 @@ func main() {
     }
     duplicate_keys(t)
     parsed_container_ownership(t)
+    parsed_page_ownership(t)
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)
