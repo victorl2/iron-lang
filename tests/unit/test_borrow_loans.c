@@ -1311,6 +1311,97 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         "}\n");
 }
 
+/* ── A callee that keeps the handle while it replaces the field ──────────── */
+
+#define KEEP_TYPES                                                           \
+    RC_TYPES                                                                 \
+    "func keep_first(q: *var P, h: *var Rh) -> Int {\n"                      \
+    "    val keep = h.r\n"                                                   \
+    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    q.hp += 1\n"                                                        \
+    "    return q.hp + keep.inner.hp\n"                                      \
+    "}\n"                                                                    \
+    "func keep_late(q: *var P, h: *var Rh) -> Int {\n"                       \
+    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    val keep = h.r\n"                                                   \
+    "    q.hp += 1\n"                                                        \
+    "    return q.hp + keep.inner.hp\n"                                      \
+    "}\n"                                                                    \
+    "func keep_inner(h: *var Rh) -> Int {\n"                                 \
+    "    val keep = h.r\n"                                                   \
+    "    return keep.inner.hp\n"                                             \
+    "}\n"                                                                    \
+    "func keep_nested(q: *var P, h: *var Rh) -> Int {\n"                     \
+    "    val n = keep_inner(h)\n"                                            \
+    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    q.hp += 1\n"                                                        \
+    "    return q.hp + n\n"                                                  \
+    "}\n"                                                                    \
+    "func keep_in_block(q: *var P, h: *var Rh) -> Int {\n"                   \
+    "    if q.hp > 0 {\n"                                                    \
+    "        val keep = h.r\n"                                               \
+    "    }\n"                                                                \
+    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    q.hp += 1\n"                                                        \
+    "    return q.hp\n"                                                      \
+    "}\n"
+
+#define IN_USE_MSG                                                           \
+    "this argument points into the `rc` object that only `h.r` holds, and the call may "  \
+    "assign `h.r` while it uses the argument: the object is freed under it"
+
+void test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted(void) {
+    expect_verified(
+        KEEP_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    return keep_first(&h.r.inner, &h)\n"
+        "}\n");
+}
+
+void test_callee_that_takes_the_rc_handle_after_replacing_it_is_reported(void) {
+    /* The `val` is declared after the assignment: it holds the new object. */
+    expect_b1(
+        KEEP_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    return keep_late(&h.r.inner, &h)\n"
+        "}\n",
+        IN_USE_MSG);
+}
+
+void test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported(void) {
+    /* The function the callee calls kept it, and has returned. */
+    expect_b1(
+        KEEP_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    return keep_nested(&h.r.inner, &h)\n"
+        "}\n",
+        IN_USE_MSG);
+    /* A `val` of an inner block has ended by the assignment. */
+    expect_b1(
+        KEEP_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    return keep_in_block(&h.r.inner, &h)\n"
+        "}\n",
+        IN_USE_MSG);
+}
+
+void test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle(void) {
+    expect_b1(
+        KEEP_TYPES
+        "func f() -> Int {\n"
+        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    val v = Holder(&h.r.inner)\n"
+        "    val n = keep_first(&h.r.inner, &h)\n"
+        "    return v.p.hp + n\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "handle to it");
+}
+
 void test_interface_value_replaced_by_the_lambda_its_method_runs(void) {
     const char *src = TYPES
         "interface Act {\n"
@@ -1404,6 +1495,10 @@ int main(void) {
     RUN_TEST(test_pointer_into_rc_object_after_its_only_handle_is_replaced);
     RUN_TEST(test_pointer_into_rc_object_after_a_callee_replaces_the_handle);
     RUN_TEST(test_rc_object_that_may_have_another_handle_is_not_followed);
+    RUN_TEST(test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted);
+    RUN_TEST(test_callee_that_takes_the_rc_handle_after_replacing_it_is_reported);
+    RUN_TEST(test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported);
+    RUN_TEST(test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle);
     RUN_TEST(test_interface_value_replaced_by_the_lambda_its_method_runs);
     return UNITY_END();
 }
