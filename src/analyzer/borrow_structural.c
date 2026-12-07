@@ -745,6 +745,14 @@ static Effect *compute_effects(const Iron_Node *decl) {
 /* The effects of a function or method declaration (stb_ds array, owned by
  * the table). Functions that call each other are computed to a fixed
  * point, so the answer does not depend on which one is asked first. */
+/* The same effects as the pass before found, flags included? */
+static bool effects_stable(const Effect *before, const Effect *now) {
+    if (arrlen(before) != arrlen(now)) return false;
+    for (int i = 0; i < (int)arrlen(now); i++)
+        if (!same_effect(&before[i], &now[i]) || before[i].kept != now[i].kept) return false;
+    return true;
+}
+
 static const Effect *effects_in_pass(const Iron_Node *decl) {
     ptrdiff_t at = hmgeti(g_effects, decl);
     if (at >= 0 && g_effects[at].open) g_cycle = true;
@@ -760,7 +768,7 @@ static const Effect *effects_in_pass(const Iron_Node *decl) {
     g_effects[at].generation = g_generation;
     Effect *found = compute_effects(decl);
     at = hmgeti(g_effects, decl);       /* the table may have moved */
-    if (arrlen(found) != arrlen(g_effects[at].effects)) g_grew = true;
+    if (!effects_stable(g_effects[at].effects, found)) g_grew = true;
     arrfree(g_effects[at].effects);
     g_effects[at].effects = found;
     g_effects[at].open = false;
@@ -771,14 +779,23 @@ static const Effect *effects_of(const Iron_Node *decl) {
     if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL))
         return NULL;
     ptrdiff_t at = hmgeti(g_effects, decl);
-    if (at >= 0 && (g_effects[at].final || g_effects[at].open)) return g_effects[at].effects;
+    if (at >= 0 && g_effects[at].final) return g_effects[at].effects;
+    /* Being computed: the caller reads what the pass before found, so the
+     * pass in progress is not the last one. */
+    if (at >= 0 && g_effects[at].open) {
+        g_cycle = true;
+        return g_effects[at].effects;
+    }
     /* Inside a pass already: part of the same fixed point. */
     static _Thread_local int depth;
     if (depth > 0) return effects_in_pass(decl);
     depth++;
     int first = ++g_generation;
     g_cycle = false;
-    for (int pass = 0; pass < 16; pass++) {
+    /* Effects only grow from one pass to the next and there are at most
+     * EFFECTS_MAX of them per function, so this ends; the bound is for a
+     * defect. */
+    for (int pass = 0; pass < 4096; pass++) {
         if (pass > 0) g_generation++;
         g_grew = false;
         effects_in_pass(decl);
