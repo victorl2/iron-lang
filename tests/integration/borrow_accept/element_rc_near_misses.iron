@@ -98,6 +98,15 @@ func choose(t: *var Team) {
     t.best = t.members[0].me()
 }
 
+-- Keeps the handle in a `val` of its own while it replaces the field: the
+-- object lives until this function returns.
+func swap_keeping(q: *var P, h: *var H) -> Int {
+    val keep = h.r
+    h.r = rc Outer(P(9))
+    q.x += 1
+    return q.x + keep.inner.x
+}
+
 -- An element is lent to a call that keeps nothing of it.
 func elements_lent() -> Int {
     var ps: [P] = [P(7), P(8)]
@@ -157,6 +166,12 @@ func rc_taken_after() -> Int {
     return v.p.x
 }
 
+-- The callee holds a handle of its own while it replaces the only other one.
+func rc_callee_keeps() -> Int {
+    var h = H(rc Outer(P(3)))
+    return swap_keeping(&h.r.inner, &h)
+}
+
 -- The stale pointer a callee left is replaced before it is read.
 func stale_replaced() -> Int {
     var t = Team()
@@ -202,6 +217,6 @@ func other_value_replaced() {
 func main() {
     println("{elements_lent()} {element_forgotten()}")
     println("{rc_read_before_replace()} {rc_second_handle()} {rc_callee_reads()} {rc_taken_after()}")
-    println("{other_arena_reset()} {stale_replaced()} {stale_not_read()}")
+    println("{other_arena_reset()} {rc_callee_keeps()} {stale_replaced()} {stale_not_read()}")
     other_value_replaced()
 }
