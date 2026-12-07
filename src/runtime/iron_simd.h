@@ -293,7 +293,9 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
 #define iron_simd_reduce_or(a) IRON_SIMD_REDUCE(a, _x | _y)
 #define iron_simd_reduce_xor(a) IRON_SIMD_REDUCE(a, _x ^ _y)
 #define IRON_SIMD_SHL(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((uint64_t)(x) << (y)) : 0)
-#define IRON_SIMD_SHR(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((x) >> (y)) : ((x) < 0 ? -1 : 0))
+/* Two individually valid shifts give sign fill for a signed lane and zero
+ * for an unsigned lane when the requested count reaches its width. */
+#define IRON_SIMD_SHR(x, y) ((uint64_t)(y) < sizeof(x) * 8u ? ((x) >> (y)) : (((x) >> (sizeof(x) * 8u - 1)) >> 1))
 #ifdef IRON_SIMD_SCALAR
 #define iron_simd_shl_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHL(_x, _k)); })
 #define iron_simd_shr_scalar(a, k) __extension__ ({ __auto_type _k = (k); IRON_SIMD_MAP(__typeof__(a), a, IRON_SIMD_SHR(_x, _k)); })

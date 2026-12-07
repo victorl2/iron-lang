@@ -591,7 +591,7 @@ void Iron_stringbuilder__release(int64_t data);
        }                                                                        \
        _l; })
 #define iron_view_load_u64_le_or(v, i, fill)                                    \
-    ({ Iron_View_uint8_t _v = (v); int64_t _i = (i);                            \
+    __extension__ ({ Iron_View_uint8_t _v = (v); int64_t _i = (i);                            \
        if ((uint64_t)_i >= (uint64_t)_v.len) iron_panic_index_oob(IRON_SITE, _i, _v.len); \
        iron_bytes_load_u64_le_or(_v, _i, (fill)); })
 #define iron_t_string_from_utf8(OT, b)                                          \

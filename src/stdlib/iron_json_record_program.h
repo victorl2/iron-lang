@@ -384,10 +384,10 @@ static unsigned char *json_program_allocate(JsonRecordLayout *layout, const Json
 }
 static bool json_program_parse(JsonRecordLayout *layout, JsonRecordProgram *program, size_t *position,
                                int64_t depth, Iron_Json *out) {
-    if ((int64_t)program->deepest >= depth)
+    if (!program->objects || (int64_t)program->deepest >= depth)
         return false;
     size_t p = *position, n = layout->length;
-    Iron_JsonObject *object;
+    Iron_JsonObject *object = NULL;
     unsigned char *raw = json_program_allocate(layout, program, &object);
     if (!raw) return false;
     for (unsigned k = 0; k < program->steps; ++k) {

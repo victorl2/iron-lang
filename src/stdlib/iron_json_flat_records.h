@@ -225,6 +225,10 @@ typedef struct {
     uint64_t bits;
 } JsonTileStoredNumber;
 
+typedef struct {
+    Iron_Json fields[JSON_TILE_HOLES];
+} JsonTileNumberRow;
+
 static inline void json_tile_set_number(Iron_Json *slot, const JsonTileStoredNumber *stored,
                                         const Iron_Json *fresh) {
     if (stored) {
@@ -240,7 +244,7 @@ static inline void json_tile_set_number(Iron_Json *slot, const JsonTileStoredNum
  * most one empty array. The array has its own ordinary mutable RC cell. */
 static inline __attribute__((always_inline)) void
 json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
-                        const JsonTileStoredNumber *stored, const Iron_Json fresh[][JSON_TILE_HOLES],
+                        const JsonTileStoredNumber *stored, const JsonTileNumberRow *fresh,
                         unsigned count, Iron_Json *out, Iron_Json *const *groups, const unsigned *ends,
                         unsigned holes, bool has_array) {
     const size_t header = 8 + sizeof(Iron_RcHeader) + sizeof(IronAllocHdr);
@@ -265,7 +269,7 @@ json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
             for (unsigned j = 0; j < holes; ++j) {
                 unsigned slot = has_array ? tile->number[j].slot : j;
                 json_tile_set_number(values + slot, stored ? stored + row * holes + j : NULL,
-                                     stored ? NULL : fresh[row] + j);
+                                     stored ? NULL : fresh[row].fields + j);
             }
             if (has_array) {
                 Iron___RcList__Json *child = iron_rc_init_page_cell(block + tile->cell[1].offset, window.page,
@@ -293,7 +297,7 @@ json_tile_store_numbers(JsonRecordLayout *layout, const JsonFlatTile *tile,
 }
 
 static void json_tile_store(JsonRecordLayout *layout, const JsonFlatTile *t, const unsigned char *cached,
-                            const Iron_Json numbers[][JSON_TILE_HOLES], unsigned count,
+                            const JsonTileNumberRow *numbers, unsigned count,
                             Iron_List_Iron_Json *list) {
     Iron_Json *out = json_slots(list, count);
     if (t->number_fields_only) {
@@ -315,7 +319,7 @@ static void json_tile_store(JsonRecordLayout *layout, const JsonFlatTile *t, con
             char *raw = w.block + i * w.stride;
             if (!cached) {
                 memcpy(raw, t->image, t->width);
-                json_tile_numbers((unsigned char *)raw, t, numbers[done + i]);
+                json_tile_numbers((unsigned char *)raw, t, numbers[done + i].fields);
             }
             Iron_JsonObject *o = iron_rc_init_page_cell(raw, w.page, sizeof(*o), 2, t->cell[0].drop);
             for (unsigned k = 1; k < t->cells; ++k) {
@@ -392,7 +396,7 @@ static bool json_tile_repeated_rows(JsonRecordLayout *l, JsonFlatTile *t, size_t
 }
 static void json_tile_remember_rows(JsonRecordLayout *l, JsonFlatTile *t, uint32_t hash,
                                     const uint8_t *source, size_t length,
-                                    const Iron_Json numbers[][JSON_TILE_HOLES], unsigned rows) {
+                                    const JsonTileNumberRow *numbers, unsigned rows) {
     if (rows < 2 || rows > 16 || length > 16384)
         return;
     if (!t->sequences)
@@ -423,12 +427,12 @@ static void json_tile_remember_rows(JsonRecordLayout *l, JsonFlatTile *t, uint32
         if (t->number_fields_only) {
             JsonTileStoredNumber *stored = (void *)raw;
             for (unsigned j = 0; j < t->holes; ++j) {
-                stored[j].tag = numbers[row][j].node.tag;
-                memcpy(&stored[j].bits, &numbers[row][j].node.data, sizeof(stored[j].bits));
+                stored[j].tag = numbers[row].fields[j].node.tag;
+                memcpy(&stored[j].bits, &numbers[row].fields[j].node.data, sizeof(stored[j].bits));
             }
         } else {
             memcpy(raw, t->image, t->width);
-            json_tile_numbers(raw, t, numbers[row]);
+            json_tile_numbers(raw, t, numbers[row].fields);
         }
     }
 }
@@ -448,11 +452,11 @@ static bool json_tile_rows(JsonRecordLayout *l, JsonFlatTile *t, size_t *at, int
     }
     while (p < l->length) {
         unsigned rows = 0;
-        Iron_Json numbers[16][JSON_TILE_HOLES];
+        JsonTileNumberRow numbers[16];
         bool closed = false;
         while (rows < 16 && p < l->length && l->bytes[p] == '{') {
             size_t end = p;
-            if (!json_tile_number_row(l, t, &end, numbers[rows]))
+            if (!json_tile_number_row(l, t, &end, numbers[rows].fields))
                 break;
             end = json_record_skip_space(l->bytes, l->length, end);
             if (end == l->length || (l->bytes[end] != ']' && l->bytes[end] != ','))
