@@ -1,0 +1,26 @@
+import json
+
+-- Return values from both a completed page and the worker's current page.
+-- All other requests drop before the receiving thread uses either child.
+func short_request_children() -> Json {
+    val input = "\{\"name\":\"a separately retained long request string\",\"pair\":[3,4]}"
+    var owners: [Json] = []
+    for i in range(320) { owners.push(Json.parse(input).value) }
+    val result = Json.array()
+    result.push(owners[75].get("name"))
+    result.push(owners[75].get("pair"))
+    result.push(owners[319])
+    result.push(owners[319].get("pair"))
+    return result
+}
+
+func main() {
+    val task = spawn("JSON requests") { return short_request_children() }
+    val result = await task
+    result.at(1).push(Json.int(5))
+    result.at(3).push(Json.int(6))
+    val retained = result.at(0).string_or("") == "a separately retained long request string" and
+       result.at(1).to_string() == "[3,4,5]" and
+       result.at(2).get("pair").to_string() == "[3,4,6]"
+    println("{retained}")
+}

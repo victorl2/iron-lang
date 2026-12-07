@@ -179,12 +179,33 @@ func parses_record_string_widths() -> Bool {
     return true
 }
 
+func writes_mixed_runs() -> Bool {
+    val ints = "[0,1,10,100,1000,9999,10000,-1,-9223372036854775808,4294967296,1.0,-0.0]"
+    if Json.parse(ints).value.to_string() != ints { return false }
+    val lead = "[\{\"n\":4294967295,\"empty\":[]},\{\"n\":100000000,\"empty\":"
+    val tail = "},\{\"text\":\"tail\"},true]"
+    val rows = Json.parse(lead + "[]" + tail).value
+    if rows.to_string() != lead + "[]" + tail { return false }
+    for n in [23,24,31,32,33,63,64,65,127,128,129] {
+        val text = "[\"" + "a".repeat(n) + "\",\"🌿\"]"
+        if Json.parse(text).value.to_string() != text { return false }
+    }
+    val fields = "\{" + "\"key\":null,".repeat(17)
+    val record = fields + "\"last\":true}"
+    if Json.parse(record).value.to_string() != record or Json.parse(fields + "}").error == 0 { return false }
+    val pairs = "[[1.0,2.0],[-0.0,3.0],[4.0,5.0],[6.0],null]"
+    if Json.parse(pairs).value.to_string() != pairs { return false }
+    val shared = rows.at(1).get("empty")
+    shared.push(Json.str("updated"))
+    return rows.to_string() == lead + "[\"updated\"]" + tail
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096) and parses_root_object_stream() and parses_record_quote_positions() and
+             releases_reparented_parses(4096) and writes_mixed_runs() and parses_root_object_stream() and parses_record_quote_positions() and
              parses_record_string_widths() and parses_decimal_rows() and parses_decimal_row_boundaries() and
              retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
              retained_decimal_rows().at(1).at(2).int_or(0) == 3

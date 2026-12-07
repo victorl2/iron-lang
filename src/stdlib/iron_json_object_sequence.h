@@ -102,7 +102,7 @@ static inline Iron_JsonObject *json_stream_new_object(JsonObjectStream *stream, 
         return json_packed_object(&stream->builder->page, capacity);
     }
     Iron_JsonObject *obj = iron_rc_init_page_cell(block, stream->allocation.window.page, sizeof(*obj), 2, json_drop_packed_object);
-    return json_init_object_lists(obj, iron_rc_inline_items(obj, members), capacity, values);
+    return json_init_object_lists(obj, iron_rc_inline_items(obj, members), capacity, values, false);
 }
 
 #if defined(__clang__) && defined(__x86_64__) && UINTPTR_MAX == UINT64_MAX && !defined(IRON_SIMD_SCALAR)

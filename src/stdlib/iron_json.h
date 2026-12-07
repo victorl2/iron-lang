@@ -83,6 +83,7 @@ Iron_String Iron_jsonnative_format_float(double f);
 /* ── Writer ───────────────────────────────────────────────────────────── */
 /* Move owned lists into containers with stack-bounded child finalization. */
 Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1, Iron_String *k2, Iron_Json *v2);
+void Iron_jsonnative_prepare_members(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values);
 Iron_JsonObject *Iron_jsonnative_take_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values,
                                             int64_t count, bool more);
 Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b);

@@ -1325,6 +1325,9 @@ void iron_rc_page_seal(IronRcPage **cursor);
 typedef size_t (*IronRcFinishLeaves)(void *last, size_t stride, size_t count);
 size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
                                 void (*drop)(void *), IronRcFinishLeaves finish);
+typedef enum { IRON_PAGE_FILLING, IRON_PAGE_SPARSE, IRON_PAGE_DENSE } IronPageOccupancy;
+void iron_rc_page_open_batch(IronRcPage **cursor);
+IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page);
 void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
 void iron_page_release(void *owner);
 void iron_page_retain(void *owner);

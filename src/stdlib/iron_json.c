@@ -23,6 +23,11 @@
 #include "runtime/iron_rc_page.h"
 #include "iron_json_ryu.h"
 
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasm__)
+#include <pthread.h>
+#define IRON_JSON_THREAD_PAGES 1
+#endif
+
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -270,7 +275,78 @@ static inline JsonBuilder *json_builder(Iron_Optional_Iron_JsonBuildContext_ han
     return state->thread == &json_builder_thread ? state : NULL;
 }
 
-static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext_ handle) {
+/* One cursor per object size keeps adjacent similarly sized requests close
+ * together. Long-lived but sparsely retained children must not pin a page
+ * for every few requests. Sample how many cells actually remain in use. */
+enum { JSON_SHORT_CLASSES = 12 };
+#ifdef IRON_JSON_THREAD_PAGES
+typedef struct {
+    IronRcPage *page;
+    unsigned skip, retry, probe;
+} JsonShortClass;
+
+typedef struct { JsonShortClass sizes[JSON_SHORT_CLASSES]; } JsonShortPages;
+static pthread_key_t json_short_key;
+static pthread_once_t json_short_once = PTHREAD_ONCE_INIT;
+static bool json_short_available;
+
+static void json_short_drop(void *ptr) {
+    JsonShortPages *pages = ptr;
+    for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) iron_rc_page_seal(&pages->sizes[i].page);
+    free(pages);
+}
+
+static void json_short_exit(void) {
+    JsonShortPages *pages = pthread_getspecific(json_short_key);
+    if (pages && !pthread_setspecific(json_short_key, NULL)) json_short_drop(pages);
+}
+
+static void json_short_start(void) {
+    if (!pthread_key_create(&json_short_key, json_short_drop)) {
+        json_short_available = true;
+        atexit(json_short_exit);
+    }
+}
+
+static IronRcPage **json_short_page(unsigned index) {
+    pthread_once(&json_short_once, json_short_start);
+    if (!json_short_available) return NULL;
+    JsonShortPages *pages = pthread_getspecific(json_short_key);
+    if (!pages) {
+        pages = calloc(1, sizeof *pages);
+        if (!pages) return NULL;
+        if (pthread_setspecific(json_short_key, pages)) {
+            free(pages);
+            return NULL;
+        }
+        /* A one-off parse on a new thread needs no backing pages. */
+        for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) pages->sizes[i].skip = 16;
+    }
+    JsonShortClass *group = &pages->sizes[index];
+    if (group->skip) {
+        --group->skip;
+        return NULL;
+    }
+    if (++group->probe == 8) {
+        group->probe = 0;
+        IronPageOccupancy occupancy = iron_rc_page_occupancy(group->page);
+        if (occupancy == IRON_PAGE_SPARSE) {
+            iron_rc_page_seal(&group->page);
+            group->skip = group->retry ? group->retry : 64;
+            group->retry = group->skip < 4096 ? 2 * group->skip : group->skip;
+            return NULL;
+        }
+        if (occupancy == IRON_PAGE_DENSE) group->retry = 0;
+    }
+    if (!group->page) iron_rc_page_open_batch(&group->page);
+    return &group->page;
+}
+#else
+static IronRcPage **json_short_page(unsigned index) { (void)index; return NULL; }
+#endif
+
+static inline IronRcPage **json_builder_page(Iron_Optional_Iron_JsonBuildContext_ handle, unsigned group) {
+    if (!handle.has_value) return json_short_page(group);
     JsonBuilder *state = json_builder(handle);
     return state ? &state->page : NULL;
 }
@@ -286,7 +362,7 @@ static inline Iron___RcList__Json *json_pair_on_page(IronRcPage **page, int64_t 
 
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a,
                                     int64_t k2, uint64_t b) {
-    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_on_page(json_builder_page(state), k1, a, k2, b)}};
+    return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = json_pair_on_page(json_builder_page(state, 0), k1, a, k2, b)}};
 }
 
 static int64_t Iron_json_flat_capacity(Iron_View_uint8_t data, int64_t start);
@@ -356,7 +432,7 @@ void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_
                                int64_t k1, uint64_t a, int64_t k2, uint64_t b) {
     Iron_Json *slot = json_slots(out, 1);
     slot->node.tag = Iron_JsonNode_TAG_Arr;
-    slot->node.data.Arr._0 = json_pair_on_page(json_builder_page(state), k1, a, k2, b);
+    slot->node.data.Arr._0 = json_pair_on_page(json_builder_page(state, 0), k1, a, k2, b);
 }
 
 /* The Iron classifier has checked all digits, separators and leading zeroes.
@@ -393,7 +469,7 @@ Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64
 
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state) {
     void *unused;
-    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state), sizeof(*array), 0, 0, json_drop_array, &unused);
+    Iron___RcList__Json *array = iron_rc_page_alloc_with_list(json_builder_page(state, 0), sizeof(*array), 0, 0, json_drop_array, &unused);
     array->items = (Iron_List_Iron_Json){0};
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Arr, .data.Arr._0 = array}};
 }
@@ -457,26 +533,33 @@ static void json_drop_packed_object(void *p) {
     }
 }
 
-static inline Iron_JsonObject *json_init_object_lists(Iron_JsonObject *obj, void *items, size_t n, size_t offset) {
-    void *values = (char *)items + offset;
-    ((void **)values)[-1] = obj;
-    obj->keys = (Iron_List_Iron_String){.items = items, .count = (int64_t)n, .capacity = (int64_t)n,
-                                        .storage_align = IRON_LIST_PACKED};
-    obj->values = (Iron_List_Iron_Json){.items = values, .count = (int64_t)n, .capacity = (int64_t)n,
-                                       .storage_align = IRON_LIST_PACKED};
+static inline Iron_JsonObject *json_init_object_lists(Iron_JsonObject *obj, void *first, size_t n,
+                                                   size_t second_offset, bool values_first) {
+    void *second = (char *)first + second_offset;
+    ((void **)second)[-1] = obj;
+    obj->keys = (Iron_List_Iron_String){.items = values_first ? second : first, .count = (int64_t)n,
+                                        .capacity = (int64_t)n, .storage_align = IRON_LIST_PACKED};
+    obj->values = (Iron_List_Iron_Json){.items = values_first ? first : second, .count = (int64_t)n,
+                                       .capacity = (int64_t)n, .storage_align = IRON_LIST_PACKED};
     return obj;
 }
 
-/* Both lists own a weak reference to the cell. Either can grow, move or
- * outlive the object independently. The caller initializes every entry. */
-static Iron_JsonObject *json_packed_object(IronRcPage **page, size_t n) {
+/* Both lists own a weak reference to the cell. Short requests put the
+ * value tags next to the header for the compact writer. Record programs
+ * and larger documents keep their keys first. */
+static Iron_JsonObject *json_packed_object_order(IronRcPage **page, size_t n, bool values_first) {
     if (n > (PTRDIFF_MAX - 16) / (sizeof(Iron_String) + sizeof(Iron_Json)))
         iron_oom_abort("JSON object members");
-    const size_t offset = json_object_values_offset(n);
-    void *items;
-    Iron_JsonObject *obj = iron_rc_page_alloc_with_list(page, sizeof(*obj), offset + n * sizeof(Iron_Json),
-                                                   2, json_drop_packed_object, &items);
-    return json_init_object_lists(obj, items, n, offset);
+    size_t offset = values_first ? (n * sizeof(Iron_Json) + sizeof(void *) + 7) & ~(size_t)7 :
+                                  json_object_values_offset(n);
+    size_t bytes = offset + n * (values_first ? sizeof(Iron_String) : sizeof(Iron_Json));
+    void *first;
+    Iron_JsonObject *obj = iron_rc_page_alloc_with_list(page, sizeof(*obj), bytes, 2, json_drop_packed_object, &first);
+    return json_init_object_lists(obj, first, n, offset, values_first);
+}
+
+static inline Iron_JsonObject *json_packed_object(IronRcPage **page, size_t n) {
+    return json_packed_object_order(page, n, false);
 }
 
 static Iron_Optional_Iron_JsonObject_ json_start_shape(JsonBuilder *state, const Iron_JsonObject *source) {
@@ -590,7 +673,7 @@ int64_t Iron_jsonnative_key_end(Iron_View_uint8_t bytes, int64_t position, Iron_
 }
 
 Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1, Iron_String *k2, Iron_Json *v2) {
-    Iron_JsonObject *obj = json_packed_object(NULL, two ? 2 : 1);
+    Iron_JsonObject *obj = json_packed_object_order(NULL, two ? 2 : 1, true);
     obj->keys.items[0] = *k1;
     *k1 = (Iron_String){0};
     obj->values.items[0] = *v1;
@@ -602,6 +685,18 @@ Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1,
         *v2 = (Iron_Json){0};
     }
     return (Iron_Json){.node = {.tag = Iron_JsonNode_TAG_Obj, .data.Obj._0 = obj}};
+}
+
+/* The reader stages siblings and nested fields in the same lists. Reserve
+ * the next growth step before larger short objects start filling them. */
+void Iron_jsonnative_prepare_members(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values) {
+    if (keys->items || values->items) return;
+    enum { INITIAL_MEMBERS = 16 };
+    Iron_String *key_items = iron_mem_alloc(INITIAL_MEMBERS * sizeof *key_items);
+    Iron_Json *value_items = iron_mem_alloc(INITIAL_MEMBERS * sizeof *value_items);
+    if (!key_items || !value_items) iron_oom_abort("JSON object staging");
+    *keys = (Iron_List_Iron_String){.items = key_items, .capacity = INITIAL_MEMBERS};
+    *values = (Iron_List_Iron_Json){.items = value_items, .capacity = INITIAL_MEMBERS};
 }
 
 Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_String *keys, Iron_List_Iron_Json *values,
@@ -628,7 +723,8 @@ Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildConte
                                            .count = count, .capacity = cap};
         if (!obj->keys.items || !obj->values.items) iron_oom_abort("JSON object members");
     } else {
-        obj = json_packed_object(json_builder_page(state), (size_t)count);
+        unsigned group = count >= JSON_SHORT_CLASSES ? JSON_SHORT_CLASSES - 1 : (unsigned)count - 1;
+        obj = json_packed_object_order(json_builder_page(state, group), (size_t)count, !state.has_value);
     }
     keys->count -= count;
     values->count -= count;
@@ -1270,7 +1366,7 @@ static bool json_read_string_with_window(Iron_View_uint8_t bytes, int64_t *posit
     if (capacity <= IRON_STRING_SSO_MAX) result->sso.len = (uint8_t)capacity;
     else {
         if (allocation) iron_rc_commit_payload(allocation);
-        iron_string_alloc_paged(result, capacity, &dst, json_builder_page(handle));
+        iron_string_alloc_paged(result, capacity, &dst, handle.has_value || capacity <= 1024 ? json_builder_page(handle, 0) : NULL);
     }
     size_t used = i - start;
     if (used) memcpy(dst, p + start, used);
@@ -1920,6 +2016,8 @@ Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t 
 static uint64_t Iron_json_kernel_small_integer(uint64_t mantissa, int64_t exponent);
 static uint64_t Iron_json_kernel_interval_digits(uint64_t mantissa, int64_t h,
                                                  uint64_t high, uint64_t low);
+static uint64_t Iron_json_kernel_short_decimal(uint64_t mantissa, uint64_t power,
+                                               uint64_t mask, int64_t shift);
 static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
 static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
 static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
@@ -2218,10 +2316,11 @@ static uint64_t Iron_json_quote_escape_mask(Iron_View_uint8_t data);
 typedef struct {
     Iron_SBRT sb;
     char *end;
+    char *limit;    /* Last start at which a complete key and scalar still fit. */
     char *scratch;  /* Non-NULL while the builder uses the caller's stack buffer. */
 } Compact;
 
-static char *compact_grow(Compact *writer, char *dst, int64_t need) {
+static __attribute__((noinline)) char *compact_grow(Compact *writer, char *dst, int64_t need) {
     writer->sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)writer->sb.data);
     /* A fixed-size speculative store must not reject an otherwise valid
      * result near the maximum String size. Retry with the exact writer. */
@@ -2241,9 +2340,10 @@ static char *compact_grow(Compact *writer, char *dst, int64_t need) {
     char *base = (char *)(uintptr_t)writer->sb.data;
     if (scratch) memcpy(base, scratch, (size_t)writer->sb.length);
     writer->end = base + writer->sb.capacity;
+    writer->limit = writer->end - 64;
     return base + writer->sb.length;
 }
-static inline char *compact_ensure(Compact *w, char *dst, int64_t bytes) {
+static inline __attribute__((always_inline)) char *compact_ensure(Compact *w, char *dst, int64_t bytes) {
     return (uintptr_t)w->end - (uintptr_t)dst < (uint64_t)bytes ? compact_grow(w, dst, bytes) : dst;
 }
 
@@ -2276,6 +2376,7 @@ static __attribute__((noinline)) char *compact_slow_string(Compact *w, char *dst
     jw_quote(&w->sb, (const unsigned char *)iron_string_data_p(s), (size_t)size);
     char *base = (char *)(uintptr_t)w->sb.data;
     w->end = base + w->sb.capacity;
+    w->limit = w->end - 64;
     return compact_ensure(w, base + w->sb.length, 2);
 }
 static __attribute__((noinline)) char *compact_valid_string(Compact *w, char *dst, const Iron_String *s) {
@@ -2313,6 +2414,23 @@ static __attribute__((noinline)) char *compact_valid_string(Compact *w, char *ds
     *dst++ = '"';
     return dst;
 }
+/* An unescaped heap string often spans only a few vector registers.
+ * Copy both ends with constant-width loads, all within the live payload. */
+static inline void compact_plain_bytes(char *dst, const char *src, size_t n) {
+    if (n >= 16 && n <= 32) {
+        memcpy(dst, src, 16);
+        memcpy(dst + n - 16, src + n - 16, 16);
+    } else if (n >= 32 && n <= 64) {
+        memcpy(dst, src, 32);
+        memcpy(dst + n - 32, src + n - 32, 32);
+    } else if (n >= 64 && n <= 128) {
+        memcpy(dst, src, 64);
+        memcpy(dst + n - 64, src + n - 64, 64);
+    } else {
+        memcpy(dst, src, n);
+    }
+}
+
 static inline __attribute__((always_inline)) char *compact_string(Compact *w, char *dst,
                                                                   const Iron_String *s) {
     /* The caller reserves enough room for a full inline payload. Copy its
@@ -2327,7 +2445,7 @@ static inline __attribute__((always_inline)) char *compact_string(Compact *w, ch
         dst = compact_ensure(w, dst, (int64_t)n + 4);
         if (!dst) return NULL;
         *dst++ = '"';
-        memcpy(dst, s->heap.data, n);
+        compact_plain_bytes(dst, s->heap.data, n);
         dst += n;
     } else {
         *dst++ = '"';
@@ -2387,20 +2505,162 @@ static inline char *compact_integer(char *dst, int64_t v) {
     return dst + 8;
 }
 
+/* A full 32-bit word needs one or two leading digits, then two complete
+ * four-digit groups. The narrower divisions fit the input exactly. */
+static inline char *compact_word_integer(char *dst, int64_t v) {
+    uint64_t u = (uint64_t)v;
+    if (u < 100000000 || u > UINT32_MAX) return compact_integer(dst, v);
+    uint32_t n = (uint32_t)u;
+    uint32_t top = n / 100000000u, mid = n / 10000u;
+    if (top < 10) {
+        *dst++ = (char)('0' + top);
+    } else {
+        memcpy(dst, json_digits2 + 2 * top, 2);
+        dst += 2;
+    }
+    json_write_four_digits(dst, mid - top * 10000u);
+    json_write_four_digits(dst + 4, n - mid * 10000u);
+    return dst + 8;
+}
+
+/* Write adjacent integer nodes in one bounded reservation per group. */
+static __attribute__((noinline)) char *compact_integer_run(Compact *w, char *dst,
+                                                           const Iron_Json **next,
+                                                           const Iron_Json *end) {
+    const Iron_Json *p = *next;
+    for (;;) {
+        size_t count = (size_t)(end - p);
+        if (count > 32) count = 32;
+        if (w->scratch) {
+            size_t room = (size_t)(w->end - dst);
+            /* A speculative group must not promote a short result off the stack. */
+            size_t fit = room >= 8 ? (room - 8) / 22 : 0;
+            if (fit == 0) {
+                *next = p;
+                return dst;
+            }
+            if (count > fit) count = fit;
+        }
+        dst = compact_ensure(w, dst, (int64_t)count * 22 + 8);
+        if (!dst) return NULL;
+        const Iron_Json *stop = p + count;
+        do {
+            uint64_t value = (uint64_t)p->node.data.Int._0;
+            if (value < 10000) {
+                uint32_t word = json_digits4[value];
+                /* The high-byte sentinel keeps one digit for zero. */
+                uint32_t nonzero = (word ^ UINT32_C(0x30303030)) | UINT32_C(0x01000000);
+                unsigned skip = (unsigned)__builtin_ctz(nonzero) / 8;
+                unsigned len = 4 - skip;
+                uint64_t text = (uint64_t)(word >> (skip * 8)) | ((uint64_t)',' << (len * 8));
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+                text = __builtin_bswap64(text);
+#endif
+                memcpy(dst, &text, sizeof text);
+                dst += len + 1;
+            } else {
+                dst = compact_integer(dst, p->node.data.Int._0);
+                *dst++ = ',';
+            }
+            p++;
+            if (p == end || p->node.tag != Iron_JsonNode_TAG_Int) {
+                *next = p;
+                return dst;
+            }
+        } while (p != stop);
+    }
+}
+
+/* The coarse decimal interval can produce twelve digits, or thirteen at a
+ * decade boundary. Powers of two have unequal rounding distances above
+ * and below them and stay on the general path. */
+static inline uint64_t compact_short_decimal(uint64_t bits, int *decimal) {
+    unsigned index = (unsigned)((bits >> 52) & 0x7ff) - JSON_FIRST_SHORT_EXPONENT;
+    uint64_t fraction = bits & ((UINT64_C(1) << 52) - 1);
+    if (index >= sizeof json_short_intervals / sizeof *json_short_intervals || !fraction)
+        return 0;
+    *decimal = -json_short_intervals[index].decimal;
+    return Iron_json_kernel_short_decimal(fraction | (UINT64_C(1) << 52),
+                                          json_short_intervals[index].power,
+                                          json_short_intervals[index].mask,
+                                          json_short_intervals[index].shift);
+}
+
+static inline size_t compact_write_short(char *out, uint64_t sig, int decimal, bool negative) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return json_write_significand(out, sig, decimal, negative);
+#else
+    uint32_t high = (uint32_t)(sig / UINT64_C(100000000));
+    uint32_t middle = (uint32_t)(sig / 10000);
+    int extra = high >= 10000;
+    int count = 12 + extra;
+    int exponent = count + decimal - 1;
+    if (exponent < -7) return json_write_significand(out, sig, decimal, negative);
+
+    uint32_t first = json_digits4[high % 10000];
+    uint32_t second = json_digits4[middle - high * 10000u];
+    uint32_t third = json_digits4[(uint32_t)sig - middle * 10000u];
+    unsigned char leading = (unsigned char)('0' + high / 10000);
+    const uint32_t zeros = UINT32_C(0x30303030);
+    if (third != zeros) count -= json_group_trailing(third);
+    else if (second != zeros) count -= 4 + json_group_trailing(second);
+    else if (first != zeros) count -= 8 + json_group_trailing(first);
+    else count -= 12;
+
+    *out = '-';
+    char *number = out + negative;
+    int whole = exponent + 1;
+    bool point_inside = whole > 0 && whole < count;
+    char *digits = number + (whole <= 0 ? 2 - whole : point_inside);
+    if (whole <= 0) memcpy(number, "0.000000", 8);
+    *digits = (char)leading;
+    memcpy(digits + extra, &first, 4);
+    memcpy(digits + extra + 4, &second, 4);
+    memcpy(digits + extra + 8, &third, 4);
+    if (whole <= 0) return (size_t)(digits + count - out);
+    if (point_inside) {
+        /* The suffix is already one byte to the right. Insert the decimal
+         * point in the two digit words without reloading recent stores. */
+        uint64_t pair = first | ((uint64_t)second << 32);
+        uint64_t head = extra ? (pair << 8) | leading : pair;
+        if (whole < 8) {
+            unsigned shift = (unsigned)whole * 8;
+            uint64_t mask = (UINT64_C(1) << shift) - 1;
+            uint64_t dotted = (head & mask) | ((head & ~mask) << 8) | ((uint64_t)'.' << shift);
+            memcpy(number, &dotted, 8);
+        } else {
+            memcpy(number, &head, 8);
+            memmove(number + 8, number + 9, (size_t)(whole - 8));
+            number[whole] = '.';
+        }
+        return (size_t)(number + count + 1 - out);
+    }
+    /* A whole value keeps its type when parsed again. The unused trailing
+     * digits have already supplied all zeros up to the point. */
+    memcpy(number + whole, ".0", 2);
+    return (size_t)(number + whole + 2 - out);
+#endif
+}
+
 /* Decompose a short run of floats before writing. The calculations for
  * each significand are independent of the variable-length output cursor. */
 static inline __attribute__((always_inline)) char *compact_float_run(char *dst,
                                                                       const Iron_Json *nodes,
                                                                       unsigned count) {
-    struct { uint64_t sig, bits; int decimal; } fields[4];
+    struct { uint64_t sig, bits; int decimal; bool short_decimal; } fields[4];
     for (unsigned i = 0; i < count; i++) {
         double v = nodes[i].node.data.Float._0;
         memcpy(&fields[i].bits, &v, 8);
-        fields[i].sig = isfinite(v) && v != 0.0
-            ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
+        fields[i].sig = count == 4 ? compact_short_decimal(fields[i].bits, &fields[i].decimal) : 0;
+        fields[i].short_decimal = fields[i].sig != 0;
+        if (!fields[i].short_decimal)
+            fields[i].sig = isfinite(v) && v != 0.0
+                ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
     }
     for (unsigned i = 0; i < count; i++) {
-        if (fields[i].sig) {
+        if (fields[i].short_decimal) {
+            dst += compact_write_short(dst, fields[i].sig, fields[i].decimal, fields[i].bits >> 63);
+        } else if (fields[i].sig) {
             dst += json_write_significand(dst, fields[i].sig, fields[i].decimal, fields[i].bits >> 63);
         } else {
             dst += json_fmt_float(nodes[i].node.data.Float._0, dst);
@@ -2436,11 +2696,120 @@ static __attribute__((noinline)) char *compact_long_floats(Compact *w, char *dst
     }
 }
 
+/* Consume adjoining arrays of two floats without a frame for each pair. */
+static __attribute__((noinline)) char *compact_pair_run(Compact *w, char *dst,
+                                                        const Iron_Json **next,
+                                                        const Iron_Json *end) {
+    const Iron_Json *p = *next;
+    while (p != end && p->node.tag == Iron_JsonNode_TAG_Arr) {
+        const Iron_List_Iron_Json *inner = &p->node.data.Arr._0->items;
+        if (inner->count != 2 || inner->items[0].node.tag != Iron_JsonNode_TAG_Float ||
+            inner->items[1].node.tag != Iron_JsonNode_TAG_Float) break;
+        dst = compact_ensure(w, dst, 83);
+        if (!dst) return NULL;
+        *dst++ = '[';
+        dst = compact_float_run(dst, inner->items, 2);
+        dst[-1] = ']';
+        *dst++ = ',';
+        p++;
+    }
+    *next = p;
+    return dst;
+}
+
 typedef struct {
     const Iron_Json *next, *end;
     const Iron_String *keys;
     char close;
 } CompactFrame;
+
+/* Emit a prefix of sibling objects without pushing a frame for every row.
+ * Two inline strings plus quotes and separators fit the 64-byte field
+ * allowance. Complex values, non-plain strings and long keys resume in
+ * the ordinary walker at the first unfinished object. */
+static __attribute__((noinline)) char *compact_record_run(Compact *w, char *dst,
+                                                          const Iron_Json **next,
+                                                          const Iron_Json *end) {
+    const Iron_Json *p = *next;
+    while (p != end && p->node.tag == Iron_JsonNode_TAG_Obj) {
+        const Iron_JsonObject *obj = p->node.data.Obj._0;
+        size_t n = (size_t)obj->keys.count;
+        if (n > 16 || n > (size_t)obj->values.count) break;
+        if (w->scratch && (size_t)(w->end - dst) < n * 64 + 4) break;
+        dst = compact_ensure(w, dst, (int64_t)n * 64 + 4);
+        if (!dst) return NULL;
+        /* No later write in the row grows the allocation, so a failed
+         * trial can rewind to this exact address. */
+        char *mark = dst;
+        /* Include the quote in the next field's delimiter. The prefix
+         * changes once and never needs patching after the last field. */
+        uint16_t prefix;
+        memcpy(&prefix, "{\"", sizeof prefix);
+        const Iron_Json *nodes = obj->values.items;
+        const Iron_String *keys = obj->keys.items;
+        for (size_t i = 0; i < n; i++) {
+            const Iron_String *key = &keys[i];
+            const Iron_JsonNode *node = &nodes[i].node;
+            if ((key->heap.flags & (1 | IRON_STRING_JSON_PLAIN)) != IRON_STRING_JSON_PLAIN)
+                goto partial;
+            memcpy(dst, &prefix, sizeof prefix);
+            memcpy(dst + 2, key->sso.data, sizeof key->sso.data);
+            dst += key->sso.len + 2;
+            memcpy(&prefix, ",\"", sizeof prefix);
+            switch (node->tag) {
+            case Iron_JsonNode_TAG_Int:
+                memcpy(dst, "\":", 2);
+                dst = compact_word_integer(dst + 2, node->data.Int._0);
+                break;
+            case Iron_JsonNode_TAG_Str: {
+                const Iron_String *str = &node->data.Str._0;
+                if ((str->heap.flags & (1 | IRON_STRING_JSON_PLAIN)) != IRON_STRING_JSON_PLAIN)
+                    goto partial;
+                memcpy(dst, "\":\"", 3);
+                memcpy(dst + 3, str->sso.data, sizeof str->sso.data);
+                dst += 3 + str->sso.len;
+                *dst++ = '"';
+                break;
+            }
+            case Iron_JsonNode_TAG_Arr:
+                if (node->data.Arr._0->items.count) goto partial;
+                memcpy(dst, "\":[]", 4);
+                dst += 4;
+                break;
+            case Iron_JsonNode_TAG_Obj:
+                if (node->data.Obj._0->keys.count) goto partial;
+                memcpy(dst, "\":{}", 4);
+                dst += 4;
+                break;
+            case Iron_JsonNode_TAG_Null:
+                memcpy(dst, "\":null", 6);
+                dst += 6;
+                break;
+            case Iron_JsonNode_TAG_Bool:
+                if (node->data.Bool._0) {
+                    memcpy(dst, "\":true", 6);
+                    dst += 6;
+                } else {
+                    memcpy(dst, "\":false", 7);
+                    dst += 7;
+                }
+                break;
+            default:
+                goto partial;
+            }
+        }
+        if (!n) *dst++ = '{';
+        memcpy(dst, "},", 2);
+        dst += 2;
+        p++;
+        continue;
+partial:
+        dst = mark;
+        break;
+    }
+    *next = p;
+    return dst;
+}
 
 Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
     char local[512];
@@ -2459,16 +2828,21 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
         w.sb.data = (int64_t)(uintptr_t)local;
         w.sb.capacity = sizeof local;
         w.end = local + sizeof local;
+        w.limit = w.end - 64;
         dst = local;
     }
     /* Every value appends a comma. Closing a container replaces its last
      * comma with the delimiter. The final root comma is dropped at finish. */
     CompactFrame frames[32], *top = frames;
     CompactFrame active = {&tree, &tree + 1, NULL, 0};
+    const Iron_Json *root_rows = NULL;
+    unsigned sample_rows = 1;
     bool ok = false;
     for (;;) {
-        dst = compact_ensure(&w, dst, 64);
-        if (!dst) goto done;
+        if (dst > w.limit) {
+            dst = compact_grow(&w, dst, 64);
+            if (!dst) goto done;
+        }
         if (active.next == active.end) {
             if (top == frames) {
                 ok = true;
@@ -2477,14 +2851,42 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
             dst[-1] = active.close;
             *dst++ = ',';
             active = *--top;
+            /* After one, two, four and eight complete root records, use
+             * actual output per record to size the next reservation. Never
+             * promote a stack result or speculate more than 128 KiB. */
+            if (root_rows && top == frames + 1) {
+                size_t done = (size_t)(active.next - root_rows);
+                if (done == sample_rows) {
+                    size_t used = (size_t)((uintptr_t)dst - (uintptr_t)w.sb.data);
+                    size_t rate = used / done;
+                    size_t remaining = (size_t)(active.end - active.next);
+                    size_t limit = used < 16384 ? used * 8 : 128 * 1024;
+                    size_t extra = rate && remaining > limit / rate ? limit : rate * remaining;
+                    if (!w.scratch && extra > (size_t)(w.end - dst)) {
+                        dst = compact_grow(&w, dst, (int64_t)extra);
+                        if (!dst) goto done;
+                    }
+                    sample_rows *= 2;
+                }
+                if (done > sample_rows || sample_rows > 8) root_rows = NULL;
+            }
             continue;
         }
         if (active.keys) {
-            dst = compact_string(&w, dst, active.keys++);
-            if (!dst) goto done;
-            *dst++ = ':';
-            dst = compact_ensure(&w, dst, 40);
-            if (!dst) goto done;
+            const Iron_String *key = active.keys++;
+            if ((key->heap.flags & (1 | IRON_STRING_JSON_PLAIN)) == IRON_STRING_JSON_PLAIN) {
+                *dst++ = '"';
+                memcpy(dst, key->sso.data, sizeof key->sso.data);
+                dst += key->sso.len;
+                memcpy(dst, "\":", 2);
+                dst += 2;
+            } else {
+                dst = compact_string(&w, dst, key);
+                if (!dst) goto done;
+                *dst++ = ':';
+                dst = compact_ensure(&w, dst, 40);
+                if (!dst) goto done;
+            }
         }
         const Iron_JsonNode *node = &active.next++->node;
         switch (node->tag) {
@@ -2502,7 +2904,7 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
             }
             break;
         case Iron_JsonNode_TAG_Int:
-            dst = compact_integer(dst, node->data.Int._0);
+            dst = compact_word_integer(dst, node->data.Int._0);
             *dst++ = ',';
             break;
         case Iron_JsonNode_TAG_Float:
@@ -2541,6 +2943,7 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
         case Iron_JsonNode_TAG_Obj: {
             const Iron_List_Iron_Json *list;
             const Iron_String *keys = NULL;
+            const Iron_Json *first;
             int64_t n;
             char close;
             if (node->tag == Iron_JsonNode_TAG_Arr) {
@@ -2548,15 +2951,37 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
                 close = ']';
                 list = &node->data.Arr._0->items;
                 n = list->count;
+                first = list->items;
                 /* Emit a complete pair without saving a traversal frame. */
-                if (n == 2 && list->items[0].node.tag == Iron_JsonNode_TAG_Float &&
-                    list->items[1].node.tag == Iron_JsonNode_TAG_Float) {
+                if (n == 2 && first[0].node.tag == Iron_JsonNode_TAG_Float &&
+                    first[1].node.tag == Iron_JsonNode_TAG_Float) {
                     dst = compact_ensure(&w, dst, 82);
                     if (!dst) goto done;
-                    dst = compact_float_run(dst, list->items, 2);
+                    dst = compact_float_run(dst, first, 2);
                     dst[-1] = ']';
                     *dst++ = ',';
                     break;
+                }
+                if (top == frames && n >= 4 && first->node.tag == Iron_JsonNode_TAG_Obj)
+                    root_rows = first;
+                if (n >= 2) {
+                    const Iron_Json *end = first + n;
+                    Iron_JsonNode_Tag kind = first->node.tag;
+                    if (kind == first[1].node.tag) {
+                        if (kind == Iron_JsonNode_TAG_Int && n >= 4)
+                            dst = compact_integer_run(&w, dst, &first, end);
+                        else if (kind == Iron_JsonNode_TAG_Obj)
+                            dst = compact_record_run(&w, dst, &first, end);
+                        else if (kind == Iron_JsonNode_TAG_Arr && n >= 4)
+                            dst = compact_pair_run(&w, dst, &first, end);
+                        if (!dst) goto done;
+                        if (first == end) {
+                            dst[-1] = ']';
+                            *dst++ = ',';
+                            break;
+                        }
+                        n = end - first;
+                    }
                 }
             } else {
                 *dst++ = '{';
@@ -2571,6 +2996,7 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
                 const Iron_JsonObject *obj = node->data.Obj._0;
                 keys = obj->keys.items;
                 list = &obj->values;
+                first = list->items;
                 n = obj->keys.count;
                 if (n > list->count) goto done;
             }
@@ -2581,7 +3007,7 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
             }
             if (top == frames + sizeof frames / sizeof *frames) goto done;
             *top++ = active;
-            active = (CompactFrame){list->items, list->items + n, keys, close};
+            active = (CompactFrame){first, first + n, keys, close};
             break;
         }
         default:

@@ -324,6 +324,21 @@ pub func json_row_normal_bits(value: UInt64, scale: UInt64, exponent_word: UInt6
     return exponent_word - (UInt64(zeros) << 52) + (upper << 52) + ((digits + 1) >> 1)
 }
 
+// Find a decimal on a coarser grid inside the binary64 rounding interval.
+// The normalized value times 10^d is mantissa * 5^d / 2^shift. Adjacent
+// binary64 values differ by 5^d numerator units. Since 5^d is odd, the
+// inclusive integer interval extends floor(5^d / 2) units in each direction.
+// A multiple of 2^shift in that interval round-trips to the original value.
+// The table guarantees 2^shift > 5^d, so that candidate is unique. Any
+// shorter spelling would lie on this same grid, after appending zeros.
+pub func json_kernel_short_decimal(mantissa: UInt64, power: UInt64, mask: UInt64,
+                                   shift: Int) -> UInt64 {
+    val (high, low) = mantissa.mul_wide(power)
+    val (upper, carry) = low.add_overflow(power >> 1)
+    if (upper & mask) >= power { return 0 }
+    return (upper >> (shift & 63)) | ((high + UInt64(carry)) << ((64 - shift) & 63))
+}
+
 // Locate the first raw quote, escape or control and validate every UTF-8
 // byte in the preceding span. Carry newly required continuation lanes into
 // the next block, including when a truncated tail ends the input.
