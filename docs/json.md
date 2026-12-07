@@ -102,6 +102,9 @@ UTF-8, escape sequences and numeric range without building a tree or tape.
 For large inputs with repeated containers, the validator can index previously
 checked values during the call. It compares all bytes before reusing a result
 and checks the depth at the new location. The index uses at most 32 KiB.
+Large documents made up of nested objects and string values can track nesting
+with a depth counter. If the scanner encounters another value type, it checks
+the document with the full grammar.
 
 Use `Json.parse` or `JsonDoc` when you also need a diagnostic.
 

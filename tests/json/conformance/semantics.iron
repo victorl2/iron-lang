@@ -417,6 +417,20 @@ func repeated_validation(t: Tally) {
        "a previously valid object cannot be an object key")
 }
 
+func object_string_validation(t: Tally) {
+    val prefix = "\{" + "\"k\":\"abc\",".repeat(1100) + "\"end\":"
+    val nested = "\{\"x\":".repeat(64) + "\"\\u0041\"" + "}".repeat(64)
+    val complete = prefix + nested + "}"
+    ok(t, "string object depth", Json.validate_with(complete, JsonLimits(65, -1)) and
+       not Json.validate_with(complete, JsonLimits(64, -1)), "exact depth across a 64-byte block")
+    ok(t, "string object trailing root", not Json.validate(complete + " ".repeat(67) + "\{}"),
+       "only one top-level value")
+    ok(t, "string object malformed", not Json.validate(prefix + "\{\"x\":\"v\",}}") and
+       not Json.validate(prefix + "\"\\uD800\"}"), "object grammar and an unpaired surrogate")
+    ok(t, "string object general values", Json.validate(prefix + "[1,false,\{}]}") and
+       not Json.validate(prefix + "[1e999]}"), "check every type when the last value changes")
+}
+
 func reader(t: Tally) {
     var r = JsonReader("\{\"id\": 7, \"tags\": [\"a\", 2, null], \"x\": \{\"y\": [1, \{\"z\": 1}]}, \"f\": 1.5}")
     var id = 0
@@ -466,6 +480,7 @@ func main() {
     writer_boundaries(t)
     vector_stage_two(t)
     repeated_validation(t)
+    object_string_validation(t)
     tape_word_pages(t)
     limits(t)
     built_deep(t)
