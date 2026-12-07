@@ -1720,6 +1720,20 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_corpus OK"
         TIMEOUT 300
     )
+    # What the thread rule accepts runs clean under the thread sanitizer
+    # (#967). Skipped where the C compiler has no usable libtsan.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME test_borrow_tsan
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_tsan.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_tsan PROPERTIES
+            LABELS "integration;borrow;tsan"
+            PASS_REGULAR_EXPRESSION "borrow_tsan OK"
+            SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
+            TIMEOUT 600
+        )
+    endif()
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(
         NAME test_borrow_stdlib_summaries
