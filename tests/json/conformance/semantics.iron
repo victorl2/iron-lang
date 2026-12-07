@@ -724,6 +724,44 @@ func nested_stream_records(t: Tally) {
        "malformed final objects and depth limits")
 }
 
+func streamed_key_widths(t: Tally) {
+    val widths = [23, 24, 40, 52, 53, 54, 55, 56, 57, 61, 62, 63, 64]
+    val pad = "p".repeat(1100)
+    var row = "\{\"pad\":\"" + pad + "\""
+    for width in widths {
+        val key = "k".repeat(width)
+        row += ",\"" + key + "\": \"value{width}\""
+        row += ",\"" + key + "X\":[{width}]"
+    }
+    row += "}"
+    val prefix = "[" + (row + ",").repeat(70)
+    val text = prefix + row + "]"
+    var survivor = Json.null()
+    var names: [String] = []
+    {
+        val result = Json.parse(text)
+        ok(t, "streamed key widths produce every row", result.error == 0 and result.value.len() == 71,
+           "long keys fit both spaced and compact objects")
+        survivor = result.value.at(38)
+        names = survivor.keys()
+        survivor.get("k".repeat(53) + "X").push(Json.int(7))
+        ok(t, "streamed long keys own their nested arrays", result.value.at(39).get("k".repeat(53) + "X").len() == 1,
+           "adjacent equal rows can be changed independently")
+    }
+    for i in range(widths.len()) {
+        val width = widths[i]
+        val key = "k".repeat(width)
+        ok(t, "streamed key and value across mask boundary {width}", names[1 + i * 2] == key and
+           survivor.get(key).string_or("") == "value{width}" and survivor.get(key + "X").at(0).int_or(-1) == width,
+           "the owned field name, scalar and nested value survive their original document")
+    }
+    val invalid = prefix + "\{\"" + "k".repeat(63) + "\": [1,]}]"
+    val bad = Json.parse(invalid)
+    val reference = JsonDoc.vector(invalid)
+    ok(t, "streamed long key discarded with an incomplete nested value", bad.error != 0 and
+       bad.error == reference.error() and bad.offset == reference.offset(), "matching error code and byte offset")
+}
+
 func streamed_array_storage(t: Tally) {
     val row = "\{\"empty\":[],\"pair\":[\"owned immutable string longer than inline\",-0.0],\"many\":[1,2,3,4,5]}"
     var empty = Json.null()
@@ -1292,6 +1330,7 @@ func main() {
     repeated_nested_objects(t)
     stream_member_spacing(t)
     nested_stream_records(t)
+    streamed_key_widths(t)
     streamed_array_storage(t)
     repeated_parsed_text(t)
     numbers(t)

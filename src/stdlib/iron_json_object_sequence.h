@@ -197,20 +197,6 @@ static inline bool json_stream_string(JsonObjectStream *stream, size_t *position
     return true;
 }
 
-static inline bool json_stream_key(JsonObjectStream *stream, size_t *position, Iron_String *out) {
-    size_t start = *position + 1;
-    if (stream->length - start >= JSON_STREAM_INLINE_READ) {
-        size_t end = json_stream_stop(stream, start);
-        size_t length = end - start;
-        if (length <= IRON_STRING_SSO_MAX && end < stream->length && stream->bytes[end] == '"') {
-            json_stream_inline(stream->bytes + start, length, out);
-            *position = end + 1;
-            return true;
-        }
-    }
-    return json_stream_string(stream, position, out);
-}
-
 static inline uint64_t json_stream_key_word(const Iron_String *key) {
     uint64_t word;
     if (key->heap.flags & 1) {
@@ -446,7 +432,7 @@ static bool json_stream_object(JsonObjectStream *stream, size_t *position, unsig
                 if (fields == capacity) continue;
                 Iron_String *key = object->keys.items + fields;
                 if (state == JSON_STREAM_KEY) {
-                    if (!json_stream_key(stream, &p, key)) goto bad;
+                    if (!json_stream_string(stream, &p, key)) goto bad;
                     pending_key = true;
                     p = json_stream_space(stream, p);
                     if (p == n || s[p++] != ':') goto bad;
