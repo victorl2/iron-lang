@@ -148,6 +148,36 @@ func numbers(t: Tally) {
     ok(t, "as_int of float", parsed("3.0").as_int() == null, "as_int does not convert a Float")
 }
 
+func scaled_pair_writing(t: Tally) {
+    val sides = [0.00000001, 0.0000001, 0.125, 1.25, -1.25, 9.999999999999998,
+                 10.000000000000002, 43.42027300000001, -65.61361699999998,
+                 9999999.999999998, 10000000.000000002, 70368744177663.99]
+    for i in range(sides.len()) {
+        val value = sides[i]
+        val outer = Json.array()
+        val expected = JsonWriter.compact()
+        expected.begin_array()
+        for right in [value, -value, value, 32.0, -0.0, Float.from_bits(UInt64(1)), Float.from_bits(UInt64(0x54b249ad2594c37d))] {
+            val pair = Json.array()
+            pair.push(Json.float(value))
+            pair.push(Json.float(right))
+            outer.push(pair)
+            expected.begin_array()
+            expected.float(value)
+            expected.float(right)
+            expected.end_array()
+        }
+        expected.end_array()
+        ok(t, "paired binary64 exponent boundary {i}", outer.to_string() == expected.finish(), "decimal spelling")
+    }
+
+    val edited = parsed("[[1.25,1.75],[1.5,1.875],[1.625,1.125],[1.25,1.75]]")
+    val alias = edited.at(2)
+    alias.set_at(1, Json.str("moved"))
+    ok(t, "paired writer rechecks mutable element tags",
+       edited.to_string() == "[[1.25,1.75],[1.5,1.875],[1.625,\"moved\"],[1.25,1.75]]", edited.to_string())
+}
+
 func writer_boundaries(t: Tally) {
     val floats = "[0.0000001,1e-8,1e-10,-1e-100,1e+21,1e+100,5e-324,1.7976931348623157e+308,9007199254740991.0]"
     ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
@@ -613,6 +643,51 @@ func compiled_records(t: Tally) {
        "the unfinished eager object can release every initialized member")
     val limited = Json.parse_with(prefix + row + "]", JsonLimits(3, -1))
     ok(t, "compiled nested records enforce depth", limited.error == 4001, "the innermost fixed object consumes depth")
+    // A nested record array enters the repeated-record reader after ordinary
+    // rows have established its shape. Keep objects from two different rows.
+    val records = "\{\"records\":[" + (row + ",").repeat(71)
+    val changed_child = start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[\{\"extra\":17}]}},\"items\":[]}"
+    val nested = records + changed_child + "," + row + "]}"
+    var left = Json.null()
+    var right = Json.null()
+    var replacement: weak rc JsonObject = weak rc null
+    {
+        val document = parsed(nested)
+        val rows = document.get("records")
+        left = rows.at(38).get("payload").get("xy")
+        right = rows.at(39).get("payload").get("xy")
+        val pair = rows.at(40).get("payload").get("xy")
+        val member = Json.obj()
+        member.set("marker", Json.int(81))
+        match member.node {
+            JsonNode.Obj(o) -> { replacement = o.downgrade() }
+            else -> {}
+        }
+        match pair.node {
+            JsonNode.Obj(o) -> { o.keys[0] = long_key }
+            else -> {}
+        }
+        pair.set(long_key, member)
+        ok(t, "numeric record pair accepts a heap key and an object", pair.len() == 2 and
+           pair.get(long_key).get("marker").int_or(0) == 81, "a mutation keeps the original two member slots")
+        val changed_value = rows.at(71).get("payload").get("xy").get("y")
+        ok(t, "nested records retain the current type of each child", rows.len() == 73 and
+           changed_value.at(0).get("extra").int_or(0) == 17 and rows.at(72).get("payload").get("xy").get("y").int_or(0) == 21,
+           "an array in a previously numeric member, followed by the original shape")
+    }
+    ok(t, "releasing an edited numeric pair releases the replacement", replacement.upgrade() == null,
+       "the pair inspects its current members before releasing their ownership")
+    left.set("y", Json.int(47))
+    right.set("marker", Json.bool(true))
+    ok(t, "children from different record rows retain their own storage", left.get("y").int_or(0) == 47 and
+       left.get("marker").is_null() and right.get("y").int_or(0) == 21 and right.get("marker").bool_or(false),
+       "two nested cells stay independently mutable after the outer document is released")
+    val invalid = records + start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[1,]}}}]}"
+    val tree_error = Json.parse(invalid)
+    val tape_error = JsonDoc.vector(invalid)
+    ok(t, "partially built nested records preserve error location", tree_error.error != 0 and
+       tree_error.error == tape_error.error() and tree_error.offset == tape_error.offset() and tree_error.column == tape_error.column(),
+       "error after a changed member containing a nested array")
 }
 
 
@@ -1335,6 +1410,7 @@ func main() {
     repeated_parsed_text(t)
     numbers(t)
     writer_boundaries(t)
+    scaled_pair_writing(t)
     multibyte_string_blocks(t)
     vector_stage_two(t)
     repeated_validation(t)
