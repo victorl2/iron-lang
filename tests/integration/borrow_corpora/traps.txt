@@ -42,7 +42,7 @@ tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
 tests/integration/v4/regressions/iface_through_stale_pointer.iron | stale | E0376
 tests/integration/v4/regressions/list_elem_auto_address.iron | list-changed | E0377
-tests/integration/v4/regressions/list_elem_ptr_escape_stale.iron | stale | missed: list-element
+tests/integration/v4/regressions/list_elem_ptr_escape_stale.iron | stale | E0376
 tests/integration/v4/regressions/list_elem_ptr_global.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_ptr_grow_in_call.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E0377
@@ -73,23 +73,23 @@ tests/integration/v4/regressions/ptr_heap_in_field.iron | stale | E0376
 tests/integration/v4/regressions/ptr_heap_in_field_callee.iron | stale | E0376
 tests/integration/v4/regressions/ptr_heap_interior_after_free.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_block_local_dangling.iron | dangling | E0376
-tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_elem_clear.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_list_aos_elem_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_aos_elem_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_aos_elem_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_field_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_aos_field_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_aos_field_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_recv_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_aos_recv_handle_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_aos_recv_handle_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_of_pointers_dangling.iron | dangling | E0376
-tests/integration/v4/regressions/ptr_list_soa_auto_addr_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_soa_auto_addr_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_soa_elem_clear.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_list_soa_elem_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_soa_elem_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_soa_elem_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_soa_field_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_soa_field_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_soa_field_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_soa_recv_grow.iron | list-changed | E0377
-tests/integration/v4/regressions/ptr_list_soa_recv_handle_kept.iron | stale | missed: list-element
+tests/integration/v4/regressions/ptr_list_soa_recv_handle_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_loop_iteration_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_match_arm_local_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_method_through_dangling.iron | dangling | E0376

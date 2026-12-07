@@ -1094,6 +1094,97 @@ void test_lambda_stores_its_parameter_in_a_global(void) {
         "}\n");
 }
 
+/* ── List elements, `rc` objects, values in use by a call ────────────────── */
+
+#define ELEM_TYPES                                                           \
+    "object Hub {\n"                                                         \
+    "    var q: ?*P\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.q = null\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func keep(h: *var Hub, q: *P) {\n"                                      \
+    "    h.q = q\n"                                                          \
+    "}\n"                                                                    \
+    "func read(q: *P) -> Int {\n"                                            \
+    "    return q.hp\n"                                                      \
+    "}\n"                                                                    \
+    "func pass(q: *P) -> *P {\n"                                             \
+    "    return q\n"                                                         \
+    "}\n"
+
+void test_element_pointer_kept_by_the_callee(void) {
+    expect_b1(
+        ELEM_TYPES
+        "func f() -> Int {\n"
+        "    var ps: [P] = [P(7), P(8)]\n"
+        "    var hub = Hub()\n"
+        "    keep(&hub, &ps[0])\n"
+        "    val q = hub.q\n"
+        "    if q != null {\n"
+        "        return q.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n",
+        "`hub` is used after the call that lent it a pointer to an element of `ps` returned");
+}
+
+void test_element_passed_automatically_and_kept(void) {
+    expect_b1(
+        ELEM_TYPES
+        "func f() -> Int {\n"
+        "    var ps: [P] = [P(7), P(8)]\n"
+        "    var hub = Hub()\n"
+        "    keep(&hub, ps[1])\n"
+        "    val q = hub.q\n"
+        "    if q != null {\n"
+        "        return q.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n",
+        "`hub` is used after the call that lent it a pointer to an element of `ps` returned");
+}
+
+void test_element_pointer_returned_by_the_call_it_was_lent_to(void) {
+    expect_b1(
+        ELEM_TYPES
+        "func f() -> Int {\n"
+        "    var ps: [P] = [P(7), P(8)]\n"
+        "    val q = pass(&ps[0])\n"
+        "    return q.hp\n"
+        "}\n",
+        "`q` is used after the call that lent it a pointer to an element of `ps` returned");
+}
+
+void test_element_pointer_passed_on_to_another_call(void) {
+    expect_b1(
+        ELEM_TYPES
+        "func f() -> Int {\n"
+        "    var ps: [P] = [P(7), P(8)]\n"
+        "    return read(pass(&ps[0]))\n"
+        "}\n",
+        "the pointer this call returns points to an element of `ps`, which was lent to that "
+        "call only");
+}
+
+void test_element_lent_for_the_call_only(void) {
+    expect_verified(
+        ELEM_TYPES
+        "func f() -> Int {\n"
+        "    var ps: [P] = [P(7), P(8)]\n"
+        "    var hub = Hub()\n"
+        "    val own = P(1)\n"
+        "    keep(&hub, &ps[0])\n"
+        "    hub.q = &own\n"
+        "    val q = hub.q\n"
+        "    var n = read(&ps[1]) + read(ps[0])\n"
+        "    if q != null {\n"
+        "        n += q.hp\n"
+        "    }\n"
+        "    return n\n"
+        "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
@@ -1141,5 +1232,10 @@ int main(void) {
     RUN_TEST(test_narrowed_variable_kept_by_a_callee);
     RUN_TEST(test_interface_variable_replaced_under_a_pointer_or_a_method);
     RUN_TEST(test_lambda_stores_its_parameter_in_a_global);
+    RUN_TEST(test_element_pointer_kept_by_the_callee);
+    RUN_TEST(test_element_passed_automatically_and_kept);
+    RUN_TEST(test_element_pointer_returned_by_the_call_it_was_lent_to);
+    RUN_TEST(test_element_pointer_passed_on_to_another_call);
+    RUN_TEST(test_element_lent_for_the_call_only);
     return UNITY_END();
 }
