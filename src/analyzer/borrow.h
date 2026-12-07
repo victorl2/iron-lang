@@ -83,6 +83,10 @@ typedef struct {
      * way to a function that is not verified, `a -> b (E0376 at f.iron:3)`.
      * NULL otherwise. */
     const char            *unverified_path;
+    /* The functions without an Iron body that this one calls itself,
+     * built-in functions included, sorted by name (borrow_reach.c). */
+    const char           **foreign_calls;
+    int                    foreign_call_count;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {
@@ -101,7 +105,18 @@ typedef struct Iron_BorrowResult {
      * library and `extern` functions (borrow_reach.c). */
     int              foreign_runtime;
     int              foreign_extern;
+    /* The same boundary by name, sorted: runtime stubs, built-in functions
+     * (`println`), which have no declaration and count as runtime, and
+     * `extern` functions. */
+    struct Iron_BorrowForeign *foreign;
+    int              foreign_count;
 } Iron_BorrowResult;
+
+/* One function without an Iron body that the package's code can reach. */
+typedef struct Iron_BorrowForeign {
+    const char *name;
+    bool        is_extern;
+} Iron_BorrowForeign;
 
 /* Stamps every analyzable declaration of `program`. Returns an arena-owned
  * result, never NULL. cancel_flag: NULL means never cancel. */

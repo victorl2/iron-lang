@@ -27,7 +27,17 @@ summary, and nothing about foreign or vouched code. *Fully verified*
 rules on every build) adds that no Iron function reachable through calls is
 unverified; `strict` reports the first call out of strict code that breaks
 it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
-is never cached and does not change the caller's stamp. The checker never
+is never cached and does not change the caller's stamp. Calls the compiler
+inserts are edges too. `to_string()` of an interpolation and a deferred
+call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
+Map or Set key have no node: a unit gets one edge to each such block of
+every type one of its expressions has (`type_units`, through fields,
+elements, payloads and handles), anchored at the first expression of that
+type. A new inserted call (an operator method, an iterator protocol) needs
+an edge there. The report's foreign boundary is the set of bodiless
+functions reached from the package, built-in functions included
+(`Iron_BorrowResult.foreign`), and each function's own bodiless callees
+(`Iron_BorrowFunc.foreign_calls`). The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
 stamp says.
 
@@ -123,7 +133,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
 | B7 | a second binding of the same `rc` handle; closures, interface values and generic values count as safe to share |
-| reach | calls the compiler inserts (`drop`, `copy`, `to_string()` in an interpolation, operator methods) |
+| reach | nothing known: inserted calls are followed by type (below), which over-counts |
 
 ## The editor
 

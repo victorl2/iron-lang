@@ -17,8 +17,13 @@
  * inside a lambda, a spawn or a parallel `for` belong to the function they
  * are written in.
  *
- * Not followed: calls the compiler inserts (a `drop` or `copy` block, a
- * `to_string()` in an interpolation, an operator method).
+ * Calls the compiler inserts are followed too. A `to_string()` of an
+ * interpolation and a deferred call are calls in the tree. The others have
+ * no node: a `drop` block runs where a value's scope ends or the value is
+ * overwritten, a `copy` block where it is copied, and `hash` and `equals`
+ * where it is the key of a Map or a Set. For these a function reaches the
+ * blocks of every type one of its expressions has, looking through
+ * fields, elements, payloads and handles: more than what runs, never less.
  *
  * Nothing here is cached: it reads only stamps and is one walk of each
  * body. E0381 is not a property of the function's own body, so it does not
@@ -32,12 +37,14 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
     const Iron_Node *call;
     int             *targets;    /* stb_ds: units */
     int              value_arity; /* >= 0: through a function value of that many parameters */
+    bool             implicit;    /* the compiler inserts the call for a value of this type */
 } Site;
 
 typedef struct {
@@ -54,6 +61,11 @@ typedef struct {
     Site       **sites;      /* per unit, stb_ds */
     ValueSource *sources;    /* stb_ds: what a function value may be */
     int          cur;
+    /* Inserted calls. */
+    struct { const char *key; int *value; }      *blocks;    /* type name -> drop, copy units */
+    struct { const Iron_Type *key; int *value; } *of_type;   /* type -> units it may run */
+    struct { int key; bool value; }              *cur_seen;  /* units the current one has */
+    const char ***builtins;  /* per unit, stb_ds: built-in functions it calls */
 } Reach;
 
 static int unit_index(Reach *x, const Iron_Node *decl) {
@@ -117,10 +129,102 @@ static int field_call_arity(const Iron_Node *n) {
     return -1;
 }
 
+/* The units a value of type `t` may run without a call being written:
+ * the `drop` and `copy` blocks of every object in it, and `hash` and
+ * `equals` of the key of a Map or a Set. `key`: `t` is such a key. */
+static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const Iron_Type ***seen,
+                       int depth) {
+    if (!t || depth > 16) return;
+    for (int i = 0; i < (int)arrlen(*seen); i++)
+        if ((*seen)[i] == t) return;
+    arrput(*seen, t);
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: type_units(x, t->nullable.inner, key, out, seen, depth + 1); break;
+        case IRON_TYPE_RC:       type_units(x, t->rc.inner, false, out, seen, depth + 1); break;
+        case IRON_TYPE_WEAK_RC:  type_units(x, t->weak_rc.inner, false, out, seen, depth + 1); break;
+        case IRON_TYPE_PTR:      type_units(x, t->ptr.pointee, false, out, seen, depth + 1); break;
+        case IRON_TYPE_ARRAY:    type_units(x, t->array.elem, false, out, seen, depth + 1); break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                type_units(x, t->tuple.elem_types[i], false, out, seen, depth + 1);
+            break;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; i < t->enu.type_arg_count; i++)
+                type_units(x, t->enu.type_args[i], false, out, seen, depth + 1);
+            if (t->enu.decl && t->enu.variant_payload_types) {
+                for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                        type_units(x, t->enu.variant_payload_types[i][k], false, out, seen, depth + 1);
+                }
+            }
+            break;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) break;
+            ptrdiff_t at = shgeti(x->blocks, od->name);
+            for (int i = 0; at >= 0 && i < (int)arrlen(x->blocks[at].value); i++)
+                arrput(*out, x->blocks[at].value[i]);
+            if (key) {
+                static const char *const names[] = { "hash", "equals" };
+                for (int i = 0; i < 2; i++) {
+                    int u = unit_index(x, iron_borrow_method_decl(x->table, od->name, names[i]));
+                    if (u >= 0) arrput(*out, u);
+                }
+            }
+            /* Map[K, V], Set[K], Box[T]: the first argument of a keyed
+             * collection is hashed and compared. */
+            bool keyed = strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0;
+            type_units(x, t->object.elem, keyed, out, seen, depth + 1);
+            type_units(x, t->object.elem2, false, out, seen, depth + 1);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                if (!fd) continue;
+                type_units(x, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, false,
+                           out, seen, depth + 1);
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+/* An expression of the current unit: the blocks its value may run. One
+ * site for each block, at the first expression that has it. */
+static void implicit_site(Reach *x, const Iron_Node *n) {
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (!t) return;
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC: case IRON_TYPE_PTR: case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE:
+            break;
+        default: return;
+    }
+    ptrdiff_t at = hmgeti(x->of_type, t);
+    if (at < 0) {
+        int *units = NULL;
+        const Iron_Type **seen = NULL;
+        type_units(x, t, false, &units, &seen, 0);
+        arrfree(seen);
+        hmput(x->of_type, t, units);
+        at = hmgeti(x->of_type, t);
+    }
+    int *units = x->of_type[at].value;
+    Site s = { n, NULL, -1, true };
+    for (int i = 0; i < (int)arrlen(units); i++) {
+        /* A block does not insert itself. */
+        if (units[i] == x->cur || hmgeti(x->cur_seen, units[i]) >= 0) continue;
+        hmput(x->cur_seen, units[i], true);
+        add_target(&s, units[i]);
+    }
+    if (arrlen(s.targets) > 0) arrput(x->sites[x->cur], s);
+}
+
 static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
     Reach *x = (Reach *)v->ctx;
+    if (x->blocks && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT) implicit_site(x, n);
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
-        Site s = { n, NULL, -1 };
+        Site s = { n, NULL, -1, false };
         const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
         if (n->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
@@ -128,7 +232,14 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
             if (callee) hmput(x->callee_ids, ce->callee, true);
             if (!callee && !ce->desugared && !ce->is_primitive_cast && ce->callee) {
                 const Iron_Symbol *sym = ident ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
-                if (sym && sym->sym_kind == IRON_SYM_TYPE) {
+                if (sym && sym->sym_kind == IRON_SYM_FUNCTION && !sym->decl_node && sym->name) {
+                    /* `println`, `len`: no declaration, the runtime's code. */
+                    const char **list = x->builtins[x->cur];
+                    bool known = false;
+                    for (int i = 0; i < (int)arrlen(list) && !known; i++)
+                        known = strcmp(list[i], sym->name) == 0;
+                    if (!known) arrput(x->builtins[x->cur], sym->name);
+                } else if (sym && sym->sym_kind == IRON_SYM_TYPE) {
                     /* `T(a, b)`: the type's `init`. */
                     callee = iron_borrow_init_decl(x->table, ((const Iron_Ident *)ce->callee)->name,
                                                    ce->arg_count);
@@ -146,7 +257,7 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
         if (!ce->desugared && ce->type_name) {
-            Site s = { n, NULL, -1 };
+            Site s = { n, NULL, -1, false };
             const Iron_Node *init = iron_borrow_init_decl(x->table, ce->type_name, ce->arg_count);
             if (init) add_decl_targets(x, &s, init);
             if (arrlen(s.targets) > 0) arrput(x->sites[x->cur], s);
@@ -204,6 +315,31 @@ static void collect_impls(Reach *x, Iron_Program *program) {
             }
         }
     }
+}
+
+/* The `drop` and `copy` blocks of each type, and the methods a keyed
+ * collection calls. Left empty when the program has none of them, so that
+ * such a program pays nothing for the inserted calls. */
+static void collect_blocks(Reach *x) {
+    bool any = false;
+    for (int u = 0; u < x->result->count; u++) {
+        const Iron_Node *d = x->result->funcs[u].decl;
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        if (!md->type_name) continue;
+        if (md->is_drop || md->is_copy) {
+            ptrdiff_t at = shgeti(x->blocks, md->type_name);
+            int *list = at >= 0 ? x->blocks[at].value : NULL;
+            arrput(list, u);
+            shput(x->blocks, md->type_name, list);
+            any = true;
+        } else if (md->method_name && !md->is_static &&
+                   (strcmp(md->method_name, "hash") == 0 || strcmp(md->method_name, "equals") == 0)) {
+            any = true;
+        }
+    }
+    /* A marker entry keeps the table non-NULL when only `hash` exists. */
+    if (any && !x->blocks) shput(x->blocks, "", NULL);
 }
 
 /* The number of calls on the shortest way from each unit to a unit of
@@ -272,6 +408,13 @@ static void report_strict(Iron_BorrowResult *r, const Site *s, int target, const
         snprintf(msg, sizeof(msg),
                  "`%s` can reach the library function `%s`, which can reach code that is not "
                  "verified", funcs[target].name, bad->name);
+    else if (s->implicit && end == target)
+        snprintf(msg, sizeof(msg),
+                 "the compiler runs `%s` for a value used here, and it is not verified", bad->name);
+    else if (s->implicit)
+        snprintf(msg, sizeof(msg),
+                 "the compiler runs `%s` for a value used here, and it can reach `%s`, which is "
+                 "not verified", funcs[target].name, bad->name);
     else if (s->value_arity >= 0 && end == target)
         snprintf(msg, sizeof(msg),
                  "the function value called here may be `%s`, which is not verified", bad->name);
@@ -348,6 +491,17 @@ static const char *path_text(const Iron_BorrowFunc *funcs, int u, const int *nex
     return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
+static int cmp_names(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int cmp_foreign(const void *a, const void *b) {
+    const Iron_BorrowForeign *x = (const Iron_BorrowForeign *)a;
+    const Iron_BorrowForeign *y = (const Iron_BorrowForeign *)b;
+    int c = strcmp(x->name, y->name);
+    return c ? c : (int)x->is_extern - (int)y->is_extern;
+}
+
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     if (!program || !result || result->count == 0) return;
@@ -362,7 +516,10 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     for (int u = 0; u < count; u++) hmput(x.unit_of, funcs[u].decl, u);
     arrsetlen(x.sites, (size_t)count);
     memset(x.sites, 0, sizeof(Site *) * (size_t)count);
+    arrsetlen(x.builtins, (size_t)count);
+    memset(x.builtins, 0, sizeof(const char **) * (size_t)count);
     collect_impls(&x, program);
+    collect_blocks(&x);
 
     Iron_Visitor walk = { &x, reach_visit, NULL };
     for (int u = 0; u < count; u++) {
@@ -370,6 +527,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         Iron_Node *body = unit_body(funcs[u].decl);
         if (!body) continue;
         x.cur = u;
+        hmfree(x.cur_seen);
         iron_ast_walk(body, &walk);
     }
 
@@ -450,6 +608,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         /* The foreign boundary of the package: what its code reaches that
          * has no Iron body. */
         int *stack = NULL;
+        Iron_BorrowForeign *reached = NULL;
         memset(seeds, 0, (size_t)count);
         for (int u = 0; u < count; u++) {
             if (funcs[u].group != IRON_BORROW_GROUP_PACKAGE ||
@@ -460,31 +619,83 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         }
         while (arrlen(stack) > 0) {
             int at = arrpop(stack);
+            for (int i = 0; i < (int)arrlen(x.builtins[at]); i++) {
+                Iron_BorrowForeign f = { x.builtins[at][i], false };
+                arrput(reached, f);
+            }
             for (int i = 0; i < (int)arrlen(x.sites[at]); i++) {
                 const Site *s = &x.sites[at][i];
                 for (int k = 0; k < (int)arrlen(s->targets); k++) {
                     int t = s->targets[k];
                     if (seeds[t]) continue;
                     seeds[t] = true;
-                    if (funcs[t].stamp != IRON_BORROW_STAMP_FOREIGN) arrput(stack, t);
-                    else if (is_runtime_stub(&funcs[t])) result->foreign_runtime++;
-                    else result->foreign_extern++;
+                    if (funcs[t].stamp != IRON_BORROW_STAMP_FOREIGN) {
+                        arrput(stack, t);
+                    } else {
+                        Iron_BorrowForeign f = { funcs[t].name, !is_runtime_stub(&funcs[t]) };
+                        arrput(reached, f);
+                    }
                 }
             }
         }
         arrfree(stack);
+        /* By name, each once. */
+        int n = (int)arrlen(reached);
+        if (n > 0) {
+            qsort(reached, (size_t)n, sizeof(*reached), cmp_foreign);
+            result->foreign = (Iron_BorrowForeign *)iron_arena_alloc(
+                arena, sizeof(Iron_BorrowForeign) * (size_t)n, _Alignof(Iron_BorrowForeign));
+            for (int i = 0; result->foreign && i < n; i++) {
+                if (i > 0 && cmp_foreign(&reached[i - 1], &reached[i]) == 0) continue;
+                result->foreign[result->foreign_count++] = reached[i];
+                if (reached[i].is_extern) result->foreign_extern++;
+                else result->foreign_runtime++;
+            }
+        }
+        arrfree(reached);
+
+        /* What each function calls there itself. */
+        const char **names = NULL;
+        for (int u = 0; u < count; u++) {
+            arrsetlen(names, 0);
+            for (int i = 0; i < (int)arrlen(x.builtins[u]); i++) arrput(names, x.builtins[u][i]);
+            for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
+                const Site *s = &x.sites[u][i];
+                /* A call through a value names no function. */
+                if (s->value_arity >= 0) continue;
+                for (int k = 0; k < (int)arrlen(s->targets); k++)
+                    if (funcs[s->targets[k]].stamp == IRON_BORROW_STAMP_FOREIGN)
+                        arrput(names, funcs[s->targets[k]].name);
+            }
+            int m = (int)arrlen(names);
+            if (m == 0) continue;
+            qsort(names, (size_t)m, sizeof(*names), cmp_names);
+            funcs[u].foreign_calls = (const char **)iron_arena_alloc(
+                arena, sizeof(char *) * (size_t)m, _Alignof(const char *));
+            for (int i = 0; funcs[u].foreign_calls && i < m; i++)
+                if (i == 0 || strcmp(names[i - 1], names[i]) != 0)
+                    funcs[u].foreign_calls[funcs[u].foreign_call_count++] = names[i];
+        }
+        arrfree(names);
     }
 
     for (int u = 0; u < count; u++) {
         for (int i = 0; i < (int)arrlen(x.sites[u]); i++) arrfree(x.sites[u][i].targets);
         arrfree(x.sites[u]);
+        arrfree(x.builtins[u]);
         arrfree(callers[u]);
     }
     arrfree(x.sites);
+    arrfree(x.builtins);
     arrfree(callers);
     arrfree(x.sources);
     for (int i = 0; i < (int)hmlen(x.impls); i++) arrfree(x.impls[i].value);
     hmfree(x.impls);
     hmfree(x.unit_of);
     hmfree(x.callee_ids);
+    hmfree(x.cur_seen);
+    for (int i = 0; i < (int)shlen(x.blocks); i++) arrfree(x.blocks[i].value);
+    shfree(x.blocks);
+    for (int i = 0; i < (int)hmlen(x.of_type); i++) arrfree(x.of_type[i].value);
+    hmfree(x.of_type);
 }

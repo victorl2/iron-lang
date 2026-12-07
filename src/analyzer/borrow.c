@@ -406,6 +406,14 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 fputs(", \"unverified_path\": ", out);
                 json_string(out, f->unverified_path);
             }
+            if (f->foreign_call_count > 0) {
+                fputs(", \"foreign\": [", out);
+                for (int k = 0; k < f->foreign_call_count; k++) {
+                    if (k) fputs(", ", out);
+                    json_string(out, f->foreign_calls[k]);
+                }
+                fputc(']', out);
+            }
             fputc('}', out);
         }
         fputs(count ? "\n  ],\n" : "],\n", out);
@@ -424,8 +432,15 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         fputs("\n  },\n  \"fully_verified\": {", out);
         for (int g = 0; g < 3; g++)
             fprintf(out, "%s\"%s\": %d", g ? ", " : "", group_name((Iron_BorrowGroup)g), full[g]);
-        fprintf(out, "},\n  \"foreign_boundary\": {\"runtime\": %d, \"extern\": %d}",
+        fprintf(out, "},\n  \"foreign_boundary\": {\"runtime\": %d, \"extern\": %d, "
+                     "\"functions\": [",
                 result ? result->foreign_runtime : 0, result ? result->foreign_extern : 0);
+        for (int i = 0; result && i < result->foreign_count; i++) {
+            fputs(i ? ", {\"name\": " : "{\"name\": ", out);
+            json_string(out, result->foreign[i].name);
+            fprintf(out, ", \"kind\": \"%s\"}", result->foreign[i].is_extern ? "extern" : "runtime");
+        }
+        fputs("]}", out);
         if (result && result->cached)
             fprintf(out, ",\n  \"cache\": {\"analyzed\": %d, \"loaded\": %d}",
                     result->analyzed, result->loaded);

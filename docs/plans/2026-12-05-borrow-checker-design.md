@@ -184,8 +184,10 @@ way to a function that is not verified and not enforced: a vendored
 package that does not check itself, a library whose stub records an
 unverified stamp. The fully verified fact and `E0381` are recomputed on
 every build from the stamps and are not part of a cached result. Calls the
-compiler inserts (`drop`, `copy`, `to_string()` in an interpolation,
-operator methods) are not followed yet.
+compiler inserts are followed: `to_string()` in an interpolation and a
+deferred call are calls in the tree; `drop`, `copy`, and `hash` and
+`equals` of a Map or Set key are taken from the types of the function's
+expressions.
 
 **Stamps and summaries travel with the code.**
 

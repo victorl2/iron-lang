@@ -1,0 +1,22 @@
+-- Strict: a deferred call is a call.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub func cleanup() {
+    println("{bad_read()}")
+}
+
+-- @file: src/main.iron
+func main() {
+    defer cleanup()
+    println("work")
+}
