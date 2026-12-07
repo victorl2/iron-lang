@@ -139,7 +139,7 @@ typedef struct Iron_BorrowSummary {
     bool                     declared;
     Iron_Span                hint_span;
     /* Inference did not finish for this function, or for one it depends
-     * on (the flow engine's loop limit, the work budget, memory): the
+     * on (the flow engine's loop limit, cancellation, memory): the
      * summary may lack facts. Not part of the summary's text. A function
      * with such a summary, and every function that calls it, is reported
      * unverified and is not cached (Iron_BorrowFunc.incomplete). */

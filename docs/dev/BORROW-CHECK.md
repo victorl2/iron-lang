@@ -191,7 +191,7 @@ check still catches it. The gaps are listed below and in the manual
 ## I5a. No result is not a clean result
 
 A rule that stops before the end of a function (the flow engine's limit
-of 256 passes over one loop, the work budget of summary inference, an
+of 256 passes over one loop, an
 allocation that fails) has proved nothing. It sets
 `Iron_BorrowFunc.incomplete`, or `Iron_BorrowSummary.incomplete` while a
 summary is inferred; inference hands the latter to every caller and
