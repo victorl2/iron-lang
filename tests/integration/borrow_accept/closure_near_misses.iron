@@ -101,6 +101,10 @@ func start() -> Task[Int] {
     return h.take()
 }
 
+func seen(task: *Task[Int]) -> Int {
+    return 1
+}
+
 func callee_is_done_with_the_pointer() -> Int {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
@@ -208,6 +212,18 @@ func handles_in_places() -> Int {
     return a + b + last.tag + jobs.len()
 }
 
+-- Another element than the one that was awaited, and the same expression
+-- after its local changed.
+func computed_indices() -> Int {
+    val jobs = [start(), start()]
+    var i = 0
+    val a = await jobs[i + 1]
+    val first = seen(jobs[i])
+    i = i - 1
+    val again = seen(jobs[i + 1])
+    return a + first + again
+}
+
 -- The keeper is not used after the `free`; the other callee only runs it.
 func closure_kept_while_needed() -> Int {
     val buf = heap Buffer(5)
@@ -233,5 +249,5 @@ func main() {
     interface_is_left_alone()
     println("{copy_address_stays_inside()} {narrowed_and_not_kept()}")
     println("{each_arena_its_own_save_point()} {var_param_reassigned(slot, &y)}")
-    println("{handles_in_places()} {closure_kept_while_needed()}")
+    println("{handles_in_places()} {closure_kept_while_needed()} {computed_indices()}")
 }

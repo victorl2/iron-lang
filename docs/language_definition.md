@@ -3197,7 +3197,9 @@ The same rule covers the other ways a binding is used up:
 - A task handle is consumed by `await h` and by `h.take()`: any later use
   of `h` is `E0375`. The same holds for a handle in a field (`await
   last.handle`) and for one in an element of a list whose index is an
-  integer literal or a local binding (`await jobs[0]`). A second `await` or
+  integer literal, a local binding, or `+`, `-` and `*` of those (`await
+  jobs[0]`, `await jobs[i + 1]`): the same index written the same way names
+  the same element until a binding it mentions is assigned. A second `await` or
   `take()` stays `E0325`, which is an error on every build (section 7.1)
   and goes by the name the place starts with.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
@@ -3965,7 +3967,9 @@ body. It is not a proof about the program, for these reasons:
     after its cell is gone when the cell ends before the function does.
   - A value with a `drop` block held in a field of another value, destroyed
     after a local it points to.
-  - A task handle in an element of a list whose index is computed, and a
+  - A task handle in an element of a list whose index is the result of a
+    call, a field, a division or anything else than `+`, `-` and `*` of
+    integer literals and local bindings, and a
     lambda kept by a function value or by a function without a body or a
     declared summary.
   - A pointer stored in a `Mutex` or an `RWLock` through a guard's
