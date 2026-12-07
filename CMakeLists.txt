@@ -1814,6 +1814,16 @@ else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
 if(UNIX)
+    # The standard library under the borrow checker: nothing unverified, the
+    # vouched functions pinned, every module covered (#968).
+    add_test(NAME test_borrow_stdlib_gate
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stdlib_gate.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests ${CMAKE_SOURCE_DIR}/src/stdlib)
+    set_tests_properties(test_borrow_stdlib_gate PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 120
+        PASS_REGULAR_EXPRESSION "borrow_stdlib_gate OK")
+
     add_test(NAME test_local_ci_contract
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_local_ci_contract.py
