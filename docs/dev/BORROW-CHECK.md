@@ -66,6 +66,11 @@ a read-only method, and skipped consumptions inside a spawned body. Flow
 now distinguishes zero, one, and potentially repeated iterations. A worker
 gets its own flow state, and observing a local list preserves its slots.
 
+At merge, overwriting a pointer field left the old loan in the owner,
+and reading a sibling could falsely transfer that loan. Direct field stores
+now replace the field, and field reads use origins known for that field.
+A list extraction uses origins shared by all its possible elements.
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed
@@ -353,7 +358,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B1, the other way | a store by a call is added to what the destination held unless the callee is shown to replace it (`replaces(a>b)`). A setter that assigns on one path only, that does something after the assignment, that reads the field first, whose object has a second field that can hold a pointer, or that is called through a pointer, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | callback invocation through an unknown function value; an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
-| B4 | a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
+| B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
 | B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's text buffers, random generator and table of playing sounds: a lone task that uses them is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 

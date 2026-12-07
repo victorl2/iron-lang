@@ -1,0 +1,50 @@
+-- output: true
+-- output: 1
+object Slot {
+    var p: ?*Int
+    init() { self.p = null }
+}
+
+func clear_slot() {
+    var slot = Slot()
+    {
+        val x = 1
+        slot.p = &x
+        slot.p = null
+    }
+    println("{slot.p == null}")
+}
+
+object Item { val n: Int }
+
+object Pair {
+    val temporary: *Item
+    val stable: *Item
+}
+
+val permanent = Item(1)
+var saved: ?*Item = null
+
+object Explicit {
+    val temporary: *Item
+    val stable: *Item
+    init(x: *Item, y: *Item) {
+        self.stable = y
+        self.temporary = x
+    }
+}
+
+func main() {
+    val x = Item(2)
+    val pair = Pair(&x, &permanent)
+    clear_slot()
+    saved = pair.stable
+    val other = pair
+    saved = other.stable
+    val explicit = Explicit(&x, &permanent)
+    saved = explicit.stable
+    var mixed: [*Item] = [&x, &permanent]
+    saved = mixed.pop()
+    val last = saved
+    if last != null { println("{last.n}") }
+}

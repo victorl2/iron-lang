@@ -233,6 +233,9 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
  * the join over the implementors). `call` is an IRON_NODE_CALL or an
  * IRON_NODE_METHOD_CALL. NULL when the callee is not a declaration of the
  * program: a function value, a built-in operation. */
+/* Field receiving a direct parameter-to-parameter store, when known. */
+const char *iron_borrow_direct_store_field(const Iron_Node *decl);
+
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
 
 /* The method `type_name.method_name`, or the signature of that name in the

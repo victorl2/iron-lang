@@ -849,6 +849,7 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
     }
     h = mix(h, iron_borrow_decl_is_foreign(d) ? 1 : 0);
     h = mix(h, summary_sig(iron_borrow_summary_of(k->summaries, d)));
+    h = mix_str(h, iron_borrow_direct_store_field(d));
     /* B3 reads the body of a callee that takes a function: does it only
      * call it? */
     {
