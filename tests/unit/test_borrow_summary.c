@@ -614,13 +614,91 @@ void test_globals_and_long_lived_places(void) {
         "func record(v: Int) {\n"
         "    log.push(v)\n"
         "}\n"
+        "func both() -> Int {\n"
+        "    record(1)\n"
+        "    return peek()\n"
+        "}\n"
         "func main() {}\n");
-    expect_summary(res, "bump", "globals(rw)");
-    expect_summary(res, "peek", "globals(r)");
-    expect_summary(res, "bump_twice", "globals(rw)");
-    expect_summary(res, "stash", "escapes(x), globals(w)");
-    expect_summary(res, "stash_too", "escapes(x), globals(w)");
-    expect_summary(res, "record", "restructures-shared(Int), globals(rw)");
+    /* The globals by name, sorted, and handed up to every caller. */
+    expect_summary(res, "bump", "globals(r: total), globals(w: total)");
+    expect_summary(res, "peek", "globals(r: total)");
+    expect_summary(res, "bump_twice", "globals(r: total), globals(w: total)");
+    expect_summary(res, "stash", "escapes(x), globals(w: kept)");
+    expect_summary(res, "stash_too", "escapes(x), globals(w: kept)");
+    expect_summary(res, "record", "restructures-shared(Int), globals(r: log), globals(w: log)");
+    expect_summary(res, "both",
+                   "restructures-shared(Int), globals(r: log total), globals(w: log)");
+    /* Who touches it: the function whose body does, however far up. */
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(res->summaries, find(res, "both")->decl);
+    TEST_ASSERT_EQUAL_INT(2, s->read_global_count);
+    TEST_ASSERT_EQUAL_STRING("log", s->read_globals[0].name);
+    TEST_ASSERT_EQUAL_STRING("record", s->read_globals[0].in);
+    TEST_ASSERT_EQUAL_STRING("total", s->read_globals[1].name);
+    TEST_ASSERT_EQUAL_STRING("peek", s->read_globals[1].in);
+    TEST_ASSERT_NOT_NULL(s->read_globals[1].decl);
+    TEST_ASSERT_FALSE(s->reads_globals);
+    TEST_ASSERT_FALSE(s->writes_globals);
+}
+
+void test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on(void) {
+    Iron_BorrowResult *res = infer(
+        "var bag = Slot()\n"
+        "var spare = 0\n"
+        "func stock(v: Int) {\n"
+        "    bag.add(v)\n"
+        "}\n"
+        "func look() -> ?*Int {\n"
+        "    return bag.get()\n"
+        "}\n"
+        "func main() {}\n");
+    expect_summary(res, "stock", "globals(r: bag), globals(w: bag)");
+    /* `get` neither changes nor stores into its receiver. */
+    TEST_ASSERT_EQUAL_INT(
+        0, iron_borrow_summary_of(res->summaries, find(res, "look")->decl)->written_global_count);
+}
+
+void test_declared_globals_by_name(void) {
+    Iron_BorrowResult *res = analyze(
+        "var seed = 1\n"
+        "//iron:summary globals(w: seed hidden), globals(r: seed)\n"
+        "extern func reseed(n: Int)\n"
+        "//iron:summary globals(w)\n"
+        "extern func unknown(n: Int)\n"
+        "func through() {\n"
+        "    reseed(1)\n"
+        "    unknown(2)\n"
+        "}\n"
+        "func main() {}\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "reseed");
+    TEST_ASSERT_TRUE(s->declared);
+    TEST_ASSERT_EQUAL_INT(2, s->written_global_count);
+    /* A name the program does not declare is kept: a library's own global. */
+    TEST_ASSERT_EQUAL_STRING("hidden", s->written_globals[0].name);
+    TEST_ASSERT_NULL(s->written_globals[0].decl);
+    TEST_ASSERT_NOT_NULL(s->written_globals[1].decl);
+    TEST_ASSERT_FALSE(s->writes_globals);
+    TEST_ASSERT_EQUAL_STRING("globals(r: seed), globals(w: hidden seed)",
+                             find(res, "reseed")->summary);
+    /* What cannot be named is handed up as it is. */
+    TEST_ASSERT_EQUAL_STRING("globals(w), globals(r: seed), globals(w: hidden seed)",
+                             find(res, "through")->summary);
+
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    analyze("//iron:summary globals(x: seed)\n"
+            "extern func bad(n: Int)\n"
+            "//iron:summary globals(r: )\n"
+            "extern func empty(n: Int)\n"
+            "//iron:summary globals(w: 9lives)\n"
+            "extern func digit(n: Int)\n"
+            "func main() {}\n",
+            "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
+    TEST_ASSERT_TRUE(has_message("invalid item `globals(x: seed)`"));
+    TEST_ASSERT_TRUE(has_message("names no global"));
+    TEST_ASSERT_TRUE(has_message("`9lives` in `//iron:summary` is not the name of a global"));
 }
 
 void test_function_values_are_pessimistic(void) {
@@ -716,6 +794,8 @@ int main(void) {
     RUN_TEST(test_stores_through_parameters);
     RUN_TEST(test_summaries_follow_calls);
     RUN_TEST(test_globals_and_long_lived_places);
+    RUN_TEST(test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on);
+    RUN_TEST(test_declared_globals_by_name);
     RUN_TEST(test_function_values_are_pessimistic);
     RUN_TEST(test_interface_call_joins_the_implementors);
     RUN_TEST(test_a_declared_summary_is_not_inferred_over);

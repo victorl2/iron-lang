@@ -171,7 +171,75 @@ func parallel_reads() {
     }
 }
 
+-- A global that is its own lock, reached through calls.
+val hits = AtomicInt.new(0)
+
+func hit() {
+    hits.add(1)
+}
+
+func hit_twice() {
+    hit()
+    hit()
+}
+
+func add_total(n: Int) {
+    val g = total.lock()
+    g.set(g.get() + n)
+}
+
+-- A global nobody writes after its initializer, read through a call.
+func started_plus(n: Int) -> Int {
+    return started + n + greeting.len()
+}
+
+func calls_from_a_task() {
+    val t = spawn("worker") {
+        hit_twice()
+        add_total(2)
+        return started_plus(1)
+    }
+    hit()
+    add_total(1)
+    println("{await t} {hits.get()}")
+}
+
+-- A global written by a function the task does not call, and not read by
+-- what it calls.
+var phase = 0
+
+func next_phase() {
+    phase = phase + 1
+}
+
+func calls_beside_a_writer() {
+    val t = spawn("worker") {
+        return started_plus(2)
+    }
+    next_phase()
+    println("{await t} {phase}")
+}
+
+-- A second binding given another handle is not the one the task has, and a
+-- second binding used once the task is over is no race.
+func other_bindings() {
+    val c = rc Counter()
+    var d = c
+    d = rc Counter()
+    val e = c
+    val t = spawn("worker") {
+        c.n = 5
+        return 0
+    }
+    d.n = 7
+    await t
+    println("{e.n} {d.n}")
+}
+
 func main() {
+    calls_from_a_task()
+    calls_beside_a_writer()
+    other_bindings()
     plain_copy()
     frozen_handle()
     locked_handle()

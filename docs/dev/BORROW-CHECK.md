@@ -95,6 +95,22 @@ Inference runs the same loan analysis as B1 with the parameters as
 origins, callees before callers, recursion groups until nothing changes.
 Summaries only grow during that fixed point, which is why it terminates.
 
+A summary also carries the globals the function may read and may write, as
+two sets of declarations sorted by name (`read_globals`,
+`written_globals`), each entry with the function whose body touches the
+global; `--report-borrow` prints them as `globals(r: g h)` and
+`globals(w: g h)`. A global that guards itself (a lock, a channel, an
+atomic) is never listed. A call adds the callee's sets to the caller's, so
+the set of a function covers everything it can reach through calls that
+have a summary. The flags `reads_globals` and `writes_globals` are what a
+declared `globals(r|w|rw)` states: globals the summary cannot name. B7
+reads all of it for a call made by a task (`check_call_globals` in
+`borrow_threads.c`): a written global is `E0380`, a read one is `E0380`
+when some function writes it (the program-wide scan `build_written`, whose
+hash is in the key of every function that starts a task). The names and
+the touching function are part of the summary's signature in the cache
+key.
+
 ## I5. Silence over a guess
 
 Where a rule cannot decide, it does not report. A report on a correct
@@ -132,7 +148,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B2 | a handle in an element whose index is computed, or returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
-| B7 | a second binding of the same `rc` handle; closures, interface values and generic values count as safe to share |
+| B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written by a method that assigns a field of its receiver, reached through a call (`borrow_loans.c` records a write for `restructures(self)` and `x>self` only); a read through a callee whose summary says `globals(r)` without names; closures, interface values and generic values count as safe to share |
 | reach | the `drop` and `copy` blocks and the private `hash` and `equals` of a type that comes from a library stub: a stub lists only public functions and methods, so nothing states what those blocks reach. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## The editor

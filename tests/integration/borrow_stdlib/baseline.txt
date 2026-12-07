@@ -15,10 +15,10 @@ module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2
 module io.iron verified=0 vouched=0 foreign=29
-module json.iron verified=178 vouched=0 foreign=36
-module kernels/http_head.iron verified=7 vouched=0 foreign=0
+module json.iron verified=188 vouched=0 foreign=39
+module kernels/http_head.iron verified=11 vouched=0 foreign=0
 module kernels/json.iron verified=9 vouched=0 foreign=0
-module kernels/mysql_length.iron verified=2 vouched=0 foreign=0
+module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
 module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
 module math.iron verified=0 vouched=0 foreign=21

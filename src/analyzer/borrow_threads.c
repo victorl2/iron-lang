@@ -32,10 +32,15 @@
  *   - a captured `var` is reported when one thread writes it and the other
  *     uses it inside the window.
  *
- * Aliases are not followed (a second binding of the same handle), and what
- * the type does not show is left alone: a closure (its captures are not in
- * its type), an interface value (its implementors are not known here) and
- * a generic parameter count as sendable.
+ * "The same binding" includes a second one made from it by name
+ * (`val d = c`) when neither is ever assigned again; any other holder of
+ * the handle (a field, an element, an argument) is not followed. What the
+ * type does not show is left alone: a closure (its captures are not in its
+ * type), an interface value (its implementors are not known here) and a
+ * generic parameter count as sendable.
+ *
+ * A call made by a task is read through the callee's summary, which lists
+ * the globals it may write and may read, itself or through its callees.
  *
  * The capture sets come from capture.c, and which captures must be awaited
  * (lists, `nocopy` values: E0328, E0286) stays with the passes that already
@@ -106,6 +111,9 @@ typedef struct {
     bool       written_built;
     NodeSet   *seen_idents;    /* identifiers an enclosing node reported on */
     NodeSet   *reported;       /* one report per global or binding */
+    /* While a shared handle is looked for: the other bindings that hold
+     * it (their declarations). */
+    const Iron_Node **also;
 } Ctx;
 
 static bool is_named_object(const Iron_Type *t, const char *name) {
@@ -464,6 +472,10 @@ static bool global_is_guarded(const Iron_Node *g) {
     return is_sync_type(t);
 }
 
+bool iron_borrow_global_is_guarded(const Iron_Node *global_decl) {
+    return global_decl && global_is_guarded(global_decl);
+}
+
 static const char *global_name(const Iron_Node *g) {
     if (g->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)g)->name;
     return ((const Iron_VarDecl *)g)->name;
@@ -503,6 +515,9 @@ typedef struct {
     const Iron_Symbol *sym;
     const Iron_Node   *skip;     /* a subtree to leave out, or NULL */
     bool               writes_only;
+    /* Declarations of other bindings that hold the same value (stb_ds, or
+     * NULL): a use of one of them counts. */
+    const Iron_Node  **also;
     const Iron_Node   *found;
     /* Only uses that start after this position, when line is not 0. */
     uint32_t           after_line, after_col;
@@ -518,7 +533,10 @@ static bool find_use_visit(Iron_Visitor *v, Iron_Node *node) {
     } else if (node->kind == IRON_NODE_IDENT) {
         root = (const Iron_Ident *)node;
     }
-    if (root && root->resolved_sym == f->sym) {
+    bool same = root && root->resolved_sym == f->sym;
+    for (int i = 0; root && !same && root->resolved_sym && i < (int)arrlen(f->also); i++)
+        same = root->resolved_sym->decl_node == f->also[i];
+    if (same) {
         bool late = f->after_line == 0 || node->span.line > f->after_line ||
                     (node->span.line == f->after_line && node->span.col > f->after_col);
         if (late) { f->found = node; return false; }
@@ -528,10 +546,11 @@ static bool find_use_visit(Iron_Visitor *v, Iron_Node *node) {
 
 /* The first use (or write) of `sym` under `root`, outside `skip` and, when
  * `after` is given, starting after it. */
-static const Iron_Node *find_use(Iron_Node *root, const Iron_Symbol *sym, bool writes_only,
-                                 const Iron_Node *skip, const Iron_Node *after) {
-    FindUse f = { sym, skip, writes_only, NULL, after ? after->span.line : 0,
-                  after ? after->span.col : 0 };
+static const Iron_Node *find_use(Ctx *c, Iron_Node *root, const Iron_Symbol *sym,
+                                 bool writes_only, const Iron_Node *skip,
+                                 const Iron_Node *after) {
+    FindUse f = { sym, skip, writes_only, writes_only ? NULL : c->also, NULL,
+                  after ? after->span.line : 0, after ? after->span.col : 0 };
     Iron_Visitor v = { &f, find_use_visit, NULL };
     if (root) iron_ast_walk(root, &v);
     return f.found;
@@ -623,11 +642,11 @@ static const Iron_Node *later_use(Ctx *c, const Iron_Node *from, const Iron_Symb
         bool declared_inside = sym->span.line > loop->span.line ||
                                (sym->span.line == loop->span.line && sym->span.col > loop->span.col);
         if (declared_inside) continue;
-        const Iron_Node *w = find_use(c->loops[i], sym, writes_only, from, NULL);
+        const Iron_Node *w = find_use(c, c->loops[i], sym, writes_only, from, NULL);
         if (w) return w;
         break;
     }
-    return find_use((Iron_Node *)c->fn->decl, sym, writes_only, from, from);
+    return find_use(c, (Iron_Node *)c->fn->decl, sym, writes_only, from, from);
 }
 
 /* A use of `sym` by the code around the spawn at a point where the task
@@ -640,10 +659,98 @@ static const Iron_Node *concurrent_use(Ctx *c, const Iron_SpawnStmt *spawn,
     if (!sure_await(c, spawn, &block, &at, &awaited))
         return later_use(c, (const Iron_Node *)spawn, sym, writes_only);
     for (int i = at + 1; i < awaited; i++) {
-        const Iron_Node *w = find_use(block->stmts[i], sym, writes_only, NULL, NULL);
+        const Iron_Node *w = find_use(c, block->stmts[i], sym, writes_only, NULL, NULL);
         if (w) return w;
     }
     return NULL;
+}
+
+/* ── Other bindings of one handle ────────────────────────────────────────── */
+
+typedef struct {
+    const Iron_Node  *decl;
+    bool              rebound;
+} Rebind;
+
+static bool rebind_visit(Iron_Visitor *v, Iron_Node *node) {
+    Rebind *r = (Rebind *)v->ctx;
+    if (r->rebound) return false;
+    if (node->kind == IRON_NODE_ASSIGN) {
+        const Iron_Node *t = ((const Iron_AssignStmt *)node)->target;
+        if (t && t->kind == IRON_NODE_IDENT && ((const Iron_Ident *)t)->resolved_sym &&
+            ((const Iron_Ident *)t)->resolved_sym->decl_node == r->decl)
+            r->rebound = true;
+    }
+    return !r->rebound;
+}
+
+/* Is the binding declared by `decl` given another value after it is made? */
+static bool rebound(Ctx *c, const Iron_Node *decl) {
+    Rebind r = { decl, false };
+    Iron_Visitor v = { &r, rebind_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return r.rebound;
+}
+
+typedef struct {
+    Ctx              *c;
+    const Iron_Node **set;      /* stb_ds: declarations that hold the handle */
+    bool              grew;
+} AliasScan;
+
+static bool alias_in(const Iron_Node **set, const Iron_Node *d) {
+    for (int i = 0; i < (int)arrlen(set); i++)
+        if (set[i] == d) return true;
+    return false;
+}
+
+/* `val b = a`: `b` holds every handle `a` does, for as long as neither is
+ * given another value. */
+static bool alias_visit(Iron_Visitor *v, Iron_Node *node) {
+    AliasScan *a = (AliasScan *)v->ctx;
+    const Iron_Node *init = NULL;
+    if (node->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *d = (const Iron_ValDecl *)node;
+        if (d->binding_count == 0 && !d->is_global) init = d->init;
+    } else if (node->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *d = (const Iron_VarDecl *)node;
+        if (!d->is_global) init = d->init;
+    }
+    if (!init || init->kind != IRON_NODE_IDENT) return true;
+    const Iron_Symbol *from = ((const Iron_Ident *)init)->resolved_sym;
+    if (!from || !from->decl_node) return true;
+    /* One declaration, one binding: a local or a parameter. */
+    int kind = (int)from->decl_node->kind;
+    if (kind != IRON_NODE_VAL_DECL && kind != IRON_NODE_VAR_DECL && kind != IRON_NODE_PARAM)
+        return true;
+    if (global_of((const Iron_Ident *)init)) return true;
+    bool has_from = alias_in(a->set, from->decl_node), has_to = alias_in(a->set, node);
+    if (has_from == has_to) return true;
+    const Iron_Node *other = has_from ? node : from->decl_node;
+    /* A destructuring declares several bindings with one node. */
+    if (other->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)other)->binding_count > 0)
+        return true;
+    if (rebound(a->c, node) || rebound(a->c, from->decl_node)) return true;
+    arrput(a->set, other);
+    a->grew = true;
+    return true;
+}
+
+/* The declarations of the bindings that hold the handles `sym` does,
+ * `sym`'s own left out (stb_ds; the caller frees it). Only what is certain
+ * is followed: a binding initialized from another by name, neither of them
+ * ever assigned again. */
+static const Iron_Node **aliases_of(Ctx *c, const Iron_Symbol *sym) {
+    if (!sym || !sym->decl_node) return NULL;
+    AliasScan a = { c, NULL, true };
+    arrput(a.set, sym->decl_node);
+    for (int round = 0; a.grew && round < 16; round++) {
+        a.grew = false;
+        Iron_Visitor v = { &a, alias_visit, NULL };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    }
+    arrdel(a.set, 0);
+    return a.set;
 }
 
 /* ── Captured `var`s ─────────────────────────────────────────────────────── */
@@ -656,7 +763,7 @@ static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_Capture
     if (!cap->sym || is_sync_type(cap->type)) return;
     char who[160], msg[400];
     task_name((const Iron_Node *)spawn, who, sizeof(who));
-    const Iron_Node *inside = find_use(spawn->body, cap->sym, true, NULL, NULL);
+    const Iron_Node *inside = find_use(c, spawn->body, cap->sym, true, NULL, NULL);
     if (inside) {
         const Iron_Node *outside = concurrent_use(c, spawn, cap->sym, false);
         if (!outside || !report_once(c, inside)) return;
@@ -682,13 +789,31 @@ static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_Capture
 
 /* ── Captures ────────────────────────────────────────────────────────────── */
 
+/* The label of the other thread's use: `plain` when it names the binding
+ * itself, and one that says so when it goes through another binding of
+ * the same handle. */
+static const char *use_label(Ctx *c, const Iron_Node *use, const Iron_Symbol *sym,
+                             const char *plain, const char *when) {
+    if (use->kind != IRON_NODE_IDENT || ((const Iron_Ident *)use)->resolved_sym == sym ||
+        !((const Iron_Ident *)use)->name)
+        return plain;
+    char buf[240];
+    snprintf(buf, sizeof(buf), "`%s` is the same handle, used here %s",
+             ((const Iron_Ident *)use)->name, when);
+    return iron_arena_strdup(c->arena, buf, strlen(buf));
+}
+
 /* Where a shared handle the task captured is also used by another thread:
  * by the code around a spawn while the task may run. The turns of a
  * parallel `for` all hold the handle, but a write through it there is
  * E0208 on every build, so nothing is added for one. */
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
-    return concurrent_use(c, (const Iron_SpawnStmt *)task, cap->sym, false);
+    c->also = aliases_of(c, cap->sym);
+    const Iron_Node *use = concurrent_use(c, (const Iron_SpawnStmt *)task, cap->sym, false);
+    arrfree(c->also);
+    c->also = NULL;
+    return use;
 }
 
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
@@ -717,7 +842,9 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                 if (other)
                     iron_borrow_violation_labeled(
                         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
-                        "used by the task here", other->span, "used here while the task may run",
+                        "used by the task here", other->span,
+                        use_label(c, other, cap->sym, "used here while the task may run",
+                                  "while the task may run"),
                         part_hint(&part));
                 else
                     iron_borrow_violation_labeled(
@@ -798,7 +925,10 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
         if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return;
+        c->also = aliases_of(c, sym);
         later = later_use(c, (const Iron_Node *)mc, sym, false);
+        arrfree(c->also);
+        c->also = NULL;
         if (!later) return;
     }
     char why[320], msg[480];
@@ -808,35 +938,82 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     snprintf(msg, sizeof(msg), "the value sent on this channel cannot cross threads: %s", why);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
                                   arg->span, msg, NULL, later ? later->span : none,
-                                  later ? "used again here, after it was sent" : NULL,
+                                  later ? use_label(c, later,
+                                                    ((const Iron_Ident *)arg)->resolved_sym,
+                                                    "used again here, after it was sent",
+                                                    "after it was sent")
+                                        : NULL,
                                   part_hint(&part));
 }
 
-/* The declaration a call names directly, or NULL (a function value, an
- * interface method). */
-static const Iron_Node *callee_decl(const Iron_Node *call) {
-    if (call->kind != IRON_NODE_CALL) return NULL;
-    const Iron_Node *callee = ((const Iron_CallExpr *)call)->callee;
-    if (!callee || callee->kind != IRON_NODE_IDENT) return NULL;
-    const Iron_Symbol *sym = ((const Iron_Ident *)callee)->resolved_sym;
-    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node) return NULL;
-    return sym->decl_node;
+/* "`Type.method`" or "`func`", for a message. */
+static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
+    if (d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->type_name)
+        snprintf(buf, n, "%s.%s", ((const Iron_MethodDecl *)d)->type_name,
+                 decl_name(d) ? decl_name(d) : "?");
+    else
+        snprintf(buf, n, "%s", decl_name(d) ? decl_name(d) : "?");
+    return buf;
 }
 
-/* A call made by a task to a function whose summary says it writes mutable
- * globals. Today only a declared summary (`//iron:summary globals(w)`) says
- * so; once summaries are inferred (#964) the same test covers Iron callees,
- * and the summary should then name the globals so this can report a read of
- * one that is written elsewhere, as report_global does for a direct read. */
+/* A call made by a task. The callee's summary lists the globals it may
+ * write and may read, itself or through what it calls: a written one is
+ * reported as a write by the task is, and a read one when some function
+ * writes it, with the function that touches it. A declared summary that
+ * says only that globals are written (`globals(w)`) is reported without a
+ * name; one that says only that some are read is not, since nothing says
+ * they are ever written. */
 static void check_call_globals(Ctx *c, const Iron_Node *call) {
-    const Iron_Node *callee = callee_decl(call);
+    const Iron_Node *callee = iron_borrow_callee_of(c->summaries, call);
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
-    if (!s || !s->writes_globals || !report_once(c, callee)) return;
+    if (!s) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
-    char who[160], msg[400];
+    char who[160], name[200], in[240], msg[640], related[240];
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
     task_name(task, who, sizeof(who));
+    callee_label(callee, name, sizeof(name));
+
+    for (int pass = 0; pass < 2; pass++) {
+        bool is_write = pass == 0;
+        const Iron_BorrowGlobal *set = is_write ? s->written_globals : s->read_globals;
+        int count = is_write ? s->written_global_count : s->read_global_count;
+        for (int i = 0; i < count; i++) {
+            const Iron_BorrowGlobal *g = &set[i];
+            if (g->decl && global_is_guarded(g->decl)) continue;
+            const GlobalWrite *w = NULL;
+            if (g->decl) {
+                build_written(c);
+                ptrdiff_t at = hmgeti(c->written, g->decl);
+                if (at >= 0) w = &c->written[at].value;
+            }
+            /* A read matters when the global is written at all; one named
+             * by a library's stub is not known to be. */
+            if (!is_write && !w) continue;
+            if (g->decl && !report_once(c, g->decl)) continue;
+            if (!g->decl && !report_once(c, callee)) continue;
+            in[0] = '\0';
+            if (g->in && strcmp(g->in, name) != 0)
+                snprintf(in, sizeof(in), " (in `%s`)", g->in);
+            snprintf(msg, sizeof(msg), "%s calls `%s`, which %s the global `%s`%s%s", who, name,
+                     is_write ? "writes" : "reads", g->name, in,
+                     is_write ? " without a lock" : ", which is written without a lock");
+            if (w)
+                snprintf(related, sizeof(related), "written here%s%s%s",
+                         w->writer ? ", in `" : "", w->writer ? w->writer : "",
+                         w->writer ? "`" : "");
+            iron_borrow_violation_labeled(
+                c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg,
+                "called by the task here", w ? w->span : none, w ? related : NULL,
+                is_write ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
+                         : "keep it in a `Mutex` or an atomic, or pass the task the value it "
+                           "needs");
+        }
+    }
+
+    if (!s->writes_globals || !report_once(c, callee)) return;
     snprintf(msg, sizeof(msg), "%s calls `%s`, which writes mutable globals without a lock", who,
-             decl_name(callee) ? decl_name(callee) : "?");
+             name);
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, NULL,
         s->hint_span, s->declared ? "its summary says so" : NULL,
@@ -871,6 +1048,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         case IRON_NODE_METHOD_CALL:
             check_send(c, (const Iron_MethodCallExpr *)node);
+            if (in_task) check_call_globals(c, node);
             break;
         case IRON_NODE_CALL:
             if (in_task) check_call_globals(c, node);

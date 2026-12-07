@@ -726,7 +726,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     uint64_t h = mix(0x73756d, (uint64_t)s->param_count);
     h = mix(h, (s->has_self ? 1u : 0u) | (s->has_result ? 2u : 0u) | (s->reads_globals ? 4u : 0u) |
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
-                   (s->declared ? 32u : 0u));
+                   (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u));
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         h = mix_str(h, p->name);
@@ -738,6 +738,19 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     }
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
+    /* The thread rule names the global and the function that touches it. */
+    h = mix(h, (uint64_t)s->read_global_count);
+    for (int i = 0; i < s->read_global_count; i++) {
+        h = mix_str(h, s->read_globals[i].name);
+        h = mix_str(h, s->read_globals[i].in);
+        h = mix(h, s->read_globals[i].decl ? 1u : 0u);
+    }
+    h = mix(h, (uint64_t)s->written_global_count);
+    for (int i = 0; i < s->written_global_count; i++) {
+        h = mix_str(h, s->written_globals[i].name);
+        h = mix_str(h, s->written_globals[i].in);
+        h = mix(h, s->written_globals[i].decl ? 1u : 0u);
+    }
     return h;
 }
 

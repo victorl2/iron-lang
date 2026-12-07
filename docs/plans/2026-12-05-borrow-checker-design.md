@@ -19,7 +19,9 @@ the two differ the manual is right. The differences:
 - **B4** covers globals and `rc` objects. Channels and tasks are B7's.
 - **B7** does not reject an `rc` handle by type: the counts are atomic and
   correct programs share them. It reports a writable `rc` object used by
-  both threads at once.
+  both threads at once, through one binding or through a second one made
+  from it by name. A call from a task is read through the set of globals in
+  the callee's summary.
 - **Summaries** distinguish what an argument carries (`a>result`) from the
   argument's own storage (`&a>result`).
 - **Strict** reports the first call out of strict code towards unverified
@@ -372,7 +374,8 @@ readonly func view() -> View[T] {}
 | `restructures(a)` | a list reached from `a` may be structurally changed |
 | `resets(a)` | an arena reached from `a` may be reset or restored |
 | `restructures-shared(T)` | a shared list with element type `T` may be structurally changed |
-| `globals(r)`, `globals(w)`, `globals(rw)` | reads or writes mutable globals |
+| `globals(r: g h)`, `globals(w: g h)` | may read, or write, the named globals (what inference produces) |
+| `globals(r)`, `globals(w)`, `globals(rw)` | reads or writes mutable globals it does not name |
 | `detaches` | starts a task it does not await |
 | `none` | the default, stated explicitly |
 

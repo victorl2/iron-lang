@@ -202,6 +202,10 @@ bool iron_borrow_call_releases(const Iron_Node *call, const struct Iron_Symbol *
  * position and the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program);
 
+/* A global every thread may use as it is: a `Mutex`, an `RWLock`, a
+ * `Channel`, an `Arena`, an atomic. `global_decl` is its declaration. */
+bool iron_borrow_global_is_guarded(const Iron_Node *global_decl);
+
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a
  * function checked as `strict` reports a call that can reach a function

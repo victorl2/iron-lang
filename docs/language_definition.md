@@ -3643,7 +3643,9 @@ shares with other threads must be safe to share (`E0379`).
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
-  anywhere after a spawn that has none.
+  anywhere after a spawn that has none. A second binding made from the
+  first by name (`val d = c`) is the same handle, as long as neither is
+  assigned again.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
   may not write it while the task may read it. A task that writes it and is
@@ -3651,8 +3653,9 @@ shares with other threads must be safe to share (`E0379`).
   replaces the warning `W0604`.
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and an `rc` handle to an object that can be written may not be
-  sent from a binding the sender uses again. A channel that stays a local
-  of one thread is exempt.
+  sent from a binding the sender uses again, itself or through a second
+  binding of the handle. A channel that stays a local of one thread is
+  exempt.
 
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and an
@@ -3691,9 +3694,40 @@ func main() {
 
 A task may not write a global, and may not read a global that some
 function writes, unless the global is a lock, a channel or an atomic
-(`E0380`). A global only its initializer writes is free to read. A call
-from a task to a function whose summary says it writes globals (6.9.9) is
-reported in the same way.
+(`E0380`). A global only its initializer writes is free to read.
+
+A call from a task counts as what the called function does. Its summary
+(6.9.9) lists the globals it may write and may read, itself or through the
+functions it calls, and the call is reported as the write or the read
+would be, with the function that touches the global:
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func handle() {
+    count_one()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        handle()
+        return 0
+    }
+    handle()
+    await t
+}
+```
+
+The message names the call, the global and the function: ``task `worker`
+calls `handle`, which writes the global `served` (in `count_one`) without
+a lock``. A call to a function declared with `globals(w)`, which names no
+global, is reported as a write of some global.
 
 <!-- doctest-expect-error: E0380 -->
 ```iron
@@ -3743,7 +3777,8 @@ given, and the caller is checked against that:
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
 | `resets(a)` | an arena reached from `a` may be reset or restored |
 | `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
-| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals |
+| `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
+| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
 | `detaches` | it starts a task it does not await |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
 
@@ -3896,7 +3931,13 @@ body. It is not a proof about the program, for these reasons:
   - A task handle in an element of a list whose index is computed, and a
     lambda kept by a function value or by a function without a body or a
     declared summary.
-  - A second binding of the same `rc` handle in the thread rule.
+  - In the thread rule, a second holder of the same `rc` handle that is
+    not a binding made from the first by name: a field, a list element,
+    an argument, a binding that is assigned again.
+  - In the thread rule, a write of a global made by a method that assigns
+    a field of its receiver (`counter.bump()` on a global `counter`), when
+    the call is not in the task's own body; a method that grows a list of
+    the receiver or stores an argument in it is followed.
 - **Some values count as safe.** In the thread rule a closure, an interface
   value and a value of a generic type count as safe to share.
 - **There is no "shared or mutable" rule.** Two pointers to the same

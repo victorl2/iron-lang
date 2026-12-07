@@ -55,6 +55,18 @@ void tearDown(void) {
     "var seeded = 9\n"                                                       \
     "func set_level(n: Int) {\n"                                             \
     "    level = n\n"                                                        \
+    "}\n"                                                                    \
+    "func get_level() -> Int {\n"                                            \
+    "    return level\n"                                                     \
+    "}\n"                                                                    \
+    "func level_twice() -> Int {\n"                                          \
+    "    return get_level() * 2\n"                                           \
+    "}\n"                                                                    \
+    "func get_seeded() -> Int {\n"                                           \
+    "    return seeded + fixed\n"                                            \
+    "}\n"                                                                    \
+    "func raise() {\n"                                                       \
+    "    set_level(7)\n"                                                     \
     "}\n"
 
 static Iron_BorrowResult *analyze(const char *src) {
@@ -371,6 +383,143 @@ void test_parallel_for_reads_a_written_global(void) {
               "the parallel `for` reads the global `level`, which is written without a lock");
 }
 
+/* ── Globals through calls ───────────────────────────────────────────────── */
+
+void test_task_calls_a_function_that_writes_a_global(void) {
+    Iron_BorrowFunc *f = expect_b7(
+        "func f() {\n"
+        "    val t = spawn(\"t\") {\n"
+        "        raise()\n"
+        "        return 0\n"
+        "    }\n"
+        "    await t\n"
+        "}\n",
+        IRON_ERR_BORROW_GLOBAL_RACE,
+        "task `t` calls `raise`, which writes the global `level` (in `set_level`) without a "
+        "lock");
+    TEST_ASSERT_TRUE(f->reason_span.line > 0);
+}
+
+void test_task_calls_a_function_that_reads_a_written_global(void) {
+    expect_b7("func f() -> Int {\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return level_twice()\n"
+              "    }\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "task `t` calls `level_twice`, which reads the global `level` (in `get_level`), "
+              "which is written without a lock");
+}
+
+void test_task_calls_the_function_that_reads_it_itself(void) {
+    expect_b7("func f() -> Int {\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return get_level()\n"
+              "    }\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "task `t` calls `get_level`, which reads the global `level`, which is written "
+              "without a lock");
+}
+
+void test_task_calls_a_reader_of_globals_nobody_writes(void) {
+    expect_verified("func f() -> Int {\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return get_seeded()\n"
+                    "    }\n"
+                    "    return await t\n"
+                    "}\n");
+}
+
+void test_one_report_for_a_global_read_twice_through_calls(void) {
+    Iron_BorrowFunc *f = expect_b7(
+        "func f() -> Int {\n"
+        "    val t = spawn(\"t\") {\n"
+        "        return get_level() + level_twice() + level\n"
+        "    }\n"
+        "    return await t\n"
+        "}\n",
+        IRON_ERR_BORROW_GLOBAL_RACE,
+        "task `t` calls `get_level`, which reads the global `level`, which is written "
+        "without a lock");
+    TEST_ASSERT_EQUAL_INT(1, f->violations);
+}
+
+void test_calls_outside_a_task_are_not_this_rule(void) {
+    expect_verified("func f() -> Int {\n"
+                    "    raise()\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return fixed\n"
+                    "    }\n"
+                    "    return level_twice() + await t\n"
+                    "}\n");
+}
+
+/* ── Another binding of the same handle ──────────────────────────────────── */
+
+void test_rc_object_used_through_another_binding(void) {
+    Iron_BorrowFunc *f = expect_b7(
+        "func f() -> Int {\n"
+        "    val c = rc P(1)\n"
+        "    val d = c\n"
+        "    val t = spawn(\"t\") {\n"
+        "        return c.hp\n"
+        "    }\n"
+        "    d.hp = 5\n"
+        "    return await t\n"
+        "}\n",
+        IRON_ERR_BORROW_NOT_SENDABLE,
+        "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a value "
+        "both can write (`rc P`)");
+    TEST_ASSERT_EQUAL_INT(1, f->violations);
+}
+
+void test_rc_object_captured_through_the_second_binding(void) {
+    expect_b7("func f() -> Int {\n"
+              "    val c = rc P(1)\n"
+              "    val d = c\n"
+              "    val e = d\n"
+              "    val t = spawn(\"t\") {\n"
+              "        e.hp = 2\n"
+              "        return 0\n"
+              "    }\n"
+              "    val seen = c.hp\n"
+              "    await t\n"
+              "    return seen\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` captures `e`, which cannot cross threads: it is an `rc` handle to a "
+              "value both can write (`rc P`)");
+}
+
+void test_a_binding_given_another_handle_is_not_the_same_one(void) {
+    expect_verified("func f() -> Int {\n"
+                    "    val c = rc P(1)\n"
+                    "    var d = c\n"
+                    "    d = rc P(2)\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return c.hp\n"
+                    "    }\n"
+                    "    d.hp = 5\n"
+                    "    return await t\n"
+                    "}\n");
+}
+
+void test_the_other_binding_used_after_the_await(void) {
+    expect_verified("func f() -> Int {\n"
+                    "    val c = rc P(1)\n"
+                    "    val d = c\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        c.hp = 3\n"
+                    "        return 0\n"
+                    "    }\n"
+                    "    await t\n"
+                    "    return d.hp\n"
+                    "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pointer_captured_by_a_task_that_is_not_awaited);
@@ -393,5 +542,15 @@ int main(void) {
     RUN_TEST(test_task_reads_globals_nobody_writes_after_initialization);
     RUN_TEST(test_global_used_outside_a_task_is_not_this_rule);
     RUN_TEST(test_parallel_for_reads_a_written_global);
+    RUN_TEST(test_task_calls_a_function_that_writes_a_global);
+    RUN_TEST(test_task_calls_a_function_that_reads_a_written_global);
+    RUN_TEST(test_task_calls_the_function_that_reads_it_itself);
+    RUN_TEST(test_task_calls_a_reader_of_globals_nobody_writes);
+    RUN_TEST(test_one_report_for_a_global_read_twice_through_calls);
+    RUN_TEST(test_calls_outside_a_task_are_not_this_rule);
+    RUN_TEST(test_rc_object_used_through_another_binding);
+    RUN_TEST(test_rc_object_captured_through_the_second_binding);
+    RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
+    RUN_TEST(test_the_other_binding_used_after_the_await);
     return UNITY_END();
 }

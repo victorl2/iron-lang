@@ -124,9 +124,18 @@ bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_Borr
     return (iron_borrow_summary_param(s, slot)->direct >> (int)fact) & 1u;
 }
 
+bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
+    if (!s || slot < 0 || slot >= s->param_count) return false;
+    if (s->params[slot].restructures) return true;
+    for (int i = 0; i < s->param_count && slot < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
+        if (i != slot && ((s->params[i].to_param >> slot) & 1u)) return true;
+    return false;
+}
+
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
-    if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches)
+    if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
+        s->read_global_count || s->written_global_count)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -162,6 +171,70 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
     for (int i = 0; i < s->shared_type_count; i++)
         if (strcmp(s->shared_types[i], type) == 0) return false;
     return add_shared_type(s, iron_arena_strdup(arena, type, strlen(type)), arena);
+}
+
+/* Adds a global to a sorted set. True when it was not there. */
+static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlobal g,
+                       Iron_Arena *arena) {
+    int at = 0;
+    while (at < *count) {
+        int c = strcmp((*set)[at].name, g.name);
+        if (c == 0) return false;
+        if (c > 0) break;
+        at++;
+    }
+    Iron_BorrowGlobal *grown = (Iron_BorrowGlobal *)iron_arena_alloc(
+        arena, sizeof(Iron_BorrowGlobal) * (size_t)(*count + 1), _Alignof(Iron_BorrowGlobal));
+    for (int i = 0; i < at; i++) grown[i] = (*set)[i];
+    grown[at] = g;
+    for (int i = at; i < *count; i++) grown[i + 1] = (*set)[i];
+    *set = grown;
+    (*count)++;
+    return true;
+}
+
+/* The name of a top-level binding; NULL for anything else, a local
+ * included. */
+static const char *global_decl_name(const Iron_Node *g) {
+    if (g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->is_global)
+        return ((const Iron_ValDecl *)g)->name;
+    if (g && g->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)g)->is_global)
+        return ((const Iron_VarDecl *)g)->name;
+    return NULL;
+}
+
+static const char *decl_label(const DeclShape *shape, char *buf, size_t size);
+
+bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                    bool write, const Iron_Node *toucher, Iron_Arena *arena) {
+    const char *name = global_decl_name(global_decl);
+    if (!s || !name || iron_borrow_global_is_guarded(global_decl)) return false;
+    const Iron_BorrowGlobal *set = write ? s->written_globals : s->read_globals;
+    int count = write ? s->written_global_count : s->read_global_count;
+    for (int i = 0; i < count; i++)
+        if (strcmp(set[i].name, name) == 0) return false;
+    Iron_BorrowGlobal g = { name, global_decl, NULL };
+    DeclShape shape;
+    if (toucher && decl_shape(toucher, &shape) && shape.name) {
+        char label[256];
+        decl_label(&shape, label, sizeof(label));
+        g.in = iron_arena_strdup(arena, label, strlen(label));
+    }
+    return write ? add_global(&s->written_globals, &s->written_global_count, g, arena)
+                 : add_global(&s->read_globals, &s->read_global_count, g, arena);
+}
+
+bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                                      Iron_Arena *arena) {
+    if (!dst || !src || dst == src) return false;
+    bool changed = false;
+    for (int i = 0; i < src->read_global_count; i++)
+        changed |= add_global(&dst->read_globals, &dst->read_global_count, src->read_globals[i],
+                              arena);
+    for (int i = 0; i < src->written_global_count; i++)
+        changed |= add_global(&dst->written_globals, &dst->written_global_count,
+                              src->written_globals[i], arena);
+    return changed;
 }
 
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
@@ -204,9 +277,11 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     }
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
+    changed |= iron_borrow_summary_join_globals(dst, src, arena);
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
+    if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     return changed;
 }
 
@@ -218,15 +293,8 @@ typedef struct {
     Iron_Arena *arena;
 } Text;
 
-static void text_add(Text *t, const char *fmt, ...) {
-    char item[512];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(item, sizeof(item), fmt, ap);
-    va_end(ap);
-    if (n < 0) return;
-    if ((size_t)n >= sizeof(item)) n = (int)sizeof(item) - 1;
-    size_t need = t->len + (t->len ? 2 : 0) + (size_t)n + 1;
+static void text_put(Text *t, const char *item, size_t n) {
+    size_t need = t->len + (t->len ? 2 : 0) + n + 1;
     if (need > t->cap) {
         size_t cap = t->cap ? t->cap * 2 : 128;
         while (cap < need) cap *= 2;
@@ -236,9 +304,33 @@ static void text_add(Text *t, const char *fmt, ...) {
         t->cap = cap;
     }
     if (t->len) { memcpy(t->buf + t->len, ", ", 2); t->len += 2; }
-    memcpy(t->buf + t->len, item, (size_t)n);
-    t->len += (size_t)n;
+    memcpy(t->buf + t->len, item, n);
+    t->len += n;
     t->buf[t->len] = '\0';
+}
+
+static void text_add(Text *t, const char *fmt, ...) {
+    char item[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(item, sizeof(item), fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n >= sizeof(item)) n = (int)sizeof(item) - 1;
+    text_put(t, item, (size_t)n);
+}
+
+/* `globals(r: a b)`: names are separated by spaces, since a comma ends an
+ * item. */
+static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set, int count) {
+    if (count <= 0) return;
+    size_t need = 16;
+    for (int i = 0; i < count; i++) need += strlen(set[i].name) + 1;
+    char *item = (char *)iron_arena_alloc(t->arena, need, 1);
+    size_t at = (size_t)snprintf(item, need, "globals(%s:", mode);
+    for (int i = 0; i < count; i++) at += (size_t)snprintf(item + at, need - at, " %s", set[i].name);
+    at += (size_t)snprintf(item + at, need - at, ")");
+    text_put(t, item, at);
 }
 
 const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
@@ -262,6 +354,8 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
     if (s->reads_globals || s->writes_globals)
         text_add(&t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
+    text_globals(&t, "r", s->read_globals, s->read_global_count);
+    text_globals(&t, "w", s->written_globals, s->written_global_count);
     if (s->detaches) text_add(&t, "detaches");
     return t.buf ? t.buf : "none";
 }
@@ -394,7 +488,8 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, escapes(a), restructures(a), resets(a), "
-    "restructures-shared(T), globals(r), globals(w), globals(rw), detaches, none";
+    "restructures-shared(T), globals(r), globals(w), globals(rw), globals(r: g h), "
+    "globals(w: g h), detaches, none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -403,6 +498,7 @@ typedef struct {
     DeclShape           shape;
     Iron_BorrowSummary *summary;
     Iron_Span           span;      /* the hint line being read */
+    Iron_Program       *program;
     bool                failed;
     bool                saw_none, saw_item;
 } Hint;
@@ -492,6 +588,59 @@ static bool take_amp(const char **s, size_t *len) {
     return true;
 }
 
+/* The global of the program called `name`, or NULL. */
+static const Iron_Node *program_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *n = global_decl_name(d);
+        if (n && is_word(name, len, n)) return d;
+    }
+    return NULL;
+}
+
+/* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
+ * stub names the library's own, which the program may not declare: such a
+ * name is kept as it is. */
+static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const char *item,
+                               int shown) {
+    const char *colon = memchr(arg, ':', arg_len);
+    const char *mode = arg;
+    size_t mode_len = (size_t)(colon - arg);
+    trim(&mode, &mode_len);
+    bool write = is_word(mode, mode_len, "w");
+    if (!write && !is_word(mode, mode_len, "r")) {
+        hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                   "invalid item `%.*s` in `//iron:summary`", shown, item);
+        return;
+    }
+    const char *p = colon + 1, *end = arg + arg_len;
+    int names = 0;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        const char *start = p;
+        while (p < end && *p != ' ' && *p != '\t') p++;
+        if (p == start) break;
+        if (!is_name(start, (size_t)(p - start))) {
+            hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                       "`%.*s` in `//iron:summary` is not the name of a global",
+                       (int)(p - start > 80 ? 80 : p - start), start);
+            return;
+        }
+        names++;
+        const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
+        if (decl && iron_borrow_global_is_guarded(decl)) continue;
+        Iron_BorrowGlobal g = { iron_arena_strdup(h->arena, start, (size_t)(p - start)), decl,
+                                NULL };
+        Iron_BorrowSummary *sum = h->summary;
+        if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
+        else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+    }
+    if (names == 0)
+        hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                   "`%.*s` in `//iron:summary` names no global", shown, item);
+}
+
 static void read_item(Hint *h, const char *s, size_t len) {
     trim(&s, &len);
     int shown = (int)(len > 80 ? 80 : len);
@@ -524,6 +673,10 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 return;
             }
             add_shared_type(sum, iron_arena_strdup(h->arena, arg, arg_len), h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "globals") && memchr(arg, ':', arg_len)) {
+            read_named_globals(h, arg, arg_len, s, shown);
             return;
         }
         if (is_word(name, name_len, "globals")) {
@@ -656,7 +809,7 @@ typedef enum {
 /* Reads the `//iron:summary` lines of one declaration into `summary` (a
  * default one). On any error the summary is left as the default. */
 static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, HintPlace place,
-                            Iron_Arena *arena, Iron_DiagList *diags) {
+                            Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags) {
     /* A stub of a newer format may spell its hints in a way this compiler
      * would misread: none of them is used (borrow_stub.h warns once). */
     if (iron_borrow_stub_unreadable(d->span.filename)) return;
@@ -667,6 +820,7 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
     h.arena = arena;
     h.diags = diags;
     h.decl = d;
+    h.program = program;
     h.summary = summary;
     if (place == HINT_ON_IFACE_SIG) sig_shape(d, &h.shape);
     else decl_shape(d, &h.shape);
@@ -740,7 +894,7 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             Iron_BorrowSummary *s = iron_borrow_summary_default(d, arena);
             read_decl_hints(d, s, iron_borrow_decl_is_foreign(d) ? HINT_ACCEPTED
                                                                  : HINT_ON_IRON_BODY,
-                            arena, diags);
+                            program, arena, diags);
             table->entries[table->count++] = (Entry){ d, s };
             if (d->kind == IRON_NODE_METHOD_DECL) {
                 const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
@@ -756,7 +910,7 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
                 DeclShape shape;
                 if (!sig_shape(sig, &shape)) continue;
                 Iron_BorrowSummary *s = summary_for_shape(&shape, arena);
-                read_decl_hints(sig, s, HINT_ON_IFACE_SIG, arena, diags);
+                read_decl_hints(sig, s, HINT_ON_IFACE_SIG, program, arena, diags);
                 table->entries[table->count++] = (Entry){ sig, s };
                 const char *sig_name = ((const Iron_FuncDecl *)sig)->name;
                 if (id->name && sig_name)

@@ -2269,6 +2269,20 @@ static void own_flag(Loans *c, bool *flag) {
     c->own_changed = true;
 }
 
+/* Does the function touch any global at all, named or not, guarded or not? */
+static bool touches_globals(const Iron_BorrowSummary *s) {
+    return s->reads_globals || s->writes_globals || s->read_global_count ||
+           s->written_global_count || s->touches_guarded;
+}
+
+/* The function reads (or writes) the global `ident` names. */
+static void own_global(Loans *c, const Iron_Node *ident, bool write) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
+    if (iron_borrow_global_is_guarded(sym->decl_node)) own_flag(c, &c->own->touches_guarded);
+    if (iron_borrow_summary_add_global(c->own, sym->decl_node, write, c->root, c->keep))
+        c->own_changed = true;
+}
+
 /* The slot of the parameter whose caller-side storage `e` reaches into:
  * `self.items`, `p.x` for a pointer or `var` parameter. -1 when it is not
  * one; `shared` when the way goes through an `rc` handle or a global. */
@@ -2340,7 +2354,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
                 } else if (shared) {
                     shared_change(c, expr_type(recv));
                     c->stores_global = true;
-                    if (is_global_var(c, root_of(recv))) own_flag(c, &c->own->writes_globals);
+                    if (is_global_var(c, root_of(recv))) own_global(c, root_of(recv), true);
                 }
             } else if (is_arena_type(expr_type(recv)) && mc->method &&
                        (strcmp(mc->method, "reset") == 0 || strcmp(mc->method, "restore") == 0)) {
@@ -2358,16 +2372,16 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->reads_globals) own_flag(c, &c->own->reads_globals);
         if (k.s->writes_globals) own_flag(c, &c->own->writes_globals);
         if (k.s->detaches) own_flag(c, &c->own->detaches);
+        if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+        if (iron_borrow_summary_join_globals(c->own, k.s, c->keep)) c->own_changed = true;
         for (int i = 0; i < k.s->shared_type_count; i++)
             if (iron_borrow_summary_add_shared(c->own, k.s->shared_types[i], c->keep))
                 c->own_changed = true;
-        /* A method that may write its receiver, called on a global. */
-        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv))) {
-            const Iron_MethodDecl *md = (const Iron_MethodDecl *)k.decl;
-            const Iron_Symbol *sym = ((const Iron_Ident *)root_of(recv))->resolved_sym;
-            if (!md->is_readonly && !md->is_pure && !md->is_static && sym && sym->is_mutable)
-                own_flag(c, &c->own->writes_globals);
-        }
+        /* A method that changes or stores into its receiver, called on a
+         * global: the global is written. */
+        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, root_of(recv)) &&
+            iron_borrow_summary_writes_slot(k.s, iron_borrow_summary_self_slot(k.s)))
+            own_global(c, root_of(recv), true);
     }
     for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
         const Iron_Node *x = a < 0 ? recv : args[a];
@@ -2622,8 +2636,7 @@ static bool rc_candidate(Loans *c, int idx, const char **field) {
     if (fresh != 1) return false;
     if (is_positional_construction(c, init)) return true;
     Callee k = callee_of(c, init);
-    return k.decl && k.ctor && k.s && !k.s->reads_globals && !k.s->writes_globals &&
-           !k.s->detaches;
+    return k.decl && k.ctor && k.s && !touches_globals(k.s) && !k.s->detaches;
 }
 
 /* `f(&h, ...)`: can the handle `h` holds be anywhere but in `h` once the
@@ -2633,8 +2646,7 @@ static bool rc_candidate(Loans *c, int idx, const char **field) {
  * object in `h`: iron_borrow_call_releases.) */
 static bool rc_call_keeps_sole(Loans *c, const Iron_Node *call, const Iron_Node *given) {
     Callee k = callee_of(c, call);
-    if (!k.decl || k.ctor || !k.s || k.s->reads_globals || k.s->writes_globals || k.s->detaches)
-        return false;
+    if (!k.decl || k.ctor || !k.s || touches_globals(k.s) || k.s->detaches) return false;
     const Iron_Node *ret = k.decl->kind == IRON_NODE_FUNC_DECL
                                ? ((const Iron_FuncDecl *)k.decl)->return_type
                                : ((const Iron_MethodDecl *)k.decl)->return_type;
@@ -2728,7 +2740,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 const Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
                 if (c->infer && sym && sym->is_mutable && is_global_var(c, n) &&
                     hmgeti(c->nonuse, (const Iron_Node *)n) < 0)
-                    own_flag(c, &c->own->reads_globals);
+                    own_global(c, n, false);
                 break;
             }
             if (idx >= c->n) {      /* the implicit `self` */
@@ -2818,7 +2830,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             (void)root_slot(c, a->target, &in_rc);
             if (in_rc) c->stores_global = true;
             if (is_global_var(c, root)) {
-                own_flag(c, &c->own->writes_globals);
+                own_global(c, root, true);
                 c->stores_global = true;
                 /* `g = v` writes the global and does not read it. */
                 if (a->target == root && a->op == IRON_TOK_ASSIGN)
