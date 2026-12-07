@@ -364,8 +364,18 @@ void test_lsp_mode_stamps_and_reports_nothing(void) {
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
 }
 
+void test_raw_pointer_in_nested_object_parameter(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Packet { val data: *unchecked Int }\n"
+        "object Wrapper { val packet: Packet }\n"
+        "func inspect(w: Wrapper) {}\n", "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_RAW_MEMORY, find(res, "inspect")->reason_code);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_raw_pointer_in_nested_object_parameter);
     RUN_TEST(test_every_unit_gets_a_stamp);
     RUN_TEST(test_enforcement_is_recorded_with_the_stamp);
     RUN_TEST(test_groups);

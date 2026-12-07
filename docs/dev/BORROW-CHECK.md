@@ -57,6 +57,10 @@ At merge strict reachability omitted calls to instance methods of primitive
 types. Method lookup now uses their resolved type name, including for the
 fully verified report.
 
+B5 originally stopped at object and enum boundaries. It follows resolved
+field and payload types and cuts cycles when a type recurs on the current
+path.
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed

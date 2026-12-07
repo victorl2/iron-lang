@@ -1,0 +1,9 @@
+-- A checked pointer nested two fields deep stays checked.
+object Item { val n: Int }
+object Packet { val data: *Item }
+object Wrapper { val packet: Packet }
+func read(w: Wrapper) -> Int { return w.packet.data.n }
+func main() {
+    val n = Item(7)
+    println("{read(Wrapper(Packet(&n)))}")
+}

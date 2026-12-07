@@ -645,6 +645,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
     if (reached_again(k, od)) return h;
     arrput(k->open, (const void *)od);
     h = mix(h, od->is_nocopy ? 1 : 0);
+    h = mix(h, od->hints & IRON_HINT_NOBORROW);
     h = mix(h, od->name && hmgeti(k->drop_types, mix_str(0, od->name)) >= 0 ? 1 : 0);
     h = mix(h, (uint64_t)od->field_count);
     for (int i = 0; i < od->field_count; i++) {
@@ -653,6 +654,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
         const Iron_Field *fd = (const Iron_Field *)fn;
         h = mix_str(h, fd->name);
         h = mix(h, fd->is_var ? 1 : 0);
+        h = mix(h, fd->is_pub ? 1 : 0);
         const Iron_Type *ft = field_type(fd);
         h = mix(h, ft ? type_sig(k, ft, depth + 1) : (fd->type_ann ? 0x756e : 0x6e6f));
     }

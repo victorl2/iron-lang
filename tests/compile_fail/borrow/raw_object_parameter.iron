@@ -1,0 +1,12 @@
+-- B5 checks what enters through a parameter, even when only its tag is read.
+object Packet {
+    val ptr: *unchecked Int
+    val tag: Int
+}
+
+//iron:borrow
+func tag_of(packet: Packet) -> Int {
+    return packet.tag
+}
+
+func main() {}

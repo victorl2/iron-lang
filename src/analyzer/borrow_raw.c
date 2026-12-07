@@ -23,24 +23,57 @@
 #include <stdio.h>
 #include <string.h>
 
-static bool mentions_unchecked(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return false;
+typedef struct SeenType {
+    const Iron_Type *type;
+    const struct SeenType *parent;
+    unsigned depth;
+} SeenType;
+
+static bool mentions_unchecked(const Iron_Type *t, const SeenType *parents) {
+    if (!t || (parents && parents->depth >= 16)) return false;
+    for (const SeenType *p = parents; p; p = p->parent)
+        if (p->type == t) return false;
+    SeenType here = { t, parents, parents ? parents->depth + 1 : 0 };
     switch ((int)t->kind) {
         case IRON_TYPE_PTR:
-            return t->ptr.is_unchecked || mentions_unchecked(t->ptr.pointee, depth + 1);
-        case IRON_TYPE_NULLABLE: return mentions_unchecked(t->nullable.inner, depth + 1);
-        case IRON_TYPE_RC:       return mentions_unchecked(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return mentions_unchecked(t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_ARRAY:    return mentions_unchecked(t->array.elem, depth + 1);
-        case IRON_TYPE_VIEW:     return mentions_unchecked(t->view.elem, depth + 1);
+            return t->ptr.is_unchecked || mentions_unchecked(t->ptr.pointee, &here);
+        case IRON_TYPE_NULLABLE: return mentions_unchecked(t->nullable.inner, &here);
+        case IRON_TYPE_RC:       return mentions_unchecked(t->rc.inner, &here);
+        case IRON_TYPE_WEAK_RC:  return mentions_unchecked(t->weak_rc.inner, &here);
+        case IRON_TYPE_ARRAY:    return mentions_unchecked(t->array.elem, &here);
+        case IRON_TYPE_VIEW:     return mentions_unchecked(t->view.elem, &here);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (mentions_unchecked(t->tuple.elem_types[i], depth + 1)) return true;
+                if (mentions_unchecked(t->tuple.elem_types[i], &here)) return true;
             return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (mentions_unchecked(t->object.elem, &here) ||
+                mentions_unchecked(t->object.elem2, &here)) return true;
+            for (int i = 0; od && i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                /* A vouched object can hide its implementation (e.g. Pool).
+                 * Reading the raw field itself is checked at the projection. */
+                if (f && f->kind == IRON_NODE_FIELD &&
+                    (!(od->hints & IRON_HINT_NOBORROW) || f->is_pub) &&
+                    mentions_unchecked(f->resolved_type ? f->resolved_type : f->field_type_cached,
+                                       &here)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            for (int i = 0; ed && t->enu.variant_payload_types && i < ed->variant_count; i++) {
+                const Iron_EnumVariant *v = (const Iron_EnumVariant *)ed->variants[i];
+                for (int j = 0; v && t->enu.variant_payload_types[i] && j < v->payload_count; j++)
+                    if (mentions_unchecked(t->enu.variant_payload_types[i][j], &here)) return true;
+            }
+            return false;
+        }
         case IRON_TYPE_FUNC:
             for (int i = 0; i < t->func.param_count; i++)
-                if (mentions_unchecked(t->func.param_types[i], depth + 1)) return true;
-            return mentions_unchecked(t->func.return_type, depth + 1);
+                if (mentions_unchecked(t->func.param_types[i], &here)) return true;
+            return mentions_unchecked(t->func.return_type, &here);
         default:
             return false;
     }
@@ -80,7 +113,7 @@ static bool raw_visit(Iron_Visitor *v, Iron_Node *node) {
     switch ((int)node->kind) {
         case IRON_NODE_PARAM: {
             const Iron_Param *p = (const Iron_Param *)node;
-            if (mentions_unchecked(p->resolved_type, 0)) {
+            if (mentions_unchecked(p->resolved_type, NULL)) {
                 snprintf(what, sizeof(what), "parameter `%s` holds an unchecked pointer",
                          p->name ? p->name : "?");
                 report(c, node->span, what);
@@ -94,14 +127,14 @@ static bool raw_visit(Iron_Visitor *v, Iron_Node *node) {
                 c->extern_callee = call->callee;
                 snprintf(what, sizeof(what), "direct call to the extern function `%s`", ext->name);
                 report(c, node->span, what);
-            } else if (mentions_unchecked(call->resolved_type, 0)) {
+            } else if (mentions_unchecked(call->resolved_type, NULL)) {
                 report(c, node->span, "this call yields an unchecked pointer");
             }
             break;
         }
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
-            if (mentions_unchecked(mc->resolved_type, 0)) {
+            if (mentions_unchecked(mc->resolved_type, NULL)) {
                 snprintf(what, sizeof(what), "`%s()` yields an unchecked pointer",
                          mc->method ? mc->method : "?");
                 report(c, node->span, what);
@@ -110,7 +143,7 @@ static bool raw_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         case IRON_NODE_FIELD_ACCESS: {
             const Iron_FieldAccess *fa = (const Iron_FieldAccess *)node;
-            if (mentions_unchecked(fa->resolved_type, 0)) {
+            if (mentions_unchecked(fa->resolved_type, NULL)) {
                 snprintf(what, sizeof(what), "field `%s` holds an unchecked pointer",
                          fa->field ? fa->field : "?");
                 report(c, node->span, what);
@@ -119,7 +152,7 @@ static bool raw_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         case IRON_NODE_INDEX: {
             const Iron_IndexExpr *ix = (const Iron_IndexExpr *)node;
-            if (mentions_unchecked(ix->resolved_type, 0))
+            if (mentions_unchecked(ix->resolved_type, NULL))
                 report(c, node->span, "this element holds an unchecked pointer");
             break;
         }
@@ -130,7 +163,7 @@ static bool raw_visit(Iron_Visitor *v, Iron_Node *node) {
                          ext->name);
                 report(c, node->span, what);
             } else if (!ext && !c->raw_ident &&
-                       mentions_unchecked(((const Iron_Ident *)node)->resolved_type, 0)) {
+                       mentions_unchecked(((const Iron_Ident *)node)->resolved_type, NULL)) {
                 c->raw_ident = node;
             }
             break;
@@ -154,7 +187,7 @@ void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList 
         ret = ((const Iron_FuncDecl *)fn->decl)->resolved_return_type;
     else if (fn->decl->kind == IRON_NODE_METHOD_DECL)
         ret = ((const Iron_MethodDecl *)fn->decl)->resolved_return_type;
-    if (mentions_unchecked(ret, 0))
+    if (mentions_unchecked(ret, NULL))
         report(&ctx, fn->decl->span, "the result holds an unchecked pointer");
 
     if (ctx.reported == 0 && ctx.raw_ident) {
