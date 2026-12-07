@@ -536,8 +536,37 @@ void test_call_near_misses(void) {
         "}\n");
 }
 
+void test_unused_callback_and_distinct_destructured_roots(void) {
+    expect_verified(
+        "func ignore(f: func()) {}\n"
+        "\n"
+        "var xs: [Int] = [1]\n"
+        "func grow(n: Int) { xs.push(n) }\n"
+        "\n"
+        "func unused_callback() {\n"
+        "    for x in xs {\n"
+        "        ignore(func() { grow(x) })\n"
+        "    }\n"
+        "    println(\"{xs.len()}\")\n"
+        "}\n"
+        "\n"
+        "func empty(r: rc [Int]) { r.clear() }\n"
+        "\n"
+        "func f() {\n"
+        "    unused_callback()\n"
+        "    val a: rc [Int] = rc [1]\n"
+        "    val b: rc [Int] = rc [2]\n"
+        "    val (left, right) = (a, b)\n"
+        "    for x in left {\n"
+        "        empty(right)\n"
+        "        println(\"{x} {right.len()}\")\n"
+        "    }\n"
+        "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_unused_callback_and_distinct_destructured_roots);
     RUN_TEST(test_field_list_grown_in_its_loop);
     RUN_TEST(test_enforced_violation_is_an_error_with_the_loop_as_related);
     RUN_TEST(test_owner_replaced_in_the_loop);
