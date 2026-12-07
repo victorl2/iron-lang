@@ -37,7 +37,9 @@ type. A new inserted call (an operator method, an iterator protocol) needs
 an edge there. The report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
-(`Iron_BorrowFunc.foreign_calls`). The checker never
+(`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
+view or a function on the default summary is marked `assumed`
+(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing. The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
 stamp says.
 
@@ -103,7 +105,25 @@ whether a self-guarding global is reached (`globals(guarded)`, read by the
 `rc` rule: a place a second handle could be put); and whether a pointer to
 a list element was left in a parameter's storage (`stale(a)`, recorded by
 `settle_elements` and `report_long` in inference, applied by `apply_call`
-as a "may" dangle of the argument's row). A call resolves to a
+as a "may" dangle of the argument's row). Two more are per parameter:
+`writes(a)`, a field of what the parameter is rooted at may be assigned
+(recorded at an assignment and handed up through calls by `own_writes`;
+`iron_borrow_summary_writes_slot` reads it, so a method called on a global,
+or a function given `&global`, writes the global for B7), and `result>a`,
+the result stands for the parameter (declared only: a lock guard and its
+lock; `lent_from` in `borrow_loans.c` makes a store into the guard a store
+into the lock, or into a global lock as B4). A store by a call is added to
+what the destination held, except under `replaces(a>b)`: read off a method
+whose last statement on every path assigns a parameter to the only field
+of the receiver that can hold a borrow, and which neither reads that field
+nor mentions `self` as a whole before (`iron_borrow_replaces_infer`), or
+declared (`MutexGuard.set`, `RWWriteGuard.set`). `apply_call` then replaces
+the loans of a local named whole (`whole_local`), and of the lock a guard
+stands for, and the receiver is not a use of what it held
+(`classify_ident`), as with an assignment to the local. It is a fact of one
+body, so it is not joined into an interface signature, and a summary
+being inferred never drops a loan. Stub format 3 carries it with
+`writes(a)` and `result>a`. A call resolves to a
 function, a method of the receiver's type, the `init` of a constructed
 type or, for a type of the runtime, its `new` stub (`Mutex(v)`), and for a
 list to a method the library declares (`func [T].map`). A pointer passed
@@ -270,12 +290,49 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard's `set`, read back through another guard; pointers into `rc` objects, unless one local provably holds the only handle (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` (and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value in a field of another value destroyed after a local it points to |
+| B1 | a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a pointer into a narrowed `var` after the `var` was assigned a value that is not null; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
+| B1, the other way | a store by a call is added to what the destination held unless the callee is shown to replace it (`replaces(a>b)`). A setter that assigns on one path only, that does something after the assignment, that reads the field first, whose object has a second field that can hold a pointer, or that is called through a pointer, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
-| B4 | a lambda that stores its own parameter in a global, unless it is held by a `val` and called by that name |
-| B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written by a method that assigns a field of its receiver, reached through a call (`borrow_loans.c` records a write for `restructures(self)` and `x>self` only); a read through a callee whose summary says `globals(r)` without names; closures, interface values and generic values count as safe to share |
-| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a format 2 stub the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+| B4 | a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
+| B7 | a second holder of the same `rc` handle other than a binding made from the first by name and never reassigned; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; closures, interface values and generic values count as safe to share |
+| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+
+## What closing the remaining gaps would take
+
+Each row of the table above that is still open, with what the checker
+would have to know, where that knowledge could come from, the risk of
+rejecting a correct program, and a rough size. "Annotation" means a new
+`//iron:` hint or summary item; none of these needs lifetime syntax.
+
+| Gap | What must be known | Where it could come from | Risk of a false rejection | Size |
+|---|---|---|---|---|
+| A closure a callee keeps and runs later (B1, B3, B4) | *when* the kept closure runs: which later call of the keeper calls it | a summary item per method, "calls the function kept in `self`" (`calls(self.cb)`), inferred from the body like `calls(f)`; the caller then applies the closure's effects at that later call. The keeper is already known (`f>self`, used by B2). | low for a keeper that is a local; a keeper stored in a list or passed on loses track and must stay silent | medium: one summary item, a table from keeper to the lambdas it may hold, about 300 lines in `borrow_loans.c` and `borrow_callorder.c` |
+| A closure read from a field, a parameter or a list and called (B1) | which lambda the function value is | nothing local: the value may be any closure of its type. A whole-program pass could list the lambdas that reach a field, but one unknown writer makes the set open | high unless every writer of the place is seen; an interface instead of a function value gives the checker the implementors | large, and it changes the "one function at a time, callee summaries only" structure (I4) |
+| A lambda that stores its own parameter in a global, passed to a callee (B4) | what the callee passes to the function it is given: a pointer to its own local, to an element, to a parameter | a summary item for function-typed parameters, "calls `f` with a pointer that ends with the call" (`calls(f: &local)`), inferred where the callee calls it; the lambda's own summary already says its parameter escapes | none when both sides are inferred from bodies | medium: lambdas need summaries of their own (today only declarations have one), about 250 lines |
+| An `rc` object with more than one handle (B1, B7) | that every handle is gone | the handles are values that can be anywhere, so only two shapes are decidable: all holders are locals of one function (a counted set of rows instead of one column), and a handle received as a parameter, which can never be shown to be the last. The first is an extension of `rc_candidate`; the second needs the caller to promise uniqueness, which Iron has no way to say. A `unique rc` type, or a `//iron:summary unique(a)`, would be a language decision | low for the set-of-locals form; the parameter form cannot be done without the promise | set of locals: medium, about 200 lines; unique handles: a language change |
+| A pointer into a narrowed `var` after it was assigned a non-null value (B3) | nothing: the storage holds the new value, so the pointer is valid and reads the new value | this is not a memory error; it stays out by design | – | – |
+| A pointer to a captured `val` kept by the enclosing function; a captured `var` whose cell ends before the function (B1) | the life of the closure's own copy or cell | the closure value would have to be an origin: one column per lambda that captures, ended where the closure value dies. The flow engine can do this when the closure is held by a local; a closure that escapes has no end to follow | low | medium: about 200 lines, mostly in `scan_visit` and `ls_scope_exit` |
+| A `drop` value reached through an `rc` handle or a pointer (B1) | when the object is destroyed | the same knowledge as "every handle is gone", above | – | follows from the `rc` row |
+| A `drop` value in a generic container (`Box[T]`, `Map[K, V]`) (B1) | that the container drops what it holds, in which order | the instantiated element types, which the type of the binding has (`object.elem`); the order is the container's and is in C | low | small: extend `type_has_drop` to the type arguments, about 30 lines, once it is confirmed against the runtime that every library container drops its elements |
+| A guard kept in a `var`, a field, or passed to a function (B1) | which lock the guard belongs to | `result>a` is already declared on `lock()`; the relation is only followed for a `val` and for the call itself. A guard passed on would need "this parameter is a guard of that one" in the callee's summary | low | small for `var` (the guard may be one of several locks: a set), medium for parameters |
+| A handle at an index with a call, a field or a division; a handle returned by a call (B2) | that two index expressions are equal, or which handle a call returns | value numbering for pure expressions (fields of locals not written in between, calls of functions whose summary says they read no global and write nothing); for a returned handle, a summary item "returns the handle in `a[i]`" | low for fields; calls need a purity fact the summaries do not have | small for fields (about 60 lines in `index_known`), medium with purity |
+| A lambda kept by a function value, or by a function without a body and without a summary (B2) | what the unknown callee does with it | only a declaration: `//iron:summary` on the extern function. A function value's type would have to carry a summary, which is lifetime syntax by another name | – | no change proposed; `--report-borrow=json` now lists the bodiless functions that are taken on trust (`"summary": "assumed"`) |
+| An interface variable replaced during one of its methods, other than by a closure the method runs (B3) | that the method, or something it calls, assigns the variable | the variable is a global or is reached through a pointer the method holds: a summary item "assigns the interface variable it is called on" is `writes(self)` when the receiver is the variable's own storage. For a global it is `globals(w: g)` already; the missing step is to compare the global written with the receiver of the running call | low | small: about 50 lines in `borrow_structural.c` |
+| Lists reached through a pointer stored in an object, or through a function value (B3) | which list the stored pointer points to | the loan state has it for locals (the row of the object carries the column of the list); the structural pass works on paths, not on the loan state. Moving B3's "changed while borrowed" check onto the loan state would cover it | low | medium: B3 and B1 would share one state, a refactor of `borrow_structural.c` |
+| A second holder of an `rc` handle that is a field, an element or an argument (B7) | that two expressions are the same handle | the same as the `rc` row: only decidable for locals | low | follows from the `rc` row |
+| A global written through a pointer to it that was stored first (B7) | which global the stored pointer points to | a points-to fact per stored pointer; B4 already forbids storing a pointer to a *local* in a long-lived place, so the pointer can only be to another global or to heap storage. A summary item "`a` may point to the global `g`" would be needed for each place it is stored in | medium: any imprecision here reports a race that is not one | large |
+| A read through a callee declared `globals(r)` without names (B7) | which globals | the declaration: write `globals(r: g h)`. Nothing to infer | – | none: a documentation matter |
+| Closures, interface values and generic values counted as safe to share (B7) | what the value captures or contains | for a closure written in the same function the captures are known and are already checked; for a function value, an interface value or a `T`, the static type says nothing. A `sendable` bound on type parameters and on function types would be a language change | – | a language change |
+| Resources of a C library ended by a call (a raylib `Image` after `unload()`) | that the call ends the value | a summary item `consumes(a)` read by B2. It was left out because the standard library's own handles are plain values that are copied freely, so "used after it was consumed" would reject programs that use a copy. It is sound only for a type that cannot be copied: declaring the raylib resource types `nocopy` first makes `consumes(self)` exact | none once the type is `nocopy`; making it `nocopy` rejects programs that copy an `Image` today | small for the rule (about 80 lines in `borrow_consume.c`), plus the decision on the raylib types |
+| Strict mode: types of a format 1 stub; over-counting of `drop` and `copy` in formats 2 and 3 | the blocks of each type | rebuild the library with the current compiler (format 3). Exact stamps per block instead of the join need the stub to list each type's fields' types, which it does | none: over-counting only makes "fully verified" harder to get | small |
+| Foreign code (C, `//iron:noborrow` bodies, declared summaries) | what the code does | outside the language. `--report-borrow=json` names every bodiless function the package reaches and marks those whose default summary is an assumption | – | – |
+
+Three of these are decisions and not work: unique `rc` handles, a
+`sendable` bound, and `nocopy` for C resources. The rest are extensions of
+what is there, and each can be judged the way the others were: write the
+program, see it fail at run time, add the rule, and let the trap and
+acceptance corpora say whether anything correct is now rejected.
 
 ## The editor
 
