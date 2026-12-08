@@ -8,6 +8,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       llvm ninja-build pkg-config xvfb gdb neovim clang python3-pip python3-venv mysql-server \
     && /opt/runner-dist/bin/installdependencies.sh \
     && rm -rf /var/lib/apt/lists/*
+# The workflows pip-install into the system Python, as GitHub's images allow (PEP 668).
+RUN printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
 ENV RUNNER_ALLOW_RUNASROOT=1 \
     ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup.sh \
     ImageOS=ubuntu24 \
