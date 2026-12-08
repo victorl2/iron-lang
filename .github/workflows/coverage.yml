@@ -61,7 +61,7 @@ jobs:
   coverage:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'coverage')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     # The instrumented corpus takes about 108 minutes before the serial
     # optimizer parity test starts. Leave time for parity and report upload.
     timeout-minutes: 210

@@ -24,7 +24,7 @@ jobs:
   changes:
     needs: scope
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     outputs:
       ci: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.suites), 'core') && 'true' || 'false' }}
     steps:
@@ -61,7 +61,7 @@ jobs:
 
     # Keep both branch-protection context names without allocating a Mac
     # for a result that only needs reporting.
-    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest' }}
+    runs-on: ${{ startsWith((needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest'), 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || (needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest') }}
 
     steps:
       - name: Report native CI scope
@@ -154,14 +154,27 @@ jobs:
         # they are reported as skipped. A docker step rather than
         # a services: container, which the macOS leg of this matrix cannot run.
         run: |
-          docker run -d --name iron-mysql -p 3306:3306 \
-            -e MYSQL_ROOT_PASSWORD=ironci -e MYSQL_DATABASE=iron_test \
-            mysql:8.4 --max-allowed-packet=67108864 --mysql-native-password=ON
-          for i in $(seq 1 90); do
-            docker exec iron-mysql mysql --protocol=TCP -h127.0.0.1 -uroot -pironci -e 'SELECT 1' >/dev/null 2>&1 && break
-            sleep 2
-          done
-          docker cp iron-mysql:/var/lib/mysql/ca.pem "$RUNNER_TEMP/mysql-ca.pem"
+          if command -v docker >/dev/null 2>&1; then
+            docker run -d --name iron-mysql -p 3306:3306 \
+              -e MYSQL_ROOT_PASSWORD=ironci -e MYSQL_DATABASE=iron_test \
+              mysql:8.4 --max-allowed-packet=67108864 --mysql-native-password=ON
+            for i in $(seq 1 90); do
+              docker exec iron-mysql mysql --protocol=TCP -h127.0.0.1 -uroot -pironci -e 'SELECT 1' >/dev/null 2>&1 && break
+              sleep 2
+            done
+            docker cp iron-mysql:/var/lib/mysql/ca.pem "$RUNNER_TEMP/mysql-ca.pem"
+          else
+            # Self-hosted runner (silvaserver): no docker; the image ships mysql-server.
+            if ! sudo mysqladmin ping --silent 2>/dev/null; then
+              sudo mkdir -p /var/run/mysqld && sudo chown mysql:mysql /var/run/mysqld
+              sudo mysqld --user=mysql --daemonize --bind-address=127.0.0.1 --port=3306 \
+                --max-allowed-packet=67108864 --log-error=/var/log/mysql/error.log
+            fi
+            for i in $(seq 1 90); do sudo mysqladmin ping --silent 2>/dev/null && break; sleep 2; done
+            sudo mysql -e "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED WITH mysql_native_password BY 'ironci';
+              GRANT ALL ON *.* TO 'root'@'127.0.0.1'; DROP DATABASE IF EXISTS iron_test; CREATE DATABASE iron_test;"
+            sudo cp /var/lib/mysql/ca.pem "$RUNNER_TEMP/mysql-ca.pem" && sudo chmod 644 "$RUNNER_TEMP/mysql-ca.pem"
+          fi
           echo "IRON_MYSQL_URL=mysql://root:ironci@127.0.0.1:3306/iron_test" >> "$GITHUB_ENV"
           echo "IRON_MYSQL_CA=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
 
@@ -290,8 +303,7 @@ jobs:
     # Compiler is clang (matches Debug job) so a Release-only failure is
     # unambiguously a build-type issue, not a compiler-difference issue.
     # gcc matrix deferred to a future CI-expansion phase.
-    runs-on: ubuntu-latest
-
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -361,7 +373,7 @@ jobs:
   build-and-test-release:
     if: ${{ always() }}
     needs: [scope, changes, native-release, build-and-test-windows, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - name: Verify selected CI results
         shell: python
@@ -402,7 +414,7 @@ jobs:
   textmate:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'textmate')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: tests/grammars/textmate
@@ -444,7 +456,7 @@ jobs:
   tree-sitter-wasm:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'grammar')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -512,7 +524,7 @@ jobs:
   vscode-package-dryrun:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'vscode')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -568,7 +580,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(contains(fromJSON(needs.scope.outputs.suites), 'vscode_macos') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
       fail-fast: false
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/toolchain
@@ -681,7 +693,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/toolchain
@@ -769,7 +781,7 @@ jobs:
   zed-package-validate:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'zed')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -864,7 +876,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

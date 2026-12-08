@@ -43,7 +43,7 @@ jobs:
     # Toolchain bundles (toolchain.yml) are releases too, but not compiler
     # versions: nothing to sync for them.
     if: ${{ !startsWith(github.event.release.tag_name || github.event.inputs.tag, 'toolchain-') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - name: Resolve release tag
         id: tag
