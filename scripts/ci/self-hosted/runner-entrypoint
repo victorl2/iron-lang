@@ -1,0 +1,19 @@
+#!/bin/bash
+# runner-entrypoint register   read a registration token from stdin and register this runner (once)
+# runner-entrypoint run        take jobs (the default)
+set -euo pipefail
+cd /runner
+[ -x ./run.sh ] || cp -a /opt/runner-dist/. /runner/
+case "${1:-run}" in
+  register)
+    : "${RUNNER_URL:?set RUNNER_URL to the repository URL}"
+    read -r token
+    ./config.sh --unattended --replace --url "$RUNNER_URL" --token "$token" \
+      --name "${RUNNER_NAME:-$(hostname)}" --labels "${RUNNER_LABELS:-iron}" --work _work
+    ;;
+  run)
+    [ -f .runner ] || { echo "This runner is not registered." >&2; exit 1; }
+    exec ./run.sh
+    ;;
+  *) exec "$@" ;;
+esac

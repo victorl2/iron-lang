@@ -1,0 +1,18 @@
+# GitHub Actions runner for victorl2/iron-lang: the iron-dev toolchain plus the runner.
+FROM localhost/learntohack-runner:latest AS dist
+FROM localhost/iron-dev:latest
+COPY --from=dist /opt/runner-dist /opt/runner-dist
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      sudo jq unzip zip xz-utils file ca-certificates gnupg lsb-release locales tzdata \
+      libasound2-dev libgl1-mesa-dev libssl-dev libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \
+      llvm ninja-build pkg-config xvfb gdb neovim clang python3-pip python3-venv mysql-server \
+    && /opt/runner-dist/bin/installdependencies.sh \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUNNER_ALLOW_RUNASROOT=1 \
+    ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup \
+    ImageOS=ubuntu24 \
+    AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
+    RUNNER_TOOL_CACHE=/opt/hostedtoolcache
+COPY runner-entrypoint runner-job-cleanup /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
+CMD ["run"]
