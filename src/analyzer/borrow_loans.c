@@ -1961,6 +1961,12 @@ static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Cal
                          const Iron_Node *lambda, const Iron_Node *x, bool receiver,
                          const Iron_Param *param, int slot,
                          const Iron_BorrowParamSummary *fn_param) {
+    /* A scalar value parameter already holds its copy. A later use in the
+     * callee does not read the field from which the caller obtained it. */
+    const Iron_Type *value_type = param ? strip(param->resolved_type) : NULL;
+    if (!receiver && param && !param->is_var && value_type &&
+        (iron_type_is_numeric(value_type) || value_type->kind == IRON_TYPE_BOOL ||
+         value_type->kind == IRON_TYPE_SIMD)) return;
     const Iron_Node *place = x;
     if (place->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_TOK_AMP)

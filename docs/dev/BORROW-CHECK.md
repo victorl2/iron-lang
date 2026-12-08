@@ -157,7 +157,8 @@ parameter that holds a function, whether the body may call it and which
 other parameters it may use afterwards (`calls(f: a b)`, read off the body
 by `borrow_callorder.c` for any callback slot and the first 64 slots of later
 uses, respecting literal short-circuit conditions). B1 visits a callback
-that a known callee invokes after the arguments finish evaluating. The other
+that a known callee invokes after the arguments finish evaluating. Reading
+a scalar value parameter afterwards uses the copy made before invocation. The other
 two summary facts record
 whether a self-guarding global is reached (`globals(guarded)`, read by the
 `rc` rule: a place a second handle could be put) and whether a pointer to
