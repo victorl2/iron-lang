@@ -1,0 +1,10 @@
+//iron:borrow
+func main() {
+    val t = spawn("box") {
+        val box = Box(6)
+        box.free()
+        val ptr = box.unwrap()
+        return 1
+    }
+    println("{await t}")
+}

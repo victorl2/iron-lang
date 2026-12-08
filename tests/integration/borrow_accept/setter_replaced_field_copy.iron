@@ -1,0 +1,21 @@
+object Item { val n: Int }
+object Pair {
+    var first: *Item
+    var second: *Item
+    init(a: *Item, b: *Item) {
+        self.first = a
+        self.second = b
+    }
+}
+func assign(p: *var Pair, value: *Item) { p.second = value }
+func main() {
+    val outer = Item(5)
+    var p = Pair(&outer, &outer)
+    {
+        val inner = Item(9)
+        assign(&p, &inner)
+        assign(&p, &outer)
+    }
+    val q = p.second
+    println("{q.n}")
+}

@@ -1,0 +1,16 @@
+object Batch {
+    var source: [Int]
+    var output: [Int]
+    init() {
+        self.source = [1, 2]
+        self.output = []
+    }
+}
+func invoke(f: func()) { f() }
+func main() {
+    var b = Batch()
+    for x in b.source {
+        invoke(func() { b.output.push(x) })
+    }
+    println("{b.output.len()}")
+}

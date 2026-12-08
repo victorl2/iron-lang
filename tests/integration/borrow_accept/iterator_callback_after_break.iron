@@ -1,0 +1,11 @@
+var numbers: [Int] = [7]
+func invoke(f: func()) { f() }
+func main() {
+    var first = 0
+    for x in numbers {
+        first = x
+        break
+    }
+    invoke(func() { numbers.push(first + 1) })
+    println("{numbers[1]}")
+}

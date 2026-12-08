@@ -1,0 +1,11 @@
+object Item { val n: Int }
+var saved: ?*Item = null
+//iron:borrow
+func record() {
+    val temporary = Item(14)
+    saved = &temporary
+    val p = saved
+    if p != null { println("{p.n}") }
+    saved = null
+}
+func main() { record() }
