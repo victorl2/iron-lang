@@ -4102,9 +4102,13 @@ body. It is not a proof about the program, for these reasons:
     lambda kept by a function value or by a function without a body or a
     declared summary.
   - A pointer stored in a `Mutex` or an `RWLock` through a guard that was
-    passed to another function, kept in a `var` or in a field, and read
-    back through a later guard after what it points to is gone. A guard
-    held by a `val` or used where `lock()` is written is followed.
+    passed to another function, kept in a field, or kept in a `var` that
+    holds guards of more than one lock over its life, and read back
+    through a later guard after what it points to is gone. A guard held by
+    a `val`, by a `var` whose every value is a guard of the same lock, or
+    used where `lock()` is written is followed. Taking a guard reads
+    nothing the lock holds, and neither does dropping a lock or a guard:
+    only a later use of the guard does.
   - A resource of a C library that the program holds as a plain value
     and ends with a call, used after that call: a raylib `Image` after
     `unload()`. Files, sockets, database connections and the other handles
