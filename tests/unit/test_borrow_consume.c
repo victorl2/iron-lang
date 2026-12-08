@@ -370,7 +370,52 @@ static const char *INDEX_SRC =
     "    val jobs = [start(), start()]\n"
     "    val cfg = Cfg(1)\n"
     "    val a = await jobs[cfg.at]\n"
-    "    return peek(jobs[cfg.at])\n"
+    "    return peek(jobs[cfg.at])\n"                 /* 55 */
+    "}\n"
+    "object Pos {\n"                                  /* 57 */
+    "    var at: Int\n"
+    "    var other: Int\n"
+    "    init(at: Int) {\n"
+    "        self.at = at\n"
+    "        self.other = 0\n"
+    "    }\n"
+    "    func bump() {\n"
+    "        self.at += 1\n"
+    "    }\n"
+    "}\n"
+    "func field_written_between() -> Bool {\n"       /* 68 */
+    "    val jobs = [start(), start()]\n"
+    "    var pos = Pos(0)\n"
+    "    val a = await jobs[pos.at]\n"
+    "    pos.at = 1\n"
+    "    return peek(jobs[pos.at])\n"
+    "}\n"
+    "func field_method_between() -> Bool {\n"        /* 75 */
+    "    val jobs = [start(), start()]\n"
+    "    var pos = Pos(0)\n"
+    "    val a = await jobs[pos.at]\n"
+    "    pos.bump()\n"
+    "    return peek(jobs[pos.at])\n"
+    "}\n"
+    "func other_field() -> Bool {\n"                 /* 82 */
+    "    val jobs = [start(), start()]\n"
+    "    val pos = Pos(0)\n"
+    "    val a = await jobs[pos.at]\n"
+    "    return peek(jobs[pos.other])\n"
+    "}\n"
+    "func field_address_taken() -> Bool {\n"         /* 88 */
+    "    val jobs = [start(), start()]\n"
+    "    var pos = Pos(0)\n"
+    "    val p = &pos\n"
+    "    val a = await jobs[pos.at]\n"
+    "    p.at = 1\n"
+    "    return peek(jobs[pos.at])\n"
+    "}\n"
+    "func field_plus_literal() -> Bool {\n"          /* 96 */
+    "    val jobs = [start(), start()]\n"
+    "    val pos = Pos(0)\n"
+    "    val a = await jobs[pos.at + 1]\n"
+    "    return peek(jobs[pos.at + 1])\n"            /* 100 */
     "}\n";
 
 void test_handle_in_an_element_with_a_computed_index(void) {
@@ -381,10 +426,19 @@ void test_handle_in_an_element_with_a_computed_index(void) {
     /* A different index, or one whose binding was assigned in between. */
     expect_verified(res, "other_sum");
     expect_verified(res, "binding_assigned_between");
-    /* Division, a call and a field are not followed. */
+    /* A field of a local not written in between is followed. */
+    expect_reason(res, "field_index", 55, "`jobs[cfg.at]` is used after it was awaited");
+    expect_reason(res, "field_plus_literal", 100,
+                  "`jobs[pos.at + 1]` is used after it was awaited");
+    /* The field written, the local named by a call, another field, or a
+     * local whose address is taken. */
+    expect_verified(res, "field_written_between");
+    expect_verified(res, "field_method_between");
+    expect_verified(res, "other_field");
+    expect_verified(res, "field_address_taken");
+    /* Division and a call are not followed. */
     expect_verified(res, "division");
     expect_verified(res, "call_index");
-    expect_verified(res, "field_index");
 }
 
 static const char *KEPT_SRC =

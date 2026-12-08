@@ -1,0 +1,38 @@
+object Point {
+    var x: Int
+    init(x: Int) { self.x = x }
+    func add_to(var n: Int) { n += self.x }
+}
+
+var count = 0
+var scale: Float = 1.0
+var ready = false
+var title = "before"
+var point = Point(1)
+var numbers: [Int] = [10, 20]
+
+func double_x(var x: Int) { x *= 2 }
+func set_count(var n: Int) { n = 3 }
+func double_scale(var x: Float) { x *= 2.0 }
+func flip(var b: Bool) { b = not b }
+func rename(var s: String) { s = "after" }
+func replace(var p: Point) { p = Point(7) }
+func append(var xs: [Int]) { xs.push(30) }
+
+func main() {
+    set_count(count)
+    double_scale(scale)
+    flip(ready)
+    rename(title)
+    replace(point)
+    append(numbers)
+    println("{count} {scale == 2.0} {ready} {title} {point.x} {numbers.len()} {numbers[2]}")
+
+    point.add_to(count)
+    set_count(point.x)
+    val ptr = &point
+    double_x(ptr.x)
+    val i = 1
+    point.add_to(numbers[i])
+    println("{count} {point.x} {numbers[0]} {numbers[1]}")
+}

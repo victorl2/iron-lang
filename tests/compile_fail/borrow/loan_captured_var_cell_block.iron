@@ -1,0 +1,23 @@
+-- B1: a `var` a closure captures lives in a cell. When every closure that
+-- holds the cell is a local of the block, the cell ends with the block,
+-- and a pointer into it read after the block is stale.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(5)
+        val f = func() {
+            x = P(6)
+        }
+        f()
+        q = &x
+    }
+    val big = [P(100), P(200), P(300), P(400)]
+    if q != null {
+        println("after {q.hp} {big.len()}")
+    }
+}

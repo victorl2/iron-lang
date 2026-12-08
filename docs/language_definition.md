@@ -1606,9 +1606,10 @@ mutated (`E0266`, `E0234`). A parameter declared `var` is a copy that the
 body may assign to and mutate; when the function returns, the final value
 is written back to the caller's `var` binding, so `var` parameters behave
 like in-out arguments; the same holds for a `var` parameter of a method or
-an `init`. The argument is a `var` binding, or a mutable field or list
-element of one (`E0267` for anything read-only). The original place stays
-where it is for the call and receives the final value: the list it is in is
+an `init`. The argument is a local, captured or module-level `var`
+binding, or a mutable field or list element of one (`E0267` for anything
+read-only). The original place stays where it is for the call and
+receives the final value: the list it is in is
 pinned and the heap, arena or pointed-to value it is in is kept alive, so
 changing that list, or freeing or resetting that value, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
@@ -3228,9 +3229,13 @@ The same rule covers the other ways a binding is used up:
 - A task handle is consumed by `await h` and by `h.take()`: any later use
   of `h` is `E0375`. The same holds for a handle in a field (`await
   last.handle`) and for one in an element of a list whose index is an
-  integer literal, a local binding, or `+`, `-` and `*` of those (`await
-  jobs[0]`, `await jobs[i + 1]`): the same index written the same way names
-  the same element until a binding it mentions is assigned. A second `await` or
+  integer literal, a local binding, a field of a local value (`pick.at`),
+  or `+`, `-` and `*` of those (`await jobs[0]`, `await jobs[i + 1]`,
+  `await jobs[pick.at]`): the same index written the same way names the
+  same element until a binding it mentions is assigned, or, for a field,
+  until a field of that local is written or a call names the local. A field
+  of a local that a closure mentions or whose address is taken is not
+  followed. A second `await` or
   `take()` stays `E0325`, which is an error on every build (section 7.1)
   and goes by the name the place starts with.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
@@ -3320,9 +3325,11 @@ storage never ends inside the function it is passed to.
 
 A `var` that a closure captures lives in a cell, which lasts as long as a
 closure that shares it, so its block ending does not end it. When no such
-closure is returned, stored, or passed to a callee that keeps it, the cell
-ends with the function, and a pointer to the `var` may then not be left in
-storage of the caller or returned. A `val` is captured by value. It stays
+closure is returned, stored, or passed to a callee that keeps it, every
+closure that shares the cell is a local of the `var`'s block or a lambda
+that ends with its call, so the cell ends with that block: a pointer to
+the `var` may not be used after the block, left in storage of the caller
+or returned. A `val` is captured by value. It stays
 an ordinary local, and `&x` inside the lambda is the address of the
 lambda's own copy, which is gone when the lambda returns: it may not be
 stored where it outlives that.
@@ -3787,7 +3794,9 @@ func main() {
 
 A task may not write a global, and may not read a global that some
 function writes, unless the global is a lock, a channel or an atomic
-(`E0380`). A global only its initializer writes is free to read.
+(`E0380`). Passing a global to a `var` parameter counts as a write
+because the call writes its final value back. A global only its
+initializer writes is free to read.
 
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
@@ -4089,19 +4098,25 @@ body. It is not a proof about the program, for these reasons:
     setter or a destination alias.
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
-    after its cell is gone when the cell ends before the function does.
+    after its cell is gone when a closure that shares the cell is kept
+    past the `var`'s block, in a local that ends before the function
+    does.
   - A value with a `drop` block reached through an `rc` handle, a pointer
     or a generic container, destroyed after a local it points to. One held
     by value in a field, a tuple or a list is followed.
   - A task handle in an element of a list whose index is the result of a
-    call, a field, a division or anything else than `+`, `-` and `*` of
-    integer literals and local bindings, and a
+    call, a division or anything else than `+`, `-` and `*` of integer
+    literals, local bindings and fields of local values, and a
     lambda kept by a function value or by a function without a body or a
     declared summary.
   - A pointer stored in a `Mutex` or an `RWLock` through a guard that was
-    passed to another function, kept in a `var` or in a field, and read
-    back through a later guard after what it points to is gone. A guard
-    held by a `val` or used where `lock()` is written is followed.
+    passed to another function, kept in a field, or kept in a `var` that
+    holds guards of more than one lock over its life, and read back
+    through a later guard after what it points to is gone. A guard held by
+    a `val`, by a `var` whose every value is a guard of the same lock, or
+    used where `lock()` is written is followed. Taking a guard reads
+    nothing the lock holds, and neither does dropping a lock or a guard:
+    only a later use of the guard does.
   - A resource of a C library that the program holds as a plain value
     and ends with a call, used after that call: a raylib `Image` after
     `unload()`. Files, sockets, database connections and the other handles
