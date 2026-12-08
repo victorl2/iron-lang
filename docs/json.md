@@ -12,7 +12,9 @@ the first unread byte when the native builder needs to allocate more space.
 The diagnostic tape scanner also uses Iron kernels to check container grammar,
 classify numeric tokens and locate errors. Its native driver owns the opener
 stack and tape, converts the classified numbers and formats diagnostics.
-The native runtime also manages owned containers and parts of compact traversal. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
+The compact writer walks the mutable tree in Iron. Native helpers borrow its
+live lists, reserve output space and write consecutive scalars or records in
+batches. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->
 
@@ -558,13 +560,16 @@ once.
 
 ## Runtime integration
 
-The Iron kernels take bounded byte views. Their callers in
+The parsing and quoting kernels take bounded byte views. Their callers in
 `src/stdlib/iron_json.c` provide storage and platform services.
 
 - `Iron_jsonnative_builder` creates the reference-counted build context.
   Its destructor, `json_drop_builder`, seals the allocation page and releases
   retained input, decoded strings and cached object shapes. A container or
   string retained by the program can outlive the build context.
+- `json_compact_walk` visits each live node and controls a stack of up to 32
+  frames. The native entry point owns that scratch space and output buffer.
+  Deeper trees use the general iterative serializer.
 - `jw_quote` reserves streaming output space with `iron_sb_reserve`.
   The compact tree writer uses `compact_grow` when it needs more room.
   Each call to the Iron quoting kernel receives a view of the available space.

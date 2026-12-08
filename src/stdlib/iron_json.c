@@ -2715,9 +2715,259 @@ partial:
     return dst;
 }
 
+typedef struct {
+    Compact writer;
+    char *dst;
+    CompactFrame pending, frames[32];
+    const Iron_Json *root_rows;
+    unsigned sample_rows;
+} JsonCompactCursor;
+
+static inline JsonCompactCursor *json_compact_cursor(int64_t handle) {
+    return (JsonCompactCursor *)(uintptr_t)handle;
+}
+
+static inline int64_t JsonCompactRoom(int64_t handle, int64_t output) {
+    Compact *w = &json_compact_cursor(handle)->writer;
+    char *dst = (char *)(uintptr_t)output;
+    if (dst > w->limit) dst = compact_grow(w, dst, 64);
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactNextNode(int64_t node) {
+    return (int64_t)(uintptr_t)(((const Iron_Json *)(uintptr_t)node) + 1);
+}
+
+static inline int64_t JsonCompactNextKey(int64_t key) {
+    return (int64_t)(uintptr_t)(((const Iron_String *)(uintptr_t)key) + 1);
+}
+
+static inline int64_t JsonCompactType(int64_t node) {
+    return ((const Iron_Json *)(uintptr_t)node)->node.tag;
+}
+
+static inline bool JsonCompactTrue(int64_t node) {
+    return ((const Iron_Json *)(uintptr_t)node)->node.data.Bool._0;
+}
+
+static inline int64_t JsonCompactInteger(int64_t output, int64_t input) {
+    const Iron_Json *node = (const Iron_Json *)(uintptr_t)input;
+    char *dst = compact_word_integer((char *)(uintptr_t)output, node->node.data.Int._0);
+    *dst++ = ',';
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactString(int64_t handle, int64_t output, int64_t input) {
+    const Iron_Json *node = (const Iron_Json *)(uintptr_t)input;
+    char *dst = compact_string(&json_compact_cursor(handle)->writer, (char *)(uintptr_t)output, &node->node.data.Str._0);
+    if (dst) *dst++ = ',';
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactLiteral(int64_t output, uint64_t spelling, int64_t count) {
+    char *dst = (char *)(uintptr_t)output;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    spelling = __builtin_bswap64(spelling);
+#endif
+    memcpy(dst, &spelling, sizeof(spelling));
+    return (int64_t)(uintptr_t)(dst + count);
+}
+
+static inline int64_t JsonCompactDelimiter(int64_t output, uint8_t close, bool overwrite) {
+    char *dst = (char *)(uintptr_t)output - overwrite;
+    *dst++ = (char)close;
+    *dst++ = ',';
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactKey(int64_t handle, int64_t output, int64_t input) {
+    JsonCompactCursor *cursor = json_compact_cursor(handle);
+    char *dst = (char *)(uintptr_t)output;
+    const Iron_String *key = (const Iron_String *)(uintptr_t)input;
+    if ((key->heap.flags & (1 | IRON_STRING_JSON_PLAIN)) == IRON_STRING_JSON_PLAIN) {
+        *dst++ = '"';
+        memcpy(dst, key->sso.data, sizeof key->sso.data);
+        dst += key->sso.len;
+        memcpy(dst, "\":", 2);
+        dst += 2;
+    } else {
+        dst = compact_string(&cursor->writer, dst, key);
+        if (!dst) return 0;
+        *dst++ = ':';
+        dst = compact_ensure(&cursor->writer, dst, 40);
+        if (!dst) return 0;
+    }
+
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactFloats(int64_t handle, int64_t output, int64_t input, int64_t limit, int64_t keys) {
+    JsonCompactCursor *cursor = json_compact_cursor(handle);
+    char *dst = (char *)(uintptr_t)output;
+    const Iron_Json *next = (const Iron_Json *)(uintptr_t)input;
+    const Iron_Json *end = (const Iron_Json *)(uintptr_t)limit;
+    const Iron_JsonNode *node = &next[-1].node;
+    if (!keys && next != end && next->node.tag == Iron_JsonNode_TAG_Float) {
+        const Iron_Json *first = next - 1;
+        if (end - first >= 4 && first[2].node.tag == Iron_JsonNode_TAG_Float &&
+            first[3].node.tag == Iron_JsonNode_TAG_Float) {
+            if (end - first >= 8) {
+                const Iron_Json *resume;
+                dst = compact_long_floats(&cursor->writer, dst, first, end, &resume);
+                if (!dst) return 0;
+                next = resume;
+                cursor->pending.next = next;
+                return (int64_t)(uintptr_t)dst;
+            }
+            dst = compact_ensure(&cursor->writer, dst, 160);
+            if (!dst) return 0;
+            dst = compact_float_run(dst, first, 4);
+            next = first + 4;
+        } else {
+            dst = compact_ensure(&cursor->writer, dst, 80);
+            if (!dst) return 0;
+            dst = compact_float_run(dst, first, 2);
+            next = first + 2;
+        }
+    } else {
+        dst += json_fmt_float(node->data.Float._0, dst);
+        *dst++ = ',';
+    }
+    cursor->pending.next = next;
+    return (int64_t)(uintptr_t)dst;
+}
+
+static inline int64_t JsonCompactOpen(int64_t handle, int64_t output, int64_t input, int64_t limit, int64_t depth,
+                                  bool object_keys) {
+    JsonCompactCursor *cursor = json_compact_cursor(handle);
+    char *dst = (char *)(uintptr_t)output;
+    const Iron_Json *next = (const Iron_Json *)(uintptr_t)input;
+    const Iron_Json *end = (const Iron_Json *)(uintptr_t)limit;
+    const Iron_List_Iron_Json *list;
+    const Iron_String *keys = NULL;
+    const Iron_Json *first;
+    int64_t n;
+    const Iron_JsonNode *node = &next[-1].node;
+    if (!object_keys) {
+        *dst++ = '[';
+        list = &node->data.Arr._0->items;
+        n = list->count;
+        first = list->items;
+        /* Emit a complete pair without saving a traversal frame. */
+        if (n == 2 && first[0].node.tag == Iron_JsonNode_TAG_Float &&
+            first[1].node.tag == Iron_JsonNode_TAG_Float) {
+            dst = compact_ensure(&cursor->writer, dst, 82);
+            if (!dst) return -1;
+            dst = compact_float_run(dst, first, 2);
+            cursor->dst = dst;
+            return -2;
+        }
+        if (!depth && n >= 4 && first->node.tag == Iron_JsonNode_TAG_Obj)
+            cursor->root_rows = first;
+        if (n >= 2) {
+            const Iron_Json *end = first + n;
+            Iron_JsonNode_Tag kind = first->node.tag;
+            if (kind == first[1].node.tag) {
+                if (kind == Iron_JsonNode_TAG_Int && n >= 4)
+                    dst = compact_integer_run(&cursor->writer, dst, &first, end);
+                else if (kind == Iron_JsonNode_TAG_Obj)
+                    dst = compact_record_run(&cursor->writer, dst, &first, end);
+                else if (kind == Iron_JsonNode_TAG_Arr && n >= 4)
+                    dst = compact_pair_run(&cursor->writer, dst, &first, end);
+                if (!dst) return -1;
+                if (first == end) {
+                    cursor->dst = dst;
+                    return -2;
+                }
+                n = end - first;
+            }
+        }
+    } else {
+        *dst++ = '{';
+        /* The next sibling's object header can straddle two cache
+         * lines. Bring in both lists while writing this object. */
+        if (next != end && next->node.tag == Iron_JsonNode_TAG_Obj) {
+            const Iron_JsonObject *sibling = next->node.data.Obj._0;
+            __builtin_prefetch(&sibling->keys);
+            __builtin_prefetch(&sibling->values.count);
+        }
+        const Iron_JsonObject *obj = node->data.Obj._0;
+        keys = obj->keys.items;
+        list = &obj->values;
+        first = list->items;
+        n = obj->keys.count;
+        if (n > list->count) return -1;
+    }
+    cursor->dst = dst;
+    if (n) cursor->pending = (CompactFrame){first, first + n, keys, 0};
+    return n;
+}
+
+static inline int64_t JsonCompactChild(int64_t handle) {
+    return (int64_t)(uintptr_t)json_compact_cursor(handle)->pending.next;
+}
+
+static inline int64_t JsonCompactEnd(int64_t handle) {
+    return (int64_t)(uintptr_t)json_compact_cursor(handle)->pending.end;
+}
+
+static inline int64_t JsonCompactKeys(int64_t handle) {
+    return (int64_t)(uintptr_t)json_compact_cursor(handle)->pending.keys;
+}
+
+static inline int64_t JsonCompactOutput(int64_t handle) {
+    return (int64_t)(uintptr_t)json_compact_cursor(handle)->dst;
+}
+
+static inline void JsonCompactSave(int64_t handle, int64_t depth, int64_t next, int64_t end, int64_t keys, uint8_t close) {
+    json_compact_cursor(handle)->frames[depth] = (CompactFrame){(const Iron_Json *)(uintptr_t)next,
+        (const Iron_Json *)(uintptr_t)end, (const Iron_String *)(uintptr_t)keys, (char)close};
+}
+
+static inline uint8_t JsonCompactRestore(int64_t handle, int64_t depth) {
+    JsonCompactCursor *cursor = json_compact_cursor(handle);
+    cursor->pending = cursor->frames[depth];
+    return (uint8_t)cursor->pending.close;
+}
+
+static inline int64_t JsonCompactSample(int64_t handle, int64_t output, int64_t input, int64_t limit) {
+    JsonCompactCursor *cursor = json_compact_cursor(handle);
+    char *dst = (char *)(uintptr_t)output;
+    const Iron_Json *next = (const Iron_Json *)(uintptr_t)input;
+    const Iron_Json *end = (const Iron_Json *)(uintptr_t)limit;
+    /* After one, two, four and eight complete root records, use
+     * actual output per record to size the next reservation. Never
+     * promote a stack result or speculate more than 128 KiB. */
+    if (cursor->root_rows) {
+        size_t done = (size_t)(next - cursor->root_rows);
+        if (done == cursor->sample_rows) {
+            size_t used = (size_t)((uintptr_t)dst - (uintptr_t)cursor->writer.sb.data);
+            size_t rate = used / done;
+            size_t remaining = (size_t)(end - next);
+            size_t limit = used < 16384 ? used * 8 : 128 * 1024;
+            size_t extra = rate && remaining > limit / rate ? limit : rate * remaining;
+            if (!cursor->writer.scratch && extra > (size_t)(cursor->writer.end - dst)) {
+                dst = compact_grow(&cursor->writer, dst, (int64_t)extra);
+                if (!dst) return 0;
+            }
+            cursor->sample_rows *= 2;
+        }
+        if (done > cursor->sample_rows || cursor->sample_rows > 8) cursor->root_rows = NULL;
+    }
+    return (int64_t)(uintptr_t)dst;
+}
+
+/* The Iron traversal borrows initialized fields only. Pending holds the
+ * frame just opened or restored, or the next node after a bulk float run. */
+_Static_assert(Iron_JsonNode_TAG_Null == 0 && Iron_JsonNode_TAG_Bool == 1 &&
+               Iron_JsonNode_TAG_Int == 2 && Iron_JsonNode_TAG_Float == 3 &&
+               Iron_JsonNode_TAG_Str == 4 && Iron_JsonNode_TAG_Arr == 5 &&
+               Iron_JsonNode_TAG_Obj == 6, "JSON compact kernel tag layout");
+static int64_t Iron_json_compact_walk(int64_t writer, int64_t root, int64_t output);
 Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
-    char local[512];
-    Compact w = {0};
+    char local[768];
+    JsonCompactCursor cursor;
+    cursor.writer = (Compact){0};
     char *dst;
     /* Large containers already need more space than the local buffer.
      * Each array member needs at least a byte and a separator, and each
@@ -2726,213 +2976,33 @@ Iron_String Iron_jsonnative_compact_tree(Iron_Json tree) {
          tree.node.data.Arr._0->items.count > (int64_t)(sizeof local - 64) / 2) ||
         (tree.node.tag == Iron_JsonNode_TAG_Obj &&
          tree.node.data.Obj._0->keys.count > (int64_t)(sizeof local - 64) / 5)) {
-        dst = compact_grow(&w, NULL, 64);
+        dst = compact_grow(&cursor.writer, NULL, 64);
     } else {
-        w.scratch = local;
-        w.sb.data = (int64_t)(uintptr_t)local;
-        w.sb.capacity = sizeof local;
-        w.end = local + sizeof local;
-        w.limit = w.end - 64;
+        cursor.writer.scratch = local;
+        cursor.writer.sb.data = (int64_t)(uintptr_t)local;
+        cursor.writer.sb.capacity = sizeof local;
+        cursor.writer.end = local + sizeof local;
+        cursor.writer.limit = cursor.writer.end - 64;
         dst = local;
     }
-    /* Every value appends a comma. Closing a container replaces its last
-     * comma with the delimiter. The final root comma is dropped at finish. */
-    CompactFrame frames[32], *top = frames;
-    CompactFrame active = {&tree, &tree + 1, NULL, 0};
-    const Iron_Json *root_rows = NULL;
-    unsigned sample_rows = 1;
-    bool ok = false;
-    for (;;) {
-        if (dst > w.limit) {
-            dst = compact_grow(&w, dst, 64);
-            if (!dst) goto done;
-        }
-        if (active.next == active.end) {
-            if (top == frames) {
-                ok = true;
-                break;
-            }
-            dst[-1] = active.close;
-            *dst++ = ',';
-            active = *--top;
-            /* After one, two, four and eight complete root records, use
-             * actual output per record to size the next reservation. Never
-             * promote a stack result or speculate more than 128 KiB. */
-            if (root_rows && top == frames + 1) {
-                size_t done = (size_t)(active.next - root_rows);
-                if (done == sample_rows) {
-                    size_t used = (size_t)((uintptr_t)dst - (uintptr_t)w.sb.data);
-                    size_t rate = used / done;
-                    size_t remaining = (size_t)(active.end - active.next);
-                    size_t limit = used < 16384 ? used * 8 : 128 * 1024;
-                    size_t extra = rate && remaining > limit / rate ? limit : rate * remaining;
-                    if (!w.scratch && extra > (size_t)(w.end - dst)) {
-                        dst = compact_grow(&w, dst, (int64_t)extra);
-                        if (!dst) goto done;
-                    }
-                    sample_rows *= 2;
-                }
-                if (done > sample_rows || sample_rows > 8) root_rows = NULL;
-            }
-            continue;
-        }
-        if (active.keys) {
-            const Iron_String *key = active.keys++;
-            if ((key->heap.flags & (1 | IRON_STRING_JSON_PLAIN)) == IRON_STRING_JSON_PLAIN) {
-                *dst++ = '"';
-                memcpy(dst, key->sso.data, sizeof key->sso.data);
-                dst += key->sso.len;
-                memcpy(dst, "\":", 2);
-                dst += 2;
-            } else {
-                dst = compact_string(&w, dst, key);
-                if (!dst) goto done;
-                *dst++ = ':';
-                dst = compact_ensure(&w, dst, 40);
-                if (!dst) goto done;
-            }
-        }
-        const Iron_JsonNode *node = &active.next++->node;
-        switch (node->tag) {
-        case Iron_JsonNode_TAG_Null:
-            memcpy(dst, "null,", 5);
-            dst += 5;
-            break;
-        case Iron_JsonNode_TAG_Bool:
-            if (node->data.Bool._0) {
-                memcpy(dst, "true,", 5);
-                dst += 5;
-            } else {
-                memcpy(dst, "false,", 6);
-                dst += 6;
-            }
-            break;
-        case Iron_JsonNode_TAG_Int:
-            dst = compact_word_integer(dst, node->data.Int._0);
-            *dst++ = ',';
-            break;
-        case Iron_JsonNode_TAG_Float:
-            if (!active.keys && active.next != active.end && active.next->node.tag == Iron_JsonNode_TAG_Float) {
-                const Iron_Json *first = active.next - 1;
-                if (active.end - first >= 4 && first[2].node.tag == Iron_JsonNode_TAG_Float &&
-                    first[3].node.tag == Iron_JsonNode_TAG_Float) {
-                    if (active.end - first >= 8) {
-                        const Iron_Json *resume;
-                        dst = compact_long_floats(&w, dst, first, active.end, &resume);
-                        if (!dst) goto done;
-                        active.next = resume;
-                        break;
-                    }
-                    dst = compact_ensure(&w, dst, 160);
-                    if (!dst) goto done;
-                    dst = compact_float_run(dst, first, 4);
-                    active.next = first + 4;
-                } else {
-                    dst = compact_ensure(&w, dst, 80);
-                    if (!dst) goto done;
-                    dst = compact_float_run(dst, first, 2);
-                    active.next = first + 2;
-                }
-            } else {
-                dst += json_fmt_float(node->data.Float._0, dst);
-                *dst++ = ',';
-            }
-            break;
-        case Iron_JsonNode_TAG_Str:
-            dst = compact_string(&w, dst, &node->data.Str._0);
-            if (!dst) goto done;
-            *dst++ = ',';
-            break;
-        case Iron_JsonNode_TAG_Arr:
-        case Iron_JsonNode_TAG_Obj: {
-            const Iron_List_Iron_Json *list;
-            const Iron_String *keys = NULL;
-            const Iron_Json *first;
-            int64_t n;
-            char close;
-            if (node->tag == Iron_JsonNode_TAG_Arr) {
-                *dst++ = '[';
-                close = ']';
-                list = &node->data.Arr._0->items;
-                n = list->count;
-                first = list->items;
-                /* Emit a complete pair without saving a traversal frame. */
-                if (n == 2 && first[0].node.tag == Iron_JsonNode_TAG_Float &&
-                    first[1].node.tag == Iron_JsonNode_TAG_Float) {
-                    dst = compact_ensure(&w, dst, 82);
-                    if (!dst) goto done;
-                    dst = compact_float_run(dst, first, 2);
-                    dst[-1] = ']';
-                    *dst++ = ',';
-                    break;
-                }
-                if (top == frames && n >= 4 && first->node.tag == Iron_JsonNode_TAG_Obj)
-                    root_rows = first;
-                if (n >= 2) {
-                    const Iron_Json *end = first + n;
-                    Iron_JsonNode_Tag kind = first->node.tag;
-                    if (kind == first[1].node.tag) {
-                        if (kind == Iron_JsonNode_TAG_Int && n >= 4)
-                            dst = compact_integer_run(&w, dst, &first, end);
-                        else if (kind == Iron_JsonNode_TAG_Obj)
-                            dst = compact_record_run(&w, dst, &first, end);
-                        else if (kind == Iron_JsonNode_TAG_Arr && n >= 4)
-                            dst = compact_pair_run(&w, dst, &first, end);
-                        if (!dst) goto done;
-                        if (first == end) {
-                            dst[-1] = ']';
-                            *dst++ = ',';
-                            break;
-                        }
-                        n = end - first;
-                    }
-                }
-            } else {
-                *dst++ = '{';
-                close = '}';
-                /* The next sibling's object header can straddle two cache
-                 * lines. Bring in both lists while writing this object. */
-                if (active.next != active.end && active.next->node.tag == Iron_JsonNode_TAG_Obj) {
-                    const Iron_JsonObject *sibling = active.next->node.data.Obj._0;
-                    __builtin_prefetch(&sibling->keys);
-                    __builtin_prefetch(&sibling->values.count);
-                }
-                const Iron_JsonObject *obj = node->data.Obj._0;
-                keys = obj->keys.items;
-                list = &obj->values;
-                first = list->items;
-                n = obj->keys.count;
-                if (n > list->count) goto done;
-            }
-            if (!n) {
-                *dst++ = close;
-                *dst++ = ',';
-                break;
-            }
-            if (top == frames + sizeof frames / sizeof *frames) goto done;
-            *top++ = active;
-            active = (CompactFrame){first, first + n, keys, close};
-            break;
-        }
-        default:
-            goto done;
-        }
-    }
-done:
-    if (!ok) {
-        if (!w.scratch) Iron_stringbuilder__release(w.sb.data);
+    cursor.root_rows = NULL;
+    cursor.sample_rows = 1;
+    dst = (char *)(uintptr_t)Iron_json_compact_walk((int64_t)(uintptr_t)&cursor,
+            (int64_t)(uintptr_t)&tree, (int64_t)(uintptr_t)dst);
+    if (!dst) {
+        if (!cursor.writer.scratch) Iron_stringbuilder__release(cursor.writer.sb.data);
         return (Iron_String){0};
     }
-    w.sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)w.sb.data) - 1;
-    if (w.scratch) {
+    cursor.writer.sb.length = (int64_t)((uintptr_t)dst - (uintptr_t)cursor.writer.sb.data) - 1;
+    if (cursor.writer.scratch) {
         /* The result owns exactly its output bytes. Its Unicode length
          * is computed on demand, as for strings returned by the builder. */
-        return Iron_jsonnative_copy_string((Iron_View_uint8_t){(uint8_t *)local, w.sb.length});
+        return Iron_jsonnative_copy_string((Iron_View_uint8_t){(uint8_t *)local, cursor.writer.sb.length});
     }
     /* With a bounded tail the builder can transfer its allocation. Keep
      * the normal 4 KiB allowance on small strings. */
-    int64_t slack = w.sb.length / 4;
-    return iron_sb_finish_with_slack(&w.sb, slack > 4096 ? slack : 4096);
+    int64_t slack = cursor.writer.sb.length / 4;
+    return iron_sb_finish_with_slack(&cursor.writer.sb, slack > 4096 ? slack : 4096);
 }
 
 /* Separator and indentation before a value; panics on misuse. */

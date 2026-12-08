@@ -903,6 +903,111 @@ pub func json_escape_scalar(data: Bytes, slash: Int, limit: Int, var next: Int) 
     return 0x10000 + ((high - 0xd800) << 10) + low - 0xdc00
 }
 
+// Native accessors borrow the live DOM lists and the output allocation.
+// All addresses are opaque outside this call. The backing frame array has
+// 32 slots and is accessed only after the depth test in the walker.
+extern func json_compact_room(writer: Int, output: Int) -> Int
+extern func json_compact_type(node: Int) -> Int
+extern func json_compact_next_node(node: Int) -> Int
+extern func json_compact_next_key(key: Int) -> Int
+extern func json_compact_key(writer: Int, output: Int, key: Int) -> Int
+extern func json_compact_integer(output: Int, node: Int) -> Int
+extern func json_compact_string(writer: Int, output: Int, node: Int) -> Int
+extern func json_compact_true(node: Int) -> Bool
+extern func json_compact_literal(output: Int, spelling: UInt64, count: Int) -> Int
+extern func json_compact_delimiter(output: Int, close: UInt8, overwrite: Bool) -> Int
+extern func json_compact_floats(writer: Int, output: Int, next: Int, end: Int, keys: Int) -> Int
+extern func json_compact_open(writer: Int, output: Int, next: Int, end: Int,
+                         depth: Int, object_keys: Bool) -> Int
+extern func json_compact_child(writer: Int) -> Int
+extern func json_compact_end(writer: Int) -> Int
+extern func json_compact_keys(writer: Int) -> Int
+extern func json_compact_output(writer: Int) -> Int
+extern func json_compact_sample(writer: Int, output: Int, next: Int, end: Int) -> Int
+
+extern func json_compact_save(writer: Int, depth: Int, next: Int, end: Int, keys: Int, close: UInt8)
+extern func json_compact_restore(writer: Int, depth: Int) -> UInt8
+
+// The native bridge checks these tags against the generated DOM layout. The two-byte delimiters include the next comma.
+val JSON_DOM_NULL: Int = 0
+val JSON_DOM_BOOL: Int = 1
+val JSON_DOM_INT: Int = 2
+val JSON_DOM_FLOAT: Int = 3
+val JSON_DOM_STRING: Int = 4
+val JSON_DOM_ARRAY: Int = 5
+val JSON_DOM_OBJECT: Int = 6
+
+// The root owns all borrowed addresses for the duration of this walk.
+// Every value ends with a comma. Closing a nonempty container overwrites
+// that comma, and the caller removes the final root comma.
+pub func json_compact_walk(writer: Int, root: Int, output: Int) -> Int {
+    if output == 0 { return 0 }
+    var dst = output
+    var next = root
+    var end = json_compact_next_node(root)
+    var keys = 0
+    var close: UInt8 = 0
+    var depth = 0
+    while true {
+        dst = json_compact_room(writer, dst)
+        if dst == 0 { return 0 }
+        if next == end {
+            if depth == 0 { return dst }
+            dst = json_compact_delimiter(dst, close, true)
+            depth -= 1
+            close = json_compact_restore(writer, depth)
+            next = json_compact_child(writer)
+            end = json_compact_end(writer)
+            keys = json_compact_keys(writer)
+            if depth == 1 {
+                dst = json_compact_sample(writer, dst, next, end)
+                if dst == 0 { return 0 }
+            }
+        } else {
+            if keys != 0 {
+                dst = json_compact_key(writer, dst, keys)
+                if dst == 0 { return 0 }
+                keys = json_compact_next_key(keys)
+            }
+            val node = next
+            next = json_compact_next_node(node)
+            val tag = json_compact_type(node)
+            if tag == JSON_DOM_NULL { dst = json_compact_literal(dst, 0x2c6c6c756e, 5) }
+            elif tag == JSON_DOM_BOOL {
+                if json_compact_true(node) { dst = json_compact_literal(dst, 0x2c65757274, 5) }
+                else { dst = json_compact_literal(dst, 0x2c65736c6166, 6) }
+            } elif tag == JSON_DOM_INT { dst = json_compact_integer(dst, node) }
+            elif tag == JSON_DOM_FLOAT {
+                dst = json_compact_floats(writer, dst, next, end, keys)
+                if dst == 0 { return 0 }
+                next = json_compact_child(writer)
+            } elif tag == JSON_DOM_STRING {
+                dst = json_compact_string(writer, dst, node)
+                if dst == 0 { return 0 }
+            } elif tag == JSON_DOM_ARRAY or tag == JSON_DOM_OBJECT {
+                val object_keys = tag == JSON_DOM_OBJECT
+                var closer: UInt8 = 93
+                if object_keys { closer = 125 }
+                val count = json_compact_open(writer, dst, next, end, depth, object_keys)
+                if count == -1 { return 0 }
+                dst = json_compact_output(writer)
+                // A bulk write leaves a trailing comma. An empty container has none.
+                if count <= 0 { dst = json_compact_delimiter(dst, closer, count == -2) }
+                else {
+                    if depth == 32 { return 0 }
+                    json_compact_save(writer, depth, next, end, keys, close)
+                    depth += 1
+                    next = json_compact_child(writer)
+                    end = json_compact_end(writer)
+                    keys = json_compact_keys(writer)
+                    close = closer
+                }
+            } else { return 0 }
+        }
+    }
+    return 0
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.
