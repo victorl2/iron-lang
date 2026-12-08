@@ -39,11 +39,14 @@ func main() {
    write anything for the check to happen.
 2. **`threadsafe` may be written** where the programmer wants the promise
    stated and enforced. It is an assertion, never a requirement: the
-   compiler checks it and reports `E0379` when it does not hold.
-3. **Enforced only with borrow checking on** (`--borrow-check`), like the
-   rest of section 6.9. A written `threadsafe` is checked whenever the
-   checker runs, in every function it checks. Without borrow checking
-   nothing changes for any program.
+   compiler checks it and reports an error when it does not hold.
+3. **A written `threadsafe` is always checked**, with or without borrow
+   checking. Every form of it is decided from types and from the capture
+   list of a closure, both of which the type checker has, so it needs no
+   flow analysis. A program that never writes `threadsafe` sees no change.
+4. **Inference is part of borrow checking.** The facts of the next sections
+   and the checks they lead to run only with `--borrow-check`, like the
+   rest of section 6.9.
 
 `unique rc` and a user-written `Sendable` interface were considered and
 dropped; see "Not done".
@@ -112,8 +115,9 @@ per call, and the call shows exactly the value that is passed.
 ## Writing `threadsafe`
 
 `threadsafe` is a modifier, placed like `nocopy`. Everywhere it means "the
-compiler must prove this is thread-safe, and report `E0379` where it
-cannot".
+compiler must prove this is thread-safe, and report an error where it
+cannot". Like `nocopy`, it is checked on every build, by the type checker;
+borrow checking is not needed.
 
 | Written on | Means | Checked at |
 |---|---|---|
@@ -141,8 +145,8 @@ A written `threadsafe` does three things inference cannot:
 
 When a `threadsafe` is written and inference also records a fact, both are
 checked. A declaration is never trusted in place of the check: a
-`threadsafe interface` whose implementor holds a view is an error at the
-`impl`, whatever any task does.
+`threadsafe interface` whose implementor holds a writable `shared` object
+is an error at the `impl`, whatever any task does.
 
 ```iron
 threadsafe interface Job {
@@ -166,10 +170,16 @@ object Tally impl Job {          // E0379 at the impl: `stats` can be written
 
 ## Diagnostics
 
-No new code. `E0379` gains three message forms:
+- **A new error code** in the type checker's range, next to `E0286`, for a
+  written `threadsafe` that does not hold. It is reported on every build.
+  `E0379` stays the borrow checker's code (section 6.9) and is not used
+  outside it.
+- **`E0379`** gains the form for an inferred fact, reported only with
+  borrow checking: "`work` is given to a task by `start` (line N); this
+  closure captures the `var` `n`".
 
-- at a call: "`work` is given to a task by `start` (line N); this closure
-  captures the `var` `n`";
+Message forms of the new code:
+
 - at a declaration: "`Tally` implements `threadsafe interface Job`, but its
   field `stats` is a `shared Stats`, which has the `var` field `hits`";
 - at a store: "the field `Worker.job` is `threadsafe`, but this closure
@@ -182,14 +192,16 @@ Each names the first part of the type that is not thread-safe, as
 
 - **Parser and type checker:** the `threadsafe` modifier on objects,
   interfaces, function types and fields; `ThreadSafe` as a built-in
-  constraint name. Outside borrow checking the modifier is accepted and
-  ignored, so a library can write it once for every user.
+  constraint name; the check of every written form, with the new error
+  code. The type checker gains the definition of thread-safe (the table
+  above), moved out of `not_sendable` in `borrow_threads.c` so both use
+  one function.
 - **Borrow checker:**
   - the summary items `task(a)` and `task(T)`, inferred like `escapes(a)`
     and written into stubs (the stub format gains the item);
   - the field and interface facts;
-  - the checks at calls, stores, `impl`s and conversions;
-  - `not_sendable` reused as the one definition of thread-safe.
+  - the checks at calls and stores that inference leads to;
+  - `not_sendable` replaced by the type checker's definition.
 - **Standard library:** no Iron function in the standard library starts a
   task today, so no Iron signature has to change. Foreign stubs that start
   threads with a callback (raylib's audio callbacks, for example) get
@@ -218,7 +230,4 @@ Each names the first part of the type that is not thread-safe, as
 - **Undeclared fields and interfaces** stay unchecked. If the notes from
   `--report-borrow` show programs that need it, a later change could check
   them where the object holding the field is itself given to a task.
-- **Outside borrow checking**, a written `threadsafe` could also be checked
-  for the declaration forms (an object, an interface, `impl`), which need
-  no flow analysis. Left for later, so the first version changes nothing
-  for programs that do not opt in.
+- **The new error code's number**, assigned when it is built.
