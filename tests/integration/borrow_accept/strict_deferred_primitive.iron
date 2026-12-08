@@ -1,0 +1,7 @@
+patch object Int {
+    pub readonly func next_value() -> Int { return self + 1 }
+}
+func main() {
+    val n: Int = 4
+    defer println("{n.next_value()}")
+}

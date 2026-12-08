@@ -1,0 +1,10 @@
+object Item { val n: Int }
+func main() {
+    val worker = spawn("single") {
+        val item = heap Item(7)
+        val n = item.n
+        for i in range(1) { free item }
+        return n
+    }
+    println("{await worker}")
+}

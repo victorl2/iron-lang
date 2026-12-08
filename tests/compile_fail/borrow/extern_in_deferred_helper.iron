@@ -1,0 +1,4 @@
+extern func getpid() -> Int32
+//iron:borrow
+func report() { println("{getpid() > 0}") }
+func main() { defer report() }

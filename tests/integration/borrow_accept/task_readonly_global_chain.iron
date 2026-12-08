@@ -1,0 +1,7 @@
+var base = 4
+func read() -> Int { return base }
+func sum(n: Int) -> Int { return read() + n }
+func main() {
+    val worker = spawn("reader") { return sum(3) }
+    println("{await worker}")
+}

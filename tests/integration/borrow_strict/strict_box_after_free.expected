@@ -1,0 +1,1 @@
+error[E0381]: `close_box` is not verified, and this function is checked as strict
