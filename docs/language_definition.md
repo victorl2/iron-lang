@@ -719,7 +719,9 @@ closure or detached task (`E0369`). A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter. While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
-writes go through `ViewMut`. Liveness ends at the view's last lexical use.
+writes go through `ViewMut`. Liveness ends at the view's last lexical use;
+a view used in a `defer` body is live until the end of the block that runs
+the deferred statement.
 A temporary and a list or String reached through a heap, rc or pointer
 handle cannot be borrowed.
 

@@ -1,0 +1,24 @@
+-- A view used in a `defer` body borrows its source until the block ends.
+-- Changes before the `defer` runs are rejected (compile_fail/view_used_in_defer);
+-- these shapes stay accepted.
+func show(n: Int) {
+    println("{n}")
+}
+
+func main() {
+    var xs = [1, 2, 3]
+    if xs.len() > 0 {
+        val v = xs.view()
+        defer show(v.len())
+        println("{v[0]}")
+    }
+    -- The block that ran the deferred body has ended.
+    xs.push(4)
+    println("{xs.len()}")
+    -- A view declared inside the deferred body is the body's own.
+    defer {
+        val w = xs.view()
+        println("{w.len()}")
+    }
+    println("done")
+}
