@@ -1,0 +1,1 @@
+error[E0378]: cannot pass a closure that borrows from `gain` to `Audio.attach_mixed_processor`, which keeps it in a place that outlives the call

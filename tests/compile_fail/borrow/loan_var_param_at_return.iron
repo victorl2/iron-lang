@@ -1,0 +1,19 @@
+-- B1: the caller's variable takes the final value of a `var` parameter,
+-- which here points to a local of the function.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func pick(var out: ?*P) {
+    var x = P(1)
+    out = &x
+}
+
+func main() {
+    var p: ?*P = null
+    pick(p)
+}

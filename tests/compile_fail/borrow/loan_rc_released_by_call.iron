@@ -1,0 +1,38 @@
+-- B1: the callee replaces the only handle to the object, here two calls
+-- down; what pointed into the object is stale after the call.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(&self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: rc P
+    init(r: rc P) {
+        self.r = r
+    }
+}
+
+func swap(h: *var H) {
+    h.r = rc P(9)
+}
+
+func refresh(h: *var H) {
+    swap(h)
+}
+
+//iron:borrow
+func main() {
+    var h = H(rc P(3))
+    val v = V(&h.r.hp)
+    refresh(&h)
+    println("{v.p}")
+}

@@ -1,0 +1,18 @@
+-- B2: a task handle in an element of a local list, used after it was
+-- awaited.
+func start() -> Task[Int] {
+    val h = spawn("job") {
+        return 1
+    }
+    return h.take()
+}
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+//iron:borrow
+func main() {
+    val jobs = [start(), start()]
+    val a = await jobs[0]
+    println("{a} {peek(jobs[0])}")
+}

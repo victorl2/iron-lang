@@ -1,0 +1,108 @@
+-- B3: programs that change lists and stay within the rule.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Bag {
+    var xs: [Int]
+    var ys: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+        self.ys = []
+    }
+    -- Element writes, and changes of another list of the same object.
+    func spread() {
+        for x in self.xs {
+            self.xs[0] = x
+            self.ys.push(x)
+        }
+        self.xs.push(4)
+    }
+    -- A copy is another list.
+    func dup() {
+        for x in self.xs.copy() {
+            self.xs.push(x)
+        }
+    }
+    -- An index loop borrows nothing.
+    func grow() {
+        var i = 0
+        while i < 3 {
+            self.xs.push(self.xs[i])
+            i += 1
+        }
+    }
+}
+
+func apply(f: func()) {
+    f()
+}
+
+func touch(var x: Int, f: func()) {
+    f()
+    x += 1
+}
+
+func read(p: *P, f: func()) -> Int {
+    f()
+    return p.hp
+}
+
+func show(p: *Int) {
+    println("{p}")
+}
+
+func main() {
+    var b = Bag()
+    b.spread()
+    b.dup()
+    b.grow()
+
+    var xs = [1, 2, 3]
+    var others = [0]
+    -- A lambda that changes another list.
+    for x in xs {
+        apply(func() {
+            others.push(x)
+        })
+    }
+    -- The change comes after the loop and after the call.
+    xs.push(4)
+    touch(xs[0], func() {
+        others.push(1)
+    })
+    xs.pop()
+    var ps = [P(1), P(2)]
+    val r = read(&ps[0], func() {
+        others.clear()
+        ps[1] = P(3)
+    })
+    ps.clear()
+    xs.clear()
+    println("{r} {others.len()}")
+
+    -- Updating the value of a key that is present changes no entry.
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    for (k, v) in m {
+        m.put(k, v + 1)
+    }
+    m.remove("a")
+
+    -- A nullable given another value keeps a value to point into, and a
+    -- pointer that is not used again may be stale.
+    var opt: P? = P(1)
+    if opt != null {
+        val p = &opt.hp
+        opt = P(2)
+        show(p)
+    }
+    if opt != null {
+        val q = &opt.hp
+        show(q)
+        opt = null
+    }
+}

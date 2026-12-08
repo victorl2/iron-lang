@@ -216,3 +216,29 @@ Import `json` and call `JsonDoc.vector(text)` to use the vector parser. Check
 `doc.at(index)` to read a field from the tape. Call `doc.value()` when you
 need a mutable tree. The JSON guide includes a complete lookup example.
 [JSON validation and tape-backed access](json.md#validation-and-tape-backed-access)
+
+## Using the HTTP and MySQL scanners
+
+The HTTP client and server scan request lines and headers in the transport.
+`Http.header` uses the same line and field delimiter scanners when reading
+a raw header block. MySQL text result rows and SQL escaping also use the
+bundled Iron kernels. These paths work with the ordinary module imports.
+
+```iron
+import http
+import mysql
+
+func main() {
+    val headers = "Host: example.test\r\nContent-Type: application/json\r\n"
+    println(Http.header(headers, "content-type"))
+    println(Mysql.escape("Ada's note"))
+}
+```
+
+```output
+application/json
+Ada\'s note
+```
+
+`Mysql.escape` uses MySQL's default backslash mode. When escaping for an
+open connection, `conn.escape(text)` follows that session's SQL mode.

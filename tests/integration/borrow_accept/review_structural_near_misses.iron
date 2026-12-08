@@ -1,0 +1,28 @@
+-- output: 1
+-- output: 1 0
+func ignore(f: func()) {}
+func no_turns(f: func()) { for i in range(0) { f() } }
+
+var xs: [Int] = [1]
+func grow(n: Int) { xs.push(n) }
+
+func unused_callback() {
+    for x in xs {
+        ignore(func() { grow(x) })
+        no_turns(func() { grow(x) })
+    }
+    println("{xs.len()}")
+}
+
+func empty(r: rc [Int]) { r.clear() }
+
+func main() {
+    unused_callback()
+    val a: rc [Int] = rc [1]
+    val b: rc [Int] = rc [2]
+    val (left, right) = (a, b)
+    for x in left {
+        empty(right)
+        println("{x} {right.len()}")
+    }
+}

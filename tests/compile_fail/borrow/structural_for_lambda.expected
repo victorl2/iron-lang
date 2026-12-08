@@ -1,0 +1,1 @@
+error[E0377]: cannot add to list `xs` while a `for` loop over it is running

@@ -36,14 +36,21 @@ nocopy object RWWriteGuard[T] {
 }
 
 -- RWLock(value: T) -> RWLock[T]
+//iron:summary value>result
 func RWLock.new[T](value: T) -> RWLock[T] {}
 
 -- l.read() -> RWReadGuard[T]   (receiver-form): acquires the shared (read) lock.
+-- As Mutex.lock: the guard carries what the lock holds.
+//iron:summary self>result
 func RWLock.read[T]() -> RWReadGuard[T] {}
 
 -- l.write() -> RWWriteGuard[T] (receiver-form): acquires the exclusive (write) lock.
+//iron:summary self>result, result>self
 func RWLock.write[T]() -> RWWriteGuard[T] {}
 
+//iron:summary self>result
 func RWReadGuard.get[T]() -> T {}
+//iron:summary self>result
 func RWWriteGuard.get[T]() -> T {}
+//iron:summary value>self, replaces(value>self)
 func RWWriteGuard.set[T](value: T) {}

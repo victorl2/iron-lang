@@ -1,0 +1,1 @@
+error[E0376]: `pair` is used after `inner`, which it borrows from, went out of scope

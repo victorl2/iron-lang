@@ -1,0 +1,9 @@
+object Item { val n: Int }
+func main() {
+    val item = heap Item(5)
+    for i in range(3) {
+        println("{item.n}")
+        free item
+        break
+    }
+}

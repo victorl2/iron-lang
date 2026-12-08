@@ -1,0 +1,18 @@
+-- B2: the callee keeps the lambda it is given in a global, so the lambda
+-- can run after the call: what it uses may not be freed.
+object Buffer {
+    val id: Int
+}
+var saved: [func() -> Int] = []
+func register(f: func() -> Int) {
+    saved.push(f)
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(5)
+    register(func() -> Int {
+        return buf.id
+    })
+    free buf
+}

@@ -1,0 +1,1 @@
+error[E0379]: task `worker` captures `h`, which cannot cross threads: its field `counter` is an `rc` handle to a value both can write (`rc Counter`)

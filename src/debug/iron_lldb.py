@@ -50,7 +50,8 @@ def _string(valobj):
     flags = heap.GetChildMemberWithName("flags").GetValueAsUnsigned(0)
     err = lldb.SBError()
     process = valobj.GetProcess()
-    if flags & ~3:
+    # Heap, interned, JSON plain ASCII, and JSON valid UTF-8 (iron_runtime.h).
+    if flags & ~0x0F:
         return None  # not a string yet (a binding not assigned so far)
     if flags & 1:
         n = heap.GetChildMemberWithName("byte_length").GetValueAsUnsigned(0)

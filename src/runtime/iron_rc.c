@@ -209,14 +209,12 @@ void *iron_rc_alloc(size_t size, void (*drop_fn)(void *)) {
     return iron_rc_alloc_aligned(size, _Alignof(void *), drop_fn);
 }
 
-void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) {
-    uint64_t encoded;
-    void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, size, align, &encoded);
+static inline void *rc_init_block(void *block, uint64_t encoded, uint64_t weak_count, void (*drop_fn)(void *)) {
     Iron_RcHeader *rch = (Iron_RcHeader *)block;
     IRON_ATOMIC_U64_INIT(rch->refcount, 1);
     rch->drop_fn = drop_fn;
-    /* weak_count starts at 1: the strong cohort collectively owns ONE weak
-     * reference (Rust Arc's scheme — library/alloc/src/sync.rs). The final
+    /* The strong cohort collectively owns ONE weak (packed lists may own extra
+     * references). As in Rust Arc (library/alloc/src/sync.rs), the final
      * strong release runs drop_fn and then releases this collective weak;
      * whoever takes weak_count to 0 frees the block. A single counter thus
      * linearizes the free. The previous scheme (weak starts at 0; strong
@@ -225,7 +223,7 @@ void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) 
      * last-weak release pair could both observe the other counter at 0 and
      * double-free (or free mid-drop_fn). Phase 27 Pitfall 4 still applies:
      * the field MUST be initialized here or fetch_add observes garbage. */
-    IRON_ATOMIC_U64_INIT(rch->weak_count, 1);
+    IRON_ATOMIC_U64_INIT(rch->weak_count, weak_count);
 
     IronAllocHdr *ahd =
         (IronAllocHdr *)((char *)block + sizeof(Iron_RcHeader));
@@ -238,6 +236,53 @@ void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) 
     iron_rc_leak_track_alloc();
 
     return (char *)block + IRON_RC_HEADER_TOTAL_SIZE;
+}
+
+void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) {
+    uint64_t encoded;
+    void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, size, align, &encoded);
+    return rc_init_block(block, encoded, 1, drop_fn);
+}
+
+/* The cell and each individually movable list share the same allocation.
+ * A list owns a weak reference: moving it out of the cell keeps its bytes
+ * alive even after the last strong handle drops the cell's fields. */
+void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
+                              void (*drop)(void *), void **items) {
+    if (size > PTRDIFF_MAX - sizeof(void *) - 7) iron_oom_abort("packed list allocation");
+    size_t offset = (size + sizeof(void *) + 7) & ~(size_t)7;
+    if (list_bytes > PTRDIFF_MAX - offset) iron_oom_abort("packed list allocation");
+    uint64_t encoded;
+    void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, offset + list_bytes, 8, &encoded);
+    void *cell = rc_init_block(block, size | (encoded & IRON_ALLOC_PADDED), 1 + (uint64_t)lists, drop);
+    *items = (char *)cell + offset;
+    ((void **)*items)[-1] = cell;
+    return cell;
+}
+
+void *iron_list_aligned_grow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored) {
+    if (align != IRON_LIST_PACKED) return iron_mem_realloc_aligned(p, old_bytes, bytes, align);
+    void *dst = iron_mem_alloc(bytes);
+    if (!dst) return NULL;
+    if (p) {
+        iron_mem_copy(dst, p, old_bytes < bytes ? old_bytes : bytes);
+        iron_weak_rc_release(((void **)p)[-1]);
+    }
+    *stored = 0;
+    return dst;
+}
+
+void iron_list_aligned_free(void *p, size_t align) {
+    if (align != IRON_LIST_PACKED) iron_mem_free_aligned(p);
+    else if (p) iron_weak_rc_release(((void **)p)[-1]);
+}
+
+/* Only the destructor calls this, after disposing of the contents of
+ * every original list in place. Its collective weak reference still owns
+ * the cell until the destructor returns. External weak handles can race. */
+void iron_rc_finish_inline_lists(void *cell, unsigned lists) {
+    Iron_RcHeader *rch = iron_rc_header_of(cell);
+    (void)IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->weak_count, lists);
 }
 
 /* ── iron_rc_ptr_gen — the generation of a pointer into an rc object ───────

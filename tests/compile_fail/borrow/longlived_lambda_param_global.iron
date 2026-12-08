@@ -1,0 +1,19 @@
+-- B4: a lambda held by a `val` stores its parameter in a global, and is
+-- called with the address of a local.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+var kept: ?*P = null
+
+//iron:borrow
+func main() {
+    val keep = func(p: *P) {
+        kept = p
+    }
+    var x = P(1)
+    keep(&x)
+    println("{x.hp}")
+}

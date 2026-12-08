@@ -11,6 +11,7 @@
  * strict_v3: when true, enables Phase 88 BREAK rejections (E0260..E0264).
  */
 int iron_check(const char *source_path, bool verbose, bool strict_v3,
+               int report_borrow,
                IronBuildTarget target);
 
 #endif /* IRON_CLI_CHECK_H */

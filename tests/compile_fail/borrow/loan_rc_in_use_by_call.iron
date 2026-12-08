@@ -1,0 +1,37 @@
+-- B1: a pointer into an `rc` object and the only handle to that object go to
+-- the same call, and the callee replaces the handle while it uses the pointer.
+object Inner {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func poke(h: *var Holder) {
+        h.r = rc Outer(Inner(9))
+        self.n += 1
+        println("{self.n}")
+    }
+}
+
+object Outer {
+    var inner: Inner
+    init(inner: Inner) {
+        self.inner = inner
+    }
+}
+
+object Holder {
+    var r: rc Outer
+    init(r: rc Outer) {
+        self.r = r
+    }
+}
+
+func reach(p: *var Inner, h: *var Holder) {
+    p.poke(h)
+}
+
+//iron:borrow
+func main() {
+    var h = Holder(rc Outer(Inner(1)))
+    reach(&h.r.inner, &h)
+}

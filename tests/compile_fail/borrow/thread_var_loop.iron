@@ -1,0 +1,11 @@
+-- B7: one `var`, written on every turn of a loop that starts tasks reading it.
+//iron:borrow
+func main() {
+    var w = 0
+    while w < 3 {
+        w += 1
+        spawn("bg") {
+            return w
+        }
+    }
+}

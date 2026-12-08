@@ -1,0 +1,27 @@
+-- B1: a value with a `drop` block outlives the local it points to.
+object B {
+    var s: String
+    init(s: String) {
+        self.s = s
+    }
+}
+
+object A {
+    var p: ?*B
+    init() {
+        self.p = null
+    }
+    drop {
+        val q = self.p
+        if q != null {
+            println("drop sees {q.s}")
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    var a = A()
+    val b = B("a string")
+    a.p = &b
+}

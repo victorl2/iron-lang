@@ -1,0 +1,29 @@
+-- B1: a captured `var` lives in a cell, and the cell ends with the function
+-- when no closure that captured it is kept anywhere.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func mk(h: *var Hub) {
+    var x = P(5)
+    val f = func() {
+        x.hp += 1
+    }
+    f()
+    h.p = &x
+}
+
+func main() {
+    var hub = Hub()
+    mk(&hub)
+}

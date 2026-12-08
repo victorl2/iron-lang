@@ -1,0 +1,9 @@
+func add(a: Int, b: Int) -> Int { return a + b }
+func main() {
+    var cell = 0
+    val t = spawn("worker") {
+        cell = 3
+        return 2
+    }
+    println("{add(await t, cell)}")
+}

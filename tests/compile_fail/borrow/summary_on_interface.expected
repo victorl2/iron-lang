@@ -1,0 +1,1 @@
+error[E0382]: `//iron:summary` on the interface method `area`

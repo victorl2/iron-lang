@@ -1,0 +1,191 @@
+-- B1: programs that borrow and stay within the rule.
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func handle() -> *var Int {
+        return &self.n
+    }
+}
+
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: ?*Int
+    var uses: Int
+    init() {
+        self.p = null
+        self.uses = 0
+    }
+}
+
+object Holder {
+    val p: *P
+}
+
+object Guard {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+    drop {
+        val q = self.p
+        if q != null {
+            println("guard {q.hp}")
+        }
+    }
+}
+
+object Pt {
+    val x: Int
+    val y: Int
+}
+
+val shared = P(1)
+
+-- The manual's examples (6.4).
+func manual() {
+    var c = Counter(1)
+    val h = c.handle()
+    c.n = 5
+    println("{h}")
+
+    var slot = Slot()
+    val outer = 7
+    {
+        val inner = 8
+        slot.p = &outer
+        println("inner {inner}")
+    }
+    val q = slot.p
+    if q != null {
+        println("outer {q}")
+    }
+}
+
+-- The pointer is given a new target before it is read again.
+func retargeted() -> Int {
+    var total = 0
+    var cur: ?*P = null
+    for i in range(3) {
+        val item = P(i)
+        cur = &item
+        if cur != null {
+            total += cur.hp
+        }
+    }
+    val last = P(9)
+    cur = &last
+    if cur != null {
+        total += cur.hp
+    }
+    return total
+}
+
+-- The field is overwritten in each iteration; a count next to it is read.
+func refilled() -> Int {
+    var slot = Slot()
+    for i in range(3) {
+        val n = i
+        slot.p = &n
+        slot.uses += 1
+    }
+    slot.p = null
+    return slot.uses
+}
+
+-- Stored in a block, never read after it.
+func forgotten() -> Int {
+    var slot = Slot()
+    {
+        val n = 3
+        slot.p = &n
+        slot.uses += 1
+    }
+    return slot.uses
+}
+
+func freed_after_last_use() -> Int {
+    var h = heap P(7)
+    val v = Holder(&h)
+    val hp = v.p.hp
+    free h
+    return hp
+}
+
+func deferred_free() -> Int {
+    var h = heap P(7)
+    defer free h
+    val p = &h
+    return p.hp
+}
+
+func arena_in_order() -> Int {
+    val a = Arena(4096)
+    val kept = heap(in: a) Pt(1, 2)
+    val mark = a.save()
+    val late = heap(in: a) Pt(3, 4)
+    val sum = kept.x + late.y
+    a.restore(mark)
+    val again = heap(in: a) Pt(5, 6)
+    val total = sum + kept.x + again.y
+    a.reset()
+    return total
+}
+
+func arena_per_frame() -> Int {
+    val frame = Arena(4096)
+    var total = 0
+    for i in range(3) {
+        in frame {
+            val p = heap Pt(i, i)
+            val ptr = &p
+            total += ptr.x
+        }
+        frame.reset()
+    }
+    return total
+}
+
+-- Destroyed before what it points to: declared after it.
+func guarded() {
+    val target = P(4)
+    var g = Guard()
+    g.p = &target
+}
+
+func closure_in_block() -> Int {
+    var total = 0
+    {
+        val x = P(5)
+        val p = &x
+        val read = func() -> Int { return p.hp }
+        total = read()
+    }
+    return total
+}
+
+func of_param(p: *P) -> *P {
+    val same = p
+    return same
+}
+
+func of_global() -> *P {
+    val g = &shared
+    return g
+}
+
+func main() {
+    manual()
+    val a = P(2)
+    println("{retargeted()} {refilled()} {forgotten()} {freed_after_last_use()}")
+    println("{deferred_free()} {arena_in_order()} {arena_per_frame()} {closure_in_block()}")
+    println("{of_param(a).hp} {of_global().hp}")
+    guarded()
+}

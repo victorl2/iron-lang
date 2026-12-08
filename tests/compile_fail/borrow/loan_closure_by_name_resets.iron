@@ -1,0 +1,19 @@
+-- B1: a lambda held by a `val` is called by name: what it resets is gone
+-- after the call.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    val wipe = func() {
+        a.reset()
+    }
+    wipe()
+    println("{h.hp}")
+}

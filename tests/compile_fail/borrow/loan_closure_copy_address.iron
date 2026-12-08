@@ -1,0 +1,32 @@
+-- B1: a lambda captures a `val` by value, so `&x` inside it is the address
+-- of the lambda's own copy, gone when the lambda returns.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+object FB {
+    val f: func()
+}
+
+//iron:borrow
+func mk(h: *var Hub) -> FB {
+    val x = P(5)
+    val f = func() {
+        h.p = &x
+    }
+    return FB(f)
+}
+
+func main() {
+    var hub = Hub()
+    val b = mk(&hub)
+    b.f()
+}

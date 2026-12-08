@@ -12,6 +12,7 @@ Writes into the site directory (default: docs/site):
   llms/networking.md     networking guide (docs/networking.md)
   llms/json.md           JSON guide (docs/json.md)
   llms/crypto.md         cryptography guide (docs/crypto.md)
+  llms/borrow-checking.md  borrow checking guide (docs/borrow-checking.md)
   llms/mysql.md          MySQL guide (docs/mysql.md)
   llms/guide.md          project guide (docs/guide.md)
   llms/raylib.md         raylib guide (docs/raylib.md)
@@ -43,6 +44,7 @@ MANUAL = REPO / "docs" / "language_definition.md"
 NETWORKING = REPO / "docs" / "networking.md"
 JSON_GUIDE = REPO / "docs" / "json.md"
 CRYPTO = REPO / "docs" / "crypto.md"
+BORROW = REPO / "docs" / "borrow-checking.md"
 MYSQL = REPO / "docs" / "mysql.md"
 PROJECTS = REPO / "docs" / "guide.md"
 RAYLIB = REPO / "docs" / "raylib.md"
@@ -170,6 +172,9 @@ def llms_txt() -> str:
              "binary data as String, hashing, HMAC and request signing, key "
              "derivation, password hashing, random numbers, authenticated "
              "encryption, RSA-OAEP, hex and base64"),
+        link("llms/borrow-checking.md", "Borrow checking guide",
+             "the optional compile-time memory check: turning it on, reading "
+             "its diagnostics, fixing the common reports, `--report-borrow`"),
         link("llms/mysql.md", "MySQL guide",
              "connecting, TLS and auth, prepared statements, typed results, "
              "transactions, connection pools, errors (HTML version at /mysql/)"),
@@ -202,7 +207,8 @@ def llms_txt() -> str:
 
 def llms_full_txt(pages: dict[str, str]) -> str:
     order = ["llms/reference.md", "llms/iron.md", "llms/networking.md",
-             "llms/json.md", "llms/crypto.md", "llms/mysql.md", "llms/guide.md",
+             "llms/json.md", "llms/crypto.md", "llms/borrow-checking.md",
+             "llms/mysql.md", "llms/guide.md",
              "llms/raylib.md"]
     order += [f"llms/stdlib/{n}.md" for n in (*PRIMARY_MODULES, *CORE_MODULES)]
     order += ["llms/examples.md"]
@@ -219,6 +225,7 @@ def build(site: Path) -> list[str]:
         "llms/networking.md": NETWORKING.read_text(),
         "llms/json.md": JSON_GUIDE.read_text(),
         "llms/crypto.md": CRYPTO.read_text(),
+        "llms/borrow-checking.md": BORROW.read_text(),
         "llms/mysql.md": MYSQL.read_text(),
         "llms/guide.md": PROJECTS.read_text(),
         "llms/raylib.md": RAYLIB.read_text(),

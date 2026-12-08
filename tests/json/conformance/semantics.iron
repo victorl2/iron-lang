@@ -50,6 +50,74 @@ func duplicate_keys(t: Tally) {
     ok(t, "dup remove", w.remove("a") and w.to_string() == "\{\"b\":2}", "remove drops every member: {w}")
 }
 
+-- Return lists taken from their original object. Each may outlive the
+-- other list and the cell, and grow independently after the move.
+func take_parsed_fields(var keys: [String], var values: [Json]) {
+    val root = parsed("[\{\"warm\":0},\{\"dup\":[1,2],\"dup\":3}]")
+    val obj = root.at(1)
+    match obj.node {
+        JsonNode.Obj(o) -> {
+            keys = o.keys.take()
+            values = o.values.take()
+        }
+        else -> {}
+    }
+}
+
+func take_parsed_keys() -> [String] {
+    val root = parsed("[\{\"warm\":0},\{\"a long key that owns its string storage\":1}]")
+    match root.at(1).node {
+        JsonNode.Obj(o) -> { return o.keys.take() }
+        else -> { return [] }
+    }
+}
+
+func parsed_container_ownership(t: Tally) {
+    var keys: [String] = []
+    var values: [Json] = []
+    take_parsed_fields(keys, values)
+    var copied = values.copy()
+    val parent = Json.array()
+    parent.push(values[0])
+    keys.push("extra")
+    values.push(Json.int(7))
+    copied.push(Json.int(8))
+    values[0].push(Json.int(9))
+    ok(t, "moved parsed fields", keys.len() == 3 and keys[0] == "dup" and keys[1] == "dup" and
+       values[2].int_or(0) == 7 and copied[2].int_or(0) == 8, "independent storage after growth")
+    ok(t, "retained and reparented parsed child", parent.at(0).to_string() == "[1,2,9]" and
+       copied[0].at(2).int_or(0) == 9, "shallow child identity survives the owner")
+    val only_keys = take_parsed_keys()
+    ok(t, "last surviving parsed keys", only_keys[0] == "a long key that owns its string storage",
+       "key remains live after values and object release")
+    val root = parsed("[\{\"warm\":0},\{\"x\":1,\"x\":2}]")
+    val alias = root.at(1)
+    match alias.node {
+        JsonNode.Obj(o) -> {
+            o.keys[0] = "changed"
+            o.values[0] = Json.float(-0.0)
+            o.keys.push("new")
+            o.values.push(Json.int(3))
+        }
+        else -> {}
+    }
+    ok(t, "direct parsed fields", root.at(1).to_string() == "\{\"changed\":-0.0,\"x\":2,\"new\":3}",
+       "field edits are visible through the original root")
+
+    for count in [127, 128, 129, 257] {
+        val text = "\{" + "\"dup\":1,".repeat(count - 1) + "\"last\":[2,3]}"
+        val nested = parsed("\{\"before\":7,\"child\":" + text + ",\"after\":8}")
+        val child = nested.get("child")
+        val alias = child.get("last")
+        alias.push(Json.int(4))
+        ok(t, "nested object with {count} members", nested.get("before").int_or(0) == 7 and
+           nested.get("after").int_or(0) == 8 and child.len() == count and
+           child.key_at(0) == "dup" and child.key_at(count - 1) == "last" and
+           nested.get("child").get("last").to_string() == "[2,3,4]", "parent and child slots preserve order and identity")
+        ok(t, "root object with {count} members", parsed(text).to_string() == text, "all duplicate keys are preserved")
+    }
+}
+
 func numbers(t: Tally) {
     val z = parsed("-0")
     ok(t, "-0 is Int", z.is_int() and z.int_or(1) == 0, "-0 parses as the Int 0: {z.type_name()} {z}")
@@ -85,6 +153,11 @@ func writer_boundaries(t: Tally) {
     ok(t, "float notation and digit boundaries", parsed(floats).to_string() == floats, floats)
     val whole = "[-1.0,1.5,10.0,9007199254740991.0,9007199254740992.0,9007199254740994.0]"
     ok(t, "float whole number cutoff", parsed(whole).to_string() == whole, whole)
+    val mixed = Json.array()
+    val boundary_values = [-0.0, 0.0, 1.0 / 0.0, 0.0 / 0.0, Float.from_bits(UInt64(1)), -1000000000000000000000.0]
+    for f in boundary_values { mixed.push(Json.float(f)) }
+    mixed.push(Json.int(7))
+    ok(t, "paired and grouped float emission", mixed.to_string() == "[-0.0,0.0,null,null,5e-324,-1e+21,7]", mixed.to_string())
     val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
     ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
 
@@ -96,6 +169,81 @@ func writer_boundaries(t: Tally) {
     val escaped = prefix + "\\\"\\\\\\n\\u0001é中😀���"
     val want = "\"" + escaped.repeat(3) + "\""
     ok(t, "writer mixed bytes and growth", Json.str(input.repeat(3)).to_string() == want, want)
+
+    for n in [0, 21, 22, 23, 441, 447, 448, 505, 511, 512, 513, 1024] {
+        val text = "x".repeat(n) + "é\n"
+        val tree = Json.array()
+        tree.push(Json.str(text))
+        tree.push(Json.str(String.from_byte(1)))
+        val expected = "[\"" + "x".repeat(n) + "é\\n\",\"\\u0001\"]"
+        val output = tree.to_string()
+        tree.clear()
+        ok(t, "compact output size {n}", output == expected and output.len() == expected.len(),
+           "escaped bytes and retained Unicode character count")
+    }
+
+    for count in [2, 4, 7, 8, 15, 16, 17, 31, 32, 33] {
+        val tree = Json.array()
+        val stream = JsonWriter.compact()
+        stream.begin_array()
+        for i in range(count) {
+            val number = Float(i) + 0.25
+            tree.push(Json.float(number))
+            stream.float(number)
+        }
+        tree.push(Json.int(7))
+        stream.int(7)
+        tree.push(Json.float(-0.0))
+        stream.float(-0.0)
+        stream.end_array()
+        ok(t, "float run length {count}", tree.to_string() == stream.finish(), "resume at mixed tail")
+    }
+    for n in [16, 17, 22, 23] {
+        for offset in range(n) {
+            val prefix = "a".repeat(offset)
+            val suffix = "z".repeat(n - offset - 1)
+            for byte in [1, 34, 92, 255] {
+                val raw = prefix + String.from_byte(byte) + suffix
+                val stream = JsonWriter.compact()
+                stream.string(raw)
+                ok(t, "inline byte {byte} at {offset} of {n}", Json.str(raw).to_string() == stream.finish(), "escape spelling")
+            }
+        }
+    }
+    -- The native constructors are also callable with arbitrary bytes.
+    val checked_bytes = JsonNative.ascii_string(input.bytes())
+    ok(t, "classified invalid UTF-8", Json.str(checked_bytes).to_string() == "\"" + escaped + "\"", "arbitrary bytes stay escaped")
+    val nonascii = "😀é".repeat(16)
+    val checked_utf8 = JsonNative.ascii_string(nonascii.bytes())
+    ok(t, "classified Unicode count", checked_utf8.len() == 32 and
+       Json.str(checked_utf8).to_string() == "\"" + nonascii + "\"", nonascii)
+
+    var valid = true
+    val invalid_token = "\"" + bad + "\""
+    val rejected = JsonNative.decoded_string(invalid_token.bytes(), valid)
+    ok(t, "decoded invalid token", not valid and rejected == "", "malformed UTF-8")
+    val extra = "\"a\"ignored\""
+    val rejected_extra = JsonNative.decoded_string(extra.bytes(), valid)
+    ok(t, "decoded trailing bytes", not valid and rejected_extra == "", "quoted token must consume its span")
+
+    -- Every escape lane, including the boundary between full SIMD blocks.
+    val unicode = "é中😀"
+    for i in range(33) {
+        val text = "\"" + "x".repeat(i) + "\\n" + unicode + "\\t" + "y".repeat(35) + "\""
+        ok(t, "parsed escape lane {i}", parsed(text).to_string() == text, text)
+    }
+    for offset in range(3) {
+        val n = 22 + offset
+        val key = "k".repeat(n)
+        val source = parsed("\"" + key + "\"").string_or("")
+        var modified = source
+        modified += "\""
+        modified += String.from_byte(255)
+        val edited = Json.obj()
+        edited.set(source, Json.str(modified))
+        val expected = "\{\"" + key + "\":\"" + key + "\\\"�\"}"
+        ok(t, "copied parsed string {n}", edited.to_string() == expected, expected)
+    }
 }
 
 func vector_stage_two(t: Tally) {
@@ -145,6 +293,27 @@ func vector_stage_two(t: Tally) {
         val v = JsonDoc.vector(text)
         ok(t, "vector container stack {depth}", v.error() == 0 and v.value().to_string() == text, "matching kinds and siblings after pop")
     }
+}
+
+func tape_word_pages(t: Tally) {
+    val member = "\{\"i\":-7,\"f\":1.25,\"s\":\"x\\ny\"}"
+    val text = "[" + (member + ",").repeat(1400) + member + "]"
+    val expected = JsonReader(text)
+    val actual = Json.scan_document(text, Json.default_limits())
+    var same = actual.error == 0 and actual.ops.len() == expected.tape.ops.len() and
+               actual.strs.len() == expected.tape.strs.len() and actual.floats.len() == expected.tape.floats.len()
+    if same {
+        for i in range(actual.ops.len()) {
+            if actual.ops[i] != expected.tape.ops[i] { same = false }
+        }
+        for i in range(actual.strs.len()) {
+            if actual.strs[i] != expected.tape.strs[i] { same = false }
+        }
+        for i in range(actual.floats.len()) {
+            if actual.floats[i].to_bits() != expected.tape.floats[i].to_bits() { same = false }
+        }
+    }
+    ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native reader")
 }
 
 func limits(t: Tally) {
@@ -277,9 +446,11 @@ func main() {
            subtree == nested and last == "last" and last_float == 2.5, "value() advances all three tape cursors")
     }
     duplicate_keys(t)
+    parsed_container_ownership(t)
     numbers(t)
     writer_boundaries(t)
     vector_stage_two(t)
+    tape_word_pages(t)
     limits(t)
     built_deep(t)
     large(t)

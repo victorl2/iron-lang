@@ -1,0 +1,23 @@
+-- B3: the callee is given an element of the list and the object that owns
+-- the list, and empties the list while it holds the element.
+object Sack {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+    func wipe() {
+        self.xs.clear()
+    }
+}
+
+func bump(var x: Int, s: *var Sack) {
+    s.wipe()
+    x += 1
+}
+
+//iron:borrow
+func main() {
+    var s = Sack()
+    bump(s.xs[0], &s)
+    println("{s.xs.len()}")
+}

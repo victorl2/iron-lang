@@ -1,0 +1,21 @@
+// Imports every standard library module but raylib (raylib.iron is next
+// to this file: it cannot be imported together with json) so `ironc check --report-borrow=json`
+// reports the stamps of the whole library (issue #968).
+import math
+import io
+import time
+import log
+import hint
+import os
+import atomic
+import net
+import http
+import websocket
+import url
+import json
+import crypto
+import encoding
+import mysql
+
+func main() {
+}

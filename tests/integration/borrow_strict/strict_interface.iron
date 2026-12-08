@@ -1,0 +1,55 @@
+-- Strict: a call through an interface counts every type that implements it.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub func good() -> Int {
+    return 1
+}
+
+pub func via_bad() -> Int {
+    return bad_read() + 1
+}
+
+//iron:noborrow
+pub func reviewed() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+-- @file: src/main.iron
+interface Source {
+    readonly func read() -> Int
+}
+
+object Fine impl Source {
+    val n: Int
+    readonly func read() -> Int {
+        return self.n
+    }
+}
+
+//iron:noborrow
+object Risky impl Source {
+    val n: Int
+    readonly func read() -> Int {
+        return via_bad()
+    }
+}
+
+func through(s: Source) -> Int {
+    return s.read()
+}
+
+func main() {
+    println("{through(Fine(1))} {through(Risky(2))}")
+}

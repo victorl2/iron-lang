@@ -86,7 +86,7 @@ func values() {
     val hp = heap Point(11, 12)
     leak hp
     val mx = Mutex(5)
-    val js = Json.parse("\{\"id\": 7, \"tags\": [\"a\"]}").value
+    val js = Json.parse("\{\"id\": 7, \"tags\": [\"a\", \"é\", \"abcdefghijklmnopqrstuvwxyz\"]}").value
     val jw = JsonWriter.compact()
     jw.begin_object()
     jw.field_int("visits", 3)

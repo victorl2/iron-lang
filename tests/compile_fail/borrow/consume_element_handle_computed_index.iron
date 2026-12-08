@@ -1,0 +1,19 @@
+-- B2: a task handle in an element whose index is arithmetic over a local
+-- that does not change in between, used after it was awaited.
+func start() -> Task[Int] {
+    val h = spawn("job") {
+        return 1
+    }
+    return h.take()
+}
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+//iron:borrow
+func main() {
+    val jobs = [start(), start()]
+    val i = 0
+    val a = await jobs[i + 1]
+    println("{a} {peek(jobs[i + 1])}")
+}

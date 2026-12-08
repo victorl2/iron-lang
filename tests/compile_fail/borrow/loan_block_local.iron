@@ -1,0 +1,16 @@
+-- B1: a pointer to a local of an inner block, read after the block.
+object Item {
+    val value: Int
+}
+
+//iron:borrow
+func main() {
+    var pointer: ?*Item = null
+    {
+        val inner = Item(5)
+        pointer = &inner
+    }
+    if pointer != null {
+        println("{pointer.value}")
+    }
+}

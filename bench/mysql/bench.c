@@ -113,7 +113,9 @@ static void bench_encode(int warmup, int samples) {
     enum { COUNT = 256, INNER = 200 };
     Iron_MysqlValue v[COUNT]; memset(v, 0, sizeof(v));
     for (int i = 0; i < COUNT; i++) { if (i % 4 == 0) { v[i].tag = Iron_MysqlValue_TAG_Int; v[i].data.Int._0 = i; } else if (i % 4 == 1) { v[i].tag = Iron_MysqlValue_TAG_Float; v[i].data.Float._0 = i + 0.5; } else if (i % 4 == 2) { v[i].tag = Iron_MysqlValue_TAG_Text; v[i].data.Text._0 = iron_string_from_cstr("prepared parameter payload", 26); } else v[i].tag = Iron_MysqlValue_TAG_Null; }
-    Iron_MysqlValueList list = { v, COUNT, COUNT }; Iron_MysqlTestBytes out; Iron_MysqlError e = iron_mysql_test_encode_params(&list, &out);
+    Iron_MysqlValueList list = { .items = v, .count = COUNT, .capacity = COUNT };
+    Iron_MysqlTestBytes out;
+    Iron_MysqlError e = iron_mysql_test_encode_params(&list, &out);
     if (e.code) exit(2); size_t bytes_per = out.len; iron_mysql_test_bytes_free(&out);
     for (int w = 0; w < warmup; w++) for (int j = 0; j < INNER; j++) { e = iron_mysql_test_encode_params(&list, &out); if (e.code) exit(2); iron_mysql_test_bytes_free(&out); }
     uint64_t *times = (uint64_t *)malloc((size_t)samples * sizeof(*times));

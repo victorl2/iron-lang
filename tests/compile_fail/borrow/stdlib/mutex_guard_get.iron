@@ -1,0 +1,18 @@
+-- MutexGuard.get is declared `self>result`: the value it returns is the one
+-- the mutex holds.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val first = P(1)
+    var out: *P = &first
+    {
+        val inner = P(8)
+        val m = Mutex(&inner)
+        val g = m.lock()
+        out = g.get()
+    }
+    println("{out.hp}")
+}

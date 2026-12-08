@@ -1,0 +1,15 @@
+object Item { val n: Int }
+func rewind(a: *var Arena, m: ArenaSave) { a.restore(m) }
+func main() {
+    val t = spawn("arena") {
+        var a = Arena(4096)
+        val old = heap(in: a) Item(3)
+        for i in range(3) {
+            val mark = a.save()
+            val scratch = heap(in: a) Item(i)
+            rewind(&a, mark)
+        }
+        return old.n
+    }
+    println("{await t}")
+}

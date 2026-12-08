@@ -81,7 +81,9 @@ if [ $native -eq 1 ]; then build native "$natflag"; variants+=(native); fi
 
 pin=()
 if [ -n "$cpu" ] && command -v taskset >/dev/null; then pin=(taskset -c "$cpu"); fi
-corpora="twitter citm_catalog canada gsoc-2018 mesh numbers"
+corpora="twitter citm_catalog canada gsoc-2018 mesh numbers github_events api"
+small_files=(small.ndjson)
+[ $quick -eq 1 ] || small_files+=(small-repeat.ndjson)
 [ $quick -eq 1 ] && corpora=twitter
 {
     echo "# $(date -u +%Y-%m-%dT%H:%M:%SZ) $(uname -srm) cpu=${cpu:-unpinned} warmup=$warmup samples=$samples"
@@ -113,8 +115,10 @@ for r in $(seq 1 "$repeat"); do
                 for lib in $libs; do measure "$v" "$lib" parse "$data/data/$c.json" cold; done
             fi
         done
-        for m in small_parse small_validate small_select small_serialize; do
-            for lib in $libs; do measure "$v" "$lib" "$m" "$data/data/small.ndjson"; done
+        for file in "${small_files[@]}"; do
+            for m in small_parse small_validate small_select small_serialize; do
+                for lib in $libs; do measure "$v" "$lib" "$m" "$data/data/$file"; done
+            done
         done
         echo "run.sh: pass $r/$repeat variant $v done" >&2
     done

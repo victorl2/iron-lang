@@ -1,0 +1,1109 @@
+/* borrow_summary.c — function summaries: the declared ones of bodyless
+ * functions (`//iron:summary`) and their validation (#964). */
+#include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
+#include "analyzer/scope.h"
+#include "analyzer/types.h"
+#include "lexer/lexer.h"
+
+#include "vendor/stb_ds.h"
+
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ── Shape ───────────────────────────────────────────────────────────────── */
+
+typedef struct {
+    Iron_Node **params;
+    int         param_count;
+    int         recv_count;   /* leading params[] entries that are the receiver */
+    bool        has_self;
+    bool        has_result;
+    const char *name;         /* for messages: `f`, `T.m` */
+    const char *type_name;    /* NULL for a function */
+} DeclShape;
+
+static bool decl_shape(const Iron_Node *d, DeclShape *out) {
+    memset(out, 0, sizeof(*out));
+    if (!d) return false;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+        out->params = fd->params;
+        out->param_count = fd->param_count;
+        out->has_result = fd->return_type != NULL;
+        out->name = fd->name ? fd->name : "?";
+        return true;
+    }
+    if (d->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        out->params = md->params;
+        out->param_count = md->param_count;
+        out->recv_count = iron_method_recv_count(md);
+        if (out->recv_count > out->param_count) out->recv_count = out->param_count;
+        out->has_self = !md->is_static;
+        out->has_result = md->return_type != NULL;
+        out->name = md->method_name ? md->method_name : "?";
+        out->type_name = md->type_name;
+        return true;
+    }
+    return false;
+}
+
+static const Iron_BorrowParamSummary DEFAULT_PARAM = { .name = "" };
+
+/* An interface method signature is a function declaration, but what it
+ * stands for has a receiver unless it is `static`. */
+static bool sig_shape(const Iron_Node *sig, DeclShape *out) {
+    if (!sig || sig->kind != IRON_NODE_FUNC_DECL || !decl_shape(sig, out)) return false;
+    out->has_self = !((const Iron_FuncDecl *)sig)->is_static;
+    return true;
+}
+
+static char *summary_string(Iron_Arena *arena, const char *s, size_t len) {
+    char *copy = iron_arena_strdup(arena, s, len);
+    if (!copy) iron_oom_abort("borrow summary string");
+    return copy;
+}
+
+static Iron_BorrowSummary *summary_for_shape(const DeclShape *sh, Iron_Arena *arena);
+
+Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Arena *arena) {
+    DeclShape shape;
+    if (!decl_shape(decl, &shape)) return NULL;
+    return summary_for_shape(&shape, arena);
+}
+
+static Iron_BorrowSummary *summary_for_shape(const DeclShape *sh, Iron_Arena *arena) {
+    DeclShape shape = *sh;
+    Iron_BorrowSummary *s = BORROW_ARRAY(arena, Iron_BorrowSummary, 1);
+    s->has_self = shape.has_self;
+    s->has_result = shape.has_result;
+    s->param_count = shape.param_count - shape.recv_count;
+    if (shape.has_self) {
+        if (s->param_count == INT_MAX) iron_oom_abort("borrow parameter count");
+        s->param_count++;
+    }
+    if (s->param_count == 0) return s;
+    s->params = BORROW_ARRAY(arena, Iron_BorrowParamSummary, (size_t)s->param_count);
+    int slot = 0;
+    if (shape.has_self) s->params[slot++].name = "self";
+    for (int i = shape.recv_count; i < shape.param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)shape.params[i];
+        const Iron_Type *pt = p ? p->resolved_type : NULL;
+        while (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
+        s->params[slot].pointer = pt && (pt->kind == IRON_TYPE_PTR || pt->kind == IRON_TYPE_VIEW);
+        s->params[slot++].name = (p && p->name) ? p->name : "";
+    }
+    return s;
+}
+
+int iron_borrow_summary_self_slot(const Iron_BorrowSummary *s) {
+    return (s && s->has_self) ? 0 : -1;
+}
+
+int iron_borrow_summary_slot(const Iron_BorrowSummary *s, const Iron_Node *callee_decl,
+                             int param_index) {
+    DeclShape shape;
+    if (!decl_shape(callee_decl, &shape)) return -1;
+    if (param_index < 0 || param_index >= shape.param_count) return -1;
+    int slot = param_index < shape.recv_count
+                   ? 0
+                   : param_index - shape.recv_count
+                         + ((s ? s->has_self : shape.has_self) ? 1 : 0);
+    if (param_index < shape.recv_count && !shape.has_self) return -1;
+    if (s && slot >= s->param_count) return -1;
+    return slot;
+}
+
+const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummary *s, int slot) {
+    if (!s || slot < 0 || slot >= s->param_count) return &DEFAULT_PARAM;
+    return &s->params[slot];
+}
+
+bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to) {
+    if (to < 0 || to >= IRON_BORROW_SUMMARY_MAX_SLOTS) return false;
+    return (iron_borrow_summary_param(s, from)->to_param >> to) & 1u;
+}
+
+bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_BorrowFact fact) {
+    if (!s) return false;
+    return (iron_borrow_summary_param(s, slot)->direct >> (int)fact) & 1u;
+}
+
+bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
+    if (!s || slot < 0 || slot >= s->param_count) return false;
+    if (s->params[slot].restructures || s->params[slot].writes) return true;
+    for (int i = 0; i < s->param_count && slot < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
+        if (i != slot && ((s->params[i].to_param >> slot) & 1u)) return true;
+    return false;
+}
+
+bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
+    if (!s) return true;
+    if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
+        s->read_global_count || s->written_global_count || s->touches_guarded ||
+        s->main_thread)
+        return false;
+    for (int i = 0; i < s->param_count; i++) {
+        const Iron_BorrowParamSummary *p = &s->params[i];
+        if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
+            p->stale || p->calls || p->writes || p->lent || p->replaces)
+            return false;
+    }
+    return true;
+}
+
+/* ── Join ────────────────────────────────────────────────────────────────── */
+
+/* Adds a type to the sorted set. True when it was not there. */
+static bool add_shared_type(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena) {
+    int at = 0;
+    while (at < s->shared_type_count) {
+        int c = strcmp(s->shared_types[at], type);
+        if (c == 0) return false;
+        if (c > 0) break;
+        at++;
+    }
+    const char **grown = BORROW_ARRAY(arena, const char *, (size_t)s->shared_type_count + 1);
+    for (int i = 0; i < at; i++) grown[i] = s->shared_types[i];
+    grown[at] = type;
+    for (int i = at; i < s->shared_type_count; i++) grown[i + 1] = s->shared_types[i];
+    s->shared_types = grown;
+    s->shared_type_count++;
+    return true;
+}
+
+bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena) {
+    if (!s || !type) return false;
+    for (int i = 0; i < s->shared_type_count; i++)
+        if (strcmp(s->shared_types[i], type) == 0) return false;
+    return add_shared_type(s, summary_string(arena, type, strlen(type)), arena);
+}
+
+/* Adds a global to a sorted set. True when it was not there. */
+static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlobal g,
+                       Iron_Arena *arena) {
+    int at = 0;
+    while (at < *count) {
+        int c = strcmp((*set)[at].name, g.name);
+        if (c == 0) return false;
+        if (c > 0) break;
+        at++;
+    }
+    Iron_BorrowGlobal *grown = BORROW_ARRAY(arena, Iron_BorrowGlobal, (size_t)*count + 1);
+    for (int i = 0; i < at; i++) grown[i] = (*set)[i];
+    grown[at] = g;
+    for (int i = at; i < *count; i++) grown[i + 1] = (*set)[i];
+    *set = grown;
+    (*count)++;
+    return true;
+}
+
+/* The name of a top-level binding; NULL for anything else, a local
+ * included. */
+static const char *global_decl_name(const Iron_Node *g) {
+    if (g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->is_global)
+        return ((const Iron_ValDecl *)g)->name;
+    if (g && g->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)g)->is_global)
+        return ((const Iron_VarDecl *)g)->name;
+    return NULL;
+}
+
+static const char *decl_label(const DeclShape *shape, char *buf, size_t size);
+
+bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                    bool write, const Iron_Node *toucher, Iron_Arena *arena) {
+    const char *name = global_decl_name(global_decl);
+    if (!s || !name || iron_borrow_global_is_guarded(global_decl)) return false;
+    const Iron_BorrowGlobal *set = write ? s->written_globals : s->read_globals;
+    int count = write ? s->written_global_count : s->read_global_count;
+    for (int i = 0; i < count; i++)
+        if (strcmp(set[i].name, name) == 0) return false;
+    Iron_BorrowGlobal g = { name, global_decl, NULL };
+    DeclShape shape;
+    if (toucher && decl_shape(toucher, &shape) && shape.name) {
+        char label[256];
+        decl_label(&shape, label, sizeof(label));
+        g.in = summary_string(arena, label, strlen(label));
+    }
+    return write ? add_global(&s->written_globals, &s->written_global_count, g, arena)
+                 : add_global(&s->read_globals, &s->read_global_count, g, arena);
+}
+
+bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                                      Iron_Arena *arena) {
+    if (!dst || !src || dst == src) return false;
+    bool changed = false;
+    for (int i = 0; i < src->read_global_count; i++)
+        changed |= add_global(&dst->read_globals, &dst->read_global_count, src->read_globals[i],
+                              arena);
+    for (int i = 0; i < src->written_global_count; i++)
+        changed |= add_global(&dst->written_globals, &dst->written_global_count,
+                              src->written_globals[i], arena);
+    return changed;
+}
+
+static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
+    if (*flag) return false;
+    *flag = true;
+    *cause = from;
+    return true;
+}
+
+bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                              Iron_Arena *arena) {
+    if (!dst || !src) return false;
+    bool changed = false;
+    int n = dst->param_count < src->param_count ? dst->param_count : src->param_count;
+    for (int i = 0; i < n; i++) {
+        Iron_BorrowParamSummary *d = &dst->params[i];
+        const Iron_BorrowParamSummary *p = &src->params[i];
+        if (p->to_result)
+            changed |= set_fact(&d->to_result, &d->cause[IRON_BORROW_FACT_TO_RESULT],
+                                p->cause[IRON_BORROW_FACT_TO_RESULT]);
+        if (p->escapes)
+            changed |= set_fact(&d->escapes, &d->cause[IRON_BORROW_FACT_ESCAPES],
+                                p->cause[IRON_BORROW_FACT_ESCAPES]);
+        if (p->restructures)
+            changed |= set_fact(&d->restructures, &d->cause[IRON_BORROW_FACT_RESTRUCTURES],
+                                p->cause[IRON_BORROW_FACT_RESTRUCTURES]);
+        if (p->resets)
+            changed |= set_fact(&d->resets, &d->cause[IRON_BORROW_FACT_RESETS],
+                                p->cause[IRON_BORROW_FACT_RESETS]);
+        if (p->stale)
+            changed |= set_fact(&d->stale, &d->cause[IRON_BORROW_FACT_STALE],
+                                p->cause[IRON_BORROW_FACT_STALE]);
+        uint8_t direct = p->direct;
+        if (direct & ~d->direct) { d->direct |= direct; changed = true; }
+        if (p->calls && !d->calls) { d->calls = true; changed = true; }
+        if (p->writes && !d->writes) { d->writes = true; changed = true; }
+        if (p->lent && !d->lent) { d->lent = true; changed = true; }
+        if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
+        if (p->to_param & ~d->to_param) {
+            if (!d->to_param)
+                d->cause[IRON_BORROW_FACT_TO_PARAM] = p->cause[IRON_BORROW_FACT_TO_PARAM];
+            d->to_param |= p->to_param;
+            changed = true;
+        }
+    }
+    for (int i = 0; i < src->shared_type_count; i++)
+        changed |= add_shared_type(dst, src->shared_types[i], arena);
+    changed |= iron_borrow_summary_join_globals(dst, src, arena);
+    if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
+    if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
+    if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
+    if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
+    if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
+    return changed;
+}
+
+/* ── Text ────────────────────────────────────────────────────────────────── */
+
+typedef struct {
+    char  *buf;
+    size_t len, cap;
+    Iron_Arena *arena;
+} Text;
+
+static void text_put(Text *t, const char *item, size_t n) {
+    size_t need = t->len + (t->len ? 2 : 0) + n + 1;
+    if (need > t->cap) {
+        size_t cap = t->cap && t->cap <= SIZE_MAX / 2 ? t->cap * 2 : 128;
+        if (cap < need) cap = need;
+        char *grown = BORROW_ARRAY(t->arena, char, cap);
+        if (t->len) memcpy(grown, t->buf, t->len);
+        t->buf = grown;
+        t->cap = cap;
+    }
+    if (t->len) { memcpy(t->buf + t->len, ", ", 2); t->len += 2; }
+    memcpy(t->buf + t->len, item, n);
+    t->len += n;
+    t->buf[t->len] = '\0';
+}
+
+static void text_add(Text *t, const char *fmt, ...) {
+    char item[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(item, sizeof(item), fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n >= sizeof(item)) n = (int)sizeof(item) - 1;
+    text_put(t, item, (size_t)n);
+}
+
+/* `globals(r: a b)`: names are separated by spaces, since a comma ends an
+ * item. */
+static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set, int count) {
+    if (count <= 0) return;
+    size_t need = 16;
+    for (int i = 0; i < count; i++) need += strlen(set[i].name) + 1;
+    char *item = BORROW_ARRAY(t->arena, char, need);
+    size_t at = (size_t)snprintf(item, need, "globals(%s:", mode);
+    for (int i = 0; i < count; i++) at += (size_t)snprintf(item + at, need - at, " %s", set[i].name);
+    at += (size_t)snprintf(item + at, need - at, ")");
+    text_put(t, item, at);
+}
+
+/* `calls(f)`, or `calls(f: a b)` with the parameters the function may use
+ * after `f` returned. */
+static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowParamSummary *p) {
+    size_t need = strlen(p->name) + 16;
+    for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+        if ((p->then_uses >> j) & 1u) need += strlen(s->params[j].name) + 1;
+    char *item = BORROW_ARRAY(t->arena, char, need);
+    size_t at = (size_t)snprintf(item, need, "calls(%s", p->name);
+    bool first = true;
+    for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++) {
+        if (!((p->then_uses >> j) & 1u)) continue;
+        at += (size_t)snprintf(item + at, need - at, "%s %s", first ? ":" : "", s->params[j].name);
+        first = false;
+    }
+    at += (size_t)snprintf(item + at, need - at, ")");
+    text_put(t, item, at);
+}
+
+const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
+    if (iron_borrow_summary_is_default(s)) return "none";
+    Text t = { NULL, 0, 0, arena };
+    for (int i = 0; i < s->param_count; i++) {
+        const Iron_BorrowParamSummary *p = &s->params[i];
+        /* `&`: the parameter's own storage, where the plain form does not
+         * already say so (a pointer is what its value carries). */
+        #define AMP(fact) ((!p->pointer && ((p->direct >> (int)(fact)) & 1u)) ? "&" : "")
+        if (p->to_result) text_add(&t, "%s%s>result", AMP(IRON_BORROW_FACT_TO_RESULT), p->name);
+        for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+            if ((p->to_param >> j) & 1u)
+                text_add(&t, "%s%s>%s", AMP(IRON_BORROW_FACT_TO_PARAM), p->name, s->params[j].name);
+        if (p->escapes) text_add(&t, "escapes(%s%s)", AMP(IRON_BORROW_FACT_ESCAPES), p->name);
+        #undef AMP
+        if (p->restructures) text_add(&t, "restructures(%s)", p->name);
+        if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->stale) text_add(&t, "stale(%s)", p->name);
+        if (p->calls) text_calls(&t, s, p);
+        if (p->writes) text_add(&t, "writes(%s)", p->name);
+        if (p->lent) text_add(&t, "result>%s", p->name);
+        for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+            if ((p->replaces >> j) & 1u)
+                text_add(&t, "replaces(%s>%s)", p->name, s->params[j].name);
+    }
+    for (int i = 0; i < s->shared_type_count; i++)
+        text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
+    if (s->reads_globals || s->writes_globals)
+        text_add(&t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
+    text_globals(&t, "r", s->read_globals, s->read_global_count);
+    text_globals(&t, "w", s->written_globals, s->written_global_count);
+    if (s->touches_guarded) text_add(&t, "globals(guarded)");
+    if (s->detaches) text_add(&t, "detaches");
+    if (s->main_thread) text_add(&t, "main-thread");
+    return t.buf ? t.buf : "none";
+}
+
+/* ── Table ───────────────────────────────────────────────────────────────── */
+
+typedef struct {
+    const Iron_Node    *key;
+    Iron_BorrowSummary *value;
+} Entry;
+
+typedef struct {
+    const char      *type_name;
+    const char      *method_name;
+    const Iron_Node *decl;       /* a method, or a signature of an interface */
+    bool             is_init;
+    int              arg_count;  /* of an init: its parameters after the receiver */
+} MethodEntry;
+
+struct Iron_BorrowSummaries {
+    Entry       *entries;   /* keyed by declaration identity */
+    MethodEntry *methods;   /* sorted by type name, then method name */
+    int          method_count;
+};
+
+static int cmp_methods(const void *a, const void *b) {
+    const MethodEntry *x = (const MethodEntry *)a, *y = (const MethodEntry *)b;
+    int c = strcmp(x->type_name, y->type_name);
+    return c ? c : strcmp(x->method_name, y->method_name);
+}
+
+/* The first entry of `type_name.method_name`, or -1. */
+static int find_method(const Iron_BorrowSummaries *table, const char *type_name,
+                       const char *method_name) {
+    if (!table || !type_name || !method_name) return -1;
+    int lo = 0, hi = table->method_count;
+    MethodEntry key = { type_name, method_name, NULL, false, 0 };
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (cmp_methods(&table->methods[mid], &key) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= table->method_count || cmp_methods(&table->methods[lo], &key) != 0) return -1;
+    return lo;
+}
+
+const Iron_Node *iron_borrow_method_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                         const char *method_name) {
+    int at = find_method(table, type_name, method_name);
+    /* An init of that name is reached by construction, not by a call. */
+    for (; at >= 0 && at < table->method_count; at++) {
+        const MethodEntry *m = &table->methods[at];
+        if (strcmp(m->type_name, type_name) != 0 || strcmp(m->method_name, method_name) != 0) break;
+        if (!m->is_init || strcmp(method_name, "init") != 0) return m->decl;
+    }
+    return NULL;
+}
+
+const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                       int arg_count) {
+    int at = find_method(table, type_name, "init");
+    for (; at >= 0 && at < table->method_count; at++) {
+        const MethodEntry *m = &table->methods[at];
+        if (strcmp(m->type_name, type_name) != 0 || strcmp(m->method_name, "init") != 0) break;
+        if (m->is_init && m->arg_count == arg_count) return m->decl;
+    }
+    /* `Mutex(v)`, `Box(v)`: a type of the runtime is made by its `new`
+     * stub, which declares what the value it returns keeps. */
+    at = find_method(table, type_name, "new");
+    for (; at >= 0 && at < table->method_count; at++) {
+        const MethodEntry *m = &table->methods[at];
+        if (strcmp(m->type_name, type_name) != 0 || strcmp(m->method_name, "new") != 0) break;
+        if (!m->is_init && m->arg_count == arg_count && iron_borrow_decl_is_foreign(m->decl))
+            return m->decl;
+    }
+    return NULL;
+}
+
+/* Refine a parameter-to-parameter summary when the entire body is a
+ * direct store. There is then exactly one destination field for that flow. */
+const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
+                                                               : NULL;
+    if (!body || body->kind != IRON_NODE_BLOCK) return NULL;
+    const Iron_Block *block = (const Iron_Block *)body;
+    if (block->stmt_count != 1 || block->stmts[0]->kind != IRON_NODE_ASSIGN) return NULL;
+    const Iron_AssignStmt *a = (const Iron_AssignStmt *)block->stmts[0];
+    if (a->op != IRON_TOK_ASSIGN || !a->target || a->target->kind != IRON_NODE_FIELD_ACCESS || !a->value ||
+        a->value->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a->target;
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *dst = ((const Iron_Ident *)fa->object)->resolved_sym;
+    const Iron_Symbol *src = ((const Iron_Ident *)a->value)->resolved_sym;
+    if (!src || !src->decl_node || src->decl_node->kind != IRON_NODE_PARAM || !dst ||
+        !dst->decl_node || (dst->decl_node->kind != IRON_NODE_PARAM && dst->decl_node != decl))
+        return NULL;
+    return fa->field;
+}
+
+/* The runtime target of a regular call or an explicit object initializer.
+ * Positional construction and desugared outer nodes have no such target. */
+const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *callee = iron_borrow_callee_of(table, n);
+    if (callee || !table || !n) return callee;
+    if (n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
+        if (!ce->desugared && ce->type_name)
+            return iron_borrow_init_decl(table, ce->type_name, ce->arg_count);
+    } else if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee ||
+            ce->callee->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->name)
+            return iron_borrow_init_decl(table, sym->name, ce->arg_count);
+    }
+    return NULL;
+}
+
+const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call) {
+    if (!table || !call) return NULL;
+    if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee ||
+            ce->callee->kind != IRON_NODE_IDENT)
+            return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        return (d && d->kind == IRON_NODE_FUNC_DECL && sym->sym_kind == IRON_SYM_FUNCTION) ? d : NULL;
+    }
+    if (call->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    if (!mc->object || !mc->method || mc->intrinsic || mc->is_memberwise ||
+        mc->is_builtin_copy || mc->is_builtin_to_string)
+        return NULL;
+    /* `T.make(...)`: a static method, named through its type. */
+    if (mc->object->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)mc->object;
+        if (id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE)
+            return iron_borrow_method_decl(table, id->name, mc->method);
+    }
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return NULL;
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name)
+        return iron_borrow_method_decl(table, t->object.decl->name, mc->method);
+    /* Primitive extensions use the same method table as object methods. */
+    if (iron_type_make_primitive(t->kind))
+        return iron_borrow_method_decl(table, iron_type_to_string(t, NULL), mc->method);
+    if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name)
+        return iron_borrow_method_decl(table, t->interface.decl->name, mc->method);
+    /* The list methods the library declares (`func [T].map`); the built-in
+     * ones have no declaration and are the rules' own. */
+    if (t->kind == IRON_TYPE_ARRAY)
+        return iron_borrow_method_decl(table, "__Array", mc->method);
+    return NULL;
+}
+
+static void free_summary_index(void *ctx) {
+    Iron_BorrowSummaries *table = ctx;
+    hmfree(table->entries);
+}
+
+Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
+                                            const Iron_Node *callee_decl) {
+    if (!table || !table->entries || !callee_decl) return NULL;
+    ptrdiff_t at;
+    Entry *entries = table->entries;
+    (void)hmgeti_ts(entries, callee_decl, at);
+    return at >= 0 ? entries[at].value : NULL;
+}
+
+const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *table,
+                                                 const Iron_Node *callee_decl) {
+    return iron_borrow_summary_mut((Iron_BorrowSummaries *)table, callee_decl);
+}
+
+/* ── `//iron:summary` ────────────────────────────────────────────────────── */
+
+static const char ITEMS_HELP[] =
+    "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), "
+    "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
+
+typedef struct {
+    Iron_Arena         *arena;
+    Iron_DiagList      *diags;
+    const Iron_Node    *decl;
+    DeclShape           shape;
+    Iron_BorrowSummary *summary;
+    Iron_Span           span;      /* the hint line being read */
+    Iron_Program       *program;
+    bool                failed;
+    bool                saw_none, saw_item;
+} Hint;
+
+static void hint_error(Hint *h, const char *hint, const char *fmt, ...) {
+    char msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    h->failed = true;
+    iron_diag_emit(h->diags, h->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, h->span,
+                   summary_string(h->arena, msg, strlen(msg)), hint);
+}
+
+static const char *decl_label(const DeclShape *shape, char *buf, size_t size) {
+    if (shape->type_name) snprintf(buf, size, "%s.%s", shape->type_name, shape->name);
+    else snprintf(buf, size, "%s", shape->name);
+    return buf;
+}
+
+static void trim(const char **s, size_t *len) {
+    while (*len && ((*s)[0] == ' ' || (*s)[0] == '\t')) { (*s)++; (*len)--; }
+    while (*len && ((*s)[*len - 1] == ' ' || (*s)[*len - 1] == '\t')) (*len)--;
+}
+
+static bool is_word(const char *s, size_t len, const char *word) {
+    return strlen(word) == len && memcmp(s, word, len) == 0;
+}
+
+static bool is_name(const char *s, size_t len) {
+    if (len == 0) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = s[i];
+        bool alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        if (!alpha && !(i > 0 && c >= '0' && c <= '9')) return false;
+    }
+    return true;
+}
+
+/* The slot a name stands for, or -1 after reporting why it has none. */
+static int slot_of(Hint *h, const char *s, size_t len) {
+    char label[256];
+    decl_label(&h->shape, label, sizeof(label));
+    if (!is_name(s, len)) {
+        hint_error(h, ITEMS_HELP, "`%.*s` in `//iron:summary` is not a parameter name",
+                   (int)(len > 80 ? 80 : len), s);
+        return -1;
+    }
+    int slot = -1;
+    if (is_word(s, len, "self")) {
+        if (!h->shape.has_self) {
+            hint_error(h, "`self` is the receiver of a method",
+                       "`//iron:summary` names `self`, but `%s` has no receiver", label);
+            return -1;
+        }
+        slot = 0;
+    } else {
+        for (int i = 0; i < h->shape.param_count && slot < 0; i++) {
+            const Iron_Param *p = (const Iron_Param *)h->shape.params[i];
+            if (!p || !p->name || !is_word(s, len, p->name)) continue;
+            slot = i < h->shape.recv_count
+                       ? 0
+                       : i - h->shape.recv_count + (h->shape.has_self ? 1 : 0);
+        }
+        if (slot < 0) {
+            hint_error(h, "use the names of the declaration's parameters, or `self`",
+                       "`//iron:summary` names `%.*s`, which is not a parameter of `%s`",
+                       (int)(len > 80 ? 80 : len), s, label);
+            return -1;
+        }
+    }
+    return slot;
+}
+
+/* Destinations in to_param and then_uses are represented by a bit. */
+static int mask_slot(Hint *h, const char *name, size_t len) {
+    int slot = slot_of(h, name, len);
+    if (slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) {
+        hint_error(h, NULL, "`//iron:summary` describes the first %d parameters only",
+                   IRON_BORROW_SUMMARY_MAX_SLOTS);
+        return -1;
+    }
+    return slot;
+}
+
+/* A leading `&`: the parameter's own storage, not only what it carries. */
+static bool take_amp(const char **s, size_t *len) {
+    if (*len == 0 || (*s)[0] != '&') return false;
+    (*s)++;
+    (*len)--;
+    trim(s, len);
+    return true;
+}
+
+/* The global of the program called `name`, or NULL. */
+static const Iron_Node *program_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *n = global_decl_name(d);
+        if (n && is_word(name, len, n)) return d;
+    }
+    return NULL;
+}
+
+/* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
+ * stub names the library's own, which the program may not declare: such a
+ * name is kept as it is. */
+static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const char *item,
+                               int shown) {
+    const char *colon = memchr(arg, ':', arg_len);
+    const char *mode = arg;
+    size_t mode_len = (size_t)(colon - arg);
+    trim(&mode, &mode_len);
+    bool write = is_word(mode, mode_len, "w");
+    if (!write && !is_word(mode, mode_len, "r")) {
+        hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                   "invalid item `%.*s` in `//iron:summary`", shown, item);
+        return;
+    }
+    const char *p = colon + 1, *end = arg + arg_len;
+    int names = 0;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        const char *start = p;
+        while (p < end && *p != ' ' && *p != '\t') p++;
+        if (p == start) break;
+        if (!is_name(start, (size_t)(p - start))) {
+            hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                       "`%.*s` in `//iron:summary` is not the name of a global",
+                       (int)(p - start > 80 ? 80 : p - start), start);
+            return;
+        }
+        names++;
+        const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
+        if (decl && iron_borrow_global_is_guarded(decl)) continue;
+        Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
+                                NULL };
+        Iron_BorrowSummary *sum = h->summary;
+        if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
+        else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+    }
+    if (names == 0)
+        hint_error(h, "use globals(r: g h) or globals(w: g h)",
+                   "`%.*s` in `//iron:summary` names no global", shown, item);
+}
+
+/* `calls(f)` and `calls(f: a b)`: the function may call the function its
+ * parameter `f` holds, and may use `a` and `b` after that call returned. */
+static void read_calls(Hint *h, const char *arg, size_t arg_len, const char *item, int shown) {
+    const char *colon = memchr(arg, ':', arg_len);
+    const char *fn = arg;
+    size_t fn_len = colon ? (size_t)(colon - arg) : arg_len;
+    trim(&fn, &fn_len);
+    if (fn_len == 0) {
+        hint_error(h, "name the parameter that holds the function: calls(f)",
+                   "`%.*s` in `//iron:summary` names no parameter", shown, item);
+        return;
+    }
+    int slot = slot_of(h, fn, fn_len);
+    if (slot < 0) return;
+    Iron_BorrowParamSummary *p = &h->summary->params[slot];
+    p->calls = true;
+    if (!colon) return;
+    const char *q = colon + 1, *end = arg + arg_len;
+    while (q < end) {
+        while (q < end && (*q == ' ' || *q == '\t')) q++;
+        const char *start = q;
+        while (q < end && *q != ' ' && *q != '\t') q++;
+        if (q == start) break;
+        int used = mask_slot(h, start, (size_t)(q - start));
+        if (used < 0) return;
+        if (used < IRON_BORROW_SUMMARY_MAX_SLOTS) p->then_uses |= (uint64_t)1 << used;
+    }
+}
+
+static void read_item(Hint *h, const char *s, size_t len) {
+    trim(&s, &len);
+    int shown = (int)(len > 80 ? 80 : len);
+    if (len == 0) {
+        hint_error(h, ITEMS_HELP, "empty item in `//iron:summary`");
+        return;
+    }
+    if (is_word(s, len, "none")) {
+        h->saw_none = true;
+        return;
+    }
+    h->saw_item = true;
+    Iron_BorrowSummary *sum = h->summary;
+    if (is_word(s, len, "detaches")) {
+        sum->detaches = true;
+        return;
+    }
+    if (is_word(s, len, "main-thread")) {
+        char label[256];
+        decl_label(&h->shape, label, sizeof(label));
+        sum->main_thread = iron_arena_strdup(h->arena, label, strlen(label));
+        return;
+    }
+    const char *open = memchr(s, '(', len);
+    if (open && s[len - 1] == ')') {
+        size_t name_len = (size_t)(open - s);
+        const char *arg = open + 1;
+        size_t arg_len = len - name_len - 2;
+        const char *name = s;
+        trim(&name, &name_len);
+        trim(&arg, &arg_len);
+        if (is_word(name, name_len, "restructures-shared")) {
+            if (arg_len == 0) {
+                hint_error(h, "name the element type: restructures-shared(T)",
+                           "`restructures-shared()` in `//iron:summary` names no type");
+                return;
+            }
+            add_shared_type(sum, summary_string(h->arena, arg, arg_len), h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "globals") && memchr(arg, ':', arg_len)) {
+            read_named_globals(h, arg, arg_len, s, shown);
+            return;
+        }
+        if (is_word(name, name_len, "globals") && is_word(arg, arg_len, "guarded")) {
+            sum->touches_guarded = true;
+            return;
+        }
+        if (is_word(name, name_len, "calls")) {
+            read_calls(h, arg, arg_len, s, shown);
+            return;
+        }
+        if (is_word(name, name_len, "replaces")) {
+            const char *mid = memchr(arg, '>', arg_len);
+            const char *from = arg, *to = mid ? mid + 1 : NULL;
+            size_t from_len = mid ? (size_t)(mid - arg) : 0;
+            size_t to_len = mid ? arg_len - from_len - 1 : 0;
+            if (mid) {
+                trim(&from, &from_len);
+                trim(&to, &to_len);
+            }
+            if (!mid || from_len == 0 || to_len == 0) {
+                hint_error(h, "name what is stored and where: replaces(a>self)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            int src = slot_of(h, from, from_len);
+            int dst = src >= 0 ? slot_of(h, to, to_len) : -1;
+            if (src >= 0 && dst >= 0 && dst < IRON_BORROW_SUMMARY_MAX_SLOTS)
+                sum->params[src].replaces |= (uint64_t)1 << dst;
+            return;
+        }
+        if (is_word(name, name_len, "writes")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].writes = true;
+            return;
+        }
+        if (is_word(name, name_len, "globals")) {
+            bool r = is_word(arg, arg_len, "r") || is_word(arg, arg_len, "rw");
+            bool w = is_word(arg, arg_len, "w") || is_word(arg, arg_len, "rw");
+            if (!r && !w) {
+                hint_error(h, "use globals(r), globals(w) or globals(rw)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            sum->reads_globals |= r;
+            sum->writes_globals |= w;
+            return;
+        }
+        Iron_BorrowFact fact = is_word(name, name_len, "escapes")        ? IRON_BORROW_FACT_ESCAPES
+                             : is_word(name, name_len, "restructures")   ? IRON_BORROW_FACT_RESTRUCTURES
+                             : is_word(name, name_len, "resets")         ? IRON_BORROW_FACT_RESETS
+                             : is_word(name, name_len, "stale")          ? IRON_BORROW_FACT_STALE
+                                                                         : IRON_BORROW_FACT_COUNT;
+        if (fact == IRON_BORROW_FACT_COUNT) {
+            hint_error(h, ITEMS_HELP, "unknown item `%.*s` in `//iron:summary`", shown, s);
+            return;
+        }
+        bool own = fact == IRON_BORROW_FACT_ESCAPES && take_amp(&arg, &arg_len);
+        int slot = slot_of(h, arg, arg_len);
+        if (slot < 0) return;
+        Iron_BorrowParamSummary *p = &sum->params[slot];
+        bool *flag = fact == IRON_BORROW_FACT_ESCAPES ? &p->escapes
+                   : fact == IRON_BORROW_FACT_RESTRUCTURES ? &p->restructures
+                   : fact == IRON_BORROW_FACT_STALE ? &p->stale : &p->resets;
+        set_fact(flag, &p->cause[fact], h->span);
+        if (fact == IRON_BORROW_FACT_ESCAPES && (own || p->pointer))
+            p->direct |= (uint8_t)(1u << (int)fact);
+        return;
+    }
+    const char *gt = memchr(s, '>', len);
+    if (gt && !open) {
+        const char *from = s, *to = gt + 1;
+        size_t from_len = (size_t)(gt - s), to_len = len - from_len - 1;
+        trim(&from, &from_len);
+        trim(&to, &to_len);
+        if (from_len == 0 || to_len == 0) {
+            hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
+            return;
+        }
+        if (is_word(from, from_len, "result") && !is_word(to, to_len, "result")) {
+            /* `result>a`: the result stands for `a`. */
+            if (!h->shape.has_result) {
+                char label[256];
+                hint_error(h, "only a function that returns a value has a result",
+                           "`//iron:summary` names `result`, but `%s` returns nothing",
+                           decl_label(&h->shape, label, sizeof(label)));
+                return;
+            }
+            int dst = slot_of(h, to, to_len);
+            if (dst >= 0) sum->params[dst].lent = true;
+            return;
+        }
+        bool own = take_amp(&from, &from_len);
+        if (from_len == 0) {
+            hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
+            return;
+        }
+        int src = slot_of(h, from, from_len);
+        if (src < 0) return;
+        Iron_BorrowParamSummary *p = &sum->params[src];
+        own = own || p->pointer;
+        if (is_word(to, to_len, "result")) {
+            if (!h->shape.has_result) {
+                char label[256];
+                hint_error(h, "only a function that returns a value has a result",
+                           "`//iron:summary` names `result`, but `%s` returns nothing",
+                           decl_label(&h->shape, label, sizeof(label)));
+                return;
+            }
+            set_fact(&p->to_result, &p->cause[IRON_BORROW_FACT_TO_RESULT], h->span);
+            if (own) p->direct |= (uint8_t)(1u << (int)IRON_BORROW_FACT_TO_RESULT);
+            return;
+        }
+        int dst = mask_slot(h, to, to_len);
+        if (dst < 0) return;
+        if (dst == src) {
+            hint_error(h, "name the parameter, `self` or `result` that receives the loans",
+                       "`%.*s` in `//iron:summary` sends a parameter into itself", shown, s);
+            return;
+        }
+        if (!p->to_param) p->cause[IRON_BORROW_FACT_TO_PARAM] = h->span;
+        p->to_param |= (uint64_t)1 << dst;
+        if (own) p->direct |= (uint8_t)(1u << (int)IRON_BORROW_FACT_TO_PARAM);
+        return;
+    }
+    hint_error(h, ITEMS_HELP, "unknown item `%.*s` in `//iron:summary`", shown, s);
+}
+
+/* The text after `summary` of an `//iron:` directive, or NULL when the
+ * directive is another one. */
+static const char *summary_text(const Iron_Directive *d) {
+    if (!d->key || strcmp(d->key, "iron") != 0 || !d->value) return NULL;
+    const char *v = d->value;
+    if (strncmp(v, "summary", 7) != 0) return NULL;
+    if (v[7] != '\0' && v[7] != ' ' && v[7] != '\t') return NULL;
+    return v + 7;
+}
+
+static void read_line(Hint *h, const char *text) {
+    size_t len = strlen(text);
+    trim(&text, &len);
+    if (len == 0) {
+        hint_error(h, ITEMS_HELP, "`//iron:summary` states nothing");
+        return;
+    }
+    /* Items are separated by commas; one inside brackets belongs to a type
+     * (`restructures-shared(Map[String, Int])`). */
+    size_t start = 0;
+    int depth = 0;
+    for (size_t i = 0; i <= len; i++) {
+        char c = i < len ? text[i] : ',';
+        if (c == '(' || c == '[') depth++;
+        else if (c == ')' || c == ']') depth--;
+        if (i < len && (c != ',' || depth > 0)) continue;
+        read_item(h, text + start, i - start);
+        start = i + 1;
+    }
+}
+
+static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        *count = ((const Iron_FuncDecl *)d)->directive_count;
+        return ((const Iron_FuncDecl *)d)->directives;
+    }
+    if (d->kind == IRON_NODE_METHOD_DECL) {
+        *count = ((const Iron_MethodDecl *)d)->directive_count;
+        return ((const Iron_MethodDecl *)d)->directives;
+    }
+    *count = 0;
+    return NULL;
+}
+
+typedef enum {
+    HINT_ACCEPTED,       /* the declaration has no Iron body */
+    HINT_ON_IRON_BODY,
+    HINT_ON_IFACE_SIG
+} HintPlace;
+
+/* Reads the `//iron:summary` lines of one declaration into `summary` (a
+ * default one). On any error the summary is left as the default. */
+static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, HintPlace place,
+                            Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags) {
+    /* A stub of a newer format may spell its hints in a way this compiler
+     * would misread: none of them is used (borrow_stub.h warns once). */
+    if (iron_borrow_stub_unreadable(d->span.filename)) return;
+    int count = 0;
+    const Iron_Directive *dirs = decl_directives(d, &count);
+    Hint h;
+    memset(&h, 0, sizeof(h));
+    h.arena = arena;
+    h.diags = diags;
+    h.decl = d;
+    h.program = program;
+    h.summary = summary;
+    if (place == HINT_ON_IFACE_SIG) sig_shape(d, &h.shape);
+    else decl_shape(d, &h.shape);
+    bool any = false;
+    Iron_Span first;
+    memset(&first, 0, sizeof(first));
+    for (int i = 0; i < count; i++) {
+        const char *text = summary_text(&dirs[i]);
+        if (!text || dirs[i].trailing) continue;
+        h.span = iron_span_make(d->span.filename, dirs[i].line, 1, dirs[i].line, 1);
+        if (!any) first = h.span;
+        any = true;
+        if (place != HINT_ACCEPTED) {
+            char label[256];
+            decl_label(&h.shape, label, sizeof(label));
+            if (place == HINT_ON_IFACE_SIG)
+                hint_error(&h, "a call through the interface takes the summaries of the "
+                               "methods that implement it",
+                           "`//iron:summary` on the interface method `%s`", label);
+            else
+                hint_error(&h, "a summary is declared only for an `extern func`, a runtime "
+                               "stub of the standard library and a library stub; this one "
+                               "is inferred from the body",
+                           "`//iron:summary` on `%s`, which has an Iron body", label);
+            return;
+        }
+        read_line(&h, text);
+    }
+    if (!any) return;
+    if (!h.failed && h.saw_none && h.saw_item) {
+        h.span = first;
+        hint_error(&h, "`none` states the default: remove it or the other items",
+                   "`none` in `//iron:summary` is combined with other items");
+    }
+    if (h.failed) {
+        /* Back to the default: a half-read summary must not be relied on. */
+        *summary = *summary_for_shape(&h.shape, arena);
+        return;
+    }
+    summary->declared = true;
+    summary->hint_span = first;
+}
+
+Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Arena *arena,
+                                                  Iron_DiagList *diags) {
+    Iron_BorrowSummaries *table = BORROW_ARRAY(arena, Iron_BorrowSummaries, 1);
+    table->entries = NULL;
+    table->methods = NULL;
+    table->method_count = 0;
+    if (!program) return table;
+
+    int total = program->decl_count + program->prelude_decl_count;
+    size_t capacity = 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) capacity++;
+        else if (d->kind == IRON_NODE_INTERFACE_DECL)
+            capacity += ((const Iron_InterfaceDecl *)d)->method_count;
+    }
+    if (capacity == 0) return table;
+    if (capacity > INT_MAX) iron_oom_abort("borrow summary count");
+    if (!iron_arena_on_free(arena, free_summary_index, table))
+        iron_oom_abort("borrow summary index");
+    table->methods = BORROW_ARRAY(arena, MethodEntry, capacity);
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+            Iron_BorrowSummary *s = iron_borrow_summary_default(d, arena);
+            read_decl_hints(d, s, iron_borrow_decl_is_foreign(d) ? HINT_ACCEPTED
+                                                                 : HINT_ON_IRON_BODY,
+                            program, arena, diags);
+            hmput(table->entries, d, s);
+            if (d->kind == IRON_NODE_METHOD_DECL) {
+                const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+                if (md->type_name && md->method_name)
+                    table->methods[table->method_count++] = (MethodEntry){
+                        md->type_name, md->method_name, d, md->is_init,
+                        md->param_count - iron_method_recv_count(md) };
+            }
+        } else if (d->kind == IRON_NODE_INTERFACE_DECL) {
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+            for (int m = 0; m < id->method_count; m++) {
+                const Iron_Node *sig = id->method_sigs[m];
+                DeclShape shape;
+                if (!sig_shape(sig, &shape)) continue;
+                Iron_BorrowSummary *s = summary_for_shape(&shape, arena);
+                read_decl_hints(sig, s, HINT_ON_IFACE_SIG, program, arena, diags);
+                hmput(table->entries, sig, s);
+                const char *sig_name = ((const Iron_FuncDecl *)sig)->name;
+                if (id->name && sig_name)
+                    table->methods[table->method_count++] =
+                        (MethodEntry){ id->name, sig_name, sig, false, 0 };
+            }
+        }
+    }
+    qsort(table->methods, (size_t)table->method_count, sizeof(MethodEntry), cmp_methods);
+    return table;
+}

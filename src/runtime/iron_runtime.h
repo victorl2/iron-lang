@@ -1225,9 +1225,9 @@ struct iron_string_heap_storage {
     char    *data;
     uint32_t byte_length;
     uint32_t codepoint_count;
-    /* SSO always leaves byte 23 zero, even when its payload is full. */
+    /* Byte 23 is shared with the terminator of a full SSO payload. */
     uint8_t  _padding[IRON_STRING_SSO_MAX - sizeof(char *) - 2 * sizeof(uint32_t)];
-    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned */
+    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties */
 };
 
 _Static_assert(offsetof(struct iron_string_heap_storage, flags) == IRON_STRING_SSO_MAX,
@@ -1245,6 +1245,12 @@ typedef struct {
         struct iron_string_sso_storage sso;
     };
 } Iron_String;
+
+/* Only the parser records these immutable character properties. PLAIN
+ * additionally means that no byte needs a JSON escape. A fully occupied
+ * SSO string uses this byte as its NUL and therefore stays unmarked. */
+#define IRON_STRING_JSON_PLAIN 4u
+#define IRON_STRING_JSON_UTF8 8u
 
 /* Iron_String API */
 Iron_String  iron_string_from_cstr(const char *cstr, size_t byte_len);
@@ -1304,6 +1310,8 @@ void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
  *
  * Phase 27 will add weak rc + upgrade; Iron_RcHeader will grow a
  * weak_count field but the refcount@0 + drop_fn@8 layout is ABI-frozen. */
+void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists, void (*drop)(void *), void **items);
+void iron_rc_finish_inline_lists(void *cell, unsigned lists);
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
 void          *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *));
 void           iron_rc_retain(void *user_ptr);
@@ -1938,10 +1946,10 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
 #define IRON_LIST_IMPL_TRIVIAL_LIFECYCLE(T, suffix) \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.storage_align = src->storage_align; dst.count = src->count; \
+        dst.storage_align = iron_list_copy_alignment(src->storage_align); dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, dst.storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \
@@ -1989,10 +1997,10 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     } \
     Iron_List_##suffix Iron_List_##suffix##_clone(const Iron_List_##suffix *src) { \
         Iron_List_##suffix dst; \
-        dst.storage_align = src->storage_align; dst.count = src->count; \
+        dst.storage_align = iron_list_copy_alignment(src->storage_align); dst.count = src->count; \
         dst.capacity = src->count; \
         if (src->count > 0) { \
-            dst.items = (T *)IRON_LIST_ALLOC(T, src->storage_align, (size_t)src->count * sizeof(T)); \
+            dst.items = (T *)IRON_LIST_ALLOC(T, dst.storage_align, (size_t)src->count * sizeof(T)); \
             if (!dst.items) iron_oom_abort("Iron_List_" #suffix "_clone"); \
             iron_mem_copy(dst.items, src->items, (size_t)src->count * sizeof(T)); \
         } else { \

@@ -1,0 +1,13 @@
+-- B2: a task handle used after it was awaited.
+func peek(task: *Task[Int]) -> Bool {
+    return true
+}
+
+//iron:borrow
+func main() {
+    val h = spawn("h") {
+        return 7
+    }
+    val result = await h
+    println("{result} {peek(h)}")
+}

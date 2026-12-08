@@ -1,0 +1,1 @@
+which outlives `x`: no closure that captured `x` outlives the function

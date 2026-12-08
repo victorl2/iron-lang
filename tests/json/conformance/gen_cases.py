@@ -576,9 +576,38 @@ def gen_structure():
         ('{"a":1}{"b":2}', "two objects (NDJSON is not one document)"), ("[1]\n[2]", "two lines"),
     ]:
         m.add("reject", doc, desc)
+    # Exercise the transition from a numeric run back to general values
+    # on either side of a 64-byte block boundary.
+    for padding in (0, 1, 54, 55, 56, 62, 63, 64, 65, 127):
+        prefix = "[0,1,2,3," + " " * padding
+        for suffix in ('-4.0e-2, 17]', '5, "x,]y", 6]', '5, [6,7], {"x":8}]'):
+            m.add("accept", prefix + suffix, f"numeric run followed by {suffix!r}, pad={padding}")
+        for suffix in ('4 5]', '4e+]', '4,]', '4,5}', '4\v,5]', '4', '4"bad",5]'):
+            m.add("reject", prefix + suffix, f"invalid numeric run {suffix!r}, pad={padding}")
+    m.add("accept", "[0,1,2,3,4" + " " * 130 + ",5]", "numeric separator after two empty blocks")
+    # Compare numbers reached by the eager array loop with the tape reader
+    # and the independent decimal model, including each fixed-point width.
+    prefix = "[0,1,2,3,"
+    for width in range(1, 17):
+        tail = ("9876543210" * 2)[:width]
+        for lead in ("0", "-0", "9", "-9"):
+            m.add("accept", prefix + lead + "." + tail + "]", f"fixed point {lead}, width={width}")
+    for token in ("-0.00000000000000", "0e-2", "3E+05", "-12345678", "123456789", "10.25"):
+        m.add("accept", prefix + token + "]", f"numeric run final token {token}")
+    for token in ("-00", "01.25", "0.12a45", "4.", "3.12345678x09", "2.0123456789012x", "3e-"):
+        m.add("reject", prefix + token + "]", f"invalid numeric run final token {token}")
+    m.add("reject:4005", "[0,1,2,3,1e1000]", "overflow inside numeric run")
     m.add("reject", b"\xff\xfe[\x001\x00]\x00", "UTF-16 LE with BOM")
     m.add("reject", b"\x00[\x001\x00]", "UTF-16 BE without BOM")
     m.add("reject", b"\x00\x00\x00[", "UTF-32")
+    # A failed short-container probe must preserve the general parser's
+    # cursor and exact diagnostic position, even at different block edges.
+    for pad in (0, 47, 62, 63, 64):
+        prefix = " " * pad
+        for doc in ('[[1.5,-0.0],[3,4,5]]', '[{"x":0},{"x":[1,2],"x":9}]'):
+            m.add("accept", prefix + doc, f"short mutable containers at offset {pad}")
+        for doc in ('[[1.5,2e+]]', '[[1,2,]]', '[{"x":0},{"x":[1,2],"y" 3}]'):
+            m.add("reject", prefix + doc, f"invalid short container at offset {pad}")
     # Nesting against the default limit (512) and custom limits.
     for n in (1, 2, 100, 511, 512):
         # Compact already: the expected output is the input.
@@ -610,6 +639,54 @@ def gen_structure():
     m.add("reject:4002", "[1,2]", "one byte over the size limit", opts="depth=512,bytes=4")
     m.add("reject:4000", "", "empty input with a zero size limit", opts="depth=512,bytes=0")
     m.add("accept", "1", "unlimited size", opts="depth=512,bytes=-1")
+
+    # Place each grammar transition at either side of a 64-byte block boundary.
+    for offset in (56, 59, 60, 61, 62, 63, 64, 65, 126, 127, 128):
+        pad = b" " * offset
+        for doc in (b'{"k":[{},17,-0.25,true,false,null]}', b'[0,12.3,4.5e-2]', b'{"k":""}'):
+            m.add("accept", pad + doc, f"valid grammar after {offset} spaces")
+        for doc in (b'[01]', b'[-01]', b'[1.2.3]', b'[-.1]', b'[1.]', b'[1e+]',
+                    b'[truefalse]', b'[1x]', b'{"k" 1}', b'{"k":}', b'{"k":1,}',
+                    b'{"k","v"}', b'["k":1]', b'[1 2]', b'[1,]', b'{}[]', b'[}'):
+            m.add("reject", pad + doc, f"invalid grammar after {offset} spaces")
+        for suffix, verdict in ((b'\\uD83D\\uDE00"', "accept"), (b'\\uD83D\\u0041"', "reject"),
+                                (b'\\uDE00"', "reject"), (b'\\\\\\"x"', "accept"),
+                                (b'\\q"', "reject"), (b'\xf0\x90\x80\x80"', "accept"),
+                                (b'\xed\xa0\x80"', "reject"), (b'\xf4\x90\x80\x80"', "reject"),
+                                (b'\xe0\x9f\x80"', "reject"), (b'\xe2\x82', "reject")):
+            m.add(verdict, b'"' + b'a' * (offset - 1) + suffix,
+                  f"string event at byte {offset}: {suffix.hex()}")
+    for number, verdict in ((b"9" * 309, "reject"), (b"9" * 300, "accept"),
+                            (b"1" + b"0" * 400 + b"e-400", "accept"), (b"1e10000", "reject")):
+        m.add(verdict, b" " * 63 + b"[" + number + b"]", "number spanning validation blocks")
+    # Split integer and fraction prefixes, leading zeros, literals and the
+    # overflow boundary at different lanes. A later exponent may rescue
+    # a long integer prefix; a true overflow must still be rejected.
+    for offset in (0, 1, 31, 61, 62, 63):
+        prefix = b" " * offset + b"["
+        for token, verdict in (
+                (b"0" + b"1" * 128, "reject"), (b"-0" + b"2" * 128, "reject"),
+                (b"1." + b"9" * 320, "accept"), (b"1." + b"9" * 130 + b".5", "reject"),
+                (b"1" + b"0" * 308, "accept"), (b"2" + b"0" * 308, "reject"),
+                (b"9" * 310 + b"e-2", "accept"), (b"9" * 311 + b"e-2", "reject"),
+                (b"1" * 130 + b"e+", "reject"), (b"true,false,null", "accept"),
+                (b"falseX", "reject"), (b"truf", "reject")):
+            m.add(verdict, prefix + token + b"]", f"split token {token[:8]!r}, offset={offset}")
+    for offset in (128, 159, 189, 190, 191, 192):
+        head = b'"' + b'x' * (offset - 1)
+        for suffix, verdict in (
+                (br'\n\r\t\b\f\/\\\"' + b'"', "accept"),
+                (br'\n\uD83D\uDE00' + b'"', "accept"),
+                (br'\n\q' + b'"', "reject"),
+                (br'\r\x20' + b'"', "reject"), (b'\x1f"', "reject"),
+                (b'\xf0\x90\x80\x80"', "accept"), (b'\xed\xa0\x80"', "reject")):
+            # Keep a full block available to the lookahead at every offset.
+            m.add(verdict, head + suffix + b" " * 128,
+                  f"long string event at byte {offset}: {suffix.hex()}")
+    for spaces in (31, 32, 33, 64, 127):
+        prefix = b"[1," + b" " * (61 + spaces)
+        m.add("accept", prefix + b"\t\r\n2]", f"split indentation, {spaces} spaces")
+        m.add("reject", prefix + b"\v2]", f"invalid whitespace after {spaces} spaces")
     return m
 
 # ── vendored suites ────────────────────────────────────────────────────────

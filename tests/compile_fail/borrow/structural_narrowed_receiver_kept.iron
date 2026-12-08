@@ -1,0 +1,31 @@
+-- B3: a method called on a `var` known not to be null hands out a pointer
+-- to one of its fields; the next assignment of null ends the value.
+object HS {
+    var p: ?*String
+    init() {
+        self.p = null
+    }
+}
+object B {
+    var s: String
+    init(s: String) {
+        self.s = s
+    }
+    func reg(h: *var HS) {
+        h.p = &self.s
+    }
+}
+
+//iron:borrow
+func main() {
+    var hub = HS()
+    var o: B? = B("a long heap string that is definitely not inline 0123456789")
+    if o != null {
+        o.reg(&hub)
+    }
+    o = null
+    val q = hub.p
+    if q != null {
+        println("{q.len()}")
+    }
+}

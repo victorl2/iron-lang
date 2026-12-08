@@ -48,10 +48,12 @@ pub func derived() -> Int {
 EOF
 cat > src/z_base.iron <<'EOF'
 val BASE = 20
+pub var counter = 2
 
 pub func base_value() -> Int {
     return BASE
 }
+pub func read_counter() -> Int { return counter }
 EOF
 cat > src/main.iron <<'EOF'
 import geom.shapes.square
@@ -60,12 +62,15 @@ import data.load
 
 val GREETING = comptime greeting()
 
+func triple(var n: Int) { n *= 3 }
+
 func main() {
-    println("{square(7)} {derived()} {GREETING}")
+    triple(counter)
+    println("{square(7)} {derived()} {GREETING} {read_counter()}")
 }
 EOF
 out="$("${IRON}" run 2>build.log)" || { cat build.log; fail "iron run"; }
-[ "${out}" = "49 41 hello" ] || fail "unexpected output: ${out}"
+[ "${out}" = "49 41 hello 6" ] || fail "unexpected output: ${out}"
 (cd src/geom && "${IRON}" build >/dev/null 2>&1) || fail "iron build from src/geom"
 (cd src/geom && "${IRON}" check >/dev/null 2>&1) || fail "iron check from src/geom"
 

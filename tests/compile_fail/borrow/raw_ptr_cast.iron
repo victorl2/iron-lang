@@ -1,0 +1,10 @@
+// B5: `Ptr.cast` produces an unchecked pointer.
+//iron:noborrow
+func erase(n: Int) -> RawPtr {
+    return RawPtr.of(n)
+}
+
+//iron:borrow
+func main() {
+    val p = Ptr.cast[Int](erase(7))
+}

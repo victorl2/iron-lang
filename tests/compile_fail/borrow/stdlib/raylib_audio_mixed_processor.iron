@@ -1,0 +1,23 @@
+-- Audio.attach_mixed_processor is declared `escapes(cb)`: the audio thread
+-- keeps the callback after the call.
+import raylib
+
+object Gain {
+    var level: Int
+    init() {
+        self.level = 1
+    }
+}
+
+//iron:borrow
+func install() {
+    var gain = Gain()
+    val g = &gain
+    Audio.attach_mixed_processor(func(buffer: Int, frames: UInt32) {
+        println("{g.level}")
+    })
+}
+
+func main() {
+    install()
+}

@@ -10,6 +10,8 @@
 #endif
 
 #include "cli/build.h"
+#include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_config.h"
 #include "cli/target.h"
 #include "cli/check.h"
 #include "cli/fmt.h"
@@ -172,6 +174,7 @@ static int ironc_main(int argc, char **argv) {
     bool report_compression = false;
     bool report_bounds_checks = false;
     bool strict_v3 = true;
+    int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -305,6 +308,40 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "%s: --pkg-version requires a value\n", IRON_BINARY_NAME);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--report-borrow") == 0) {
+            report_borrow = 1;
+        } else if (strncmp(argv[i], "--report-borrow=", 16) == 0) {
+            if (strcmp(argv[i] + 16, "json") == 0) report_borrow = 2;
+            else if (strcmp(argv[i] + 16, "text") == 0) report_borrow = 1;
+            else {
+                fprintf(stderr, "error: --report-borrow takes text or json, not '%s'\n",
+                        argv[i] + 16);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--borrow-check") == 0) {
+            iron_borrow_config_set_default(IRON_BORROW_ON);
+        } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
+            iron_borrow_config_set_default(IRON_BORROW_OFF);
+        } else if (strncmp(argv[i], "--borrow-check=", 15) == 0) {
+            Iron_BorrowMode borrow_mode;
+            if (!iron_borrow_mode_parse(argv[i] + 15, &borrow_mode)) {
+                fprintf(stderr, "error: --borrow-check takes off, on or strict, not '%s'\n",
+                        argv[i] + 15);
+                return 1;
+            }
+            iron_borrow_config_set_default(borrow_mode);
+        } else if (strncmp(argv[i], "--borrow-cache-dir=", 19) == 0) {
+            /* Written by `iron`: where the package keeps borrow-check results. */
+            iron_borrow_cache_config_set_dir(argv[i] + 19);
+        } else if (strcmp(argv[i], "--no-borrow-cache") == 0) {
+            iron_borrow_cache_config_disable();
+        } else if (strncmp(argv[i], "--borrow-check-path=", 20) == 0) {
+            /* Written by `iron` for vendored code: <path prefix>=<mode>. */
+            if (!iron_borrow_config_add_path_arg(argv[i] + 20)) {
+                fprintf(stderr, "error: --borrow-check-path takes <prefix>=<off|on|strict>, "
+                                "not '%s'\n", argv[i] + 20);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--strict-v3") == 0) {
             strict_v3 = true;
         } else if (strcmp(argv[i], "--no-strict-v3") == 0) {
@@ -386,6 +423,12 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "  = help: to build a package, run `iron %s` in its directory\n", cmd);
             return 1;
         }
+    }
+
+    if (report_borrow && strcmp(cmd, "check") != 0) {
+        fprintf(stderr, "error: --report-borrow belongs to the check command: "
+                        "%s check --report-borrow\n", IRON_BINARY_NAME);
+        return 1;
     }
 
     if (strcmp(cmd, "build") == 0) {
@@ -470,7 +513,7 @@ static int ironc_main(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        return iron_check(source_file, verbose, strict_v3, target);
+        return iron_check(source_file, verbose, strict_v3, report_borrow, target);
     }
 
     if (strcmp(cmd, "fmt") == 0) {

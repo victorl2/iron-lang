@@ -1,0 +1,17 @@
+-- B1: a save point belongs to the arena that took it.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val b = Arena(4096)
+    val p = heap(in: b) P(1)
+    val m = a.save()
+    println("{p.hp}")
+    b.restore(m)
+}

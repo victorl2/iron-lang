@@ -1,0 +1,1 @@
+error[E0376]: a pointer to an element of `members` is kept in what `t` points to, which outlives the call the element was lent to

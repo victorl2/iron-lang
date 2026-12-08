@@ -893,10 +893,6 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
 
 /* ── New optimization passes (Plan 02) ───────────────────────────────────── */
 
-#ifndef MAX_OPERANDS
-#define MAX_OPERANDS 64
-#endif
-
 /* Named type for the value-replacement hashmap (used by copy propagation). */
 typedef struct { IronLIR_ValueId key; IronLIR_ValueId value; } ValueReplEntry;
 
@@ -1079,7 +1075,7 @@ static bool apply_replacements(IronLIR_Instr *instr, ValueReplEntry *repl_map) {
         break; /* no operands */
 
     /* NB: rc/weak/ptr/gencheck operand REWRITING is intentionally NOT done
-     * here. Those arms exist in opt_collect_operands (DCE liveness — marking
+     * here. Those arms exist in iron_lir_operands (DCE liveness — marking
      * an operand live is always safe) but adding them to this copy-prop
      * rewriter regressed convergence: rewriting an ADDR_OF/PTR/rc operand
      * mid-fixpoint perturbed the store-load-elim escape analysis enough to
@@ -1102,269 +1098,6 @@ static bool apply_replacements(IronLIR_Instr *instr, ValueReplEntry *repl_map) {
 static bool instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value);
 bool iron_lir_instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value) {
     return instr_uses_value(instr, value);
-}
-
-/* Collect all ValueId operands of instr into out[].
- * Mirrors verify.c's collect_operands exactly. */
-static void opt_collect_operands(const IronLIR_Instr *instr,
-                                  IronLIR_ValueId *out, int *count) {
-    *count = 0;
-#define PUSH(v) do { if ((v) != IRON_LIR_VALUE_INVALID && *count < MAX_OPERANDS) out[(*count)++] = (v); } while(0)
-
-    switch ((int)(instr->kind)) {
-    case IRON_LIR_CONST_INT:
-    case IRON_LIR_CONST_FLOAT:
-    case IRON_LIR_CONST_BOOL:
-    case IRON_LIR_CONST_STRING:
-    case IRON_LIR_CONST_NULL:
-    case IRON_LIR_FUNC_REF:
-        break;
-
-    case IRON_LIR_ADD:
-    case IRON_LIR_SUB:
-    case IRON_LIR_MUL:
-    case IRON_LIR_DIV:
-    case IRON_LIR_MOD:
-    case IRON_LIR_EQ:
-    case IRON_LIR_NEQ:
-    case IRON_LIR_LT:
-    case IRON_LIR_LTE:
-    case IRON_LIR_GT:
-    case IRON_LIR_GTE:
-    case IRON_LIR_AND:
-    case IRON_LIR_OR:
-    case IRON_LIR_SHL:
-    case IRON_LIR_SHR:
-    case IRON_LIR_BAND:
-    case IRON_LIR_BOR:
-    case IRON_LIR_BXOR:
-        PUSH(instr->binop.left);
-        PUSH(instr->binop.right);
-        break;
-
-    case IRON_LIR_NEG:
-    case IRON_LIR_NOT:
-    case IRON_LIR_BNOT:
-        PUSH(instr->unop.operand);
-        break;
-
-    case IRON_LIR_ALLOCA:
-        break;
-
-    case IRON_LIR_LOAD:
-        PUSH(instr->load.ptr);
-        break;
-
-    case IRON_LIR_STORE:
-        PUSH(instr->store.ptr);
-        PUSH(instr->store.value);
-        break;
-
-    case IRON_LIR_GET_FIELD:
-        PUSH(instr->field.object);
-        break;
-
-    case IRON_LIR_SET_FIELD:
-        PUSH(instr->field.object);
-        PUSH(instr->field.value);
-        break;
-
-    case IRON_LIR_GET_INDEX:
-        PUSH(instr->index.array);
-        PUSH(instr->index.index);
-        break;
-
-    case IRON_LIR_SET_INDEX:
-        PUSH(instr->index.array);
-        PUSH(instr->index.index);
-        PUSH(instr->index.value);
-        break;
-
-    case IRON_LIR_CALL:
-        if (instr->call.func_decl == NULL) {
-            PUSH(instr->call.func_ptr);
-        }
-        for (int i = 0; i < instr->call.arg_count; i++) {
-            PUSH(instr->call.args[i]);
-        }
-        break;
-
-    case IRON_LIR_JUMP:
-        break;
-
-    case IRON_LIR_BRANCH:
-        PUSH(instr->branch.cond);
-        break;
-
-    case IRON_LIR_SWITCH:
-        PUSH(instr->sw.subject);
-        break;
-
-    case IRON_LIR_RETURN:
-        if (!instr->ret.is_void) {
-            PUSH(instr->ret.value);
-        }
-        break;
-
-    case IRON_LIR_CAST:
-        PUSH(instr->cast.value);
-        break;
-
-    case IRON_LIR_HEAP_ALLOC:
-        PUSH(instr->heap_alloc.inner_val);
-        break;
-
-    case IRON_LIR_RC_ALLOC:
-        PUSH(instr->rc_alloc.inner_val);
-        break;
-
-    /* Phase 28 ARENA-03/04 (Plan 28-04): arena opcode use-counting. */
-    case IRON_LIR_ARENA_ALLOC:
-        PUSH(instr->arena_alloc.inner_val);
-        if (instr->arena_alloc.arena_val != IRON_LIR_VALUE_INVALID) {
-            PUSH(instr->arena_alloc.arena_val);
-        }
-        break;
-
-    case IRON_LIR_ARENA_PUSH:
-        PUSH(instr->arena_push.arena_val);
-        break;
-
-    case IRON_LIR_FREE:
-        PUSH(instr->free_instr.value);
-        break;
-
-    case IRON_LIR_CONSTRUCT:
-        for (int i = 0; i < instr->construct.field_count; i++) {
-            PUSH(instr->construct.field_vals[i]);
-        }
-        break;
-
-    case IRON_LIR_ARRAY_LIT:
-        for (int i = 0; i < instr->array_lit.element_count; i++) {
-            PUSH(instr->array_lit.elements[i]);
-        }
-        break;
-
-    case IRON_LIR_SLICE:
-        PUSH(instr->slice.array);
-        PUSH(instr->slice.start);
-        PUSH(instr->slice.end);
-        break;
-
-    case IRON_LIR_IS_NULL:
-    case IRON_LIR_IS_NOT_NULL:
-        PUSH(instr->null_check.value);
-        break;
-
-    case IRON_LIR_INTERP_STRING:
-        for (int i = 0; i < instr->interp_string.part_count; i++) {
-            PUSH(instr->interp_string.parts[i]);
-        }
-        break;
-
-    case IRON_LIR_MAKE_CLOSURE:
-        for (int i = 0; i < instr->make_closure.capture_count; i++) {
-            PUSH(instr->make_closure.captures[i]);
-        }
-        break;
-
-    case IRON_LIR_SPAWN:
-        PUSH(instr->spawn.pool_val);
-        for (int i = 0; i < instr->spawn.capture_count; i++) {
-            PUSH(instr->spawn.captures[i]);
-        }
-        break;
-
-    case IRON_LIR_PARALLEL_FOR:
-        PUSH(instr->parallel_for.range_val);
-        PUSH(instr->parallel_for.pool_val);
-        for (int i = 0; i < instr->parallel_for.capture_count; i++) {
-            PUSH(instr->parallel_for.captures[i]);
-        }
-        break;
-
-    case IRON_LIR_AWAIT:
-        PUSH(instr->await.handle);
-        break;
-
-    case IRON_LIR_PHI:
-        for (int i = 0; i < instr->phi.count; i++) {
-            PUSH(instr->phi.values[i]);
-        }
-        break;
-
-    case IRON_LIR_POISON:
-        break;
-
-    /* Phase 30 OPT-03 (Plan 30-02): a GENCHECK consumes its checked fat-ptr
-     * (`ptr`) and the canonicalized root-allocation (`root_alloc`). Counting
-     * `ptr` here is load-bearing for byte-identity: after lower_genchecks
-     * strips the inline check from the deref arm, the GENCHECK is the second
-     * use of `ptr` (alongside the deref), keeping `ptr` multi-use so it is NOT
-     * inline-eligible and emit renders it as `_vN` — exactly as the pre-refactor
-     * inline check did. (Mirrors the PTR_LOAD `fp` operand push above.) */
-    case IRON_LIR_GENCHECK:
-        PUSH(instr->gencheck.ptr);
-        PUSH(instr->gencheck.root_alloc);
-        break;
-
-    /* Phase 19/20/25 pointer ops (drift fix — this collector's contract is
-     * to mirror verify.c's collect_operands EXACTLY, but these arms were
-     * missing). Without them DCE never marks the operands live. */
-    case IRON_LIR_ADDR_OF:
-        PUSH(instr->addr_of.target);
-        break;
-    case IRON_LIR_PTR_LOAD:
-        PUSH(instr->ptr_load.fp);
-        break;
-    case IRON_LIR_PTR_STORE:
-        PUSH(instr->ptr_store.fp);
-        PUSH(instr->ptr_store.value);
-        break;
-    case IRON_LIR_PTR_OFFSET:
-        PUSH(instr->ptr_offset.ptr);
-        PUSH(instr->ptr_offset.offset);
-        break;
-    case IRON_LIR_PTR_DIFF:
-        PUSH(instr->ptr_diff.a);
-        PUSH(instr->ptr_diff.b);
-        break;
-
-    /* Phase 26/27 rc + weak-rc ops (drift fix — mirrored from verify.c).
-     * Missing these made DCE treat a LOAD whose only user is an rc/weak op
-     * as dead: the load (and its alloca + stores) vanished while the rc op
-     * kept referencing the deleted value id, emitting C that references an
-     * undeclared _vN (weak-rc corpus: upgrade_after_drop et al). The LIR
-     * verifier's def/use walk has these arms and flagged the dangling
-     * operand after every pass — into a diag list nobody reads. */
-    case IRON_LIR_RC_RETAIN:
-        PUSH(instr->rc_retain.target);
-        break;
-    case IRON_LIR_RC_RELEASE:
-        PUSH(instr->rc_release.target);
-        break;
-    case IRON_LIR_WEAK_RC_RETAIN:
-        PUSH(instr->weak_rc_retain.target);
-        break;
-    case IRON_LIR_WEAK_RC_RELEASE:
-        PUSH(instr->weak_rc_release.target);
-        break;
-    case IRON_LIR_WEAK_RC_DOWNGRADE:
-        PUSH(instr->weak_rc_downgrade.source);
-        break;
-    case IRON_LIR_WEAK_RC_UPGRADE:
-        PUSH(instr->weak_rc_upgrade.source);
-        break;
-
-    /* -Wswitch-enum opt-out: LIR operand collector handles every value-bearing
-     * opcode; opcodes with no value operands (and the INSTR_COUNT sentinel)
-     * intentionally produce an empty operand list. */
-    default:
-        break;
-    }
-
-#undef PUSH
 }
 
 /* Returns true if the alloca with the given ID is a capture-alias alloca in fn.
@@ -1962,26 +1695,12 @@ static bool run_dce(IronLIR_Module *module) {
                         hmput(live, in->id, true);
                     }
                     /* Mark this instruction's operands as live seeds */
-                    IronLIR_ValueId ops[MAX_OPERANDS];
-                    int op_count = 0;
-                    opt_collect_operands(in, ops, &op_count);
-                    for (int oi = 0; oi < op_count; oi++) {
-                        if (hmgeti(live, ops[oi]) < 0) {
-                            hmput(live, ops[oi], true);
-                            arrput(worklist, ops[oi]);
-                        }
-                    }
-                }
-                /* ARRAY_LIT: opt_collect_operands is limited to MAX_OPERANDS (64).
-                 * For large array literals (> 64 elements) the elements beyond the
-                 * limit are never seeded as live, so DCE incorrectly removes them.
-                 * Unconditionally mark ALL ARRAY_LIT elements live here. */
-                if (in->kind == IRON_LIR_ARRAY_LIT) {
-                    for (int ei = 0; ei < in->array_lit.element_count; ei++) {
-                        IronLIR_ValueId eid = in->array_lit.elements[ei];
-                        if (eid != IRON_LIR_VALUE_INVALID && hmgeti(live, eid) < 0) {
-                            hmput(live, eid, true);
-                            arrput(worklist, eid);
+                    IronLIR_Operands operands = iron_lir_operands(in);
+                    IronLIR_ValueId op;
+                    while (iron_lir_next_operand(&operands, &op)) {
+                        if (hmgeti(live, op) < 0) {
+                            hmput(live, op, true);
+                            arrput(worklist, op);
                         }
                     }
                 }
@@ -1996,13 +1715,12 @@ static bool run_dce(IronLIR_Module *module) {
                 fn->value_table[vid] == NULL) continue;
 
             IronLIR_Instr *prod = fn->value_table[vid];
-            IronLIR_ValueId ops[MAX_OPERANDS];
-            int op_count = 0;
-            opt_collect_operands(prod, ops, &op_count);
-            for (int oi = 0; oi < op_count; oi++) {
-                if (hmgeti(live, ops[oi]) < 0) {
-                    hmput(live, ops[oi], true);
-                    arrput(worklist, ops[oi]);
+            IronLIR_Operands operands = iron_lir_operands(prod);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
+                if (hmgeti(live, op) < 0) {
+                    hmput(live, op, true);
+                    arrput(worklist, op);
                 }
             }
         }
@@ -2413,17 +2131,10 @@ static bool copy_coalesce_user_supported(IronLIR_InstrKind kind) {
 
 static bool instr_uses_value(const IronLIR_Instr *instr,
                              IronLIR_ValueId value) {
-    IronLIR_ValueId ops[MAX_OPERANDS];
-    int count = 0;
-    opt_collect_operands(instr, ops, &count);
-    for (int i = 0; i < count; i++) {
-        if (ops[i] == value) return true;
-    }
-    /* opt_collect_operands deliberately caps large aggregate operands. */
-    if (instr->kind == IRON_LIR_ARRAY_LIT) {
-        for (int i = MAX_OPERANDS; i < instr->array_lit.element_count; i++)
-            if (instr->array_lit.elements[i] == value) return true;
-    }
+    IronLIR_Operands operands = iron_lir_operands(instr);
+    IronLIR_ValueId op;
+    while (iron_lir_next_operand(&operands, &op))
+        if (op == value) return true;
     return false;
 }
 
@@ -2877,36 +2588,20 @@ static void compute_func_purity(IronLIR_Module *module, IronLIR_OptimizeInfo *in
  * Counts how many times each ValueId is referenced as an operand (including terminators).
  * Populates info->use_counts. */
 void iron_lir_compute_use_counts(IronLIR_Func *fn, IronLIR_OptimizeInfo *info) {
-    IronLIR_ValueId ops[MAX_OPERANDS];
-    int op_count = 0;
 
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            opt_collect_operands(in, ops, &op_count);
-            for (int oi = 0; oi < op_count; oi++) {
-                IronLIR_ValueId vid = ops[oi];
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId vid;
+            while (iron_lir_next_operand(&operands, &vid)) {
                 ptrdiff_t idx = hmgeti(info->use_counts, vid);
                 if (idx >= 0) {
                     info->use_counts[idx].value++;
                 } else {
                     IronLIR_UseCountEntry e; e.key = vid; e.value = 1;
                     hmput(info->use_counts, vid, 1);
-                }
-            }
-            /* ARRAY_LIT: opt_collect_operands is limited to MAX_OPERANDS (64).
-             * For large array literals (> 64 elements), count ALL elements. */
-            if (in->kind == IRON_LIR_ARRAY_LIT &&
-                in->array_lit.element_count > MAX_OPERANDS) {
-                for (int ei = MAX_OPERANDS; ei < in->array_lit.element_count; ei++) {
-                    IronLIR_ValueId vid = in->array_lit.elements[ei];
-                    ptrdiff_t idx = hmgeti(info->use_counts, vid);
-                    if (idx >= 0) {
-                        info->use_counts[idx].value++;
-                    } else {
-                        hmput(info->use_counts, vid, 1);
-                    }
                 }
             }
         }
@@ -3141,11 +2836,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
 
             /* Record use-site block/position for all operands; mark cross-block uses */
-            IronLIR_ValueId ops[MAX_OPERANDS];
-            int op_count = 0;
-            opt_collect_operands(in, ops, &op_count);
-            for (int oi = 0; oi < op_count; oi++) {
-                IronLIR_ValueId op = ops[oi];
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
                 ptrdiff_t ub_idx = hmgeti(use_site_block, op);
                 if (ub_idx < 0) {
                     /* First use: record block and position */
@@ -6896,6 +6589,10 @@ static void run_function_inlining(IronLIR_Module *module,
         if (strncmp(fn->name, "__lambda_", 9) == 0 ||
             strncmp(fn->name, "__spawn_",  8) == 0 ||
             strncmp(fn->name, "__pfor_",   7) == 0) continue;
+        /* The pointer-receiver ABI also depends on the callee's self
+         * parameter identity. Substituting the caller's global slot for
+         * self turns a field read into dot access on a C pointer. */
+        if (fn->is_mut_receiver_method) continue;
         /* PARM-02: skip var-param callees — their by-ref ABI (caller passes
          * &binding, callee derefs through the synthetic param id) relies on
          * emit-side special cases keyed to THIS function's param ids; the
@@ -7415,12 +7112,7 @@ static bool esc_value_escapes_in(IronLIR_Module *module, IronLIR_Func *fn, IronL
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count && !esc; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                IronLIR_ValueId ops[MAX_OPERANDS];
-                int nops = 0;
-                opt_collect_operands(in, ops, &nops);
-                bool uses = false;
-                for (int k = 0; k < nops; k++) if (ops[k] == d) { uses = true; break; }
-                if (!uses) continue;
+                if (!instr_uses_value(in, d)) continue;
 #define ESC_FOLLOW(v) do { IronLIR_ValueId _f = (v); \
                 if (_f != IRON_LIR_VALUE_INVALID && hmgeti(seen, _f) < 0) { \
                     hmput(seen, _f, true); arrput(work, _f); } } while (0)

@@ -1,0 +1,11 @@
+-- B7: the task writes a captured `var` the parent reads before the await.
+//iron:borrow
+func main() {
+    var n = 0
+    val t = spawn("writer") {
+        n = 7
+        return 1
+    }
+    println("{n}")
+    await t
+}

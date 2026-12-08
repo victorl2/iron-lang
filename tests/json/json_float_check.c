@@ -1,4 +1,4 @@
-/* json_float_check.c -- the json module's float formatter (Ryu, in
+/* json_float_check.c -- the json module's float formatter (in
  * iron_json.c) against a brute-force shortest round-trip search, over random
  * bit patterns, decimal-looking values and subnormals; and its number
  * parser (exact fast path, Eisel-Lemire, strtod) against strtod on random
@@ -92,11 +92,33 @@ int main(int argc, char **argv) {
         else if (mode == 2) { b = next() & 0x000FFFFFFFFFFFFFULL; memcpy(&v, &b, 8); } /* subnormals */
         else { v = (double)(next() % 1000000) * pow(10.0, (double)((int)(next() % 40) - 20)); }
         if (!isfinite(v) || v == 0.0) continue;
-        char storage[21], d2[32]; int e1, e2, n1, n2, count;
-        char *d1 = json_shortest(v, storage + 20, &count, &e1, &n1);
-        json_shortest_slow(v, d2, &e2, &n2);
-        if (strcmp(d1, d2) != 0 || e1 != e2 || n1 != n2) {
-            if (bad < 10) printf("MISMATCH %.17g ryu=%s e%d slow=%s e%d\n", v, d1, e1, d2, e2);
+        char got[48], want[48], digits[32];
+        int exponent, neg;
+        int count = json_shortest_slow(v, digits, &exponent, &neg);
+        char *out = want;
+        if (neg) *out++ = '-';
+        if (exponent < -7 || exponent >= 21) {
+            *out++ = digits[0];
+            if (count > 1) {
+                *out++ = '.';
+                memcpy(out, digits + 1, (size_t)count - 1);
+                out += count - 1;
+            }
+            snprintf(out, (size_t)(want + sizeof want - out), "e%+d", exponent);
+        } else if (exponent < 0) {
+            *out++ = '0';
+            *out++ = '.';
+            for (int j = -1; j > exponent; j--) *out++ = '0';
+            strcpy(out, digits);
+        } else {
+            for (int j = 0; j <= exponent; j++) *out++ = j < count ? digits[j] : '0';
+            *out++ = '.';
+            strcpy(out, count > exponent + 1 ? digits + exponent + 1 : "0");
+        }
+        size_t length = json_fmt_float(v, got);
+        got[length] = 0;
+        if (strcmp(got, want) != 0) {
+            if (bad < 10) printf("MISMATCH %.17g got=%s expected=%s\n", v, got, want);
             bad++;
         }
     }

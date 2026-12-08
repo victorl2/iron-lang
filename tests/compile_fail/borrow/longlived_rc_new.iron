@@ -1,0 +1,22 @@
+-- B4: an `rc` object built around a pointer to a local.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Ref {
+    val p: *P
+}
+
+//iron:borrow
+func make() -> Int {
+    val x = P(1)
+    val r = rc Ref(&x)
+    return r.p.hp
+}
+
+func main() {
+    println("{make()}")
+}

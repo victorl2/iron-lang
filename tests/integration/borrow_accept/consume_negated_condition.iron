@@ -1,0 +1,7 @@
+func observe(t: *Task[Int]) -> Bool { return true }
+func main() {
+    val t = spawn("worker") { return 4 }
+    val result = await t
+    while not true { println("{observe(t)}") }
+    println("{result}")
+}

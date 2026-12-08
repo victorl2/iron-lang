@@ -1,0 +1,254 @@
+-- Closures a call runs or keeps, narrowed variables and the other cases
+-- next to them: programs that stay within the rules.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+object FB {
+    val f: func()
+}
+
+object Buffer {
+    val id: Int
+}
+
+object Pending {
+    val handle: Task[Int]
+    val tag: Int
+}
+
+object Caller {
+    var cb: func() -> Int
+    init() {
+        self.cb = func() -> Int {
+            return 0
+        }
+    }
+    func on(f: func() -> Int) {
+        self.cb = f
+    }
+    func run(f: func() -> Int) -> Int {
+        return f()
+    }
+}
+
+interface Act {
+    func act(f: func())
+}
+
+object Quiet impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        self.n += 1
+    }
+}
+
+object B {
+    var s: String
+    init(s: String) {
+        self.s = s
+    }
+}
+
+object HB {
+    var p: ?*B
+    init() {
+        self.p = null
+    }
+}
+
+func look(h: *var HB, p: *B) -> Int {
+    return p.s.len()
+}
+
+func keep(h: *var HB, p: *B) {
+    h.p = p
+}
+
+-- Reads through its pointer only before it runs the closure.
+func read_then_run(p: *P, f: func()) -> Int {
+    val before = p.hp
+    f()
+    return before
+}
+
+-- Runs the closure on a path that does not come back to the pointer.
+func run_or_read(p: *P, f: func()) -> Int {
+    if p.hp > 100 {
+        f()
+        return 0
+    }
+    return p.hp
+}
+
+func start() -> Task[Int] {
+    val h = spawn("job") {
+        return 1
+    }
+    return h.take()
+}
+
+func seen(task: *Task[Int]) -> Int {
+    return 1
+}
+
+func callee_is_done_with_the_pointer() -> Int {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    val first = read_then_run(&h, func() {
+        a.reset()
+    })
+    val b = Arena(4096)
+    val k = heap(in: b) P(3)
+    return first + run_or_read(&k, func() {
+        b.reset()
+    })
+}
+
+-- Another arena than the one the receiver lives in.
+func closure_resets_another_arena() -> Int {
+    val a = Arena(4096)
+    val b = Arena(4096)
+    val h = heap(in: a) P(3)
+    val wipe = func() {
+        b.reset()
+    }
+    wipe()
+    return h.hp + read_then_run(&h, wipe)
+}
+
+-- The method never runs the closure, and another variable is assigned.
+func interface_is_left_alone() {
+    var x: Act = Quiet(7)
+    var y: Act = Quiet(8)
+    x.act(func() {
+        y = Quiet(1)
+    })
+    y.act(func() {
+        println("nothing is assigned")
+    })
+}
+
+-- The closure is returned, so the cell of `x` outlives the function.
+func cell_outlives_the_frame(h: *var Hub) -> FB {
+    var x = P(5)
+    h.p = &x
+    val f = func() {
+        x.hp += 1
+    }
+    return FB(f)
+}
+
+-- The address of the copy stays inside the closure.
+func copy_address_stays_inside() -> Int {
+    val x = P(5)
+    var total = 0
+    val f = func() {
+        val p = &x
+        total += p.hp
+    }
+    f()
+    return total
+}
+
+-- A call borrows the payload of a changeable optional for that call.
+-- A pointer the other call keeps refers to a stable binding.
+func narrowed_and_not_kept() -> Int {
+    var hub = HB()
+    var o: B? = B("some text")
+    var n = 0
+    if o != null {
+        n = look(&hub, o)
+        val stable = o
+        keep(&hub, stable)
+        val q = hub.p
+        if q != null {
+            n += q.s.len()
+        }
+    }
+    o = null
+    return n
+}
+
+func each_arena_its_own_save_point() -> Int {
+    val a = Arena(4096)
+    val b = Arena(4096)
+    val ma = a.save()
+    val mb = b.save()
+    val p = heap(in: a) P(1)
+    val n = p.hp
+    b.restore(mb)
+    a.restore(ma)
+    return n
+}
+
+-- The parameter holds the address of a local for a while, not at the end.
+func var_param_reassigned(var out: ?*P, from: *P) -> Int {
+    var x = P(1)
+    out = &x
+    val n = x.hp
+    out = from
+    return n
+}
+
+-- Used after the `await`: another field, and the other element.
+func handles_in_places() -> Int {
+    val last = Pending(start(), 4)
+    val a = await last.handle
+    val jobs = [start(), start()]
+    val b = await jobs[0]
+    return a + b + last.tag + jobs.len()
+}
+
+-- Another element than the one that was awaited, and the same expression
+-- after its local changed.
+func computed_indices() -> Int {
+    val jobs = [start(), start()]
+    var i = 0
+    val a = await jobs[i + 1]
+    val first = seen(jobs[i])
+    i = i - 1
+    val again = seen(jobs[i + 1])
+    return a + first + again
+}
+
+-- The keeper is not used after the `free`; the other callee only runs it.
+func closure_kept_while_needed() -> Int {
+    val buf = heap Buffer(5)
+    var hub = Caller()
+    val n = hub.run(func() -> Int {
+        return buf.id
+    })
+    hub.on(func() -> Int {
+        return buf.id
+    })
+    val m = hub.cb()
+    free buf
+    return n + m
+}
+
+func main() {
+    var hub = Hub()
+    val b = cell_outlives_the_frame(&hub)
+    b.f()
+    var slot: ?*P = null
+    var y = P(2)
+    println("{callee_is_done_with_the_pointer()} {closure_resets_another_arena()}")
+    interface_is_left_alone()
+    println("{copy_address_stays_inside()} {narrowed_and_not_kept()}")
+    println("{each_arena_its_own_save_point()} {var_param_reassigned(slot, &y)}")
+    println("{handles_in_places()} {closure_kept_while_needed()} {computed_indices()}")
+}

@@ -1,0 +1,1 @@
+error[E0376]: `a` still borrows from `b` when its `drop` block runs, and `b` is destroyed first

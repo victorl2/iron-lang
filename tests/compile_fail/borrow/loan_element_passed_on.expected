@@ -1,0 +1,1 @@
+error[E0376]: the pointer this call returns points to an element of `ps`, which was lent to that call only

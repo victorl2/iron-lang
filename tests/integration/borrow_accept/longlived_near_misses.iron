@@ -1,0 +1,89 @@
+-- B4: long-lived places given pointers to globals, values and handles.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+var origin: P = P(0)
+var saved: ?*P = null
+var all: [*P] = []
+var hooks: [func() -> Int] = []
+
+func keep(p: *P) {
+    saved = p
+}
+
+func attach(h: rc Hub, p: *P) {
+    h.p = p
+}
+
+func each(var ps: [P], f: func(*P)) {
+    var i = 0
+    while i < ps.len() {
+        f(&ps[i])
+        i += 1
+    }
+}
+
+func total(p: *P, f: func(*P) -> Int) -> Int {
+    return f(p)
+}
+
+object Ref {
+    val p: *P
+}
+
+func apply(f: func()) {
+    f()
+}
+
+func main() {
+    -- A pointer to a global may be kept anywhere.
+    saved = &origin
+    all.push(&origin)
+    keep(&origin)
+    val h = rc Hub()
+    h.p = &origin
+    attach(h, &origin)
+    val r = rc Ref(&origin)
+    val g = &origin
+    hooks.push(func() -> Int {
+        return g.hp
+    })
+    -- A pointer read back out of a long-lived place is free to use.
+    val back = saved
+    if back != null {
+        println("{back.hp} {r.p.hp}")
+    }
+    -- A local may be lent to a callee that only uses it, and to a function
+    -- value the callee was given.
+    val x = P(7)
+    var ps = [P(1), P(2)]
+    var sum = 0
+    each(ps, func(p: *P) {
+        sum += p.hp
+    })
+    println("{sum} {total(&x, func(p: *P) -> Int { return p.hp })}")
+    -- A closure that holds a pointer to a local, given to a callee that
+    -- only calls it.
+    val px = &x
+    apply(func() {
+        sum += px.hp
+    })
+    -- A local object may hold a pointer to another local.
+    var hub = Hub()
+    hub.p = &x
+    val q = hub.p
+    if q != null {
+        println("{q.hp} {all.len()} {hooks.len()}")
+    }
+}

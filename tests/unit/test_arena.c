@@ -71,8 +71,18 @@ static void test_arena_alloc_macro(void) {
     iron_arena_free(&a);
 }
 
+static void test_unrepresentable_chunk_preserves_the_arena(void) {
+    Iron_Arena a = iron_arena_create(64);
+    TEST_ASSERT_NOT_NULL(iron_arena_alloc(&a, 8, 1));
+    TEST_ASSERT_NULL(iron_arena_alloc(&a, SIZE_MAX, 8));
+    TEST_ASSERT_EQUAL_UINT(8, a.used);
+    TEST_ASSERT_NOT_NULL(iron_arena_alloc(&a, 8, 1));
+    iron_arena_free(&a);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_unrepresentable_chunk_preserves_the_arena);
     RUN_TEST(test_arena_create_and_free);
     RUN_TEST(test_arena_alloc_returns_aligned_pointer);
     RUN_TEST(test_arena_strdup_copies_string);

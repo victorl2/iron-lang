@@ -6358,7 +6358,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             const char     *iface_name;
             const char     *impl;
             bool            indirect;
-            bool            is_place;   /* a field or element, not a binding's slot */
         } ifw[16];
         int ifw_count = 0;
         if (instr->call.args_by_addr && ctx->iface_reg) {
@@ -6384,14 +6383,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Instr *slot_in = (sv != IRON_LIR_VALUE_INVALID &&
                                           sv < (IronLIR_ValueId)arrlen(fn->value_table))
                                          ? fn->value_table[sv] : NULL;
-                if (!slot_in || emit_vid_global_slot(fn, sv)) continue;
+                if (!slot_in) continue;
                 /* The source is a binding's slot, or a place: a `var` field
                  * or an element holding the concrete object (`run(h.game)`,
                  * `run(gs[i])`), read and written back in its own storage
                  * (#731). */
-                bool is_place = slot_in->kind != IRON_LIR_ALLOCA;
-                Iron_Type *src_t = is_place ? emit_get_value_type(fn, sv)
-                                            : slot_in->alloca.alloc_type;
+                Iron_Type *src_t = slot_in->kind == IRON_LIR_ALLOCA
+                                   ? slot_in->alloca.alloc_type : emit_get_value_type(fn, sv);
                 if (!src_t || src_t->kind != IRON_TYPE_OBJECT ||
                     !src_t->object.decl || !src_t->object.decl->name) continue;
                 const char *iface_c = emit_mangle_name(pt->interface.decl->name, ctx->arena);
@@ -6404,13 +6402,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "%s _ifw%d_%d = %s_from_%s(",
                                     iface_c, (int)instr->id, i, iface_c,
                                     emit_c_user_identifier(impl, ctx->arena));
-                if (is_place) {
-                    iron_strbuf_appendf(sb, "*(");
-                    emit_receiver_addr(sb, fn, ctx, sv, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ")");
-                } else {
-                    emit_val(sb, sv);
-                }
+                iron_strbuf_appendf(sb, "*(");
+                emit_receiver_addr(sb, fn, ctx, sv, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ")");
                 iron_strbuf_appendf(sb, ");\n");
                 ifw[ifw_count].arg_index  = i;
                 ifw[ifw_count].slot       = sv;
@@ -6418,7 +6412,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 ifw[ifw_count].iface_name = pt->interface.decl->name;
                 ifw[ifw_count].impl       = impl;
                 ifw[ifw_count].indirect   = indirect;
-                ifw[ifw_count].is_place   = is_place;
                 ifw_count++;
             }
         }
@@ -8234,13 +8227,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_c_user_identifier(ifw[k].impl, ctx->arena),
                 ifw[k].iface_name, ifw[k].impl);
             emit_indent(sb, ind);
-            if (ifw[k].is_place) {
-                iron_strbuf_appendf(sb, "*(");
-                emit_receiver_addr(sb, fn, ctx, ifw[k].slot, ctx->current_block_id);
-                iron_strbuf_appendf(sb, ")");
-            } else {
-                emit_val(sb, ifw[k].slot);
-            }
+            iron_strbuf_appendf(sb, "*(");
+            emit_receiver_addr(sb, fn, ctx, ifw[k].slot, ctx->current_block_id);
+            iron_strbuf_appendf(sb, ")");
             iron_strbuf_appendf(sb, " = %s_ifw%d_%d.data.%s;\n",
                 ifw[k].indirect ? "*" : "", (int)instr->id, ifw[k].arg_index,
                 emit_c_user_identifier(ifw[k].impl, ctx->arena));
@@ -9619,7 +9608,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_StrBuf obj_drops = iron_strbuf_create(64);
                 for (int ci = 0; ci < cap_count; ci++) {
                     if (cap_meta[ci].is_mutable) continue;
-                    if (cap_meta[ci].is_borrowed) continue;  /* the binding drops it (#512) */
+                    if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                     Iron_Type *ct = cap_meta[ci].type;
                     if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
                                  ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||
@@ -9803,7 +9792,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 /* A captured val object (interface, vector, optional) is a
                  * copy the env owns: fix it up like any other copy (#257). */
-                if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed && cap_meta[ci].type &&
+                if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
+                        !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                     (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
                      cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
                      cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
@@ -9884,24 +9874,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (!env_type) iron_oom_abort("emit_c.c:emit_instr SPAWN env_type");
             iron_strbuf_free(&env_type_sb);
 
-            /* Emit env struct typedef (deduplicated) */
-            if (shgeti(ctx->mono_registry, (char *)env_type) < 0) {
-                shput(ctx->mono_registry, (char *)env_type, true);
-                iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct {\n");
-                for (int ci = 0; ci < cap_count; ci++) {
-                    const char *field_type = cap_meta[ci].type
-                                             ? emit_type_to_c(cap_meta[ci].type, ctx)
-                                             : "void*";
-                    if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
-                        iron_strbuf_appendf(&ctx->struct_bodies,
-                            "    %s *%s;\n", field_type, cap_c_name(cap_meta[ci].name, ctx));
-                    } else {
-                        iron_strbuf_appendf(&ctx->struct_bodies,
-                            "    %s %s;\n", field_type, cap_c_name(cap_meta[ci].name, ctx));
-                    }
-                }
-                iron_strbuf_appendf(&ctx->struct_bodies, "} %s;\n\n", env_type);
-            }
+            emit_closure_env_typedef(ctx, env_type, cap_meta, cap_count);
         }
 
         if (instr->type && instr->type->kind != IRON_TYPE_VOID) {
@@ -9946,7 +9919,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             Iron_StrBuf spawn_obj_drops = iron_strbuf_create(64);
             for (int ci = 0; cap_meta && ci < cap_count; ci++) {
                 if (cap_meta[ci].is_mutable) continue;
-                if (cap_meta[ci].is_borrowed) continue;  /* the binding drops it (#512) */
+                if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                 Iron_Type *ct = cap_meta[ci].type;
                 if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
                              ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||
@@ -10049,7 +10022,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                             instr->id, cap_c_name(cap_meta[ci].name, ctx));
                     }
                     /* A captured val object is the env's own copy (#262). */
-                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
+                        !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
                          cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
                          cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
@@ -10131,7 +10105,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                             instr->id, cap_c_name(cap_meta[ci].name, ctx));
                     }
                     /* A captured val object is the env's own copy (#262). */
-                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
+                        !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
                          cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
                          cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
@@ -10162,7 +10137,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_spawn_env_string_releases(&ff_drops, ctx, cap_meta, cap_count);
                     for (int ci = 0; ci < cap_count; ci++) {
                         if (cap_meta[ci].is_mutable) continue;
-                        if (cap_meta[ci].is_borrowed) continue;  /* the binding drops it (#512) */
+                        if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                         Iron_Type *ct = cap_meta[ci].type;
                         if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
                                      ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||

@@ -1,0 +1,61 @@
+-- Correct programs near the end of a captured `var`'s cell: the pointer is
+-- used while the block lasts, or a closure that holds the cell is kept
+-- past the block, so the cell lives on with it.
+object P {
+    val hp: Int
+}
+
+object Keep {
+    val run: func()
+}
+
+func inside_block() -> Int {
+    var n = 0
+    {
+        var x = P(5)
+        val f = func() {
+            x = P(6)
+        }
+        f()
+        val q = &x
+        n = q.hp
+    }
+    return n
+}
+
+func kept_past_block() -> Int {
+    var q: ?*P = null
+    var keep = Keep(func() {})
+    {
+        var x = P(7)
+        val f = func() {
+            x = P(8)
+        }
+        keep = Keep(f)
+        q = &x
+    }
+    keep.run()
+    if q != null {
+        return q.hp
+    }
+    return 0
+}
+
+func replaced_before_use() -> Int {
+    val outer = P(9)
+    var q: *P = &outer
+    {
+        var x = P(1)
+        val f = func() {
+            x = P(2)
+        }
+        f()
+        q = &x
+        q = &outer
+    }
+    return q.hp
+}
+
+func main() {
+    println("{inside_block()} {kept_past_block()} {replaced_before_use()}")
+}

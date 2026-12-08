@@ -1,0 +1,26 @@
+-- B1: a pointer to a local stored in what a pointer parameter points to,
+-- which is the caller's and outlives the local.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func fill_hub(h: *var Hub) {
+    val x = P(1)
+    h.p = &x
+}
+
+func main() {
+    var hub = Hub()
+    fill_hub(&hub)
+}

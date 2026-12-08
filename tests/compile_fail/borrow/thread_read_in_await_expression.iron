@@ -1,0 +1,12 @@
+-- Interpolation reads from left to right. The join follows the first read.
+//iron:borrow
+func probe() {
+    var n = 0
+    val t = spawn("writer") {
+        n = 7
+        return 1
+    }
+    println("{n} {await t}")
+}
+
+func main() {}

@@ -1,0 +1,10 @@
+-- B7: the parent writes a `var` the running task reads.
+//iron:borrow
+func main() {
+    var n = 0
+    val t = spawn("reader") {
+        return n + 1
+    }
+    n = 5
+    println("{await t}")
+}

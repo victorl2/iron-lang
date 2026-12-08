@@ -1,0 +1,16 @@
+-- B3: the loop body changes the list through a lambda its callee runs.
+-- E0346 does not look inside a lambda.
+func apply(f: func()) {
+    f()
+}
+
+//iron:borrow
+func main() {
+    var xs = [1, 2, 3]
+    for x in xs {
+        apply(func() {
+            xs.push(x)
+        })
+    }
+    println("{xs.len()}")
+}

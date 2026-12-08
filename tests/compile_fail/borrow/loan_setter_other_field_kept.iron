@@ -1,0 +1,36 @@
+-- B1: a setter of one of two fields that can hold a pointer replaces only
+-- that field, so nothing is claimed about what the receiver held: `pair`
+-- still borrows from `inner`, which `set_b` stored.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Pair {
+    var a: *P
+    var b: *P
+    init(a: *P, b: *P) {
+        self.a = a
+        self.b = b
+    }
+    func set_a(p: *P) {
+        self.a = p
+    }
+    func set_b(p: *P) {
+        self.b = p
+    }
+}
+
+//iron:borrow
+func main() {
+    val outer = P(1)
+    var pair = Pair(&outer, &outer)
+    if true {
+        val inner = P(2)
+        pair.set_b(&inner)
+        pair.set_a(&outer)
+    }
+    println("{pair.b.hp}")
+}

@@ -1,0 +1,40 @@
+# Stamps of the standard library, per module (#968). Written by
+#   tests/integration/borrow_stdlib_gate.py IRONC tests src/stdlib --update
+# and checked by the ctest test_borrow_stdlib_gate. `exclude` lines are
+# written by hand: a module no fixture reports, and why.
+module arena.iron verified=0 vouched=0 foreign=7
+module atomic.iron verified=12 vouched=0 foreign=8
+module box.iron verified=0 vouched=0 foreign=6
+module channel.iron verified=0 vouched=0 foreign=4
+module concurrency.iron verified=0 vouched=2 foreign=2
+module crypto.iron verified=36 vouched=0 foreign=26
+module encoding.iron verified=0 vouched=0 foreign=9
+module filehandle.iron verified=0 vouched=0 foreign=3
+module float.iron verified=0 vouched=0 foreign=1
+module hint.iron verified=0 vouched=0 foreign=2
+module http.iron verified=12 vouched=0 foreign=54
+module int.iron verified=0 vouched=0 foreign=2
+module io.iron verified=0 vouched=0 foreign=29
+module json.iron verified=188 vouched=0 foreign=39
+module kernels/http_head.iron verified=11 vouched=0 foreign=0
+module kernels/json.iron verified=9 vouched=0 foreign=0
+module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
+module list.iron verified=0 vouched=0 foreign=5
+module log.iron verified=0 vouched=0 foreign=5
+module math.iron verified=0 vouched=0 foreign=21
+module mutex.iron verified=0 vouched=0 foreign=6
+module mysql.iron verified=100 vouched=0 foreign=51
+module net.iron verified=0 vouched=0 foreign=18
+module os.iron verified=1 vouched=0 foreign=8
+module rawptr.iron verified=0 vouched=0 foreign=1
+module raylib.iron verified=29 vouched=0 foreign=709
+module rwlock.iron verified=0 vouched=0 foreign=9
+module string.iron verified=2 vouched=0 foreign=27
+module time.iron verified=5 vouched=0 foreign=11
+module url.iron verified=29 vouched=0 foreign=0
+module websocket.iron verified=0 vouched=0 foreign=19
+vouched concurrency.iron Pool.drop
+vouched concurrency.iron Pool.init
+exclude hashable.iron | declares the Hashable interface only: its two methods have no body and no stub
+exclude map.iron | declares the Map object only: its methods are resolved by name in the compiler
+exclude set.iron | declares the Set object only: its methods are resolved by name in the compiler

@@ -1,0 +1,12 @@
+-- B2: `defer free` and an explicit `free` of the same binding.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    defer free buf
+    println("{buf.id}")
+    free buf
+}

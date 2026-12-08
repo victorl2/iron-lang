@@ -1,0 +1,25 @@
+-- B7: a task calls a helper that, two calls down, writes a global.
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func record() {
+    count_one()
+}
+
+func handle() {
+    record()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        handle()
+        return 0
+    }
+    handle()
+    await t
+    println("{served}")
+}

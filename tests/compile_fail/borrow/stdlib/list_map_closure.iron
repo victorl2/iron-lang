@@ -1,0 +1,17 @@
+-- [T].map is declared `self>result, f>result`: the list it returns carries
+-- what the closure carries.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func picks() -> [*P] {
+    val a = P(1)
+    val pa = &a
+    val ns = [1, 2]
+    return ns.map(func(n: Int) -> *P { return pa })
+}
+
+func main() {
+    println("{picks()[0].hp}")
+}

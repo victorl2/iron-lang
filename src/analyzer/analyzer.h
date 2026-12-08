@@ -48,6 +48,9 @@ typedef struct {
      * input, this mirrors the input pointer. For iron_analyze_buffer,
      * which owns the parse, it is the freshly-parsed root. */
     Iron_Program *program;
+    /* The borrow checker's stamp for every function (analyzer/borrow.h).
+     * Arena-owned; NULL when analysis stopped before that pass. */
+    struct Iron_BorrowResult *borrow;
 } Iron_AnalyzeResult;
 
 /* Run the complete semantic analysis pipeline on the given program:

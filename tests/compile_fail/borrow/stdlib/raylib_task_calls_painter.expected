@@ -1,0 +1,1 @@
+error[E0380]: task `renderer` calls `frame`, which must run on the main thread (it calls `Draw.begin`)

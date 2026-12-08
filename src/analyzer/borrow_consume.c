@@ -1,0 +1,989 @@
+/* B2: a consumed binding is not used again
+ * (docs/plans/2026-12-05-borrow-checker-design.md, "Rules").
+ *
+ * `free x` ends the value a local binding holds. Until the binding is
+ * assigned again, any use of it is a use after free, and a second free is
+ * a double free. `await h` and `h.take()` end a task handle the same way.
+ * Each binding is in one of three states at each point: usable, consumed
+ * (on every path here), or maybe consumed (on some path).
+ *
+ * A task handle is the only value Iron moves out of a named binding: every
+ * other transfer of a `nocopy` value is a copy and already E0286, and
+ * `take()` on a list, a map or a set leaves it empty and usable. A second
+ * `await` or `take()` of a handle stays E0325 (concurrency.c), reported on
+ * every build; this rule adds the other uses of a consumed handle.
+ *
+ * `b.free()` leaves a Box null: testing it and freeing it again are
+ * defined, so the one use reported is `b.unwrap()`, which always panics.
+ * The Box can also be a global or a field (`g.free()`, `p.cell.free()`).
+ * Other code can reach those, so what is known about them is dropped at
+ * every call and at every write through a field or an index, and they are
+ * not followed in a function that starts a task.
+ *
+ * A closure that mentions a binding may run later. Freeing the binding is
+ * reported when the closure can still run: it was returned or stored, its
+ * binding is passed on, or its binding is called later. A lambda written
+ * directly as an argument is taken to run only during that call. A spawned
+ * body can run until its task was awaited on every path.
+ *
+ * A task handle can also sit in a field or in an element of a list
+ * (`await last.handle`, `await jobs[i]`). Such a place is followed like a
+ * Box in a field; a second `await` or `take()` under the same name is
+ * E0325 here too. An element is followed when its
+ * index is an integer literal, a local binding, a field of a local value
+ * that no closure mentions and whose address is not taken (`cfg.at`), or
+ * `+`, `-`, `*` over those (`jobs[i + 1]`), and is forgotten when a
+ * binding it names gets a new value, and, for a field, when a field of
+ * that local is written or a call names the local. When the place is inside a local value
+ * that no closure mentions and whose address is never taken, only a call
+ * or a write that names that local can change it, so it is kept across the
+ * others, and across a `spawn`.
+ *
+ * A lambda written as an argument runs during the call unless the callee
+ * keeps it: its summary (borrow_summary.h) says whether the parameter
+ * escapes, is kept in another argument or in the receiver, or comes back
+ * in the result. The lambda can then run for as long as the keeper is
+ * used.
+ *
+ * A client of the flow engine (borrow_flow.h). What it does not follow,
+ * and so does not report: an element whose index is computed by anything
+ * but that arithmetic over literals, locals and their fields, a handle
+ * returned by a call, and a lambda kept by a function value or by a
+ * callee without a summary. */
+
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_summary.h"
+#include "analyzer/types.h"
+#include "lexer/lexer.h"
+#include "vendor/stb_ds.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { const Iron_Node *key; char value; } NodeSet;
+typedef struct { const Iron_Node *key; int value; } NodeIndex;
+typedef struct { const Iron_Node *key; const Iron_Node *value; } NodeNode;
+
+typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE } Kind;
+
+/* A consuming operation found by the scan. */
+typedef struct { const Iron_Node *node; const Iron_Node *operand; Kind kind; } Site;
+
+/* Something consumed that is not a local binding: a global, or a field
+ * path. It takes a bit after those of the bindings. */
+typedef struct {
+    Iron_FlowPlace   place;
+    const char      *name;
+    const Iron_Node *index;   /* the index of its one element step, or NULL */
+    bool             local;   /* inside a local that only code naming it can change */
+} Slot;
+
+typedef struct {
+    Iron_BorrowFunc   *fn;
+    Iron_Arena        *arena;
+    Iron_DiagList     *diags;
+    Iron_FlowBindings *table;
+    int                locals;      /* bindings; the slots follow */
+    Slot              *slots;       /* stb_ds */
+    Site              *sites;       /* stb_ds */
+    bool               concurrent;  /* the function starts a task */
+    NodeIndex         *spawn_decl;  /* spawn -> the handle it declares itself */
+    int                words;
+    const Iron_Node  **site;        /* per binding: where it was last consumed */
+    const Iron_Node  **capturer;    /* per binding: the closure that mentions it */
+    uint64_t          *reported;    /* per binding: one report is enough */
+    NodeSet           *operands;    /* the `x` of `free x`, `x.free()`, `await x` */
+    NodeSet           *unwrapped;   /* the `b` of `b.unwrap()` */
+    NodeSet           *arg_lambdas; /* lambdas written as a call argument */
+    NodeSet           *callees;     /* identifiers in callee position */
+    Iron_Node        **pending;     /* stb_ds: spawns whose body is analyzed on its own */
+    NodeIndex         *holder_of;   /* lambda -> the binding it was given to */
+    NodeNode          *stmt_of;     /* consuming node -> the statement it is in */
+    uint64_t          *escapes;     /* per binding: used other than by calling it */
+    const Iron_Node  **parents;     /* stb_ds stack, while scanning */
+    Iron_Node         *root;
+    Iron_FlowLiveness *live;        /* computed when first needed */
+    bool               live_failed; /* it could not be computed: nothing is proved */
+    const _Atomic bool *cancel;
+    const Iron_BorrowSummaries *summaries;
+    NodeNode          *lambda_call; /* a lambda written as an argument -> the call */
+    uint64_t          *shared;      /* per binding: a closure mentions it, or `&` is taken of it */
+} Consume;
+
+/* The state: sets of bindings, one after the other. AWAITED: a task
+ * handle that was awaited on every path, so its task has ended. */
+enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, SETS = 4 };
+
+static uint64_t *set_of(const Consume *c, void *state, int which) {
+    return (uint64_t *)state + (size_t)which * (size_t)c->words;
+}
+static bool test(const uint64_t *s, int i) { return (s[i / 64] >> (i % 64)) & 1; }
+static void set(uint64_t *s, int i) { s[i / 64] |= (uint64_t)1 << (i % 64); }
+static void clear(uint64_t *s, int i) { s[i / 64] &= ~((uint64_t)1 << (i % 64)); }
+
+static void cs_init(Iron_Flow *f, void *state) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    memset(state, 0, sizeof(uint64_t) * (size_t)c->words * SETS);
+}
+
+static void cs_copy(Iron_Flow *f, void *dst, const void *src) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    memcpy(dst, src, sizeof(uint64_t) * (size_t)c->words * SETS);
+}
+
+static bool cs_join(Iron_Flow *f, void *dst, const void *src) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    bool changed = false;
+    for (int which = 0; which < SETS; which++) {
+        uint64_t *d = set_of(c, dst, which);
+        const uint64_t *s = set_of(c, (void *)src, which);
+        for (int i = 0; i < c->words; i++) {
+            /* Consumed on every path only if it is on both. */
+            uint64_t next = which == ALL || which == AWAITED ? (d[i] & s[i]) : (d[i] | s[i]);
+            if (next != d[i]) { d[i] = next; changed = true; }
+        }
+    }
+    return changed;
+}
+
+static bool is_box_method(const Iron_Node *n, const char *method) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (!mc->method || strcmp(mc->method, method) != 0 || mc->arg_count != 0) return false;
+    if (!mc->object) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    return strcmp(t->object.decl->name, "Box") == 0;
+}
+
+static bool inside(const Iron_Node *inner, const Iron_Node *outer) {
+    if (!inner || !outer) return false;
+    Iron_Span a = inner->span, b = outer->span;
+    if (a.line < b.line || (a.line == b.line && a.col < b.col)) return false;
+    if (a.end_line > b.end_line || (a.end_line == b.end_line && a.end_col > b.end_col)) return false;
+    return true;
+}
+
+/* A name, or a field or an element reached from one. */
+static bool is_handle_place(const Iron_Node *x) {
+    return x && (x->kind == IRON_NODE_IDENT || x->kind == IRON_NODE_FIELD_ACCESS ||
+                 x->kind == IRON_NODE_INDEX);
+}
+
+/* The operand a node consumes, or NULL when it consumes nothing. */
+static const Iron_Node *consumed_operand(const Iron_Node *n, Kind *kind) {
+    const Iron_Node *x = NULL;
+    if (n->kind == IRON_NODE_FREE) {
+        x = ((const Iron_FreeStmt *)n)->expr;
+        *kind = K_FREE;
+        return x && x->kind == IRON_NODE_IDENT ? x : NULL;
+    }
+    if (n->kind == IRON_NODE_AWAIT) {
+        x = ((const Iron_AwaitExpr *)n)->handle;
+        *kind = K_AWAIT;
+        return is_handle_place(x) ? x : NULL;
+    }
+    if (n->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (mc->is_task_take) {
+        *kind = K_MOVE;
+        return is_handle_place(mc->object) ? mc->object : NULL;
+    }
+    if (is_box_method(n, "free")) {
+        *kind = K_BOX;
+        return mc->object;
+    }
+    return NULL;
+}
+
+static Kind kind_of(const Iron_Node *site) {
+    if (site && site->kind == IRON_NODE_AWAIT) return K_AWAIT;
+    if (site && site->kind == IRON_NODE_METHOD_CALL &&
+        ((const Iron_MethodCallExpr *)site)->is_task_take)
+        return K_MOVE;
+    return site && site->kind == IRON_NODE_FREE ? K_FREE : K_BOX;
+}
+
+static bool place_eq(const Iron_FlowPlace *a, const Iron_FlowPlace *b) {
+    return a->depth == b->depth && iron_flow_place_is_prefix(a, b);
+}
+
+/* A place this rule can follow as a slot: every step is a field. */
+static bool slot_place(const Iron_Node *x, Iron_FlowPlace *out) {
+    if (!iron_flow_place_of(x, out) || out->truncated || !out->root.decl || !out->root.name)
+        return false;
+    for (int i = 0; i < out->depth; i++)
+        if (out->path[i] == IRON_FLOW_ELEMENTS) return false;
+    return true;
+}
+
+/* The index expression on the way to `x`, NULL when there is none; `many`
+ * when there is more than one. */
+static const Iron_Node *index_step(const Iron_Node *x, bool *many) {
+    const Iron_Node *found = NULL;
+    *many = false;
+    while (x && (x->kind == IRON_NODE_FIELD_ACCESS || x->kind == IRON_NODE_INDEX)) {
+        if (x->kind == IRON_NODE_INDEX) {
+            if (found) *many = true;
+            found = ((const Iron_IndexExpr *)x)->index;
+            x = ((const Iron_IndexExpr *)x)->object;
+        } else {
+            x = ((const Iron_FieldAccess *)x)->object;
+        }
+    }
+    return found;
+}
+
+/* `a + b`, `a - b`, `a * b`: arithmetic that has one value for the same
+ * operands. */
+static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
+    if (index->kind != IRON_NODE_BINARY) return NULL;
+    const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)index;
+    if (b->is_string_concat || !b->left || !b->right) return NULL;
+    return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR) ? b : NULL;
+}
+
+/* The local a field read `cfg.at` (or `cfg.pos.at`) is in, when every
+ * step stays inside that local's own storage and the local is a `val` or
+ * a `var` of this function: only code that names it can change the field
+ * (forget_slots). NULL otherwise. */
+static const Iron_Node *index_field_root(const Iron_Node *index) {
+    const Iron_Node *e = index;
+    if (!e || e->kind != IRON_NODE_FIELD_ACCESS) return NULL;
+    while (e && e->kind == IRON_NODE_FIELD_ACCESS) {
+        if (!((const Iron_FieldAccess *)e)->field) return NULL;
+        e = ((const Iron_FieldAccess *)e)->object;
+        const Iron_Type *t = e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+        if (!t || (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE)) return NULL;
+    }
+    if (!e || e->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *d = iron_flow_ident_binding(e).decl;
+    return d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) ? e : NULL;
+}
+
+/* An index this rule can tell from another: an integer literal, a local
+ * binding that no closure can change, a field of a local value that no
+ * closure mentions and whose address is not taken, or arithmetic over
+ * those. */
+static bool index_known(const Consume *c, const Iron_Node *index) {
+    if (!index) return false;
+    if (index->kind == IRON_NODE_INT_LIT) return ((const Iron_IntLit *)index)->value != NULL;
+    const Iron_BinaryExpr *arith = index_arith(index);
+    if (arith) return index_known(c, arith->left) && index_known(c, arith->right);
+    if (index->kind == IRON_NODE_FIELD_ACCESS) {
+        index = index_field_root(index);
+        if (!index) return false;
+    }
+    if (index->kind != IRON_NODE_IDENT) return false;
+    int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(index));
+    return idx >= 0 && !(c->shared && test(c->shared, idx));
+}
+
+/* Do the two surely name the same element (or are both absent)? */
+static bool same_index(const Iron_Node *a, const Iron_Node *b) {
+    if (!a || !b) return a == b;
+    if (a->kind != b->kind) return false;
+    if (a->kind == IRON_NODE_INT_LIT) {
+        const char *x = ((const Iron_IntLit *)a)->value, *y = ((const Iron_IntLit *)b)->value;
+        return x && y && strcmp(x, y) == 0;
+    }
+    const Iron_BinaryExpr *p = index_arith(a), *q = index_arith(b);
+    if (p || q)
+        return p && q && p->op == q->op && same_index(p->left, q->left) &&
+               same_index(p->right, q->right);
+    if (a->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *p = (const Iron_FieldAccess *)a, *q = (const Iron_FieldAccess *)b;
+        return p->field && q->field && strcmp(p->field, q->field) == 0 &&
+               same_index(p->object, q->object);
+    }
+    if (a->kind != IRON_NODE_IDENT) return false;
+    Iron_FlowBinding x = iron_flow_ident_binding(a), y = iron_flow_ident_binding(b);
+    return x.decl && iron_flow_binding_eq(x, y);
+}
+
+/* A place a task handle can be followed in: fields, and at most one
+ * element whose index is known. */
+static bool handle_place(const Consume *c, const Iron_Node *x, Iron_FlowPlace *out,
+                         const Iron_Node **index) {
+    if (!iron_flow_place_of(x, out) || out->truncated || !out->root.decl || !out->root.name)
+        return false;
+    bool many;
+    *index = index_step(x, &many);
+    return !many && (!*index || index_known(c, *index));
+}
+
+/* The bit of what `x` names when it is consumed: a local binding, a slot,
+ * or -1. */
+static int target_index(const Consume *c, const Iron_Node *x) {
+    if (!x) return -1;
+    if (x->kind == IRON_NODE_IDENT) {
+        int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(x));
+        if (idx >= 0) return idx;
+    }
+    if (arrlen(c->slots) == 0) return -1;
+    Iron_FlowPlace pl;
+    const Iron_Node *index;
+    if (!handle_place(c, x, &pl, &index)) return -1;
+    for (int i = 0; i < (int)arrlen(c->slots); i++)
+        if (place_eq(&c->slots[i].place, &pl) && same_index(c->slots[i].index, index))
+            return c->locals + i;
+    return -1;
+}
+
+static const char *name_of(const Consume *c, int idx) {
+    return idx < c->locals ? iron_flow_binding_at(c->table, idx).name
+                           : c->slots[idx - c->locals].name;
+}
+
+static void forget(Consume *c, void *state, int idx) {
+    for (int which = 0; which < SETS; which++) clear(set_of(c, state, which), idx);
+}
+
+typedef struct { Iron_FlowBinding binding; bool found; } Mention;
+
+static bool mention_visit(Iron_Visitor *v, Iron_Node *n) {
+    Mention *m = (Mention *)v->ctx;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_binding_eq(iron_flow_ident_binding(n), m->binding))
+        m->found = true;
+    return !m->found;
+}
+
+static bool mentions(const Iron_Node *e, Iron_FlowBinding binding) {
+    Mention m = { binding, false };
+    Iron_Visitor v = { &m, mention_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return m.found;
+}
+
+/* A built-in observation cannot replace a slot of its receiver. Any
+ * nested calls in the arguments have already run through cs_expr. */
+static bool reads_local_list(const Consume *c, const Iron_Node *by, Iron_FlowBinding root) {
+    if (!by || by->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)by;
+    if (!mc->object || mc->object->kind != IRON_NODE_IDENT || !mc->method ||
+        !iron_flow_binding_eq(iron_flow_ident_binding(mc->object), root)) return false;
+    const Iron_Type *t = ((const Iron_Ident *)mc->object)->resolved_type;
+    if (!t || t->kind != IRON_TYPE_ARRAY || !c->summaries ||
+        iron_borrow_method_decl(c->summaries, "__Array", mc->method)) return false;
+    static const char *const reads[] = { "len", "is_empty", "capacity", "get", "get_unchecked",
+                                         "contains", "copy", NULL };
+    for (int i = 0; reads[i]; i++)
+        if (strcmp(mc->method, reads[i]) == 0) return true;
+    return false;
+}
+
+/* Does `by`, a call or a place written, name a local whose field is part
+ * of `index`? Writing a field, or calling a method on the local or passing
+ * it, may change the field, and with it which element the index names. */
+static bool index_fields_named(const Iron_Node *index, const Iron_Node *by) {
+    if (!index || !by) return false;
+    const Iron_BinaryExpr *arith = index_arith(index);
+    if (arith) return index_fields_named(arith->left, by) || index_fields_named(arith->right, by);
+    const Iron_Node *root = index_field_root(index);
+    return root && mentions(by, iron_flow_ident_binding(root));
+}
+
+/* Other code may have given the slots a new value: `by` is the call that
+ * ran or the place that was written (NULL: anything). A slot inside a
+ * local of its own changes only through code that names the local, and
+ * not through a call that cannot write it. */
+static void forget_slots(Consume *c, void *state, const Iron_Node *by) {
+    for (int i = 0; i < (int)arrlen(c->slots); i++) {
+        Iron_FlowBinding root = c->slots[i].place.root;
+        if (!by || !c->slots[i].local ||
+            (mentions(by, root) && !reads_local_list(c, by, root)) ||
+            index_fields_named(c->slots[i].index, by))
+            forget(c, state, c->locals + i);
+    }
+}
+
+/* `root` got a new value, and with it everything under it and every
+ * element it is the index of. */
+static void forget_slots_of(Consume *c, void *state, Iron_FlowBinding root) {
+    for (int i = 0; i < (int)arrlen(c->slots); i++) {
+        const Iron_Node *index = c->slots[i].index;
+        bool indexes = index && mentions(index, root);
+        if (indexes || iron_flow_binding_eq(c->slots[i].place.root, root))
+            forget(c, state, c->locals + i);
+    }
+}
+
+static void report(Consume *c, int idx, const Iron_Node *at, const char *text,
+                   const Iron_Node *related, const char *related_label, const char *hint) {
+    if (test(c->reported, idx)) return;
+    set(c->reported, idx);
+    char msg[256];
+    snprintf(msg, sizeof(msg), "`%s` %s", name_of(c, idx), text);
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_CONSUMED, at->span,
+                                  msg, NULL, related ? related->span : none, related_label, hint);
+}
+
+static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (idx < 0 || !iron_flow_final(f) || !test(set_of(c, state, SOME), idx)) return;
+    bool all = test(set_of(c, state, ALL), idx);
+    switch (kind_of(c->site[idx])) {
+        case K_AWAIT:
+            report(c, idx, at,
+                   all ? "is used after it was awaited" : "is used after it may have been awaited",
+                   c->site[idx], "awaited here",
+                   "a task handle ends when it is awaited: keep the result of `await` instead");
+            break;
+        case K_MOVE:
+            report(c, idx, at,
+                   all ? "is used after it was moved" : "is used after it may have been moved",
+                   c->site[idx], "moved here", "use the handle that `take()` returned");
+            break;
+        case K_FREE:
+            report(c, idx, at,
+                   all ? "is used after it was freed" : "is used after it may have been freed",
+                   c->site[idx], "freed here",
+                   "assign it a new value before this use, or free it after the last use");
+            break;
+        case K_BOX:
+            /* A freed Box is null: only unwrapping it fails. */
+            if (hmgeti(c->unwrapped, at) < 0) break;
+            report(c, idx, at,
+                   all ? "is unwrapped after it was freed"
+                       : "is unwrapped after it may have been freed",
+                   c->site[idx], "freed here",
+                   "a freed Box is null and `unwrap()` on it panics: free it after the last use");
+            break;
+    }
+}
+
+/* A use of a slot: `e` names it or something inside it. */
+static void use_place(Iron_Flow *f, void *state, const Iron_Node *e) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    Iron_FlowPlace pl;
+    if (!iron_flow_place_of(e, &pl)) return;
+    bool many;
+    const Iron_Node *index = index_step(e, &many);
+    for (int i = 0; i < (int)arrlen(c->slots); i++) {
+        if (!iron_flow_place_is_prefix(&c->slots[i].place, &pl)) continue;
+        /* Another element of the same list is another handle. */
+        if (c->slots[i].index && (many || !same_index(c->slots[i].index, index))) continue;
+        use(f, state, c->locals + i, e);
+    }
+}
+
+/* Has the task `spawn` starts ended, on every path to this point? */
+static bool task_ended(Consume *c, void *state, const Iron_Node *spawn) {
+    ptrdiff_t a = hmgeti(c->holder_of, spawn);
+    if (a >= 0 && test(set_of(c, state, AWAITED), c->holder_of[a].value)) return true;
+    ptrdiff_t b = hmgeti(c->spawn_decl, spawn);
+    return b >= 0 && test(set_of(c, state, AWAITED), c->spawn_decl[b].value);
+}
+
+/* What the callee of the call `lambda` is written in does with it. */
+enum { KEPT_FOREVER = 1, KEPT_IN_ARG = 2, KEPT_IN_RESULT = 4 };
+
+static int kept_by_callee(Consume *c, const Iron_Node *lambda, const Iron_Node **keeper) {
+    ptrdiff_t at = hmgeti(c->lambda_call, lambda);
+    if (at < 0 || !c->summaries) return 0;
+    const Iron_Node *call = c->lambda_call[at].value;
+    const Iron_Node *decl = iron_borrow_callee_of(c->summaries, call);
+    const Iron_BorrowSummary *s = decl ? iron_borrow_summary_of(c->summaries, decl) : NULL;
+    if (!s) return 0;
+    Iron_Node **args;
+    int argc, first = 0;
+    const Iron_Node *recv = NULL;
+    if (call->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)call)->args;
+        argc = ((const Iron_CallExpr *)call)->arg_count;
+    } else {
+        args = ((const Iron_MethodCallExpr *)call)->args;
+        argc = ((const Iron_MethodCallExpr *)call)->arg_count;
+        recv = ((const Iron_MethodCallExpr *)call)->object;
+    }
+    if (decl->kind == IRON_NODE_METHOD_DECL)
+        first = iron_method_recv_count((const Iron_MethodDecl *)decl);
+    int mine = -1;
+    for (int i = 0; i < argc && mine < 0; i++)
+        if (args[i] == lambda) mine = i;
+    int slot = mine >= 0 ? iron_borrow_summary_slot(s, decl, first + mine) : -1;
+    if (slot < 0) return 0;
+    const Iron_BorrowParamSummary *p = iron_borrow_summary_param(s, slot);
+    int kept = 0;
+    if (p->escapes) kept |= KEPT_FOREVER;
+    if (p->to_result) kept |= KEPT_IN_RESULT;
+    if (!p->to_param) return kept;
+    int self = iron_borrow_summary_self_slot(s);
+    if (recv && self >= 0 && iron_borrow_summary_flows(s, slot, self)) {
+        *keeper = recv;
+        return kept | KEPT_IN_ARG;
+    }
+    for (int i = 0; i < argc; i++) {
+        int to = i == mine ? -1 : iron_borrow_summary_slot(s, decl, first + i);
+        if (to < 0 || !iron_borrow_summary_flows(s, slot, to)) continue;
+        /* Kept in more than one place: the first that is found alive decides. */
+        if (*keeper) return kept | KEPT_FOREVER;
+        *keeper = args[i];
+        kept |= KEPT_IN_ARG;
+    }
+    return kept;
+}
+
+/* Is what a callee kept a lambda in still used after `point`? A keeper
+ * that is not a local of this function outlives it. */
+static bool keeper_alive(Consume *c, const Iron_Node *keeper, const Iron_Node *point) {
+    const Iron_Node *e = keeper;
+    while (e) {
+        if (e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
+        else if (e->kind == IRON_NODE_INDEX) e = ((const Iron_IndexExpr *)e)->object;
+        else if (e->kind == IRON_NODE_UNARY) e = ((const Iron_UnaryExpr *)e)->operand;
+        else break;
+    }
+    if (!e || e->kind != IRON_NODE_IDENT) return false;   /* a temporary: gone after the call */
+    Iron_FlowBinding b = iron_flow_ident_binding(e);
+    if (iron_flow_binding_index(c->table, b) < 0 || !b.decl || b.decl->kind == IRON_NODE_PARAM)
+        return true;
+    if (!c->live) {
+        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+        if (!c->live) c->live_failed = true;
+    }
+    return iron_flow_live_after(c->live, point, b);
+}
+
+/* Can `closure` still run after the consuming node `at`? */
+static bool may_run_later(Iron_Flow *f, void *state, const Iron_Node *closure,
+                          const Iron_Node *at) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (!closure) return false;
+    if (closure->kind == IRON_NODE_FOR) return false;      /* a parallel `for` has ended */
+    if (closure->kind != IRON_NODE_LAMBDA) return !task_ended(c, state, closure);
+    const Iron_Node *point = iron_flow_exiting_scope(f);
+    if (!point) {
+        ptrdiff_t st = hmgeti(c->stmt_of, at);
+        point = st >= 0 ? c->stmt_of[st].value : at;
+    }
+    ptrdiff_t slot = hmgeti(c->holder_of, closure);
+    bool in_result = false;
+    if (hmgeti(c->arg_lambdas, closure) >= 0) {
+        /* It runs during the call, unless the callee keeps it. */
+        const Iron_Node *keeper = NULL;
+        int kept = kept_by_callee(c, closure, &keeper);
+        if (kept & KEPT_FOREVER) return true;
+        if ((kept & KEPT_IN_ARG) && keeper_alive(c, keeper, point)) return true;
+        if (!(kept & KEPT_IN_RESULT) || slot < 0) return false;
+        in_result = true;
+    }
+    if (slot < 0) return true;                             /* returned or stored */
+    int holder = c->holder_of[slot].value;
+    /* A lambda's own binding that is used other than to call it has passed
+     * the lambda on. A value that holds one is alive while it is used. */
+    if (!in_result && test(c->escapes, holder)) return true;
+    if (!c->live) {
+        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
+        if (!c->live) c->live_failed = true;
+    }
+    return iron_flow_live_after(c->live, point, iron_flow_binding_at(c->table, holder));
+}
+
+static void consume(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (idx < 0) return;
+    Kind kind = kind_of(at);
+    /* A handle awaited or moved a second time is E0325: that check goes by
+     * the name a place starts with, so it covers fields and elements too. */
+    if (iron_flow_final(f) && kind == K_FREE) {
+        if (test(set_of(c, state, SOME), idx)) {
+            report(c, idx, at,
+                   test(set_of(c, state, ALL), idx) ? "is freed twice" : "may be freed twice",
+                   c->site[idx], "first freed here", "free it once");
+        } else if (idx < c->locals && test(set_of(c, state, CAPTURED), idx) &&
+                   !inside(at, c->capturer[idx]) &&
+                   may_run_later(f, state, c->capturer[idx], at)) {
+            report(c, idx, at, "is freed while a closure that uses it may still run",
+                   c->capturer[idx], "used in this closure",
+                   "free it after the closure is no longer called");
+        }
+    }
+    set(set_of(c, state, SOME), idx);
+    set(set_of(c, state, ALL), idx);
+    if (kind == K_AWAIT) set(set_of(c, state, AWAITED), idx);
+    else clear(set_of(c, state, AWAITED), idx);
+    c->site[idx] = at;
+}
+
+static void cs_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    int idx = iron_flow_binding_index(c->table, b);
+    if (idx < 0) return;
+    if (init && (init->kind == IRON_NODE_LAMBDA || init->kind == IRON_NODE_SPAWN))
+        hmput(c->holder_of, init, idx);
+    if (init && (init->kind == IRON_NODE_CALL || init->kind == IRON_NODE_METHOD_CALL)) {
+        /* `val w = wrap(func() { ... })`: the value may hold the lambda. */
+        Iron_Node **args = init->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)init)->args
+                                                        : ((const Iron_MethodCallExpr *)init)->args;
+        int argc = init->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)init)->arg_count
+                                                : ((const Iron_MethodCallExpr *)init)->arg_count;
+        for (int i = 0; i < argc; i++) {
+            const Iron_Node *keeper = NULL;
+            if (args[i] && args[i]->kind == IRON_NODE_LAMBDA &&
+                (kept_by_callee(c, args[i], &keeper) & KEPT_IN_RESULT))
+                hmput(c->holder_of, (const Iron_Node *)args[i], idx);
+        }
+    }
+    if (b.decl && b.decl->kind == IRON_NODE_SPAWN) hmput(c->spawn_decl, b.decl, idx);
+    forget(c, state, idx);
+    forget_slots_of(c, state, b);
+}
+
+static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    bool slots = arrlen(c->slots) > 0;
+    if (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS ||
+        (slots && e->kind == IRON_NODE_INDEX)) {
+        if (hmgeti(c->operands, (const Iron_Node *)e) >= 0) return;   /* the free decides */
+        int idx = e->kind == IRON_NODE_IDENT
+                      ? iron_flow_binding_index(c->table, iron_flow_ident_binding(e)) : -1;
+        if (idx >= 0) use(f, state, idx, e);
+        else if (slots) use_place(f, state, e);
+        return;
+    }
+    Kind kind;
+    const Iron_Node *x = consumed_operand(e, &kind);
+    if (x) consume(f, state, target_index(c, x), e);
+    else if (slots && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL))
+        forget_slots(c, state, e);   /* the callee may have replaced them */
+}
+
+static void cs_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (n->kind == IRON_NODE_FREE) {
+        const Iron_Node *x = ((Iron_FreeStmt *)n)->expr;
+        if (x && x->kind == IRON_NODE_IDENT) consume(f, state, target_index(c, x), n);
+    } else if (n->kind == IRON_NODE_ASSIGN) {
+        Iron_AssignStmt *a = (Iron_AssignStmt *)n;
+        if (!a->target) return;
+        if (a->target->kind != IRON_NODE_IDENT) {
+            /* A write through a field or an index: it may reach any slot. */
+            forget_slots(c, state, a->target);
+            return;
+        }
+        Iron_FlowBinding b = iron_flow_ident_binding(a->target);
+        int idx = iron_flow_binding_index(c->table, b);
+        forget_slots_of(c, state, b);
+        if (idx < 0) {
+            if (a->op != IRON_TOK_ASSIGN && arrlen(c->slots) > 0) use_place(f, state, a->target);
+            return;
+        }
+        if (a->op == IRON_TOK_ASSIGN) {
+            /* A new value: the binding is usable again. */
+            clear(set_of(c, state, SOME), idx);
+            clear(set_of(c, state, ALL), idx);
+            clear(set_of(c, state, AWAITED), idx);
+        } else {
+            use(f, state, idx, a->target);   /* `x += 1` reads x */
+        }
+    }
+}
+
+typedef struct { Iron_Flow *f; void *state; const Iron_Node *closure; bool check_uses; } BodyCtx;
+
+static bool body_visit(Iron_Visitor *v, Iron_Node *n) {
+    BodyCtx *b = (BodyCtx *)v->ctx;
+    Consume *c = (Consume *)iron_flow_ctx(b->f);
+    if (n->kind != IRON_NODE_IDENT) return true;
+    int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(n));
+    if (idx < 0) return true;
+    /* A handle awaited or moved a second time is E0325, here too. */
+    ptrdiff_t op = hmgeti(c->operands, (const Iron_Node *)n);
+    bool second = op >= 0 && c->operands[op].value > 1 + (int)K_BOX;
+    if (b->check_uses && !second) use(b->f, b->state, idx, n);
+    set(set_of(c, b->state, CAPTURED), idx);
+    c->capturer[idx] = b->closure;
+    return true;
+}
+
+static Iron_FlowClosureAction cs_closure(Iron_Flow *f, void *state, Iron_Node *n,
+                                         Iron_FlowClosureKind kind) {
+    Iron_Node *body = kind == IRON_FLOW_CLOSURE_LAMBDA ? ((Iron_LambdaExpr *)n)->body
+                    : kind == IRON_FLOW_CLOSURE_SPAWN  ? ((Iron_SpawnStmt *)n)->body
+                                                       : ((Iron_ForStmt *)n)->body;
+    /* The code may run later: from here on, freeing what it mentions is
+     * reported. A spawned body is not followed in place, so what it reads
+     * is checked against the state where the task starts. */
+    BodyCtx b = { f, state, n, kind == IRON_FLOW_CLOSURE_SPAWN };
+    Iron_Visitor v = { &b, body_visit, NULL };
+    if (body) iron_ast_walk(body, &v);
+    if (kind != IRON_FLOW_CLOSURE_SPAWN) return IRON_FLOW_CLOSURE_INLINE;
+    /* What the task does with its own bindings is followed afterwards, as
+     * a body of its own that knows nothing of the code around it. */
+    Consume *c = (Consume *)iron_flow_ctx(f);
+    if (iron_flow_final(f)) arrput(c->pending, n);
+    return IRON_FLOW_CLOSURE_SKIP;
+}
+
+/* One walk before the analysis: what is consumed and in which statement,
+ * which lambdas are call arguments, which identifiers are only called. */
+static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    Consume *c = (Consume *)v->ctx;
+    Kind kind = K_FREE;
+    const Iron_Node *x = consumed_operand(n, &kind);
+    if (is_box_method(n, "unwrap"))
+        hmput(c->unwrapped, (const Iron_Node *)((Iron_MethodCallExpr *)n)->object, 1);
+    if (n->kind == IRON_NODE_SPAWN || (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
+        c->concurrent = true;
+    if (x) {
+        Site site = { n, x, kind };
+        arrput(c->sites, site);
+        hmput(c->operands, x, (char)(1 + (int)kind));
+        /* The innermost statement that sits directly in a block. */
+        const Iron_Node *stmt = n;
+        for (int i = (int)arrlen(c->parents) - 1; i >= 0; i--) {
+            if (c->parents[i]->kind == IRON_NODE_BLOCK) break;
+            stmt = c->parents[i];
+        }
+        hmput(c->stmt_of, (const Iron_Node *)n, stmt);
+    }
+    Iron_Node **args = NULL;
+    int arg_count = 0;
+    if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *call = (Iron_CallExpr *)n;
+        args = call->args;
+        arg_count = call->arg_count;
+        if (call->callee && call->callee->kind == IRON_NODE_IDENT)
+            hmput(c->callees, (const Iron_Node *)call->callee, 1);
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        args = ((Iron_MethodCallExpr *)n)->args;
+        arg_count = ((Iron_MethodCallExpr *)n)->arg_count;
+    }
+    for (int i = 0; i < arg_count; i++)
+        if (args[i] && args[i]->kind == IRON_NODE_LAMBDA) {
+            hmput(c->arg_lambdas, (const Iron_Node *)args[i], 1);
+            hmput(c->lambda_call, (const Iron_Node *)args[i], (const Iron_Node *)n);
+        }
+    arrput(c->parents, n);
+    return true;
+}
+
+static void scan_leave(Iron_Visitor *v, Iron_Node *n) {
+    Consume *c = (Consume *)v->ctx;
+    (void)n;
+    if (arrlen(c->parents) > 0) (void)arrpop(c->parents);
+}
+
+static bool escape_visit(Iron_Visitor *v, Iron_Node *n) {
+    Consume *c = (Consume *)v->ctx;
+    if (n->kind != IRON_NODE_IDENT || hmgeti(c->callees, (const Iron_Node *)n) >= 0) return true;
+    int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(n));
+    if (idx >= 0) set(c->escapes, idx);
+    return true;
+}
+
+static void consume_free(Consume *c) {
+    hmfree(c->operands);
+    hmfree(c->unwrapped);
+    hmfree(c->arg_lambdas);
+    hmfree(c->callees);
+    arrfree(c->pending);
+    hmfree(c->holder_of);
+    hmfree(c->stmt_of);
+    hmfree(c->spawn_decl);
+    hmfree(c->lambda_call);
+    arrfree(c->slots);
+    arrfree(c->sites);
+    arrfree(c->parents);
+    iron_flow_liveness_free(c->live);
+}
+
+/* Bindings a closure mentions from outside, or whose address is taken:
+ * other code can reach what they hold. */
+typedef struct { Consume *c; const Iron_Node **closures; } SharedCtx;
+
+static bool shared_visit(Iron_Visitor *v, Iron_Node *n) {
+    SharedCtx *x = (SharedCtx *)v->ctx;
+    Consume *c = x->c;
+    if (n->kind == IRON_NODE_IDENT && arrlen(x->closures) > 0) {
+        Iron_FlowBinding b = iron_flow_ident_binding(n);
+        int idx = iron_flow_binding_index(c->table, b);
+        if (idx >= 0 && !inside(b.decl, x->closures[arrlen(x->closures) - 1])) set(c->shared, idx);
+    } else if (n->kind == IRON_NODE_UNARY &&
+               ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_AMP) {
+        Iron_FlowPlace pl;
+        if (((Iron_UnaryExpr *)n)->operand && iron_flow_place_of(((Iron_UnaryExpr *)n)->operand, &pl)) {
+            int idx = iron_flow_binding_index(c->table, pl.root);
+            if (idx >= 0) set(c->shared, idx);
+        }
+    }
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+        (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
+        arrput(x->closures, (const Iron_Node *)n);
+    return true;
+}
+
+static void shared_leave(Iron_Visitor *v, Iron_Node *n) {
+    SharedCtx *x = (SharedCtx *)v->ctx;
+    if ((n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+         (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel)) &&
+        arrlen(x->closures) > 0)
+        (void)arrpop(x->closures);
+}
+
+/* Is `x` a place inside a local value of this function that only code
+ * naming the local can change? */
+static bool local_place(const Consume *c, const Iron_Node *x) {
+    const Iron_Node *e = x;
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
+        e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
+                                              : ((const Iron_IndexExpr *)e)->object;
+        /* Each step must stay in the value: not through a pointer or a handle. */
+        const Iron_Type *t = e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+        if (!t || (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_ARRAY &&
+                   t->kind != IRON_TYPE_TUPLE))
+            return false;
+    }
+    if (!e || e->kind != IRON_NODE_IDENT) return false;
+    Iron_FlowBinding b = iron_flow_ident_binding(e);
+    int idx = iron_flow_binding_index(c->table, b);
+    if (idx < 0 || test(c->shared, idx)) return false;
+    return b.decl->kind == IRON_NODE_VAL_DECL || b.decl->kind == IRON_NODE_VAR_DECL;
+}
+
+/* `jobs[i]`, `last.handle`: the text of a place for a message. */
+/* An index as it is written: `2`, `i`, `i + 1`. */
+static int index_text(const Iron_Node *index, char *buf, size_t cap) {
+    if (cap == 0) return 0;
+    const Iron_BinaryExpr *arith = index ? index_arith(index) : NULL;
+    if (arith) {
+        int n = index_text(arith->left, buf, cap);
+        if ((size_t)n < cap)
+            n += snprintf(buf + n, cap - (size_t)n, " %s ",
+                          arith->op == IRON_TOK_PLUS ? "+" : arith->op == IRON_TOK_MINUS ? "-" : "*");
+        if ((size_t)n < cap) n += index_text(arith->right, buf + n, cap - (size_t)n);
+        return (size_t)n < cap ? n : (int)cap - 1;
+    }
+    if (index && index->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)index;
+        int n = index_text(fa->object, buf, cap);
+        if ((size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, ".%s", fa->field ? fa->field : "?");
+        return (size_t)n < cap ? n : (int)cap - 1;
+    }
+    const char *text = !index ? "?"
+                     : index->kind == IRON_NODE_INT_LIT ? ((const Iron_IntLit *)index)->value
+                     : index->kind == IRON_NODE_IDENT   ? ((const Iron_Ident *)index)->name
+                                                        : "?";
+    int n = snprintf(buf, cap, "%s", text ? text : "?");
+    return (size_t)n < cap ? n : (int)cap - 1;
+}
+
+static const char *place_text(Consume *c, const Iron_Node *x) {
+    char parts[IRON_FLOW_PLACE_MAX + 1][96];
+    int count = 0;
+    const Iron_Node *e = x;
+    while (e && count < IRON_FLOW_PLACE_MAX &&
+           (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            snprintf(parts[count++], sizeof(parts[0]), ".%s",
+                     ((const Iron_FieldAccess *)e)->field ? ((const Iron_FieldAccess *)e)->field : "?");
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else {
+            char text[80];
+            index_text(((const Iron_IndexExpr *)e)->index, text, sizeof(text));
+            snprintf(parts[count++], sizeof(parts[0]), "[%s]", text);
+            e = ((const Iron_IndexExpr *)e)->object;
+        }
+    }
+    char text[512];
+    int len = snprintf(text, sizeof(text), "%s",
+                       e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->name
+                           ? ((const Iron_Ident *)e)->name : "?");
+    for (int k = count - 1; k >= 0 && len < (int)sizeof(text); k--)
+        len += snprintf(text + len, sizeof(text) - (size_t)len, "%s", parts[k]);
+    return iron_arena_strdup(c->arena, text, strlen(text));
+}
+
+void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                              Iron_Arena *arena, Iron_DiagList *diags,
+                              const _Atomic bool *cancel_flag) {
+    if (!fn || !fn->decl || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    Iron_Node *root = (Iron_Node *)fn->decl;
+    if (root->kind != IRON_NODE_FUNC_DECL && root->kind != IRON_NODE_METHOD_DECL) return;
+
+    Consume c;
+    memset(&c, 0, sizeof(c));
+    c.fn = fn;
+    c.arena = arena;
+    c.diags = diags;
+
+    c.root = root;
+    c.cancel = cancel_flag;
+    c.summaries = summaries;
+
+    /* Nothing is freed in most functions: look before building anything. */
+    Iron_Visitor scan = { &c, scan_visit, scan_leave };
+    iron_ast_walk(root, &scan);
+    bool any = false;
+    for (int i = 0; i < (int)arrlen(c.sites) && !any; i++)
+        any = c.sites[i].kind != K_BOX || hmlen(c.unwrapped) > 0;
+    if (!any) { consume_free(&c); return; }
+
+    c.table = iron_flow_bindings(root, arena);
+    c.locals = iron_flow_binding_count(c.table);
+    if (c.locals > 0) {
+        size_t bytes = sizeof(uint64_t) * (size_t)((c.locals + 63) / 64);
+        c.shared = (uint64_t *)iron_arena_alloc(arena, bytes, _Alignof(uint64_t));
+        if (!c.shared) { consume_free(&c); return; }
+        memset(c.shared, 0, bytes);
+        SharedCtx sx = { &c, NULL };
+        Iron_Visitor sv = { &sx, shared_visit, shared_leave };
+        iron_ast_walk(root, &sv);
+        arrfree(sx.closures);
+    }
+    /* What is consumed and is not a local binding gets a slot. Other
+     * threads can reach a global or what a pointer leads to, so in a
+     * function that starts a task only a place inside a local is followed. */
+    for (int i = 0; i < (int)arrlen(c.sites); i++) {
+        const Iron_Node *x = c.sites[i].operand;
+        Iron_FlowPlace pl;
+        const Iron_Node *index = NULL;
+        bool local = false;
+        if (c.sites[i].kind == K_FREE || target_index(&c, x) >= 0) continue;
+        if (c.sites[i].kind == K_BOX) {
+            if (c.concurrent || !slot_place(x, &pl)) continue;
+        } else {
+            if (x->kind == IRON_NODE_IDENT || !handle_place(&c, x, &pl, &index)) continue;
+            local = c.locals > 0 && local_place(&c, x);
+            if (c.concurrent && !local) continue;
+        }
+        if (pl.depth == 0 && strcmp(pl.root.name, "self") == 0) continue;
+        Slot slot = { pl, place_text(&c, x), index, local };
+        if (slot.name) arrput(c.slots, slot);
+    }
+    int n = c.locals + (int)arrlen(c.slots);
+    c.words = (n + 63) / 64;
+    if (n > 0) {
+        c.site = (const Iron_Node **)iron_arena_alloc(arena, sizeof(void *) * (size_t)n, _Alignof(void *));
+        c.capturer = (const Iron_Node **)iron_arena_alloc(arena, sizeof(void *) * (size_t)n, _Alignof(void *));
+        c.reported = (uint64_t *)iron_arena_alloc(arena, sizeof(uint64_t) * (size_t)c.words,
+                                                  _Alignof(uint64_t));
+        c.escapes = (uint64_t *)iron_arena_alloc(arena, sizeof(uint64_t) * (size_t)c.words,
+                                                 _Alignof(uint64_t));
+    }
+    if (n > 0 && c.site && c.capturer && c.reported && c.escapes) {
+        memset(c.escapes, 0, sizeof(uint64_t) * (size_t)c.words);
+        Iron_Visitor esc = { &c, escape_visit, NULL };
+        iron_ast_walk(root, &esc);
+        memset(c.site, 0, sizeof(void *) * (size_t)n);
+        memset(c.capturer, 0, sizeof(void *) * (size_t)n);
+        memset(c.reported, 0, sizeof(uint64_t) * (size_t)c.words);
+        Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
+                                   cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
+                                   NULL, cs_closure, NULL };
+        bool ok = iron_flow_run(&client, root, arena, cancel_flag);
+        /* A spawned body runs on its own thread: what it frees, awaits and
+         * then uses of its own is checked from a clean state. Analyzing
+         * one may find more. */
+        for (int i = 0; ok && i < (int)arrlen(c.pending); i++)
+            ok = iron_flow_run(&client, c.pending[i], arena, cancel_flag);
+        if (!ok) fn->incomplete = true;
+    }
+    if (c.live_failed) fn->incomplete = true;
+    consume_free(&c);
+}

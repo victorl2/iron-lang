@@ -1,11 +1,13 @@
 #include "cli/check.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -17,21 +19,36 @@ static char *check_read_file(const char *path) {
         return NULL;
     }
     if (fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
         fprintf(stderr, "error: cannot seek '%s': %s\n", path, strerror(errno));
-        return NULL;
-    }
-    long size = ftell(f);
-    rewind(f);
-    char *buf = (char *)malloc((size_t)(size + 1));
-    if (!buf) {
         fclose(f);
-        fprintf(stderr, "error: out of memory reading '%s'\n", path);
         return NULL;
     }
-    size_t read = fread(buf, 1, (size_t)size, f);
+    long measured = ftell(f);
+    if (measured < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "error: cannot measure or rewind '%s': %s\n", path, strerror(errno));
+        fclose(f);
+        return NULL;
+    }
+    if ((uintmax_t)measured >= SIZE_MAX) {
+        fprintf(stderr, "error: file '%s' is too large\n", path);
+        fclose(f);
+        return NULL;
+    }
+    size_t size = (size_t)measured;
+    char *buf = malloc(size + 1);
+    if (!buf) {
+        fprintf(stderr, "error: out of memory reading '%s'\n", path);
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1, size, f) != size) {
+        fprintf(stderr, "error: cannot read complete source file '%s'\n", path);
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
     fclose(f);
-    buf[read] = '\0';
+    buf[size] = '\0';
     return buf;
 }
 
@@ -39,7 +56,7 @@ static char *check_read_file(const char *path) {
 /* ── Check: lex + parse + analyze, no codegen ────────────────────────────── */
 
 int iron_check(const char *source_path, bool verbose, bool strict_v3,
-               IronBuildTarget target) {
+               int report_borrow, IronBuildTarget target) {
     /* Phase 9 D-11 (Option A): the strict_v3 flag is now threaded into
      * iron_analyze_buffer via the IronAnalysisMode enum. CLI mode keeps
      * the legacy strict-v3 grammar enforcement; CLI_LENIENT honors
@@ -77,6 +94,10 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
      * markers, as the lexer did) */
     iron_diag_set_user_start_line((uint32_t)stdlib_prepended_lines + 1);
     iron_diag_print_all(&diags, source);
+
+    /* `--report-borrow`: on standard output, apart from the diagnostics. */
+    if (report_borrow && result.borrow)
+        iron_borrow_report(result.borrow, stdout, report_borrow == 2);
 
     /* 5. Verbose: print analysis summary */
     if (verbose) {

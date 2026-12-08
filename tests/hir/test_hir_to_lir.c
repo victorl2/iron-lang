@@ -428,6 +428,57 @@ void test_hir_to_lir_call(void) {
     TEST_ASSERT_GREATER_OR_EQUAL(1, calls);
 }
 
+/* The same global used as a value and as a var argument should produce
+ * a LOAD and its underlying global slot, respectively. */
+void test_hir_to_lir_var_argument_uses_global_slot(void) {
+    Iron_Span span = zero_span();
+    Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
+    IronHIR_Global global = { .name = "count", .type = int_t, .is_mutable = true, .span = span };
+    g_mod->globals = &global;
+    g_mod->global_count = 1;
+
+    IronHIR_Param params[] = {
+        { iron_hir_alloc_var(g_mod, "value", int_t, false), "value", int_t },
+        { iron_hir_alloc_var(g_mod, "out", int_t, true), "out", int_t },
+    };
+    bool modifiers[] = { false, true };
+    IronHIR_Func *set = iron_hir_func_create(g_mod, "set", params, 2, void_t);
+    set->param_is_var = modifiers;
+    set->body = iron_hir_block_create(g_mod);
+
+    IronHIR_Func *caller = iron_hir_func_create(g_mod, "caller", NULL, 0, void_t);
+    caller->body = iron_hir_block_create(g_mod);
+    IronHIR_Expr *ref = iron_hir_expr_func_ref(g_mod, "set", void_t, span);
+    IronHIR_Expr *count = iron_hir_expr_ident(g_mod, IRON_HIR_VAR_INVALID, "count", int_t, span);
+    IronHIR_Expr *args[] = { count, count };
+    IronHIR_Expr *call = iron_hir_expr_call(g_mod, ref, args, 2, void_t, span);
+    iron_hir_block_add_stmt(caller->body, iron_hir_stmt_expr(g_mod, call, span));
+    iron_hir_module_add_func(g_mod, caller);
+    iron_hir_module_add_func(g_mod, set);
+
+    IronLIR_Module *lir = do_lower();
+    TEST_ASSERT_NOT_NULL(lir);
+    IronLIR_Func *fn = lir->funcs[0];
+    IronLIR_Block *entry = fn->blocks[0];
+    for (int i = 0; i < entry->instr_count; i++) {
+        IronLIR_Instr *in = entry->instrs[i];
+        if (in->kind != IRON_LIR_CALL) continue;
+        TEST_ASSERT_EQUAL_INT(2, in->call.arg_count);
+        TEST_ASSERT_NOT_NULL(in->call.args_by_addr);
+        TEST_ASSERT_FALSE(in->call.args_by_addr[0]);
+        TEST_ASSERT_TRUE(in->call.args_by_addr[1]);
+        IronLIR_Instr *load = fn->value_table[in->call.args[0]];
+        IronLIR_Instr *slot = fn->value_table[in->call.args[1]];
+        TEST_ASSERT_EQUAL_INT(IRON_LIR_LOAD, load->kind);
+        TEST_ASSERT_EQUAL_INT(IRON_LIR_ALLOCA, slot->kind);
+        TEST_ASSERT_EQUAL_UINT32(slot->id, load->load.ptr);
+        TEST_ASSERT_EQUAL_STRING("count", slot->alloca.global_name);
+        return;
+    }
+    TEST_FAIL_MESSAGE("missing call to set");
+}
+
 /* ── Test 10: ALLOCAs are in entry block even for loop-declared vars ─────── */
 
 void test_hir_to_lir_alloca_in_entry(void) {
@@ -2462,6 +2513,42 @@ void test_h2l_for_loop_count_hoisted(void) {
         "header must LOAD the hoisted bound from count_alloca");
 }
 
+/* A factory hands over a guard. A nested call borrows it until the
+ * enclosing call completes, then the concrete unlock helper runs. */
+static void test_temporary_guard_drop(void) {
+    Iron_Span span = zero_span();
+    Iron_Type *it = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *vt = iron_type_make_primitive(IRON_TYPE_VOID);
+    Iron_ObjectDecl guard = { .name = "MutexGuard", .is_nocopy = true };
+    Iron_Type *gt = iron_type_make_object(&g_lir_arena, &guard);
+    gt->object.elem = it;
+    Iron_MethodDecl drop = { .kind = IRON_NODE_METHOD_DECL, .type_name = guard.name, .is_drop = true };
+    Iron_Node *decls[] = { (Iron_Node *)&drop };
+    Iron_Program program = { .decls = decls, .decl_count = 1 };
+    IronHIR_Expr *make = iron_hir_expr_func_ref(g_mod, "factory", NULL, span);
+    IronHIR_Expr *tmp = iron_hir_expr_call(g_mod, make, NULL, 0, gt, span);
+    IronHIR_Expr *get = iron_hir_expr_method_call(g_mod, tmp, "get", NULL, 0, it, span);
+    IronHIR_Expr *use = iron_hir_expr_func_ref(g_mod, "consume", NULL, span);
+    IronHIR_Expr *args[] = { get };
+    IronHIR_Expr *call = iron_hir_expr_call(g_mod, use, args, 1, vt, span);
+    IronHIR_Func *fn = iron_hir_func_create(g_mod, "example", NULL, 0, vt);
+    fn->body = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(fn->body, iron_hir_stmt_expr(g_mod, call, span));
+    iron_hir_module_add_func(g_mod, fn);
+
+    IronLIR_Module *lir = iron_hir_to_lir(g_mod, &program, NULL, &g_lir_arena, &g_diags);
+    IronLIR_Func *lf = lir->funcs[0];
+    const char *expected[] = { "factory", "Iron_MutexGuard_%s_get", "consume", "Iron_MutexGuard_%s_unlock" };
+    int calls = 0;
+    for (int i = 0; i < lf->blocks[0]->instr_count; i++) {
+        IronLIR_Instr *in = lf->blocks[0]->instrs[i];
+        if (in->kind != IRON_LIR_CALL) continue;
+        TEST_ASSERT_LESS_THAN(4, calls);
+        TEST_ASSERT_EQUAL_STRING(expected[calls++], lf->value_table[in->call.func_ptr]->func_ref.func_name);
+    }
+    TEST_ASSERT_EQUAL_INT(4, calls);
+}
+
 /* ── Runner ───────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -2477,6 +2564,8 @@ int main(void) {
     RUN_TEST(test_hir_to_lir_return_value);
     RUN_TEST(test_hir_to_lir_binop);
     RUN_TEST(test_hir_to_lir_call);
+    RUN_TEST(test_hir_to_lir_var_argument_uses_global_slot);
+    RUN_TEST(test_temporary_guard_drop);
     RUN_TEST(test_hir_to_lir_alloca_in_entry);
     RUN_TEST(test_hir_to_lir_phi_at_merge);
     RUN_TEST(test_hir_to_lir_verify_passes);

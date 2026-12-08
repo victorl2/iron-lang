@@ -703,16 +703,30 @@ static void pattern_locals(Iron_Node *pat, StrSet **locals) {
     }
 }
 
-/* Walk `node` collecting all IRON_NODE_IDENT references that are outer-scope
- * captures into `captures`. `locals` is the set of names defined inside this
- * lambda (params + local decls). */
-/* `free x` / `leak x` of a binding the body captures, seen by the last
- * collect_idents walk (#545): a lambda or spawn body works on its own copy
- * of a captured heap binding, so it cannot free or leak the owner's. */
-static Iron_Node **s_captured_release;
+/* Each body collects its captures and reports releases into its own analysis. */
+typedef struct {
+    CaptureCtx *ctx;
+    const char *body_kind;
+    StrSet     *locals;
+    StrSet     *seen;
+    TmpCapture *captures;
+} CaptureWalk;
 
-static void collect_idents(Iron_Node *node, StrSet **locals,
-                            TmpCapture **captures, StrSet **seen) {
+static void report_captured_release(CaptureWalk *walk, Iron_Node *stmt,
+                                    Iron_Node *expr, const char *verb) {
+    if (!expr || expr->kind != IRON_NODE_IDENT) return;
+    const char *name = ((Iron_Ident *)expr)->name;
+    if (shgeti(walk->locals, name) >= 0) return;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "cannot %s '%s' inside a %s that captured it",
+             verb, name, walk->body_kind);
+    iron_diag_emit(walk->ctx->diags, walk->ctx->arena, IRON_DIAG_ERROR,
+                   IRON_ERR_FREE_NON_HEAP, stmt->span, msg,
+                   "the body has its own copy of the binding; free or leak the heap"
+                   " value in the function that allocated it");
+}
+
+static void collect_idents(Iron_Node *node, CaptureWalk *walk) {
     if (!node) return;
     switch ((int)(node->kind)) {
         case IRON_NODE_IDENT: {
@@ -721,11 +735,11 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
             if (sym_kind_is_non_capture(id->resolved_sym->sym_kind)) break;
             if (id->resolved_sym->is_extern) break;
             /* Skip if declared inside this lambda */
-            if (shgeti(*locals, id->name) >= 0) break;
+            if (shgeti(walk->locals, id->name) >= 0) break;
             /* Skip if already recorded */
-            if (shgeti(*seen, id->name) >= 0) break;
+            if (shgeti(walk->seen, id->name) >= 0) break;
             /* It's a new capture */
-            shput(*seen, id->name, 1);
+            shput(walk->seen, id->name, 1);
             TmpCapture cap;
             cap.name       = id->resolved_sym->name;
             /* Prefer the typechecker-annotated resolved_type on the ident node.
@@ -745,7 +759,7 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
                 ((Iron_VarDecl *)id->resolved_sym->decl_node)->is_boxed = true;
                 cap.is_boxed = true;
             }
-            arrput(*captures, cap);
+            arrput(walk->captures, cap);
             break;
         }
         /* Do NOT recurse into a nested IRON_NODE_LAMBDA: it was analyzed
@@ -757,16 +771,16 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
             Iron_LambdaExpr *inner = (Iron_LambdaExpr *)node;
             for (int i = 0; i < inner->capture_count; i++) {
                 Iron_CaptureEntry *ic = &inner->captures[i];
-                if (!ic->name || shgeti(*locals, ic->name) >= 0) continue;
-                if (shgeti(*seen, ic->name) >= 0) {
-                    for (ptrdiff_t k = 0; k < arrlen(*captures); k++)
-                        if (strcmp((*captures)[k].name, ic->name) == 0 && ic->is_mutable) {
-                            (*captures)[k].is_mutable = true;
-                            if (ic->is_boxed) (*captures)[k].is_boxed = true;
+                if (!ic->name || shgeti(walk->locals, ic->name) >= 0) continue;
+                if (shgeti(walk->seen, ic->name) >= 0) {
+                    for (ptrdiff_t k = 0; k < arrlen(walk->captures); k++)
+                        if (strcmp(walk->captures[k].name, ic->name) == 0 && ic->is_mutable) {
+                            walk->captures[k].is_mutable = true;
+                            if (ic->is_boxed) walk->captures[k].is_boxed = true;
                         }
                     continue;
                 }
-                shput(*seen, ic->name, 1);
+                shput(walk->seen, ic->name, 1);
                 TmpCapture cap;
                 cap.name       = ic->name;
                 cap.type       = ic->type;
@@ -774,7 +788,7 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
                 cap.is_boxed   = ic->is_boxed;
                 cap.span       = ic->span;
                 cap.sym        = ic->sym;
-                arrput(*captures, cap);
+                arrput(walk->captures, cap);
             }
             break;
         }
@@ -786,166 +800,166 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
          * which is then a capture (`val v = v + 1` reads the outer v). */
         case IRON_NODE_BLOCK: {
             Iron_Block *blk = (Iron_Block *)node;
-            StrSet *saved = strset_copy(*locals);
+            StrSet *saved = strset_copy(walk->locals);
             for (int i = 0; i < blk->stmt_count; i++) {
-                collect_idents(blk->stmts[i], locals, captures, seen);
+                collect_idents(blk->stmts[i], walk);
             }
-            shfree(*locals);
-            *locals = saved;
+            shfree(walk->locals);
+            walk->locals = saved;
             break;
         }
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
-            collect_idents(vd->init, locals, captures, seen);
-            if (vd->name) shput(*locals, (char *)vd->name, 1);
+            collect_idents(vd->init, walk);
+            if (vd->name) shput(walk->locals, (char *)vd->name, 1);
             for (int i = 0; i < vd->binding_count; i++) {
                 if (vd->binding_names && vd->binding_names[i])
-                    shput(*locals, (char *)vd->binding_names[i], 1);
+                    shput(walk->locals, (char *)vd->binding_names[i], 1);
             }
             break;
         }
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
-            collect_idents(vd->init, locals, captures, seen);
-            if (vd->name) shput(*locals, (char *)vd->name, 1);
+            collect_idents(vd->init, walk);
+            if (vd->name) shput(walk->locals, (char *)vd->name, 1);
             break;
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
-            collect_idents(as->target, locals, captures, seen);
-            collect_idents(as->value,  locals, captures, seen);
+            collect_idents(as->target, walk);
+            collect_idents(as->value, walk);
             break;
         }
         case IRON_NODE_RETURN: {
             Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
-            collect_idents(rs->value, locals, captures, seen);
+            collect_idents(rs->value, walk);
             break;
         }
         case IRON_NODE_IF: {
             Iron_IfStmt *is = (Iron_IfStmt *)node;
-            collect_idents(is->condition, locals, captures, seen);
-            collect_idents(is->body,      locals, captures, seen);
+            collect_idents(is->condition, walk);
+            collect_idents(is->body, walk);
             for (int i = 0; i < is->elif_count; i++) {
-                collect_idents(is->elif_conds[i],  locals, captures, seen);
-                collect_idents(is->elif_bodies[i], locals, captures, seen);
+                collect_idents(is->elif_conds[i], walk);
+                collect_idents(is->elif_bodies[i], walk);
             }
-            collect_idents(is->else_body, locals, captures, seen);
+            collect_idents(is->else_body, walk);
             break;
         }
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
-            collect_idents(ws->condition, locals, captures, seen);
-            collect_idents(ws->body,      locals, captures, seen);
+            collect_idents(ws->condition, walk);
+            collect_idents(ws->body, walk);
             break;
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)node;
-            collect_idents(fs->iterable, locals, captures, seen);
-            collect_idents(fs->pool_expr, locals, captures, seen);
-            StrSet *saved = strset_copy(*locals);
-            if (fs->var_name) shput(*locals, (char *)fs->var_name, 1);
-            if (fs->var_name2) shput(*locals, (char *)fs->var_name2, 1);
-            collect_idents(fs->body,     locals, captures, seen);
-            shfree(*locals);
-            *locals = saved;
+            collect_idents(fs->iterable, walk);
+            collect_idents(fs->pool_expr, walk);
+            StrSet *saved = strset_copy(walk->locals);
+            if (fs->var_name) shput(walk->locals, (char *)fs->var_name, 1);
+            if (fs->var_name2) shput(walk->locals, (char *)fs->var_name2, 1);
+            collect_idents(fs->body, walk);
+            shfree(walk->locals);
+            walk->locals = saved;
             break;
         }
         case IRON_NODE_MATCH: {
             Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
-            collect_idents(ms->subject, locals, captures, seen);
+            collect_idents(ms->subject, walk);
             for (int i = 0; i < ms->case_count; i++) {
-                collect_idents(ms->cases[i], locals, captures, seen);
+                collect_idents(ms->cases[i], walk);
             }
-            collect_idents(ms->else_body, locals, captures, seen);
+            collect_idents(ms->else_body, walk);
             break;
         }
         case IRON_NODE_MATCH_CASE: {
             Iron_MatchCase *mc = (Iron_MatchCase *)node;
-            collect_idents(mc->pattern, locals, captures, seen);
-            StrSet *saved = strset_copy(*locals);
-            pattern_locals(mc->pattern, locals);
-            collect_idents(mc->body,    locals, captures, seen);
-            shfree(*locals);
-            *locals = saved;
+            collect_idents(mc->pattern, walk);
+            StrSet *saved = strset_copy(walk->locals);
+            pattern_locals(mc->pattern, &walk->locals);
+            collect_idents(mc->body, walk);
+            shfree(walk->locals);
+            walk->locals = saved;
             break;
         }
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            collect_idents(be->left,  locals, captures, seen);
-            collect_idents(be->right, locals, captures, seen);
+            collect_idents(be->left, walk);
+            collect_idents(be->right, walk);
             break;
         }
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
-            collect_idents(ue->operand, locals, captures, seen);
+            collect_idents(ue->operand, walk);
             break;
         }
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
-            collect_idents(ce->callee, locals, captures, seen);
+            collect_idents(ce->callee, walk);
             for (int i = 0; i < ce->arg_count; i++) {
-                collect_idents(ce->args[i], locals, captures, seen);
+                collect_idents(ce->args[i], walk);
             }
             break;
         }
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
-            collect_idents(mc->object, locals, captures, seen);
+            collect_idents(mc->object, walk);
             for (int i = 0; i < mc->arg_count; i++) {
-                collect_idents(mc->args[i], locals, captures, seen);
+                collect_idents(mc->args[i], walk);
             }
             break;
         }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
-            collect_idents(fa->object, locals, captures, seen);
+            collect_idents(fa->object, walk);
             break;
         }
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ie = (Iron_IndexExpr *)node;
-            collect_idents(ie->object, locals, captures, seen);
-            collect_idents(ie->index,  locals, captures, seen);
+            collect_idents(ie->object, walk);
+            collect_idents(ie->index, walk);
             break;
         }
         case IRON_NODE_SLICE: {
             Iron_SliceExpr *se = (Iron_SliceExpr *)node;
-            collect_idents(se->object, locals, captures, seen);
-            collect_idents(se->start,  locals, captures, seen);
-            collect_idents(se->end,    locals, captures, seen);
+            collect_idents(se->object, walk);
+            collect_idents(se->start, walk);
+            collect_idents(se->end, walk);
             break;
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
             /* `heap(in: a) T()` reads the arena binding too (inside a spawn
              * or parallel for body it was not captured: C compile error). */
-            collect_idents(he->arena_expr, locals, captures, seen);
-            collect_idents(he->inner, locals, captures, seen);
+            collect_idents(he->arena_expr, walk);
+            collect_idents(he->inner, walk);
             break;
         }
         case IRON_NODE_RC: {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
-            collect_idents(re->inner, locals, captures, seen);
+            collect_idents(re->inner, walk);
             break;
         }
         case IRON_NODE_COMPTIME: {
             Iron_ComptimeExpr *ce = (Iron_ComptimeExpr *)node;
-            collect_idents(ce->inner, locals, captures, seen);
+            collect_idents(ce->inner, walk);
             break;
         }
         case IRON_NODE_IS: {
             Iron_IsExpr *ie = (Iron_IsExpr *)node;
-            collect_idents(ie->expr, locals, captures, seen);
+            collect_idents(ie->expr, walk);
             break;
         }
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
-            collect_idents(ae->handle, locals, captures, seen);
+            collect_idents(ae->handle, walk);
             break;
         }
         case IRON_NODE_CONSTRUCT: {
             Iron_ConstructExpr *ce = (Iron_ConstructExpr *)node;
             for (int i = 0; i < ce->arg_count; i++) {
-                collect_idents(ce->args[i], locals, captures, seen);
+                collect_idents(ce->args[i], walk);
             }
             break;
         }
@@ -953,56 +967,52 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
             /* `Tok.Pair(a, b)`: the payload arguments may be captures. */
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)node;
             for (int i = 0; i < ec->arg_count; i++) {
-                collect_idents(ec->args[i], locals, captures, seen);
+                collect_idents(ec->args[i], walk);
             }
             break;
         }
         case IRON_NODE_IN_ARENA: {
             Iron_InArenaBlock *ia = (Iron_InArenaBlock *)node;
-            collect_idents(ia->arena_expr, locals, captures, seen);
-            collect_idents(ia->body,       locals, captures, seen);
+            collect_idents(ia->arena_expr, walk);
+            collect_idents(ia->body, walk);
             break;
         }
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)node;
-            collect_idents(al->size, locals, captures, seen);
+            collect_idents(al->size, walk);
             for (int i = 0; i < al->element_count; i++) {
-                collect_idents(al->elements[i], locals, captures, seen);
+                collect_idents(al->elements[i], walk);
             }
             break;
         }
         case IRON_NODE_INTERP_STRING: {
             Iron_InterpString *is = (Iron_InterpString *)node;
             for (int i = 0; i < is->part_count; i++) {
-                collect_idents(is->parts[i], locals, captures, seen);
+                collect_idents(is->parts[i], walk);
             }
             break;
         }
         case IRON_NODE_FREE: {
             Iron_FreeStmt *fs = (Iron_FreeStmt *)node;
-            if (fs->expr && fs->expr->kind == IRON_NODE_IDENT &&
-                shgeti(*locals, ((Iron_Ident *)fs->expr)->name) < 0)
-                arrput(s_captured_release, node);
-            collect_idents(fs->expr, locals, captures, seen);
+            report_captured_release(walk, node, fs->expr, "free");
+            collect_idents(fs->expr, walk);
             break;
         }
         case IRON_NODE_LEAK: {
             Iron_LeakStmt *ls = (Iron_LeakStmt *)node;
-            if (ls->expr && ls->expr->kind == IRON_NODE_IDENT &&
-                shgeti(*locals, ((Iron_Ident *)ls->expr)->name) < 0)
-                arrput(s_captured_release, node);
-            collect_idents(ls->expr, locals, captures, seen);
+            report_captured_release(walk, node, ls->expr, "leak");
+            collect_idents(ls->expr, walk);
             break;
         }
         case IRON_NODE_DEFER: {
             Iron_DeferStmt *ds = (Iron_DeferStmt *)node;
-            collect_idents(ds->expr, locals, captures, seen);
+            collect_idents(ds->expr, walk);
             break;
         }
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
-            collect_idents(ss->pool_expr, locals, captures, seen);
-            collect_idents(ss->body,      locals, captures, seen);
+            collect_idents(ss->pool_expr, walk);
+            collect_idents(ss->body, walk);
             break;
         }
         /* -Wswitch-enum opt-out: collect_idents walks every expression-bearing
@@ -1013,22 +1023,14 @@ static void collect_idents(Iron_Node *node, StrSet **locals,
     }
 }
 
-/* Report every `free` / `leak` of a captured binding the walk saw. */
-static void report_captured_release(CaptureCtx *ctx, const char *what) {
-    for (int i = 0; i < (int)arrlen(s_captured_release); i++) {
-        Iron_Node *n = s_captured_release[i];
-        bool is_free = n->kind == IRON_NODE_FREE;
-        Iron_Node *e = is_free ? ((Iron_FreeStmt *)n)->expr : ((Iron_LeakStmt *)n)->expr;
-        char msg[256];
-        snprintf(msg, sizeof(msg), "cannot %s '%s' inside a %s that captured it",
-                 is_free ? "free" : "leak", ((Iron_Ident *)e)->name, what);
-        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_FREE_NON_HEAP,
-                       n->span, msg,
-                       "the body has its own copy of the binding; free or leak the heap"
-                       " value in the function that allocated it");
-    }
-    arrfree(s_captured_release);
-    s_captured_release = NULL;
+/* Takes ownership of the body's locals. The caller owns the captures. */
+static TmpCapture *collect_body_captures(CaptureCtx *ctx, Iron_Node *body,
+                                         StrSet *locals, const char *body_kind) {
+    CaptureWalk walk = { .ctx = ctx, .body_kind = body_kind, .locals = locals };
+    collect_idents(body, &walk);
+    shfree(walk.locals);
+    shfree(walk.seen);
+    return walk.captures;
 }
 
 /* Core capture analysis for a single lambda node. */
@@ -1048,12 +1050,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
      * still captured from the enclosing scope. */
 
     /* Collect captures via ident walk */
-    TmpCapture *captures = NULL;
-    StrSet     *seen     = NULL;
-    arrfree(s_captured_release);
-    s_captured_release = NULL;
-    collect_idents(le->body, &locals, &captures, &seen);
-    report_captured_release(ctx, "lambda");
+    TmpCapture *captures = collect_body_captures(ctx, le->body, locals, "lambda");
 
     /* Copy to arena-allocated array */
     int count = arrlen(captures);
@@ -1141,8 +1138,6 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
     }
 
     /* Cleanup stb_ds temporaries */
-    shfree(locals);
-    shfree(seen);
     arrfree(captures);
 }
 
@@ -1155,15 +1150,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
      * declaration in the body is still captured from the enclosing scope
      * (collected up front, it was taken for the local and the capture was
      * missed: C compile error). */
-    StrSet *locals = NULL;
-
-    /* Collect captures via ident walk */
-    TmpCapture *captures = NULL;
-    StrSet     *seen     = NULL;
-    arrfree(s_captured_release);
-    s_captured_release = NULL;
-    collect_idents(ss->body, &locals, &captures, &seen);
-    report_captured_release(ctx, "spawn body");
+    TmpCapture *captures = collect_body_captures(ctx, ss->body, NULL, "spawn body");
 
     /* Copy to arena-allocated array */
     int count = (int)arrlen(captures);
@@ -1223,8 +1210,6 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
         ss->capture_count = 0;
     }
 
-    shfree(locals);
-    shfree(seen);
     arrfree(captures);
 }
 
@@ -1238,12 +1223,7 @@ static void find_pfor_captures(CaptureCtx *ctx, Iron_ForStmt *fs) {
     if (fs->var_name2) shput(locals, fs->var_name2, 1);
 
     /* Collect captures via ident walk (also walk iterable for range expr) */
-    TmpCapture *captures = NULL;
-    StrSet     *seen     = NULL;
-    arrfree(s_captured_release);
-    s_captured_release = NULL;
-    collect_idents(fs->body, &locals, &captures, &seen);
-    report_captured_release(ctx, "parallel for body");
+    TmpCapture *captures = collect_body_captures(ctx, fs->body, locals, "parallel for body");
 
     /* Copy to arena-allocated array */
     int count = (int)arrlen(captures);
@@ -1280,8 +1260,6 @@ static void find_pfor_captures(CaptureCtx *ctx, Iron_ForStmt *fs) {
         fs->pfor_capture_count = 0;
     }
 
-    shfree(locals);
-    shfree(seen);
     arrfree(captures);
 }
 

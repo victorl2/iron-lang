@@ -22,6 +22,8 @@ on:
       - 'src/**/*.c'
       - 'src/**/*.h'
       - 'tests/lsp/tsan/**'
+      - 'tests/integration/borrow_tsan.sh'
+      - 'tests/integration/borrow_accept/thread_*.iron'
       - 'CMakeLists.txt'
       - '.github/workflows/tsan.yml'
       - '.github/workflows/ci-scope.yml'
@@ -38,7 +40,7 @@ concurrency:
 jobs:
   tsan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +73,22 @@ jobs:
           cmake --build build-tsan -j4 --target test_runtime_threads
           TSAN_OPTIONS="halt_on_error=1" \
             ctest --test-dir build-tsan -R '^test_runtime_threads$' --output-on-failure
+
+      - name: Concurrent analyzer capture walks
+        run: |
+          cmake --build build-tsan -j4 --target test_types_init_once
+          TSAN_OPTIONS="halt_on_error=1:suppressions=$PWD/tests/lsp/tsan/suppressions.txt" \
+            ctest --test-dir build-tsan -R '^test_types_init_once$' --output-on-failure
+
+      - name: Programs the thread rule accepts, under TSAN
+        # The borrow checker's rule B7 (#967): every fixture it accepts is
+        # built with -fsanitize=thread (program and runtime) and run. The
+        # script first proves the sanitizer reports a known race, so a
+        # "SKIP" here means the toolchain cannot, and is an error in CI.
+        run: |
+          cmake --build build-tsan -j4 --target ironc
+          tests/integration/borrow_tsan.sh build-tsan/ironc tests | tee borrow-tsan.log
+          grep -q '^borrow_tsan OK' borrow-tsan.log
 
       - name: Run 2-worker mini-soak under TSAN
         env:

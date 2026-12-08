@@ -1,0 +1,23 @@
+-- A channel that outlives the local whose address was sent on it. The send
+-- is the thread rule's report (B7, E0379); the channel is not also reported
+-- as a holder that outlives the local (E0376).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val inbox = Channel[*P](4)
+    val reader = spawn("reader") {
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    if true {
+        val x = P(3)
+        inbox.send(&x)
+    }
+    println("{await reader}")
+}
