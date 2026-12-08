@@ -70,6 +70,8 @@ E0325 tracks a task place by its declaration and full field names.
 Shadowing the list preserves changes to its index in the inner block.
 A deferred await reads its handle at each exit of its block, after the
 return expression on a return and before the next iteration on a continue.
+An integer parameter passed by value observes the index. A `var` parameter
+can reset it, including in a closure that captures the binding.
 
 At merge, overwriting a pointer field left the old loan in the owner,
 and reading a sibling could falsely transfer that loan. Direct field stores

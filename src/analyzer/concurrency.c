@@ -1175,7 +1175,9 @@ static void aw_root_disturbed(ConcurrencyCtx *ctx, AwaitState *s, const char *ro
  * the position of the handles under it. */
 static void aw_arg_may_change(ConcurrencyCtx *ctx, Iron_Node *arg, AwaitState *s) {
     if (!arg) return;
-    if (arg->kind == IRON_NODE_UNARY) arg = ((Iron_UnaryExpr *)arg)->operand;
+    if (arg->kind == IRON_NODE_IDENT && ((Iron_Ident *)arg)->integer_value_arg) return;
+    if (arg->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)arg)->op == IRON_TOK_AMP)
+        arg = ((Iron_UnaryExpr *)arg)->operand;
     const char *root = aw_root_key(ctx, arg);
     if (!root) return;
     aw_root_disturbed(ctx, s, root);
@@ -1596,6 +1598,9 @@ static bool aw_unstable_visit(Iron_Visitor *v, Iron_Node *node) {
         if (t && t->kind == IRON_NODE_IDENT && ((Iron_Ident *)t)->name)
             arrput(ctx->aw_unstable, aw_root_key(ctx, t));
     }
+    if ((sc->closures > 0 || sc->defers > 0) && node->kind == IRON_NODE_IDENT &&
+        ((Iron_Ident *)node)->integer_writeback_arg)
+        arrput(ctx->aw_unstable, aw_root_key(ctx, node));
     /* Its address exists: something may write through it, or reorder the
      * list it holds, later. */
     Iron_Node *addr = NULL;

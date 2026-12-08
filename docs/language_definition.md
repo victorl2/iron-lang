@@ -3246,7 +3246,9 @@ The same rule covers the other ways a binding is used up:
   that shadows a list or its index has its own await history. Calling a
   user-defined method, including `len()`, can reorder a caller-owned list.
   A deferred await uses the index at block exit, including when a return,
-  break or continue exits the block.
+  break or continue exits the block. Passing an integer index by value
+  preserves its position. A `var` parameter can write a new index back,
+  including from a closure.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the
   `Box` is a local, a global or a field.

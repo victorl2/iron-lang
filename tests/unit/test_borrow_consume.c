@@ -240,6 +240,29 @@ void test_deferred_await_reads_the_index_on_each_exit(void) {
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_CONSUMED));
 }
 
+void test_await_index_passed_by_value_or_writeback(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func observe(n: Int) -> Int { return n }\n"
+        "func reset(var n: Int) { n = 0 }\n"
+        "func collect() -> Int {\n"
+        "    var jobs: [Task[Int]] = []\n"
+        "    var i = 0\n"
+        "    val a = await jobs[i]\n"
+        "    i += 1\n"
+        "    val n = observe(i)\n"
+        "    val b = await jobs[i]\n"
+        "    i += 1\n"
+        "    reset(i)\n"
+        "    return a + b + n + await jobs[i]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_AWAIT_TWICE));
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == IRON_ERR_AWAIT_TWICE)
+            TEST_ASSERT_EQUAL_UINT(12, diags.items[i].span.line);
+}
+
 /* ── What does not consume ───────────────────────────────────────────────── */
 
 void test_list_take_and_leak_do_not_consume(void) {
@@ -600,6 +623,7 @@ int main(void) {
     RUN_TEST(test_user_len_between_awaits);
     RUN_TEST(test_await_index_outlives_a_shadow);
     RUN_TEST(test_deferred_await_reads_the_index_on_each_exit);
+    RUN_TEST(test_await_index_passed_by_value_or_writeback);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);

@@ -1,0 +1,22 @@
+func observe(n: Int) -> Int { return n * 2 }
+object Counter {
+    val offset: Int
+    readonly func add(n: Int) -> Int { return self.offset + n }
+}
+
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") { return n }
+    return h.take()
+}
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(10))
+    jobs.push(start(20))
+    var i = 0
+    val a = await jobs[i]
+    i += 1
+    val c = Counter(1)
+    val n = observe(i) + c.add(i)
+    val b = await jobs[i]
+    println("{a} {b} {n}")
+}

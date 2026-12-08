@@ -4163,6 +4163,17 @@ static const char *params_signature(TypeCtx *ctx, const char *name, Iron_Node **
     return r;
 }
 
+/* Keep the resolved integer parameter mode on this use of the binding.
+ * E0325 needs to distinguish observing an index from writing it back. */
+static void note_integer_argument(Iron_Node *arg, const Iron_Param *param,
+                                  const Iron_Type *formal) {
+    if (!arg || arg->kind != IRON_NODE_IDENT || !param || !formal ||
+        !iron_type_is_integer(formal)) return;
+    Iron_Ident *id = (Iron_Ident *)arg;
+    id->integer_value_arg = !param->is_var && !param->is_mut_receiver;
+    id->integer_writeback_arg = !id->integer_value_arg;
+}
+
 /* A `var` parameter of a method or init takes its argument by reference
  * (#433), as a free function's does: the argument must be a mutable place
  * (E0267), which the call mutates. */
@@ -4217,6 +4228,7 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
          * be a mutable place (E0267), which the call mutates. */
         check_var_param_arg(ctx, mp, mc->args[i]);
         Iron_Type *pt = resolve_type_annotation(ctx, mp->type_ann);
+        note_integer_argument(mc->args[i], mp, pt);
         ctx->enclosing_type_name = saved_enc;
         Iron_Type *arg_resolved = ((Iron_ExprNode *)mc->args[i])->resolved_type;
         /* A tuple literal or an enum value takes its shape from the
@@ -7335,6 +7347,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                  * (`Grid([1, 2])` for a `[Int; <=4]` field). */
                                 Iron_Type *arg_t = check_expr_with_expected(ctx, ce->args[i], param_t);
                                 check_var_param_arg(ctx, pp, ce->args[i]);
+                                note_integer_argument(ce->args[i], pp, param_t);
                                 if (arg_t && param_t &&
                                     arg_t->kind   != IRON_TYPE_ERROR &&
                                     param_t->kind != IRON_TYPE_ERROR &&
@@ -7710,6 +7723,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         fd_for_parm->params[i] &&
                         fd_for_parm->params[i]->kind == IRON_NODE_PARAM) {
                         Iron_Param *fp = (Iron_Param *)fd_for_parm->params[i];
+                        note_integer_argument(ce->args[i], fp, param_type);
                         if (fp->is_var) mark_requires_mutable(ctx, ce->args[i]);
                         if (fp->is_var &&
                             !arg_source_is_mutable(ctx, ce->args[i])) {
@@ -8880,6 +8894,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     : NULL;
                                 Iron_Type *at = check_expr_with_expected(ctx, mc->args[i], pt);
                                 check_var_param_arg(ctx, pp, mc->args[i]);
+                                note_integer_argument(mc->args[i], pp, pt);
                                 if (at && pt &&
                                     at->kind != IRON_TYPE_ERROR &&
                                     pt->kind != IRON_TYPE_ERROR &&
