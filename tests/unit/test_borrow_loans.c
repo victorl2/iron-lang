@@ -949,6 +949,14 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
     "    return p.hp\n"                                                      \
     "}\n"
 
+void test_callback_reads_an_already_evaluated_scalar(void) {
+    expect_verified(
+        "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
+        "func call(cb: func(), value: Int) -> Int { cb()\n    return value\n}\n"
+        "func f(a: Arena) -> Int {\n"
+        "    val p = heap(in: a) P(6)\n    return call(func() { a.reset() }, p.hp)\n}\n");
+}
+
 void test_narrowed_variable_kept_by_a_callee(void) {
     expect_b1(
         NARROW_TYPES
@@ -1681,6 +1689,7 @@ int main(void) {
     RUN_TEST(test_cell_that_no_closure_keeps_ends_with_the_function);
     RUN_TEST(test_address_of_a_copy_a_closure_captured);
     RUN_TEST(test_list_of_values_with_drop_declared_before_their_target);
+    RUN_TEST(test_callback_reads_an_already_evaluated_scalar);
     RUN_TEST(test_narrowed_variable_kept_by_a_callee);
     RUN_TEST(test_interface_variable_replaced_under_a_pointer_or_a_method);
     RUN_TEST(test_lambda_stores_its_parameter_in_a_global);

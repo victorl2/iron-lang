@@ -1,0 +1,11 @@
+object P { val n: Int }
+func sample(f: func(), n: Int) -> Int {
+    f()
+    return n
+}
+func main() {
+    val a = Arena(4096)
+    val p = heap(in: a) P(6)
+    val answer = sample(func() { a.reset() }, p.n)
+    println("{answer}")
+}
