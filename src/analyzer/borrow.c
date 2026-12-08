@@ -123,6 +123,7 @@ typedef struct Iron_BorrowLog {
     Iron_BorrowViolation *items;
     int                   count;
     int                   cap;
+    bool                  failed;
 } Iron_BorrowLog;
 
 /* Every rule, on one function. */
@@ -130,6 +131,7 @@ static void run_rules(Iron_BorrowFunc *fn, Iron_Program *program,
                       struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                       Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     iron_borrow_rule_raw(fn, arena, diags);
+    iron_borrow_rule_empty(fn, arena, diags, cancel_flag);
     iron_borrow_rule_consume(fn, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_loans(fn, program, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_structural(fn, program, summaries, arena, diags);
@@ -151,7 +153,8 @@ static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span 
 static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                  const Iron_BorrowViolation *v) {
     if (fn->enforcement.vouched || fn->enforcement.mode == IRON_BORROW_OFF) return;
-    iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, v->code, v->span, v->message, v->label,
+    Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
+    iron_diag_emit_labeled(diags, arena, level, v->code, v->span, v->message, v->label,
                            v->related_span, v->related_label, NULL, v->hint);
 }
 
@@ -164,7 +167,7 @@ static bool log_add(Iron_BorrowLog *log, Iron_Arena *arena, const Iron_BorrowVio
         int cap = log->cap ? log->cap * 2 : 4;
         Iron_BorrowViolation *items = (Iron_BorrowViolation *)iron_arena_alloc(
             arena, sizeof(Iron_BorrowViolation) * (size_t)cap, _Alignof(Iron_BorrowViolation));
-        if (!items) return false;
+        if (!items) { log->failed = true; return false; }
         if (log->count) memcpy(items, log->items, sizeof(Iron_BorrowViolation) * (size_t)log->count);
         log->items = items;
         log->cap = cap;
@@ -218,7 +221,7 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
         return;
     }
     /* A rule that was cancelled stopped early: its result is not one. */
-    if (cacheable && !cancel_requested(cancel_flag) && fn->log->count == fn->violations) {
+    if (cacheable && !cancel_requested(cancel_flag) && !fn->log->failed) {
         uint64_t layout = fn->log->count ? iron_borrow_key_layout(keys, u) : 0;
         iron_borrow_cache_store(cache, key, layout, fn, fn->log->items, fn->log->count);
     }
@@ -348,7 +351,7 @@ void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_
     /* Kept for the end of the pass when the pass is running; if it cannot
      * be kept it is reported now, and the function is not cached. */
     bool kept = fn->log && log_add(fn->log, arena, &v);
-    account(fn, arena, code, span, message);
+    if (code != IRON_WARN_BORROW_EMPTY_LIST) account(fn, arena, code, span, message);
     if (!kept) emit(fn, arena, diags, &v);
 }
 

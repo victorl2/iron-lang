@@ -3259,7 +3259,12 @@ The same rule covers the other ways a binding is used up:
   `Box` is a local, a global or a field.
 
 `leak x` frees nothing, and `take()` on a list, a map or a set leaves it
-empty and usable, so neither uses the binding up.
+empty and usable, so neither uses the binding up. With borrow checking on
+or strict, reading an element of a local list after `take()` or `clear()`
+can produce warning `W0619`. The warning points to an operation that emptied
+the list. It applies to indexing, `get`, `get_unchecked`, `pop` and `remove`
+when the list is known to be empty on every path to the read. After a
+`take()`, read from the returned list or refill the original first.
 
 #### 6.9.5 A pointer does not outlive what it points to
 
