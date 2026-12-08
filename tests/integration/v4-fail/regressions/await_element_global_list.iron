@@ -1,0 +1,21 @@
+-- @expected-error: E0325
+-- A global list can be reordered by any call.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+var waiting: [Task[Int]] = []
+
+func rotate() {
+    val h = waiting.pop()
+    waiting.insert(0, h.take())
+}
+
+func main() {
+    for k in range(2) { waiting.push(start(k)) }
+    val a = await waiting[0]
+    rotate()
+    val b = await waiting[1]
+    println("{a} {b}")
+}

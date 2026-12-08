@@ -1,0 +1,21 @@
+-- @expected-error: E0325
+-- The index is a global, which a call can set back.
+var at = 0
+
+func rewind() { at = 0 }
+
+func start(i: Int) -> Task[Int] {
+    var h = spawn("job") { return i }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(1))
+    jobs.push(start(2))
+    val a = await jobs[at]
+    at += 1
+    rewind()
+    val b = await jobs[at]
+    println("{a} {b}")
+}

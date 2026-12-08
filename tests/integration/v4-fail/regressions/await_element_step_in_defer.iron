@@ -1,0 +1,19 @@
+-- @expected-error: E0325
+-- The increment is deferred: it runs when the block ends, after the
+-- second await.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for k in range(3) { jobs.push(start(k)) }
+    var i = 0
+    val a = await jobs[i]
+    if a >= 0 {
+        defer i += 1
+        val b = await jobs[i]
+        println("{a} {b}")
+    }
+}

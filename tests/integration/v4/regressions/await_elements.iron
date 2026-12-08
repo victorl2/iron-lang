@@ -1,0 +1,71 @@
+-- Each element of a list of handles is its own handle: awaiting every one
+-- once is not awaiting one twice (E0325 used to track `jobs` as a whole).
+object Pair {
+    val left: Task[Int]
+    val right: Task[Int]
+}
+
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+func gather(jobs: [Task[Int]]) -> Int {
+    var total = 0
+    for i in range(jobs.len()) {
+        total += await jobs[i]
+    }
+    return total
+}
+
+func main() {
+    var jobs: [Task[Int]] = []
+    for i in range(2) { jobs.push(start(i)) }
+
+    -- distinct constant indices
+    val a = await jobs[0]
+    val b = await jobs[1]
+    println("{a} {b}")
+
+    -- an index that only moves forward
+    var rest: [Task[Int]] = []
+    for i in range(3) { rest.push(start(i + 2)) }
+    var i = 0
+    var total = 0
+    while i < rest.len() {
+        total += await rest[i]
+        i += 1
+    }
+    println("{total}")
+
+    -- the variable of a range loop
+    var more: [Task[Int]] = []
+    for k in range(3) { more.push(start(k)) }
+    var sum = 0
+    for k in range(3) {
+        sum += await more[k]
+    }
+    println("{sum}")
+
+    -- a list parameter, with no call between the awaits
+    var given: [Task[Int]] = []
+    for k in range(3) { given.push(start(k)) }
+    println("{gather(given)}")
+
+    -- a step other than one
+    var evens: [Task[Int]] = []
+    for k in range(4) { evens.push(start(k)) }
+    var j = 0
+    var both = 0
+    while j < evens.len() {
+        both += await evens[j]
+        j = j + 2
+    }
+    println("{both}")
+
+    -- two fields of one object
+    val p = Pair(start(1), start(2))
+    val l = await p.left
+    val r = await p.right
+    println("{l} {r}")
+}
