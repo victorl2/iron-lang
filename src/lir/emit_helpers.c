@@ -1432,7 +1432,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
     }
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "static %s Iron_MutexGuard_%s_lock(Iron_Mutex **m) {\n"
-        "    %s guard; guard.owner = *m;\n"
+        "    %s guard; guard.owner = *m; Iron_mutex_retain(*m);\n"
         "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
         "    return guard;\n"
         "}\n"
@@ -1446,12 +1446,12 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    *g->valptr = value;\n"
         "}\n"
         "static void Iron_MutexGuard_%s_unlock(%s *g) {\n"
-        "    if (g && g->owner) { Iron_mutex_unlock(g->owner); g->owner = NULL; }\n"
+        "    if (g && g->owner) { Iron_mutex_unlock(g->owner); Iron_Mutex_%s_destroy(&g->owner); }\n"
         "}\n\n",
         /* _lock */   guard_name, esc, guard_name, elem_c,
         /* _get */    elem_c, esc, guard_name, elem_c, copy_out,
         /* _set */    esc, guard_name, elem_c, drop_slot,
-        /* _unlock */ esc, guard_name);
+        /* _unlock */ esc, guard_name, esc);
 }
 
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1583,11 +1583,11 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         /* _destroy */  esc, lock_name, drop_parked);
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s **l) {\n"
-        "    Iron_RWReadGuard_%s g; g.owner = *l;\n"
+        "    Iron_RWReadGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
         "    IRON_RWLOCK_RDLOCK((*l)->lk); return g;\n"
         "}\n"
         "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s **l) {\n"
-        "    Iron_RWWriteGuard_%s g; g.owner = *l;\n"
+        "    Iron_RWWriteGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
         "    IRON_RWLOCK_WRLOCK((*l)->lk); return g;\n"
         "}\n"
         "static %s Iron_RWReadGuard_%s_get(Iron_RWReadGuard_%s *g) {\n"
@@ -1605,18 +1605,18 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    g->owner->value = value;\n"
         "}\n"
         "static void Iron_RWReadGuard_%s_rdunlock(Iron_RWReadGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk); g->owner = NULL; }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n"
         "static void Iron_RWWriteGuard_%s_wrunlock(Iron_RWWriteGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk); g->owner = NULL; }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n\n",
-        /* _read */     esc, esc, lock_name, esc,
-        /* _write */    esc, esc, lock_name, esc,
+        /* _read */     esc, esc, lock_name, esc, esc,
+        /* _write */    esc, esc, lock_name, esc, esc,
         /* read_get */  elem_c, esc, esc, elem_c, copy_out,
         /* write_get */ elem_c, esc, esc, elem_c, copy_out,
         /* write_set */ esc, esc, elem_c, drop_slot,
-        /* rdunlock */  esc, esc,
-        /* wrunlock */  esc, esc);
+        /* rdunlock */  esc, esc, esc,
+        /* wrunlock */  esc, esc, esc);
 }
 
 /* hir_to_lir names the Box / Mutex / RWLock / Channel glue it calls with a
