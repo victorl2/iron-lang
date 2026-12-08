@@ -1,0 +1,6 @@
+func first(var xs: [Int]) -> View[Int] {
+    defer xs.clear()
+    return xs.view()
+}
+
+func main() {}

@@ -1,0 +1,12 @@
+func main() {
+    var xs = [10]
+    val ys = [30]
+    var v = xs.view()
+    println("{v[0]}")
+    xs.push(20)
+    v = xs.view()
+    println("{v[1]}")
+    v = ys.view()
+    xs.clear()
+    println("{v[0]}")
+}

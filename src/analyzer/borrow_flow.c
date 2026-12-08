@@ -116,6 +116,7 @@ typedef struct {
 
 struct Iron_Flow {
     const Iron_FlowClient *client;
+    size_t                 pass_limit;
     Iron_Arena            *arena;
     const _Atomic bool    *cancel;
     Frame                 *frames;      /* stb_ds stack */
@@ -363,8 +364,8 @@ static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     }
     St out = st_new(f);
     f->quiet++;
-    for (int pass = 0;; pass++) {
-        if (pass >= FLOW_MAX_PASSES || cancelled(f->cancel)) { f->failed = true; break; }
+    for (size_t pass = 0;; pass++) {
+        if (pass >= f->pass_limit || cancelled(f->cancel)) { f->failed = true; break; }
         St back = st_new(f);
         out = st_new(f);
         loop_pass(f, n, &head, &out, &back);
@@ -703,6 +704,11 @@ static void root_parts(Iron_Node *root, Iron_Node ***params, int *param_count, I
 
 bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
                    const _Atomic bool *cancel_flag) {
+    return iron_flow_run_bounded(client, root, arena, cancel_flag, FLOW_MAX_PASSES);
+}
+
+bool iron_flow_run_bounded(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                           const _Atomic bool *cancel_flag, size_t pass_limit) {
     if (!client || !client->init || !client->copy || !client->join || !root || !arena)
         return false;
     Iron_Flow f;
@@ -710,6 +716,7 @@ bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *a
     f.client = client;
     f.arena = arena;
     f.cancel = cancel_flag;
+    f.pass_limit = pass_limit;
 
     St ret = st_new(&f);
     St s = st_new(&f);

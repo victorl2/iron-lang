@@ -1,0 +1,15 @@
+func first(change: Bool) -> Int {
+    var xs = [10]
+    val v = xs.view()
+    if change {
+        xs.push(20)
+        return xs[1]
+    }
+    defer println("{v.len()}")
+    return v[0]
+}
+
+func main() {
+    println("{first(true)}")
+    println("{first(false)}")
+}

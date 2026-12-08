@@ -1,0 +1,8 @@
+func main() {
+    var xs = [10]
+    val v = xs.view()
+    for i in range(2) {
+        println("{v[0]}")
+        xs.push(i)
+    }
+}

@@ -169,6 +169,10 @@ Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f);
 bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
                    const _Atomic bool *cancel_flag);
 
+/* As above, with a client-supplied bound for a larger finite state space. */
+bool iron_flow_run_bounded(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                           const _Atomic bool *cancel_flag, size_t pass_limit);
+
 /* ── Liveness (backward) ─────────────────────────────────────────────────── */
 
 typedef struct Iron_FlowLiveness Iron_FlowLiveness;
