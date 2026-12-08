@@ -146,10 +146,12 @@ beyond the flows are part of the summary's text as well, so they survive a
 library stub: for a
 parameter that holds a function, whether the body may call it and which
 other parameters it may use afterwards (`calls(f: a b)`, read off the body
-by `borrow_callorder.c`, read by B1 at a call that is given a lambda, with
-any callback slot and the first 64 slots available for later uses);
+by `borrow_callorder.c` for any callback slot and the first 64 slots of later
+uses, respecting literal short-circuit conditions). B1 visits a callback
+that a known callee invokes after the arguments finish evaluating. The other
+two summary facts record
 whether a self-guarding global is reached (`globals(guarded)`, read by the
-`rc` rule: a place a second handle could be put); and whether a pointer to
+`rc` rule: a place a second handle could be put) and whether a pointer to
 a list element was left in a parameter's storage (`stale(a)`, recorded by
 `settle_elements` and `report_long` in inference, applied by `apply_call`
 as a "may" dangle of the argument's row). Two more are per parameter:
