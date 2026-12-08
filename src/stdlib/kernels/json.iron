@@ -1008,6 +1008,76 @@ pub func json_compact_walk(writer: Int, root: Int, output: Int) -> Int {
     return 0
 }
 
+// Find the first unescaped quote after an opening quote or the first
+// backslash. The caller that owns the string validates its escapes and UTF-8.
+pub func json_unescaped_quote(data: Bytes, start: Int) -> Int {
+    val n = data.len()
+    if UInt64(start) >= UInt64(n) { return n }
+    var p = start + 1
+    while p < n {
+        val found = data.slice(p, n).index_of(UInt8(34))
+        if found < 0 { return n }
+        p += found
+        var slash = p
+        while slash > start and data[slash - 1] == 92 { slash -= 1 }
+        if ((p - slash) & 1) == 0 { return p }
+        p += 1
+    }
+    return n
+}
+
+// Layout discovery runs only on a previously parsed example. Skip exactly
+// one value within that example without allocating or recursing.
+pub func json_record_value_end(data: Bytes, start: Int) -> Int {
+    val n = data.len()
+    if UInt64(start) >= UInt64(n) { return n }
+    val first = data[start]
+    if first == 34 {
+        val close = json_unescaped_quote(data, start)
+        if close == n { return n }
+        return close + 1
+    }
+    var p = start
+    if first == 123 or first == 91 {
+        var depth = 0
+        while p < n {
+            val c = data[p]
+            if c == 34 {
+                p = json_unescaped_quote(data, p)
+                if p == n { return n }
+            } elif c == 123 or c == 91 { depth += 1 }
+            elif c == 125 or c == 93 {
+                depth -= 1
+                if depth == 0 { return p + 1 }
+            }
+            p += 1
+        }
+    } else {
+        while p < n {
+            val c = data[p]
+            if c == 44 or c == 125 or c == 93 or c == 32 or c == 9 or c == 13 or c == 10 { break }
+            p += 1
+        }
+    }
+    return p
+}
+
+// A comma advances to the following entry. A close advances only past the
+// delimiter, leaving the enclosing grammar responsible for the next byte.
+//iron:inline
+pub func json_record_separator(data: Bytes, start: Int, close: UInt8, var closed: Bool) -> Int {
+    val at = json_record_space_end(data, start)
+    if UInt64(at) >= UInt64(data.len()) { return -1 }
+    val mark = data[at]
+    if mark == close {
+        closed = true
+        return at + 1
+    }
+    if mark != 44 { return -1 }
+    closed = false
+    return json_record_space_end(data, at + 1)
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.

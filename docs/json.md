@@ -12,6 +12,8 @@ the first unread byte when the native builder needs to allocate more space.
 The diagnostic tape scanner also uses Iron kernels to check container grammar,
 classify numeric tokens and locate errors. Its native driver owns the opener
 stack and tape, converts the classified numbers and formats diagnostics.
+Eager record readers share Iron kernels for finding unescaped closing quotes,
+skipping values in a validated example and consuming member separators.
 The compact writer walks the mutable tree in Iron. Native helpers borrow its
 live lists, reserve output space and write consecutive scalars or records in
 batches. Every example below is compiled and run by `scripts/test_doc_examples.sh`.

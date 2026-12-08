@@ -167,37 +167,14 @@ static bool json_record_learn(JsonRecordLayout *layout, const Iron_Json *value, 
     return true;
 }
 
-/* Only the bounded, previously parsed example uses this lexical skip. */
-static size_t json_record_skip(const uint8_t *s, size_t n, size_t pos) {
-    if (pos >= n)
-        return n;
-    if (s[pos] == '"') {
-        size_t close = json_string_close(s, pos, n);
-        return close < n ? close + 1 : n;
-    }
-    if (s[pos] == '{' || s[pos] == '[') {
-        int depth = 0;
-        for (; pos < n; ++pos) {
-            uint8_t c = s[pos];
-            if (c == '"') {
-                size_t p = json_record_skip(s, n, pos);
-                if (p == n)
-                    return n;
-                pos = p - 1;
-                continue;
-            }
-            if (c == '{' || c == '[')
-                ++depth;
-            else if ((c == '}' || c == ']') && --depth == 0)
-                return pos + 1;
-        }
-        return n;
-    }
-    while (pos < n && s[pos] != ',' && s[pos] != '}' && s[pos] != ']' && s[pos] != ' ' && s[pos] != '\t' &&
-           s[pos] != '\r' && s[pos] != '\n')
-        ++pos;
-    return pos;
+static int64_t Iron_json_record_value_end(Iron_View_uint8_t data, int64_t start);
+static int64_t Iron_json_record_separator(Iron_View_uint8_t data, int64_t start, uint8_t close, bool *closed);
+
+static inline size_t json_record_skip(const uint8_t *bytes, size_t length, size_t start) {
+    Iron_View_uint8_t example = {(uint8_t *)(uintptr_t)bytes, (int64_t)length};
+    return (size_t)Iron_json_record_value_end(example, (int64_t)start);
 }
+
 #include "iron_json_flat_records.h"
 #include "iron_json_nested_records.h"
 
@@ -591,9 +568,9 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
             json_drop_string(&key);
             break;
         }
-        size_t end = json_record_skip_space(data.ptr, n, at);
-        int close = keys ? '}' : ']';
-        if (end == n || (data.ptr[end] != ',' && data.ptr[end] != close)) {
+        bool done = false;
+        int64_t end = Iron_json_record_separator(data, (int64_t)at, keys ? '}' : ']', &done);
+        if (end < 0) {
             iron_rc_release(value.node.data.Obj._0);
             json_drop_string(&key);
             break;
@@ -608,12 +585,11 @@ static int64_t json_record_run(Iron_Optional_Iron_JsonBuildContext_ handle, Iron
             layout.recent[spelling.hash & (JSON_RECORD_SPELLINGS - 1)] = spelling;
         }
         layout.pending_count = 0;
-        if (data.ptr[end] == close) {
+        pos = (size_t)end;
+        if (done) {
             *closed = true;
-            pos = end + 1;
             break;
         }
-        pos = json_record_skip_space(data.ptr, n, end + 1);
     }
     iron_rc_commit_payload(&layout.allocation);
     if (have_program) json_program_forget_texts(&program);

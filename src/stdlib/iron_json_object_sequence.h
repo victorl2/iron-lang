@@ -567,17 +567,16 @@ static bool json_stream_array(JsonObjectStream *stream, size_t *position, unsign
             --array->items.count;
             break;
         }
-        p = json_stream_space(stream, p);
-        if (p == stream->length) break;
-        uint8_t separator = stream->bytes[p++];
-        if (separator == ']') {
+        bool done = false;
+        int64_t end = Iron_json_record_separator(stream->data, (int64_t)p, ']', &done);
+        if (end < 0) break;
+        p = (size_t)end;
+        if (done) {
             out->node.tag = Iron_JsonNode_TAG_Arr;
             out->node.data.Arr._0 = array;
             *position = p;
             return true;
         }
-        if (separator != ',') break;
-        p = json_stream_space(stream, p);
     }
     iron_rc_release(array);
     return false;
@@ -657,18 +656,18 @@ int64_t Iron_jsonnative_object_sequence(Iron_Optional_Iron_JsonBuildContext_ han
         size_t next = p;
         Iron_Json object;
         if (!json_stream_object(&stream, &next, (unsigned)depth, 0, &object)) break;
-        next = json_stream_space(&stream, next);
-        if (next == stream.length || (stream.bytes[next] != ',' && stream.bytes[next] != ']')) {
+        bool done = false;
+        int64_t end = Iron_json_record_separator(data, (int64_t)next, ']', &done);
+        if (end < 0) {
             iron_rc_release(object.node.data.Obj._0);
             break;
         }
         *json_slots(values, 1) = object;
-        if (stream.bytes[next++] == ']') {
+        p = (size_t)end;
+        if (done) {
             *closed = true;
-            p = next;
             break;
         }
-        p = json_stream_space(&stream, next);
     }
     json_stream_commit(&stream);
     free(marks);

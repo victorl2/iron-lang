@@ -1128,20 +1128,7 @@ static inline int64_t json_plain_stop(Iron_View_uint8_t bytes, size_t i, bool *a
     return (int64_t)i;
 }
 
-/* The first unescaped quote bounds the direct allocation. Validate each
- * escape below, including any candidate that ends partway through a pair. */
-static size_t json_string_close(const uint8_t *p, size_t slash, size_t n) {
-    size_t pos = slash + 1;
-    while (pos < n) {
-        const uint8_t *end = memchr(p + pos, '"', n - pos);
-        if (!end) break;
-        size_t close = (size_t)(end - p), i = close;
-        while (i > slash && p[i - 1] == '\\') --i;
-        if (((close - i) & 1) == 0) return close;
-        pos = close + 1;
-    }
-    return n;
-}
+static int64_t Iron_json_unescaped_quote(Iron_View_uint8_t data, int64_t start);
 
 static size_t json_escape_bytes(const uint8_t *p, size_t *i, size_t close, char *out, bool *plain) {
     Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)close};
@@ -1300,7 +1287,7 @@ static bool json_read_string_from_mark(Iron_View_uint8_t bytes, int64_t *positio
     if (stop < 0 || (size_t)stop >= n) goto bad;
     size_t i = (size_t)stop;
     size_t close = i;
-    if (p[i] == '\\') close = json_string_close(p, i, n);
+    if (p[i] == '\\') close = (size_t)Iron_json_unescaped_quote(bytes, (int64_t)i);
     else if (p[i] != '"') goto bad;
     if (close == n) goto bad;
     size_t capacity = close - start;

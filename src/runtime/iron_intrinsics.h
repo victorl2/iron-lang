@@ -586,9 +586,17 @@ IRON_INTR_FN void *iron_list_spare_marker(void *items, int64_t count,
 /* Element equality: bit equality for integers and Bool, == for floats
  * (so -0.0 equals 0.0 and NaN equals nothing, as with ==). */
 #define IRON_VIEW_IS_FLOAT(v) _Generic((v).ptr, float *: 1, double *: 1, default: 0)
-#define iron_view_index_of(v, x)                                                \
-    ({ __typeof__(v) _v = (v); __typeof__(*_v.ptr) _x = (x); int64_t _r = -1;   \
-       for (int64_t _i = 0; _i < _v.len; _i++) if (_v.ptr[_i] == _x) { _r = _i; break; } \
+#define iron_view_index_of(v, x)                                                           \
+    ({ __typeof__(v) _v = (v); __typeof__(*_v.ptr) _x = (x); int64_t _r = -1;              \
+       if (sizeof(_x) == 1 && _v.len > 0) {                                                \
+           const unsigned char *_data = (const unsigned char *)_v.ptr;                     \
+           const unsigned char *_hit = __builtin_memchr(_data, *(const unsigned char *)&_x, (size_t)_v.len); \
+           if (_hit) _r = (int64_t)(_hit - _data);                                         \
+       } else {                                                                            \
+           for (int64_t _i = 0; _i < _v.len; ++_i) {                                       \
+               if (_v.ptr[_i] == _x) { _r = _i; break; }                                   \
+           }                                                                               \
+       }                                                                                   \
        _r; })
 #define IRON_VIEW_SAME(p, q, n, isf)                                            \
     ({ bool _s = true;                                                          \
