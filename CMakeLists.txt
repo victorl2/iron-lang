@@ -1877,10 +1877,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
         ${CMAKE_SOURCE_DIR}/tests/assets/loop.ogg)
+    # The WAV music path allocates its decoder context separately (leak check under ASan).
+    add_test(NAME test_stdlib_raylib_audio_threads_wav COMMAND test_raylib_audio_threads
+        ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav)
     add_executable(test_raylib_scratch tests/unit/test_raylib_scratch.c)
     target_link_libraries(test_raylib_scratch PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_scratch COMMAND test_raylib_scratch)
-    set_tests_properties(test_stdlib_raylib_audio_threads PROPERTIES TIMEOUT 30)
+    set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)
 endif()
 
 if(UNIX)
