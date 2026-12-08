@@ -1859,6 +1859,17 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_clear(Iron_List_##suffix *self); \
     IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_free(Iron_List_##suffix *self);
 
+/* Bound the doubled element count and its allocation size before multiplying. */
+static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element_size,
+                                                const char *site) {
+    if ((uint64_t)capacity > INT64_MAX / 2)
+        iron_oom_abort(site);
+    int64_t next = capacity ? capacity * 2 : 8;
+    if ((uint64_t)next > SIZE_MAX / element_size)
+        iron_oom_abort(site);
+    return next;
+}
+
 /* Phase 33 STDLIB-02 (Plan 33-04): IRON_LIST_IMPL is split into
  *   - IRON_LIST_IMPL_CORE  : create / create_with_capacity / push / get / set /
  *                            pop / len  (the lifecycle-agnostic surface)
@@ -1895,11 +1906,8 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
         if (self->count >= self->capacity) { \
-            int64_t new_cap = self->capacity ? self->capacity * 2 : 8; \
-            /* FIX-01/FIX-02: capacity doubling must not wrap int64_t (audit row 18) */ \
-            if (new_cap < self->capacity) { \
-                iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
-            } \
+            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+                "Iron_List_" #suffix "_push: capacity overflow"); \
             T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \
@@ -2031,10 +2039,8 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
         if (self->count >= self->capacity) { \
-            int64_t new_cap = self->capacity ? self->capacity * 2 : 8; \
-            if (new_cap < self->capacity) { \
-                iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
-            } \
+            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+                "Iron_List_" #suffix "_push: capacity overflow"); \
             T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \
