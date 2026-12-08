@@ -20,6 +20,7 @@
 #include "unity.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/types.h"
+#include "runtime/iron_runtime.h"
 #include "util/arena.h"
 #include "diagnostics/diagnostics.h"
 
@@ -61,11 +62,12 @@ void test_two_threads_concurrent_iron_analyze_buffer_clean(void) {
         .diags = iron_diaglist_create()
     };
 
-    pthread_t ta, tb;
-    TEST_ASSERT_EQUAL_INT(0, pthread_create(&ta, NULL, worker_run, &a));
-    TEST_ASSERT_EQUAL_INT(0, pthread_create(&tb, NULL, worker_run, &b));
-    pthread_join(ta, NULL);
-    pthread_join(tb, NULL);
+    /* Each worker runs the full analyzer and needs its normal thread stack. */
+    iron_thread_t ta, tb;
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&ta, worker_run, &a));
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&tb, worker_run, &b));
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_join(ta));
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_join(tb));
 
     /* Both workers should have analyzed clean files with zero errors. */
     TEST_ASSERT_EQUAL_INT(0, a.diags.error_count);

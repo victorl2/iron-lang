@@ -1090,9 +1090,50 @@ void test_emit_structured_loop_hoists_late_external_dependency(void) {
 
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
+static void test_matching_multiversion_calls_bind_the_current_clone(void) {
+    Iron_Arena ir_arena = iron_arena_create(131072);
+    iron_types_init(&ir_arena);
+    IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "nested_simd");
+    Iron_Type *number = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Span span = test_span();
+    /* Deliberately declare the caller first so the C clone needs a prototype. */
+    IronLIR_Func *outer = iron_lir_func_create(mod, "outer", NULL, 0, number);
+    outer->multiversion = IRON_CPU_X86_V2 | IRON_CPU_X86_V3 | IRON_CPU_X86_V3_PCLMUL;
+    IronLIR_Block *entry = iron_lir_block_create(outer, "entry");
+    const char *names[] = {"matching", "different"};
+    IronLIR_Instr *calls[2];
+    for (int i = 0; i < 2; i++) {
+        IronLIR_Func *inner = iron_lir_func_create(mod, names[i], NULL, 0, number);
+        inner->multiversion = i == 0 ? outer->multiversion : IRON_CPU_X86_V2;
+        IronLIR_Block *body = iron_lir_block_create(inner, "entry");
+        IronLIR_Instr *one = iron_lir_const_int(inner, body, 1, number, span);
+        iron_lir_return(inner, body, one->id, false, number, span);
+        IronLIR_Instr *ref = iron_lir_func_ref(outer, entry, names[i], NULL, span);
+        calls[i] = iron_lir_call(outer, entry, NULL, ref->id, NULL, 0, number, span);
+    }
+    IronLIR_Instr *sum = iron_lir_binop(outer, entry, IRON_LIR_ADD, calls[0]->id,
+                                        calls[1]->id, number, span);
+    iron_lir_return(outer, entry, sum->id, false, number, span);
+    Iron_Arena out = iron_arena_create(131072);
+    IronLIR_OptimizeInfo opts;
+    iron_lir_optimize(mod, &opts, &out, false, true, false);
+    const char *c = iron_lir_emit_c(mod, &out, &g_diags, &opts, NULL, false, false);
+    TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_base(__VA_ARGS__)"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_2(__VA_ARGS__)"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_16(__VA_ARGS__)"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "target(\"arch=x86-64-v3,pclmul\")"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "#define IRON_SIMD_LOCAL_FEATURES 135u"));
+    TEST_ASSERT_NULL(strstr(c, "#define Iron_different(...)"));
+    iron_lir_optimize_info_free(&opts);
+    iron_arena_free(&out);
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&ir_arena);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_emit_hello_world);
+    RUN_TEST(test_matching_multiversion_calls_bind_the_current_clone);
     RUN_TEST(test_emit_arithmetic);
     RUN_TEST(test_emit_control_flow);
     RUN_TEST(test_emit_alloca_load_store);

@@ -75,13 +75,12 @@
 #else
 #define IRON_CHECK_FN static inline
 #endif
-/* An implicit constructor receiver is initialized on the user's call line.
- * In an unoptimized Windows build Clang can turn even an eight-byte {0}
- * into a CRT call. Keep that setup inline so Step In reaches the constructor. */
-#if defined(IRON_DEBUG_TRAPS_ON) && defined(_WIN32)
+/* Initialize even a fieldless synthetic receiver on the caller's line.
+ * Keep it inline so stepping reaches the constructor on Windows. */
+#if defined(__clang__)
 #define IRON_DEBUG_ZERO_RECEIVER(v) __builtin_memset_inline(&(v), 0, sizeof(v))
 #else
-#define IRON_DEBUG_ZERO_RECEIVER(v) ((v) = (__typeof__(v)){0})
+#define IRON_DEBUG_ZERO_RECEIVER(v) iron_mem_set(&(v), 0, sizeof(v))
 #endif
 
 /* True when a debugger is attached and the panic at site_file:site_line
@@ -1235,9 +1234,11 @@ struct iron_string_heap_storage {
     uint32_t codepoint_count;
     /* Byte 23 is shared with the terminator of a full SSO payload. */
     uint8_t  _padding[IRON_STRING_SSO_MAX - sizeof(char *) - 2 * sizeof(uint32_t)];
-    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties */
+    uint8_t  flags; /* bit 0 = is_heap, bit 1 = is_interned, bits 2/3 = parser character properties, bit 4 = page-owned */
 };
 
+_Static_assert(sizeof(((struct iron_string_heap_storage *)0)->_padding) >= 1 + sizeof(uint32_t),
+               "concat metadata and the bounded-page offset must fit on every pointer width");
 _Static_assert(offsetof(struct iron_string_heap_storage, flags) == IRON_STRING_SSO_MAX,
                "heap flags must overlap the last SSO terminator on every pointer width");
 
@@ -1259,6 +1260,7 @@ typedef struct {
  * SSO string uses this byte as its NUL and therefore stays unmarked. */
 #define IRON_STRING_JSON_PLAIN 4u
 #define IRON_STRING_JSON_UTF8 8u
+#define IRON_STRING_PAGED 16u
 
 /* Iron_String API */
 Iron_String  iron_string_from_cstr(const char *cstr, size_t byte_len);
@@ -1319,6 +1321,24 @@ void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
  * Phase 27 will add weak rc + upgrade; Iron_RcHeader will grow a
  * weak_count field but the refcount@0 + drop_fn@8 layout is ABI-frozen. */
 void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists, void (*drop)(void *), void **items);
+typedef struct IronRcPage IronRcPage;
+void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
+                                  unsigned lists, void (*drop)(void *), void **items);
+void iron_rc_page_seal(IronRcPage **cursor);
+/* Retire consecutive sole owners on one page. The caller has independently
+ * checked the supplied strong references and their addresses. finish returns
+ * how many payloads, in descending address order, it finished in place. It
+ * must not publish any of the cells or revisit one it reports as finished. */
+typedef size_t (*IronRcFinishLeaves)(void *last, size_t stride, size_t count);
+size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
+                                void (*drop)(void *), IronRcFinishLeaves finish);
+typedef enum { IRON_PAGE_FILLING, IRON_PAGE_SPARSE, IRON_PAGE_DENSE } IronPageOccupancy;
+void iron_rc_page_open_batch(IronRcPage **cursor);
+IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page);
+void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner);
+void iron_page_release(void *owner);
+void iron_page_retain(void *owner);
+void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage **cursor);
 void iron_rc_finish_inline_lists(void *cell, unsigned lists);
 void          *iron_rc_alloc(size_t size, void (*drop_fn)(void *));
 void          *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *));
@@ -1802,7 +1822,7 @@ void  iron_closure_release(Iron_Closure c);
 /* qsort comparators for list.sort() on numeric and String elements.
  * Floats order NaN after every number so the order is total. */
 #define IRON_LIST_CANCEL_SPARE(self) \
-    do { if ((self)->capacity < 0) (self)->capacity = (self)->count; } while (0)
+    do { if ((self)->capacity < 0) (self)->capacity = -((self)->capacity + 1); } while (0)
 
 #define IRON_SORT_CMP_NUM(name, T) \
     static inline int name(const void *pa, const void *pb) { \
@@ -1847,6 +1867,17 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_clear(Iron_List_##suffix *self); \
     IRON_ARCHIVE_LOCAL void               Iron_List_##suffix##_free(Iron_List_##suffix *self);
 
+/* Bound the doubled element count and its allocation size before multiplying. */
+static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element_size,
+                                                const char *site) {
+    if ((uint64_t)capacity > INT64_MAX / 2)
+        iron_oom_abort(site);
+    int64_t next = capacity ? capacity * 2 : 8;
+    if ((uint64_t)next > SIZE_MAX / element_size)
+        iron_oom_abort(site);
+    return next;
+}
+
 /* Phase 33 STDLIB-02 (Plan 33-04): IRON_LIST_IMPL is split into
  *   - IRON_LIST_IMPL_CORE  : create / create_with_capacity / push / get / set /
  *                            pop / len  (the lifecycle-agnostic surface)
@@ -1883,11 +1914,8 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
         if (self->count >= self->capacity) { \
-            int64_t new_cap = self->capacity ? self->capacity * 2 : 8; \
-            /* FIX-01/FIX-02: capacity doubling must not wrap int64_t (audit row 18) */ \
-            if (new_cap < self->capacity) { \
-                iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
-            } \
+            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+                "Iron_List_" #suffix "_push: capacity overflow"); \
             T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \
@@ -2019,10 +2047,8 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
         if (self->count >= self->capacity) { \
-            int64_t new_cap = self->capacity ? self->capacity * 2 : 8; \
-            if (new_cap < self->capacity) { \
-                iron_oom_abort("Iron_List_" #suffix "_push: capacity overflow"); \
-            } \
+            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+                "Iron_List_" #suffix "_push: capacity overflow"); \
             T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
             if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
             self->items = new_items; \

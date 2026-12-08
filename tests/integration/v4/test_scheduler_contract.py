@@ -28,12 +28,16 @@ def main() -> int:
         print("test_opt_parity is not registered", file=sys.stderr)
         return 1
     properties = {item["name"]: item["value"] for item in parity["properties"]}
-    if properties.get("PROCESSORS") != expected:
+    reserved = properties.get("PROCESSORS", 1)
+    if reserved != expected:
         print(
-            f"test_opt_parity PROCESSORS is {properties.get('PROCESSORS')!r}, "
+            f"test_opt_parity PROCESSORS is {reserved!r}, "
             f"expected {expected}",
             file=sys.stderr,
         )
+        return 1
+    if f"PARITY_JOBS={expected}" not in properties.get("ENVIRONMENT", []):
+        print(f"test_opt_parity must give the oracle its {expected} reserved workers", file=sys.stderr)
         return 1
     print(f"test_opt_parity reserves all {expected} internal workers")
     return 0

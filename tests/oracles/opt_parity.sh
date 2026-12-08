@@ -23,21 +23,42 @@ fi
 JOBS=${PARITY_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 TIMEOUT=${PARITY_TIMEOUT:-30}
 TIMEOUT_SCALE=${IRON_TEST_TIMEOUT_SCALE:-1}
-case "$JOBS:$TIMEOUT:$TIMEOUT_SCALE" in
-    *[!0-9:]*|0:*|*:0:*|*:0) echo "opt_parity: job and timeout values must be positive integers" >&2; exit 2 ;;
-esac
+for value in "$JOBS" "$TIMEOUT" "$TIMEOUT_SCALE"; do
+    if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+        echo "opt_parity: job and timeout values must be positive integers" >&2
+        exit 2
+    fi
+done
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron_parity.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+WATCHDOG=$(command -v timeout || command -v gtimeout || true)
+if [ -z "$WATCHDOG" ] && ! command -v python3 >/dev/null; then
+    echo "opt_parity: a timeout command or python3 is required to enforce fixture deadlines" >&2
+    exit 2
+fi
 
 run_with_timeout() {
-    local seconds=$1
-    shift
-    if command -v timeout >/dev/null 2>&1; then timeout "$seconds" "$@"
-    elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$seconds" "$@"
-    else "$@"; fi
+    local seconds=$1 output=$2 binary=$3 rc
+    # Only a completed program records its own exit status. A program can
+    # legitimately return 124, which is also the watchdog's timeout status.
+    local command=(sh -c '"$1"; printf "%s\n" "$?" > "$2"' sh "$binary" "$output.exit")
+    if [ -n "$WATCHDOG" ]; then
+        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output" 2>&1
+    else
+        python3 "$REPO/tests/benchmarks/benchmark_process.py" --timeout "$seconds" \
+            --output "$output" -- "${command[@]}"
+    fi
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ -s "$output.exit" ]; then
+        cat "$output.exit"
+    elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        echo timeout
+    else
+        echo "watchdog-error-$rc"
+    fi
 }
 export -f run_with_timeout
-export IRON_BIN WORK TIMEOUT TIMEOUT_SCALE
+export IRON_BIN WORK TIMEOUT TIMEOUT_SCALE REPO WATCHDOG JOBS
 
 check_one() {
     local f="$1" started=$SECONDS
@@ -53,16 +74,18 @@ check_one() {
     mkdir -p "$dir/o" "$dir/n"
     fixture_timeout=$(printf '%s\n' "$head20" | sed -nE 's/^[[:space:]]*--[[:space:]]*@parity-timeout:[[:space:]]*([0-9]+).*/\1/p' | head -1)
     fixture_timeout=${fixture_timeout:-$TIMEOUT}
+    if ! [[ "$fixture_timeout" =~ ^[1-9][0-9]*$ ]]; then
+        echo "DIFF $((SECONDS - started))s $f (invalid fixture deadline: $fixture_timeout)"
+        return 0
+    fi
     fixture_timeout=$((fixture_timeout * TIMEOUT_SCALE))
 
-    # Each pair consumes two slots: optimized and non-optimized compilation
-    # run together, while the outer pool keeps total compiler processes at or
-    # below PARITY_JOBS.
-    local bo bn po pn
+    # Run the second compiler beside the first only when both slots fit.
+    local bo bn po
     (cd "$dir/o" && "$IRON_BIN" build "$f" >/dev/null 2>"$dir/o.err") & po=$!
-    (cd "$dir/n" && "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err") & pn=$!
-    wait "$po"; bo=$?
-    wait "$pn"; bn=$?
+    if [ "$JOBS" -eq 1 ]; then wait "$po"; bo=$?; fi
+    (cd "$dir/n" && "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
+    if [ "$JOBS" -gt 1 ]; then wait "$po"; bo=$?; fi
     if [ $bo -ne 0 ] && [ $bn -ne 0 ]; then
         echo "SKIP $((SECONDS - started))s $f (does not build)"; return 0
     fi
@@ -71,13 +94,17 @@ check_one() {
         grep -m1 -E "error" "$dir/o.err" "$dir/n.err" | sed 's/^/    /'
         return 0
     fi
-    # Compile the pair concurrently, but run it sequentially. Some fixtures
+    # Execute the partners sequentially. Some fixtures
     # intentionally bind a fixed port or use another process-wide resource;
     # concurrent variants would race with their own parity partner (#850).
     local ro rn
-    run_with_timeout "$fixture_timeout" "$dir/o/$name" >"$dir/o.out" 2>&1; ro=$?
-    run_with_timeout "$fixture_timeout" "$dir/n/$name" >"$dir/n.out" 2>&1; rn=$?
-    if [ $ro -ne $rn ] || ! cmp -s "$dir/o.out" "$dir/n.out"; then
+    ro=$(run_with_timeout "$fixture_timeout" "$dir/o.out" "$dir/o/$name")
+    rn=$(run_with_timeout "$fixture_timeout" "$dir/n.out" "$dir/n/$name")
+    if [[ "$ro:$rn" == *timeout* || "$ro:$rn" == *watchdog-error* ]]; then
+        echo "DIFF $((SECONDS - started))s $f (optimized=$ro, --no-optimize=$rn, deadline=${fixture_timeout}s)"
+        return 0
+    fi
+    if [ "$ro" != "$rn" ] || ! cmp -s "$dir/o.out" "$dir/n.out"; then
         echo "DIFF $((SECONDS - started))s $f (exit $ro vs $rn, timeout=${fixture_timeout}s)"
         diff "$dir/o.out" "$dir/n.out" | head -6 | sed 's/^/    /'
         return 0

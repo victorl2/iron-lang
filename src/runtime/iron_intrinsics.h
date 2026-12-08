@@ -415,15 +415,16 @@ IRON_INTR_FN int64_t iron_bytes_index_of(Iron_View_uint8_t b, uint8_t x) {
  * `fill`. i must be inside the view (checked by the caller's emitted
  * bounds check). The fast path is one unaligned load. */
 IRON_INTR_FN uint64_t iron_bytes_load_u64_le_or(Iron_View_uint8_t b, int64_t i, uint8_t fill) {
-    uint8_t buf[8];
-    if (b.len - i >= 8) {
-        __builtin_memcpy(buf, b.ptr + i, 8);
-    } else {
-        for (int k = 0; k < 8; k++) buf[k] = (i + k < b.len) ? b.ptr[i + k] : fill;
+    const int64_t remaining = b.len - i;
+    if (remaining >= 8) {
+        uint64_t word;
+        __builtin_memcpy(&word, b.ptr + i, sizeof word);
+        const uint16_t one = 1;
+        return *(const uint8_t *)&one ? word : __builtin_bswap64(word);
     }
-    uint64_t w = 0;
-    for (int k = 7; k >= 0; k--) w = (w << 8) | buf[k];
-    return w;
+    uint64_t word = (uint64_t)fill * UINT64_C(0x0101010101010101);
+    for (int k = (int)remaining - 1; k >= 0; --k) word = (word << 8) | b.ptr[i + k];
+    return word;
 }
 
 /* ── StringBuilder ───────────────────────────────────────────────────────────
@@ -527,36 +528,75 @@ void Iron_stringbuilder__release(int64_t data);
     ({ __typeof__(v) _v = (v); int64_t _a = (a), _z = (z);                      \
        IRON_VIEW_CHECK_RANGE(_a, _z, _v.len, IRON_SITE);                        \
        _v.ptr += _a; _v.len = _z - _a; _v; })
-/* Spare room in a dynamic list: grow to hold n more (doubling), zero the
- * n slots past the count and view them; commit(k) adds the first k. */
-#define iron_t_list_spare(VT, lp, n)                                            \
-    ({ __typeof__(lp) _l = (lp); int64_t _n = (n);                              \
-       if (_n < 0) iron_panic_view_range(IRON_SITE, 0, _n, 0);                  \
-       if (_l->capacity < 0) _l->capacity = _l->count;                          \
-       if (_n > INT64_MAX - _l->count) iron_oom_abort("spare");                \
-       if (_n > _l->capacity - _l->count) {                                     \
-           int64_t _cap = _l->capacity ? _l->capacity * 2 : 8;                  \
-           if (_cap < _l->count + _n) _cap = _l->count + _n;                    \
-           void *_ni = IRON_LIST_REALLOC(__typeof__(*_l->items), _l->storage_align, _l->items,     \
-               (size_t)_l->capacity * sizeof(*_l->items), (size_t)_cap * sizeof(*_l->items)); \
-           if (!_ni) iron_oom_abort("spare");                                   \
-           _l->items = (__typeof__(_l->items))_ni; _l->capacity = _cap;         \
-       }                                                                        \
-       if (_n > 0) iron_mem_set(_l->items + _l->count, 0, (size_t)_n * sizeof(*_l->items)); \
-       _l->capacity = -(_l->count + _n) - 1;                                    \
-       ((VT){ _l->items + _l->count, _n }); })
-#define iron_list_commit(lp, n)                                                 \
-    do { __typeof__(lp) _l = (lp); int64_t _n = (n);                            \
-         int64_t _r = _l->capacity < 0 ? -(_l->capacity + 1) - _l->count : 0;   \
-         if (_l->capacity >= 0 || (uint64_t)_n > (uint64_t)_r)                  \
-             iron_panic_view_range(IRON_SITE, 0, _n, _r);                       \
-         _l->count += _n; _l->capacity = _l->count; } while (0)
+/* With an outstanding reservation, capacity encodes the allocated slot count
+ * as -capacity-1. Keep the promised length past the exposed view, in the
+ * last bytes of the allocation. Cancelling recovers the capacity from the
+ * descriptor; a later spare can reuse the entire allocation. A zero-length
+ * reservation in a full or empty list needs no storage. */
+IRON_INTR_FN int64_t iron_list_spare_capacity(int64_t count, int64_t capacity,
+                                               int64_t requested, size_t width) {
+    if (!requested) return capacity;
+    int64_t extra = 1 + (sizeof(int64_t) - 1) / width;
+    if (requested > INT64_MAX - count || count + requested > INT64_MAX - extra)
+        iron_oom_abort("spare");
+    int64_t needed = count + requested + extra;
+    if (needed <= capacity) return capacity;
+    int64_t grown = capacity <= INT64_MAX / 2 ? capacity * 2 : needed;
+    if (grown < 8) grown = 8;
+    if (grown < needed || (uint64_t)grown > SIZE_MAX / width) grown = needed;
+    if ((uint64_t)grown > SIZE_MAX / width) iron_oom_abort("spare");
+    return grown;
+}
+
+IRON_INTR_FN void *iron_list_spare_marker(void *items, int64_t count,
+                                          int64_t capacity, size_t width) {
+    if ((uint64_t)(capacity - count) <= (sizeof(int64_t) - 1) / width)
+        return NULL;
+    return (unsigned char *)items + (size_t)capacity * width - sizeof(int64_t);
+}
+#define iron_t_list_spare(VT, lp, n)                                                  \
+    __extension__ ({ __typeof__(lp) _l = (lp); int64_t _n = (n);                                    \
+       if (_n < 0) iron_panic_view_range(IRON_SITE, 0, _n, 0);                        \
+       IRON_LIST_CANCEL_SPARE(_l);                                                    \
+       size_t _width = sizeof(*_l->items);                                            \
+       int64_t _cap = iron_list_spare_capacity(_l->count, _l->capacity, _n, _width);  \
+       if (_cap != _l->capacity) {                                                    \
+           void *_ni = IRON_LIST_REALLOC(__typeof__(*_l->items), _l->storage_align,   \
+                   _l->items, (size_t)_l->capacity * _width, (size_t)_cap * _width);  \
+           if (!_ni) iron_oom_abort("spare");                                         \
+           _l->items = (__typeof__(_l->items))_ni;                                    \
+       }                                                                              \
+       __typeof__(_l->items) _start = _l->items ? _l->items + _l->count : NULL;       \
+       if (_n) iron_mem_set(_start, 0, (size_t)_n * _width);                          \
+       void *_mark = iron_list_spare_marker(_l->items, _l->count, _cap, _width);      \
+       if (_mark) __builtin_memcpy(_mark, &_n, sizeof(_n));                           \
+       _l->capacity = -_cap - 1;                                                      \
+       ((VT){ _start, _n }); })
+#define iron_list_commit(lp, n)                                                       \
+    do { __typeof__(lp) _l = (lp); int64_t _n = (n), _reserved = 0;                   \
+         if (_l->capacity >= 0) iron_panic_view_range(IRON_SITE, 0, _n, 0);           \
+         int64_t _cap = -(_l->capacity + 1);                                          \
+         void *_mark = iron_list_spare_marker(_l->items, _l->count, _cap, sizeof(*_l->items));\
+         if (_mark) __builtin_memcpy(&_reserved, _mark, sizeof(_reserved));           \
+         if ((uint64_t)_n > (uint64_t)_reserved)                                      \
+             iron_panic_view_range(IRON_SITE, 0, _n, _reserved);                      \
+         _l->count += _n;                                                             \
+         _l->capacity = _cap;                                                         \
+    } while (0)
 /* Element equality: bit equality for integers and Bool, == for floats
  * (so -0.0 equals 0.0 and NaN equals nothing, as with ==). */
 #define IRON_VIEW_IS_FLOAT(v) _Generic((v).ptr, float *: 1, double *: 1, default: 0)
-#define iron_view_index_of(v, x)                                                \
-    ({ __typeof__(v) _v = (v); __typeof__(*_v.ptr) _x = (x); int64_t _r = -1;   \
-       for (int64_t _i = 0; _i < _v.len; _i++) if (_v.ptr[_i] == _x) { _r = _i; break; } \
+#define iron_view_index_of(v, x)                                                           \
+    ({ __typeof__(v) _v = (v); __typeof__(*_v.ptr) _x = (x); int64_t _r = -1;              \
+       if (sizeof(_x) == 1 && _v.len > 0) {                                                \
+           const unsigned char *_data = (const unsigned char *)_v.ptr;                     \
+           const unsigned char *_hit = __builtin_memchr(_data, *(const unsigned char *)&_x, (size_t)_v.len); \
+           if (_hit) _r = (int64_t)(_hit - _data);                                         \
+       } else {                                                                            \
+           for (int64_t _i = 0; _i < _v.len; ++_i) {                                       \
+               if (_v.ptr[_i] == _x) { _r = _i; break; }                                   \
+           }                                                                               \
+       }                                                                                   \
        _r; })
 #define IRON_VIEW_SAME(p, q, n, isf)                                            \
     ({ bool _s = true;                                                          \
@@ -591,7 +631,7 @@ void Iron_stringbuilder__release(int64_t data);
        }                                                                        \
        _l; })
 #define iron_view_load_u64_le_or(v, i, fill)                                    \
-    ({ Iron_View_uint8_t _v = (v); int64_t _i = (i);                            \
+    __extension__ ({ Iron_View_uint8_t _v = (v); int64_t _i = (i);                            \
        if ((uint64_t)_i >= (uint64_t)_v.len) iron_panic_index_oob(IRON_SITE, _i, _v.len); \
        iron_bytes_load_u64_le_or(_v, _i, (fill)); })
 #define iron_t_string_from_utf8(OT, b)                                          \

@@ -37,7 +37,7 @@ static double scan_number(const char *text) {
     j.len = strlen(text);
     j.max_depth = 8;
     double d = NAN;
-    if (js_number(&j) && j.pos == j.len) {
+    if (js_number(&j, NULL) && j.pos == j.len) {
         if (j.ops[0] == IRON_JSON_OP_INT) d = (double)j.ops[1];
         else d = j.fl[0];
     }
@@ -120,6 +120,17 @@ int main(int argc, char **argv) {
         if (strcmp(got, want) != 0) {
             if (bad < 10) printf("MISMATCH %.17g got=%s expected=%s\n", v, got, want);
             bad++;
+        }
+        memcpy(&b, &v, sizeof b);
+        int decimal;
+        uint64_t coarse = compact_short_decimal(b, &decimal);
+        if (coarse) {
+            length = compact_write_short(got, coarse, decimal, b >> 63);
+            got[length] = 0;
+            if (strcmp(got, want) != 0) {
+                if (bad < 10) printf("SHORT MISMATCH %.17g got=%s expected=%s\n", v, got, want);
+                bad++;
+            }
         }
     }
     printf("format: checked %ld, mismatches %ld\n", n, bad);

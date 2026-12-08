@@ -592,6 +592,41 @@ void test_inline_eligible_multi_use_excluded(void) {
     iron_arena_free(&ir_arena);
 }
 
+/* A subscript borrows local inline storage until an intervening mutation. */
+void test_inline_bounded_array_subscript_preserves_snapshot(void) {
+    Iron_Arena arena = iron_arena_create(65536);
+    iron_types_init(&arena);
+    IronLIR_Module *mod = iron_lir_module_create(&arena, "bvec_read");
+    Iron_Type *integer = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *array = iron_type_make_array(&arena, integer, 16, true);
+    IronLIR_Func *fn = iron_lir_func_create(mod, "read", NULL, 0, integer);
+    IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
+    Iron_Span sp = test_span();
+    IronLIR_ValueId slot = iron_lir_alloca(fn, entry, array, "items", sp)->id;
+    IronLIR_ValueId i = iron_lir_const_int(fn, entry, 1, integer, sp)->id;
+    IronLIR_ValueId direct = iron_lir_load(fn, entry, slot, array, sp)->id;
+    IronLIR_ValueId first = iron_lir_get_index(fn, entry, direct, i, integer, sp)->id;
+    IronLIR_ValueId snapshot = iron_lir_load(fn, entry, slot, array, sp)->id;
+    iron_lir_set_index(fn, entry, slot, i, first, sp);
+    IronLIR_ValueId second = iron_lir_get_index(fn, entry, snapshot, i, integer, sp)->id;
+    IronLIR_ValueId aliased = iron_lir_load(fn, entry, slot, array, sp)->id;
+    fn->value_table[aliased] = fn->value_table[snapshot];
+    IronLIR_ValueId third = iron_lir_get_index(fn, entry, aliased, i, integer, sp)->id;
+    IronLIR_ValueId sum = iron_lir_binop(fn, entry, IRON_LIR_ADD, second, third, integer, sp)->id;
+    iron_lir_return(fn, entry, sum, false, integer, sp);
+
+    IronLIR_OptimizeInfo info = {0};
+    iron_lir_compute_use_counts(fn, &info);
+    iron_lir_compute_value_block(fn, &info);
+    iron_lir_compute_inline_eligible(fn, &info);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, (int)hmgeti(info.inline_eligible, direct));
+    TEST_ASSERT_LESS_THAN(0, (int)hmgeti(info.inline_eligible, snapshot));
+    TEST_ASSERT_LESS_THAN(0, (int)hmgeti(info.inline_eligible, aliased));
+    iron_lir_optimize_info_free(&info);
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&arena);
+}
+
 /* ── Test 13: Inline eligible — impure CALL result excluded ─────────────── */
 
 void test_inline_eligible_side_effect_excluded(void) {
@@ -1380,8 +1415,55 @@ void test_scalar_copy_coalescing_preserves_address_receiver(void) {
 
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
+/* An exact length bounds a masked index. A signed comparison alone does
+ * not exclude negative indices, and a proof about one view cannot justify a
+ * subscript in a different view or on a path that bypassed the guard. */
+static void test_guarded_view_subscripts(void) {
+    Iron_Arena arena = iron_arena_create(65536);
+    iron_types_init(&arena);
+    IronLIR_Module *mod = iron_lir_module_create(&arena, "guarded_views");
+    Iron_Type *integer = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *truth = iron_type_make_primitive(IRON_TYPE_BOOL);
+    Iron_Type *view = iron_type_make_view(&arena, integer, false);
+    IronLIR_Param params[] = {{.name = "input", .type = view}, {.name = "other", .type = view},
+                              {.name = "index", .type = integer}, {.name = "bypass", .type = truth}};
+    enum { EXACT, WRONG_MASK, OTHER_VIEW, MASKED_LT, SIGNED_LT, BYPASS, CASE_COUNT };
+    const char *names[] = {"exact", "wrong_mask", "other_view", "masked_lt", "signed_lt", "bypass"};
+    IronLIR_Instr *access[CASE_COUNT];
+    Iron_Span sp = test_span();
+    for (int i = 0; i < CASE_COUNT; i++) {
+        IronLIR_Func *fn = iron_lir_func_create(mod, names[i], params, 4, integer);
+        fn->next_value_id = 5;
+        IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
+        IronLIR_Block *guard = i == BYPASS ? iron_lir_block_create(fn, "guard") : entry;
+        IronLIR_Block *good = iron_lir_block_create(fn, "good");
+        IronLIR_Block *bad = iron_lir_block_create(fn, "bad");
+        IronLIR_ValueId mask = iron_lir_const_int(fn, entry, i == WRONG_MASK ? 31 : 15, integer, sp)->id;
+        IronLIR_ValueId idx = i == SIGNED_LT ? 3 : iron_lir_binop(fn, entry, IRON_LIR_BAND,
+                                                                   3, mask, integer, sp)->id;
+        if (i == BYPASS) iron_lir_branch(fn, entry, 4, good->id, guard->id, sp);
+        IronLIR_ValueId len = iron_lir_get_field(fn, guard, 1, "len", integer, sp)->id;
+        IronLIR_ValueId limit = iron_lir_const_int(fn, guard, 16, integer, sp)->id;
+        bool by_index = i == MASKED_LT || i == SIGNED_LT;
+        IronLIR_ValueId check = by_index ? iron_lir_binop(fn, guard, IRON_LIR_LT, idx, len, truth, sp)->id
+                                         : iron_lir_binop(fn, guard, IRON_LIR_EQ, len, limit, truth, sp)->id;
+        iron_lir_branch(fn, guard, check, good->id, bad->id, sp);
+        access[i] = iron_lir_get_index(fn, good, i == OTHER_VIEW ? 2 : 1, idx, integer, sp);
+        iron_lir_return(fn, good, access[i]->id, false, integer, sp);
+        iron_lir_return(fn, bad, limit, false, integer, sp);
+    }
+    IronLIR_OptimizeInfo info = {0};
+    iron_lir_optimize(mod, &info, &arena, false, false, true);
+    for (int i = 0; i < CASE_COUNT; i++)
+        TEST_ASSERT_EQUAL_MESSAGE(i == EXACT || i == MASKED_LT, access[i]->index.bounds_elide, names[i]);
+    iron_lir_optimize_info_free(&info);
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&arena);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_guarded_view_subscripts);
     RUN_TEST(test_instr_is_pure_classification);
     RUN_TEST(test_copy_propagation_single_store_alloca);
     RUN_TEST(test_copy_propagation_multi_store_skipped);
@@ -1394,6 +1476,7 @@ int main(void) {
     RUN_TEST(test_optimize_extern_function_skipped);
     RUN_TEST(test_use_count_single_use);
     RUN_TEST(test_inline_eligible_multi_use_excluded);
+    RUN_TEST(test_inline_bounded_array_subscript_preserves_snapshot);
     RUN_TEST(test_inline_eligible_side_effect_excluded);
     RUN_TEST(test_inline_cross_block_not_inlined);
     RUN_TEST(test_func_purity_analysis);

@@ -46,6 +46,7 @@ if(NOT WIN32)
     # not multiply that parallelism into timeouts.
     set_tests_properties(test_opt_parity PROPERTIES
         LABELS "oracle"
+        ENVIRONMENT "PARITY_JOBS=${IRON_TEST_JOBS}"
         PROCESSORS ${IRON_TEST_JOBS}
         RESOURCE_LOCK iron_exhaustive_corpus
         TIMEOUT 7200)

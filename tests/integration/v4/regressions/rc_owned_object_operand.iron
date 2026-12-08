@@ -1,0 +1,19 @@
+object Batch {
+    var values: [Int]
+    init(seed: Int) { self.values = [seed] }
+    copy { println("copy") }
+}
+
+func box_local() -> rc Batch {
+    var local = Batch(10)
+    val boxed = rc local
+    local.values.push(20)
+    println("local {local.values.len()}, boxed {boxed.values.len()}")
+    return boxed
+}
+
+func main() {
+    val first = box_local()
+    val second = rc Batch(30)
+    println("{first.values[0]}, {second.values[0]}")
+}

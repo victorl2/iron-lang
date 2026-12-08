@@ -1703,14 +1703,14 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "package_modules_smoke OK"
         TIMEOUT 600
     )
-    add_test(
-        NAME test_cli_strict_args_smoke
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/cli_strict_args_smoke.sh $<TARGET_FILE:iron>
-    )
-    set_tests_properties(test_cli_strict_args_smoke PROPERTIES
-        PASS_REGULAR_EXPRESSION "cli_strict_args_smoke OK"
-        TIMEOUT 300
-    )
+    foreach(_phase IN ITEMS file-flags compiler package manifest)
+        add_test(NAME test_cli_strict_args_smoke_${_phase}
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/cli_strict_args_smoke.sh
+                    $<TARGET_FILE:iron> ${_phase})
+        set_tests_properties(test_cli_strict_args_smoke_${_phase} PROPERTIES
+            PASS_REGULAR_EXPRESSION "cli_strict_args_smoke OK"
+            TIMEOUT 300)
+    endforeach()
     add_test(
         NAME test_borrow_switches_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_switches_smoke.sh $<TARGET_FILE:iron>

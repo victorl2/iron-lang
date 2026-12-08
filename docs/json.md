@@ -1,10 +1,22 @@
 # JSON
 
 `import json` gives Iron a JSON value type, a strict parser, a serializer
-and a streaming writer. This guide covers the whole module; the
-declarations are in `src/stdlib/json.iron` and the scanner and writer in
-`src/stdlib/iron_json.c`. Every example below is compiled and run by
-`scripts/test_doc_examples.sh`.
+and a streaming writer. The public API lives in `src/stdlib/json.iron`.
+The kernels in `src/stdlib/kernels/json.iron` handle byte classification,
+UTF-8 sequence widths, escape decoding and binary64 conversion. The eager
+reader and tape scanner use the same Iron kernel to decode backslash escapes
+and combine UTF-16 surrogate pairs. The compact and streaming writers also
+share an Iron routine to quote strings.
+It writes whole characters and escapes into a bounded buffer and returns
+the first unread byte when the native builder needs to allocate more space.
+The diagnostic tape scanner also uses Iron kernels to check container grammar,
+classify numeric tokens and locate errors. Its native driver owns the opener
+stack and tape, converts the classified numbers and formats diagnostics.
+Eager record readers share Iron kernels for finding unescaped closing quotes,
+skipping values in a validated example and consuming member separators.
+The compact writer walks the mutable tree in Iron. Native helpers borrow its
+live lists, reserve output space and write consecutive scalars or records in
+batches. Every example below is compiled and run by `scripts/test_doc_examples.sh`.
 
 <!-- doctest-imports: json -->
 
@@ -57,11 +69,9 @@ Any value may be the top-level value.
 `Json.parse_with(text, JsonLimits(max_depth, max_bytes))` bounds untrusted
 input: nesting deeper than `max_depth` arrays and objects and input longer
 than `max_bytes` (`-1` for no limit) are errors. `Json.parse` uses
-`Json.default_limits()`, depth 512 and 64 MiB. A depth limit above 4096 is
-treated as 4096: dropping a tree uses the call stack once per level, and
-4096 levels stay well inside the smallest stack an Iron program runs on.
-Everything else (serializing, `equals`, `clone`) walks a tree of any depth
-without recursion, including trees built in code.
+`Json.default_limits()`, depth 512 and 64 MiB. Higher depth limits are
+capped at 4096. Serialization, `equals` and `clone` use iterative walks
+that also handle deeper trees built in code.
 
 ```iron
 func main() {
@@ -99,6 +109,17 @@ accepts the same limits as `Json.parse_with`. For example,
 `Json.validate_with(body, JsonLimits(32, 1048576))` accepts a complete
 document up to 32 levels deep and one MiB in size. It checks grammar,
 UTF-8, escape sequences and numeric range without building a tree or tape.
+For large inputs with frequent repeated containers, the validator indexes
+previously checked values during the call. It compares all bytes and checks
+the depth at the new location. This index uses at most 32 KiB. When repeated
+container prefixes are farther apart, the validator can also reuse byte ranges
+following a comma in the same enclosing array and object stack. It compares
+the entire range before restoring a previously verified grammar state. This
+index uses at most 48 KiB during the call.
+Large documents made up of nested objects and string values can track nesting
+with a depth counter. If the scanner encounters another value type, it checks
+the document with the full grammar.
+
 Use `Json.parse` or `JsonDoc` when you also need a diagnostic.
 
 Both validation calls select the SIMD scanner automatically on x86 with
@@ -183,8 +204,10 @@ null
 - A number without a fraction or exponent that fits in 64 bits is an `Int`
   and keeps its exact value (`9223372036854775807` survives a round trip;
   `-0` is the Int `0`). Every other number, including a larger integer, is
-  the nearest `Float` (correctly rounded; `-0.0` keeps its sign, and a
-  number too small for a double, such as `1e-400`, is `0.0` with its sign).
+  rounded to the nearest `Float`, with ties rounded to even. Parsing uses
+  the JSON decimal point under every numeric locale and preserves the caller’s
+  floating-point rounding mode and exception flags. `-0.0` keeps its sign.
+  A number that rounds to zero, such as `1e-400`, also keeps its sign.
 - Strings are stored decoded, as UTF-8 Iron strings.
 - An object keeps its members in the order they were written or added.
   Parsed objects keep duplicate keys as written; lookups return the last
@@ -536,3 +559,28 @@ duplicate wins): fine for the objects APIs return, linear for an object
 with thousands of keys (`equals` hashes the keys, so comparing large
 objects stays linear). For a large map, copy it into a `Map[String, Json]`
 once.
+
+## Runtime integration
+
+The parsing and quoting kernels take bounded byte views. Their callers in
+`src/stdlib/iron_json.c` provide storage and platform services.
+
+- `Iron_jsonnative_builder` creates the reference-counted build context.
+  Its destructor, `json_drop_builder`, seals the allocation page and releases
+  retained input, decoded strings and cached object shapes. A container or
+  string retained by the program can outlive the build context. On pthread
+  targets a large object or array of containers can use 32 KiB pages. While
+  any page of that batch survives, later documents on that thread use the
+  ordinary 8 KiB pages.
+- `json_compact_walk` visits each live node and controls a stack of up to 32
+  frames. The native entry point owns that scratch space and output buffer.
+  Deeper trees use the general iterative serializer.
+- `jw_quote` reserves streaming output space with `iron_sb_reserve`.
+  The compact tree writer uses `compact_grow` when it needs more room.
+  Each call to the Iron quoting kernel receives a view of the available space.
+  The integer formatter receives a 20-byte output view and the read-only
+  four-digit table. It handles both signed limits without floating-point conversion.
+- `Iron_jsonnative_begin_numbers` and `Iron_jsonnative_end_numbers` save
+  and restore the caller's floating-point environment around number parsing.
+  The native decimal fallback also preserves that environment across its
+  call to the platform's `strtod`.

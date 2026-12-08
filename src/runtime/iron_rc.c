@@ -46,7 +46,7 @@
  */
 
 #include "runtime/iron_runtime.h"
-#include "runtime/iron_payload_alloc.h"
+#include "runtime/iron_rc_page.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort — runtime canonical abort.
                                        *
                                        * NB: iron_ice lives in iron_compiler
@@ -210,32 +210,9 @@ void *iron_rc_alloc(size_t size, void (*drop_fn)(void *)) {
 }
 
 static inline void *rc_init_block(void *block, uint64_t encoded, uint64_t weak_count, void (*drop_fn)(void *)) {
-    Iron_RcHeader *rch = (Iron_RcHeader *)block;
-    IRON_ATOMIC_U64_INIT(rch->refcount, 1);
-    rch->drop_fn = drop_fn;
-    /* The strong cohort collectively owns ONE weak (packed lists may own extra
-     * references). As in Rust Arc (library/alloc/src/sync.rs), the final
-     * strong release runs drop_fn and then releases this collective weak;
-     * whoever takes weak_count to 0 frees the block. A single counter thus
-     * linearizes the free. The previous scheme (weak starts at 0; strong
-     * side checks weak==0 after dec, weak side checks strong==0 after dec)
-     * was a check-then-act race across two atomics: a racing last-strong /
-     * last-weak release pair could both observe the other counter at 0 and
-     * double-free (or free mid-drop_fn). Phase 27 Pitfall 4 still applies:
-     * the field MUST be initialized here or fetch_add observes garbage. */
-    IRON_ATOMIC_U64_INIT(rch->weak_count, weak_count);
-
-    IronAllocHdr *ahd =
-        (IronAllocHdr *)((char *)block + sizeof(Iron_RcHeader));
-    /* No generation until a pointer into the object is taken
-     * (iron_rc_ptr_gen): most rc objects never pay for a table slot. */
-    IRON_ATOMIC_U64_INIT(ahd->gen, 0);
-    ahd->size = encoded;
-
-    /* Phase 37 rc-balance: debug leak detector — count the live block. */
+    void *cell = iron_rc_init_fields(block, encoded, weak_count, drop_fn);
     iron_rc_leak_track_alloc();
-
-    return (char *)block + IRON_RC_HEADER_TOTAL_SIZE;
+    return cell;
 }
 
 void *iron_rc_alloc_aligned(size_t size, size_t align, void (*drop_fn)(void *)) {
@@ -255,8 +232,252 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
     uint64_t encoded;
     void *block = iron_payload_block(IRON_RC_HEADER_TOTAL_SIZE, offset + list_bytes, 8, &encoded);
     void *cell = rc_init_block(block, size | (encoded & IRON_ALLOC_PADDED), 1 + (uint64_t)lists, drop);
-    *items = (char *)cell + offset;
-    ((void **)*items)[-1] = cell;
+    *items = iron_rc_inline_items(cell, offset);
+    return cell;
+}
+
+/* Each published container has its ordinary strong and weak counts. A
+ * small backing page is reclaimed after its last independent cell dies,
+ * including cells whose original inline list has moved elsewhere. */
+enum { RC_PAGE_SIZE = 8192, RC_BATCH_PAGE_SIZE = 32768 };
+_Static_assert(RC_BATCH_PAGE_SIZE <= UINT16_MAX, "page capacity must fit its header");
+/* The allocating thread holds one reference and each outstanding batch page holds one.
+ * The counter can outlive the parsing thread when a child moves to another. */
+struct IronRcPageBatch {
+    iron_atomic_u64 references;
+};
+
+void iron_rc_page_batch_release(IronRcPageBatch *batch) {
+    if (batch && IRON_ATOMIC_U64_FETCH_SUB_RELEASE(batch->references, 1) == 1) {
+        IRON_ATOMIC_FENCE_ACQUIRE();
+        free(batch);
+    }
+}
+
+struct IronRcPage {
+    IronRcPageBatch *batch;
+    iron_atomic_u64 live;
+    iron_atomic_u64 exposed_weak;
+    unsigned used;
+    uint16_t issued;
+    uint16_t capacity;
+    _Alignas(8) unsigned char storage[];
+};
+
+static inline IronRcPage *rc_page_of(void *user_ptr, Iron_RcHeader *rch) {
+    IronAllocHdr *ahd = (IronAllocHdr *)user_ptr - 1;
+    if (!(ahd->size & IRON_ALLOC_PADDED)) return NULL;
+    uintptr_t owner = ((uintptr_t *)rch)[-1];
+    return owner & 1 ? (IronRcPage *)(owner & ~(uintptr_t)1) : NULL;
+}
+
+static inline void rc_page_expose_weak(void *user_ptr, Iron_RcHeader *rch) {
+    IronRcPage *page = rc_page_of(user_ptr, rch);
+    if (page) IRON_ATOMIC_U64_STORE_RELEASE(page->exposed_weak, 1);
+}
+
+static void rc_page_release(IronRcPage *page, uint64_t count) {
+    if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(page->live, count) == count) {
+        IRON_ATOMIC_FENCE_ACQUIRE();
+        iron_rc_page_batch_release(page->batch);
+        free(page);
+    }
+}
+
+/* The caller owns one strong reference to every consecutive cell, beginning
+ * at last and going backwards by stride. It checked each actual pointer in
+ * its parent list before entering here. The callback handles a prefix whose
+ * current payloads have no further cleanup beyond their owned inline lists.
+ * A shared cell, weak handle or checked pointer keeps its ordinary release. */
+size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
+                                void (*drop)(void *), IronRcFinishLeaves finish) {
+    if (!last || !finish || count < 2 || stride < IRON_RC_HEADER_TOTAL_SIZE) return 0;
+    Iron_RcHeader *header = iron_rc_header_of(last);
+    if (header->drop_fn != drop) return 0;
+    IronRcPage *page = rc_page_of(last, header);
+    if (!page) return 0;
+
+    /* The allocation containing last is live for the whole walk. At most
+     * this many of the caller's verified addresses can be on the same page. */
+    uintptr_t first = (uintptr_t)page->storage + 8 + IRON_RC_HEADER_TOTAL_SIZE;
+    size_t available = ((uintptr_t)last - first) / stride + 1;
+    if (count > available) count = available;
+    size_t n = 0;
+    for (uintptr_t address = (uintptr_t)last; n < count; address -= stride) {
+        void *cell = (void *)address;
+        Iron_RcHeader *rch = iron_rc_header_of(cell);
+        IronAllocHdr *allocation = (IronAllocHdr *)cell - 1;
+        if (rch->drop_fn != drop || rc_page_of(cell, rch) != page ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) != 1 ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->weak_count) != 1 + (uint64_t)inline_lists ||
+            IRON_ATOMIC_U64_LOAD_ACQUIRE(allocation->gen)) break;
+        IRON_HB_AFTER(&rch->refcount);
+        ++n;
+    }
+    /* Read the monotone flag after all strong-count acquires. A previous
+     * holder's downgrade was sequenced before its release. With no published
+     * weak reference there is no route to upgrade any of these sole owners. */
+    if (!n || IRON_ATOMIC_U64_LOAD_ACQUIRE(page->exposed_weak)) return 0;
+    size_t done = finish(last, stride, n);
+    if (done > n) iron_oom_abort("invalid packed leaf release count");
+    if (done) {
+        /* No checked pointer can observe these cells and every weak credit
+         * belongs to the retiring payload. Only the backing page is shared. */
+        for (size_t i = 0; i < done; ++i) {
+            IRON_RC_COUNT_BUMP_RELEASE();
+            iron_rc_leak_track_free();
+        }
+        rc_page_release(page, done);
+    }
+    return done;
+}
+
+void iron_rc_page_seal(IronRcPage **cursor) {
+    if (!*cursor) return;
+    IronRcPage *page = *cursor;
+    *cursor = NULL;
+    /* Only the thread building this page changes issued. The initial
+     * credit covers all possible cells while construction is in progress,
+     * even when a partially built object is released on an error path. */
+    rc_page_release(page, UINT32_MAX - page->issued);
+}
+
+void iron_page_retain(void *owner) {
+    IronRcPage *page = owner;
+    (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(page->live, 1);
+}
+
+void iron_page_release(void *page) {
+    rc_page_release(page, 1);
+}
+
+void iron_rc_release_page_references(void *page, size_t count) {
+    rc_page_release(page, count);
+}
+
+static IronRcPage *rc_page_new(unsigned capacity, IronRcPageBatch *batch) {
+    IronRcPage *page = malloc(capacity);
+    if (!page) iron_oom_abort("packed container page");
+    IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
+    IRON_ATOMIC_U64_INIT(page->exposed_weak, 0);
+    page->batch = batch;
+    if (batch) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(batch->references, 1);
+    page->used = 0;
+    page->issued = 0;
+    page->capacity = (uint16_t)capacity;
+    return page;
+}
+
+/* Independently owned objects created over many requests can share a
+ * larger page when the application keeps most of its cells alive. */
+void iron_rc_page_open_batch(IronRcPage **cursor) {
+    if (!*cursor) *cursor = rc_page_new(RC_BATCH_PAGE_SIZE, NULL);
+}
+
+void iron_rc_page_try_batch(IronRcPage **cursor, IronRcPageBatch **slot) {
+    if (*cursor) return;
+    IronRcPageBatch *batch = *slot;
+    if (!batch) {
+        batch = malloc(sizeof *batch);
+        if (!batch) return;
+        IRON_ATOMIC_U64_INIT(batch->references, 1);
+        *slot = batch;
+    }
+    if (IRON_ATOMIC_U64_LOAD_ACQUIRE(batch->references) == 1)
+        *cursor = rc_page_new(RC_BATCH_PAGE_SIZE, batch);
+}
+
+IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page) {
+    if (!page || page->used < page->capacity / 2) return IRON_PAGE_FILLING;
+    /* Only the allocating thread reads issued. The remaining construction
+     * credit is constant while it samples the independently released cells. */
+    uint64_t live = IRON_ATOMIC_U64_LOAD_ACQUIRE(page->live) - (UINT32_MAX - page->issued);
+    return live * 4 >= (unsigned)page->issued * 3 ? IRON_PAGE_DENSE : IRON_PAGE_SPARSE;
+}
+
+/* Each returned allocation contributes one page reference; the caller
+ * releases it only once its own object or string lifetime ends. */
+void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
+    if (!cursor || !size || size > RC_PAGE_SIZE / 3) return NULL;
+    const size_t stride = (size + 7) & ~(size_t)7;
+    IronRcPage *page = *cursor;
+    if (!page || page->used + stride > page->capacity - sizeof(*page)) {
+        unsigned capacity = page ? page->capacity : RC_PAGE_SIZE;
+        IronRcPage *next = rc_page_new(capacity, page ? page->batch : NULL);
+        iron_rc_page_seal(cursor);
+        *cursor = page = next;
+    }
+    char *block = (char *)page->storage + page->used;
+    page->used += (unsigned)stride;
+    ++page->issued;
+    *owner = page;
+    return block;
+}
+
+IronRcPayloadWindow iron_rc_open_payload_window(IronRcPage **cursor, size_t minimum) {
+    void *owner;
+    char *begin = iron_page_alloc(cursor, minimum, &owner);
+    if (!begin) return (IronRcPayloadWindow){0};
+    IronRcPage *page = owner;
+    /* The page's construction credit keeps it alive until the cursor is
+     * sealed. Charge the actual allocations together when the builder is
+     * done, including cells released during a partially failed parse. */
+    page->used -= (unsigned)((minimum + 7) & ~(size_t)7);
+    --page->issued;
+    return (IronRcPayloadWindow){page, begin, page->capacity - sizeof(*page) - page->used};
+}
+
+void iron_rc_finish_payload_window(IronRcPayloadWindow window, size_t bytes, unsigned cells, unsigned strings) {
+    if (!window.page || bytes > window.available || cells > bytes || strings > bytes - cells)
+        iron_oom_abort("invalid RC payload window commit");
+    window.page->used += (unsigned)((bytes + 7) & ~(size_t)7);
+    window.page->issued += cells + strings;
+    for (unsigned i = 0; i < cells; ++i) iron_rc_leak_track_alloc();
+}
+
+IronRcCellWindow iron_rc_open_cell_window(IronRcPage **cursor, size_t stride, size_t maximum) {
+    if (!maximum || stride % 8 || stride < 8 + IRON_RC_HEADER_TOTAL_SIZE)
+        iron_oom_abort("invalid RC cell window");
+    void *owner;
+    char *block = iron_page_alloc(cursor, stride, &owner);
+    if (!block) iron_oom_abort("RC cell window exceeds page allocation limit");
+    IronRcPage *page = owner;
+    const size_t available = page->capacity - sizeof(*page);
+    size_t capacity = 1 + (page->used < available ? (available - page->used) / stride : 0);
+    if (capacity > maximum) capacity = maximum;
+    return (IronRcCellWindow){page, block, stride, capacity};
+}
+
+void iron_rc_finish_cell_window(IronRcCellWindow window, size_t rows, unsigned cells_per_row) {
+    if (!rows || rows > window.capacity || !cells_per_row || cells_per_row > window.stride / IRON_RC_HEADER_TOTAL_SIZE)
+        iron_oom_abort("invalid RC cell window commit");
+    /* iron_page_alloc already charged the first row's bytes and one credit.
+     * No pages or objects beyond the initialized prefix become live. */
+    window.page->used += (unsigned)((rows - 1) * window.stride);
+    unsigned cells = (unsigned)rows * cells_per_row;
+    window.page->issued += cells - 1;
+    for (unsigned i = 0; i < cells; ++i) iron_rc_leak_track_alloc();
+}
+
+void *iron_rc_page_alloc_with_list(IronRcPage **cursor, size_t size, size_t list_bytes,
+                                  unsigned lists, void (*drop)(void *), void **items) {
+    if (!lists && !list_bytes && !cursor) {
+        *items = NULL;
+        return iron_rc_alloc_aligned(size, 8, drop);
+    }
+    if (!cursor || size > 256 || list_bytes > RC_PAGE_SIZE / 4)
+        return iron_rc_alloc_with_list(size, list_bytes, lists, drop, items);
+    const size_t offset = lists ? (size + sizeof(void *) + 7) & ~(size_t)7 : size;
+    void *page;
+    char *p = iron_page_alloc(cursor, 8 + IRON_RC_HEADER_TOTAL_SIZE + offset + list_bytes, &page);
+    if (!p) return iron_rc_alloc_with_list(size, list_bytes, lists, drop, items);
+    void *cell = iron_rc_init_page_cell(p, page, size, lists, drop);
+    iron_rc_leak_track_alloc();
+    if (!lists) {
+        *items = NULL;
+        return cell;
+    }
+    *items = iron_rc_inline_items(cell, offset);
     return cell;
 }
 
@@ -282,7 +503,13 @@ void iron_list_aligned_free(void *p, size_t align) {
  * the cell until the destructor returns. External weak handles can race. */
 void iron_rc_finish_inline_lists(void *cell, unsigned lists) {
     Iron_RcHeader *rch = iron_rc_header_of(cell);
-    (void)IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->weak_count, lists);
+    IronRcPage *page = rc_page_of(cell, rch);
+    // The destructor owns all original in-place lists and the collective
+    // weak. The one-way mark disables this shortcut before any weak
+    // handle can be published to another thread.
+    if (page && !IRON_ATOMIC_U64_LOAD_ACQUIRE(page->exposed_weak))
+        IRON_ATOMIC_U64_STORE_RELEASE(rch->weak_count, 1);
+    else (void)IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->weak_count, lists);
 }
 
 /* ── iron_rc_ptr_gen — the generation of a pointer into an rc object ───────
@@ -360,7 +587,16 @@ void iron_rc_release(void *user_ptr) {
     Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
 
     IRON_HB_BEFORE(&rch->refcount);
-    uint64_t prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->refcount, 1);
+    uint64_t prev;
+    IronRcPage *page = rc_page_of(user_ptr, rch);
+    // With one strong owner and no published weak handle there is no
+    // source for another strong reference. Read the strong count first:
+    // its acquire observes a previous owner's downgrade before release.
+    if (page && IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) == 1 &&
+            !IRON_ATOMIC_U64_LOAD_ACQUIRE(page->exposed_weak)) {
+        IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
+        prev = 1;
+    } else prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->refcount, 1);
     IRON_RC_COUNT_BUMP_RELEASE();  /* Phase 29 OPT-08: no-op unless IRON_RC_COUNT */
 
 #ifndef NDEBUG
@@ -435,6 +671,7 @@ void iron_weak_rc_retain(void *user_ptr) {
         iron_oom_abort("iron_weak_rc_retain: weak_count saturation (UINT64_MAX-1)");
     }
 #endif
+    rc_page_expose_weak(user_ptr, rch);
     (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(rch->weak_count, 1);
 }
 
@@ -465,7 +702,12 @@ void iron_weak_rc_release(void *user_ptr) {
     if (!user_ptr) return;
     Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
     IRON_HB_BEFORE(&rch->weak_count);
-    uint64_t prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->weak_count, 1);
+    // The collective weak exists throughout the strong cohort's lifetime.
+    // A final weak owner has no peer that could create another reference.
+    IronRcPage *page = rc_page_of(user_ptr, rch);
+    uint64_t prev = 1;
+    if (!page || IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->weak_count) != 1)
+        prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(rch->weak_count, 1);
 #ifndef NDEBUG
     if (prev == 0) {
         iron_oom_abort("iron_weak_rc_release: weak_count underflow "
@@ -478,7 +720,11 @@ void iron_weak_rc_release(void *user_ptr) {
         IRON_ATOMIC_FENCE_ACQUIRE();
         IRON_HB_AFTER(&rch->weak_count);
         IronAllocHdr *hdr = (IronAllocHdr *)user_ptr - 1;
-        iron_payload_free(rch, hdr->size);
+        if (page) {
+            rc_page_release(page, 1);
+        } else {
+            iron_payload_free(rch, hdr->size);
+        }
         /* Phase 37 rc-balance: debug leak detector — block fully released. */
         iron_rc_leak_track_free();
     }
@@ -509,6 +755,7 @@ void *iron_rc_downgrade(void *strong_user_ptr) {
         iron_oom_abort("iron_rc_downgrade: weak_count saturation (UINT64_MAX-1)");
     }
 #endif
+    rc_page_expose_weak(strong_user_ptr, rch);
     (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(rch->weak_count, 1);
     return strong_user_ptr;
 }

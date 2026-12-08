@@ -677,12 +677,21 @@ def gen_structure():
         for suffix, verdict in (
                 (br'\n\r\t\b\f\/\\\"' + b'"', "accept"),
                 (br'\n\uD83D\uDE00' + b'"', "accept"),
+                (br'\u0000\u09aF\uD7ff\uE000' + b'"', "accept"),
+                (br'\uD800\uDfff' + b'"', "accept"),
+                (br'\uD800\uD7ff' + b'"', "reject"),
+                (br'\udFff' + b'"', "reject"),
+                (br'\u0:00' + b'"', "reject"),
+                (br'\u00G0' + b'"', "reject"),
+                (b'\\u000\x80"', "reject"),
                 (br'\n\q' + b'"', "reject"),
                 (br'\r\x20' + b'"', "reject"), (b'\x1f"', "reject"),
                 (b'\xf0\x90\x80\x80"', "accept"), (b'\xed\xa0\x80"', "reject")):
             # Keep a full block available to the lookahead at every offset.
             m.add(verdict, head + suffix + b" " * 128,
                   f"long string event at byte {offset}: {suffix.hex()}")
+        for digits in (b"", b"0", b"0a", b"d80"):
+            m.add("reject", head + br'\u' + digits, f"truncated hex escape at {offset}")
     for spaces in (31, 32, 33, 64, 127):
         prefix = b"[1," + b" " * (61 + spaces)
         m.add("accept", prefix + b"\t\r\n2]", f"split indentation, {spaces} spaces")

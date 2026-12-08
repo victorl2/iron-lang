@@ -49,12 +49,166 @@ func releases_reparented_parses(depth: Int) -> Bool {
     return root.len() == 2
 }
 
+func retained_decimal_rows() -> Json {
+    val row = "[12.345678901234567,0.000000000000000001]"
+    val tree = Json.parse("[" + (row + ",").repeat(130) + row + "]").value
+    val first = tree.at(23)
+    val second = tree.at(71)
+    first.set_at(0, Json.str("retained child"))
+    tree.at(44).set_at(1, Json.str("released through ordinary drop"))
+    second.push(Json.int(3))
+    return Json.array_of([first, second])
+}
+
+func parses_decimal_rows() -> Bool {
+    val sample = "[12.345678901234567,-0.000000000000000000],[-6.25,0.000000000000000001],"
+    val rows = sample.repeat(56)
+    val text = "[" + rows + "[0.5,7.25]]"
+    val tree = Json.parse(text)
+    val tape = JsonDoc.vector(text)
+    val wrong_digit = "[" + rows + "[02.345678901234567,-0.000000000000000000],[1,2]]"
+    val wrong_point = "[" + rows + "[12e345678901234567,-0.000000000000000000],[1,2]]"
+    return tree.error == 0 and tape.error() == 0 and tree.value.equals(tape.value()) and
+           tree.value.at(0).at(1).float_or(1.0).to_bits() == (UInt64(1) << 63) and
+           Json.parse(wrong_digit).error != 0 and Json.parse(wrong_point).error != 0 and
+           Json.parse_with(text, JsonLimits(1, -1)).error != 0
+}
+
+func parses_decimal_row_boundaries() -> Bool {
+    val padding = " ".repeat(21)
+    val row = "[-83.12345678901234,61.999999999999999]"
+    val suffix = " ".repeat(64)
+    val extra_close = padding + "[" + row + "," + row + "]]" + suffix
+    val mixed = padding + "[" + row + ", \n" + row + ", true, null]" + suffix
+    val complete = padding + "[" + row + "," + row + "]" + suffix
+    val trailing = padding + "[" + row + ",]" + suffix
+    val wrong = padding + "[" + row + "!" + row + "]" + suffix
+    val pair = Json.parse(complete)
+    val combined = Json.parse(mixed)
+    return pair.error == 0 and pair.value.len() == 2 and
+           pair.value.equals(JsonDoc.vector(complete).value()) and
+           combined.error == 0 and combined.value.len() == 4 and
+           combined.value.equals(JsonDoc.vector(mixed).value()) and
+           Json.parse_with(complete, JsonLimits(1, -1)).error != 0 and
+           Json.parse(extra_close).error != 0 and Json.parse(trailing).error != 0 and Json.parse(wrong).error != 0
+}
+
+func take_stream_fields(text: String, var keys: [String], var values: [Json]) {
+    val tree = Json.parse(text).value
+    match tree.at(31).node {
+        JsonNode.Obj(o) -> {
+            keys = o.keys.take()
+            values = o.values.take()
+        }
+        else -> {}
+    }
+}
+
+func retain_stream_string(text: String, key: String) -> String {
+    val tree = Json.parse(text).value
+    val first = tree.at(0)
+    val kept = first.get(key).string_or("")
+    tree.at(1).set(key, Json.str(kept))
+    first.set(key, Json.str("a replacement from another owner".repeat(2)))
+    return tree.at(1).get(key).string_or("")
+}
+
+func parses_root_object_stream() -> Bool {
+    val row = "\{\"long field name held independently\":\"plain text that exceeds the inline capacity\",\"a\":[true,null,1.5]}"
+    val prefix = "[" + (row + ",").repeat(31)
+    val mixed = prefix + " 1,2]"
+    val records = Json.parse(mixed)
+    if records.error != 0 or records.value.len() != 33 or not records.value.equals(JsonDoc.vector(mixed).value()) { return false }
+    val first = records.value.at(0)
+    first.set("a", Json.int(7))
+    if not records.value.at(1).get("a").is_array() { return false }
+    val wide = "\{\n  \"a\":1,\n  \"b\":2,\n  \"c\":3,\n  \"d\":4,\n  \"e\":5,\n  \"f\":6,\n  \"g\":7,\n  \"a\":8}"
+    val unicode = "\{\n  \"key\": \"λ\\n\\u0000\\\"\",\r\n\t\"key\":null}"
+    val edges = prefix + wide + "," + unicode + "]"
+    var keys: [String] = []
+    var values: [Json] = []
+    take_stream_fields(edges, keys, values)
+    keys.push("after release")
+    values.push(Json.int(9))
+    if keys.len() != 9 or values.len() != 9 or keys[0] != "a" or keys[7] != "a" or
+       values[7].int_or(0) != 8 or values[8].int_or(0) != 9 { return false }
+    val crossed = prefix + "\{\"payload\":\"" + "q".repeat(131090) + "\",\"a\":true}]"
+    val edge_tree = Json.parse(edges)
+    val long_tree = Json.parse(crossed)
+    return edge_tree.error == 0 and edge_tree.value.equals(JsonDoc.vector(edges).value()) and
+           long_tree.error == 0 and long_tree.value.at(31).get("payload").string_or("").byte_len() == 131090 and
+           retain_stream_string(edges, "long field name held independently") == "plain text that exceeds the inline capacity" and
+           Json.parse(prefix + "]").error != 0 and Json.parse(prefix + "\{\"k\":true,}]").error != 0 and
+           Json.parse(prefix + "\{\"k\":01}]").error != 0 and Json.parse(prefix + "\{\"k\":\"bad\\x\"}]").error != 0 and
+           Json.parse_with(edges, JsonLimits(2, -1)).error != 0
+}
+
+func parses_record_quote_positions() -> Bool {
+    val key = "abcdefghijklmno"
+    for padding in [0, 3, 7] {
+        val start = "[" + " ".repeat(2048 + padding) + "\{\"" + key + "\": \""
+        val record = "[" + " ".repeat(2048 + padding) + "\{\"a\": \"scalar\", \"child\": "
+        val nested = Json.parse(record + "[\{\"n\": 4}], \"after\": true}]")
+        if nested.error != 0 or nested.value.at(0).get("child").at(0).get("n").int_or(-1) != 4 or
+           not nested.value.at(0).get("after").bool_or(false) { return false }
+        if Json.parse(record + "\{\"n\": [0,]} }]").error == 0 { return false }
+        for width in [0, 23, 38, 57, 64, 131] {
+            val value = "z".repeat(width)
+            val tail = "\", \"next\": true}]"
+            val parsed = Json.parse(start + value + tail)
+            if parsed.error != 0 or parsed.value.at(0).get(key).string_or("?") != value or
+               not parsed.value.at(0).get("next").bool_or(false) { return false }
+            if Json.parse(start + value + "\\q" + tail).error == 0 { return false }
+        }
+    }
+    return true
+}
+
+func parses_record_string_widths() -> Bool {
+    val start = "[" + " ".repeat(2048) + "\{"
+    for width in [0, 1, 7, 8, 15, 16, 22, 23, 24, 31, 32] {
+        val key = "k".repeat(width)
+        val value = "v".repeat(width)
+        val text = start + "\"" + key + "\": \"" + value + "\", \"tail\": \"ends here\"}, \{}]"
+        val saved = retain_stream_string(text, key)
+        if saved != value or saved.len() != width or saved.byte_len() != width { return false }
+        val result = Json.parse(text)
+        if result.error != 0 or result.value.at(0).get("tail").string_or("") != "ends here" or
+           not result.value.equals(JsonDoc.vector(text).value()) { return false }
+    }
+    return true
+}
+
+func writes_mixed_runs() -> Bool {
+    val ints = "[0,1,10,100,1000,9999,10000,-1,-9223372036854775808,4294967296,1.0,-0.0]"
+    if Json.parse(ints).value.to_string() != ints { return false }
+    val lead = "[\{\"n\":4294967295,\"empty\":[]},\{\"n\":100000000,\"empty\":"
+    val tail = "},\{\"text\":\"tail\"},true]"
+    val rows = Json.parse(lead + "[]" + tail).value
+    if rows.to_string() != lead + "[]" + tail { return false }
+    for n in [23,24,31,32,33,63,64,65,127,128,129] {
+        val text = "[\"" + "a".repeat(n) + "\",\"🌿\"]"
+        if Json.parse(text).value.to_string() != text { return false }
+    }
+    val fields = "\{" + "\"key\":null,".repeat(17)
+    val record = fields + "\"last\":true}"
+    if Json.parse(record).value.to_string() != record or Json.parse(fields + "}").error == 0 { return false }
+    val pairs = "[[1.0,2.0],[-0.0,3.0],[4.0,5.0],[6.0],null]"
+    if Json.parse(pairs).value.to_string() != pairs { return false }
+    val shared = rows.at(1).get("empty")
+    shared.push(Json.str("updated"))
+    return rows.to_string() == lead + "[\"updated\"]" + tail
+}
+
 func main() {
     val text = "[\"" + "x".repeat(63) + "🌿\",1.25,\{\"k\":true}]"
     val doc = JsonDoc.vector(text)
     val ok = Json.validate(text) and doc.error() == 0 and doc.value().to_string() == text and
              releases_only_root(4096) and releases_deep_tree() and releases_built_tree(2048) and
-             releases_reparented_parses(4096)
+             releases_reparented_parses(4096) and writes_mixed_runs() and parses_root_object_stream() and parses_record_quote_positions() and
+             parses_record_string_widths() and parses_decimal_rows() and parses_decimal_row_boundaries() and
+             retained_decimal_rows().at(0).at(0).string_or("") == "retained child" and
+             retained_decimal_rows().at(1).at(2).int_or(0) == 3
     val invalid = Json.validate("[1,]")
     println("{ok} {invalid}")
 }

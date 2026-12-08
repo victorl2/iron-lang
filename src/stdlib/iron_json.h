@@ -3,10 +3,10 @@
 
 /* iron_json.h -- native half of the `json` module (src/stdlib/json.iron).
  *
- * The parser validates the text and lowers it to a flat tape that the Iron
- * side turns into a Json tree; the writer appends encoded JSON to a growable
- * byte buffer behind an opaque handle. The compact whole-tree writer
- * borrows nodes of the compiler-generated DOM types. */
+ * The eager Iron parser constructs the public mutable DOM using the owned
+ * container and string primitives below. The strict tape scanner supplies
+ * diagnostics and handles deeper input. The streaming writer owns a growable
+ * byte buffer. Compact whole-tree writing borrows the generated DOM types. */
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -51,6 +51,10 @@ typedef struct Iron_JsonTape {
  * and offset (0-based byte) locate the problem. */
 Iron_JsonTape Iron_jsonnative_scan(Iron_String text, int64_t max_depth, int64_t max_bytes);
 
+int64_t Iron_jsonnative_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next);
+int64_t Iron_jsonnative_hex_quad(Iron_View_uint8_t data, int64_t at);
+int64_t Iron_jsonnative_utf8_width(Iron_View_uint8_t data, int64_t position, int64_t limit);
+
 /* SIMD structural mask for one 64-byte block; state carries across blocks. */
 uint64_t Iron_jsonnative_marks(Iron_View_uint8_t data, int64_t base, uint64_t *escape,
                                uint64_t *string_mask, uint64_t *atom);
@@ -63,10 +67,16 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes);
 Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes);
 Iron_String Iron_jsonnative_decoded_string(Iron_View_uint8_t bytes, bool *ok);
+Iron_String Iron_jsonnative_read_string(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle);
+Iron_Json Iron_jsonnative_read_string_value(Iron_View_uint8_t bytes, int64_t *position, bool *ok, Iron_Optional_Iron_JsonBuildContext_ handle);
 
 /* Correctly rounded binary64 bits for an exact, nonzero significand of
  * at most 19 digits. Zero requests the general decimal conversion path. */
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative);
+/* Full conversion after the caller has checked the JSON number grammar. */
+uint64_t Iron_jsonnative_slow_decimal_bits(Iron_View_uint8_t token);
+uint64_t Iron_jsonnative_begin_numbers(void);
+void Iron_jsonnative_end_numbers(uint64_t saved);
 
 /* The message for an IRON_ERR_JSON_* code. */
 Iron_String Iron_jsonnative_error_text(int64_t code);
@@ -81,9 +91,39 @@ Iron_String Iron_jsonnative_format_float(double f);
 /* ── Writer ───────────────────────────────────────────────────────────── */
 /* Move owned lists into containers with stack-bounded child finalization. */
 Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1, Iron_String *k2, Iron_Json *v2);
+void Iron_jsonnative_prepare_members(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values);
 Iron_JsonObject *Iron_jsonnative_take_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values,
                                             int64_t count, bool more);
 Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b);
+bool Iron_jsonnative_push_digits(Iron_View_uint8_t bytes, int64_t start, int64_t width, int64_t stride, int64_t count, Iron_List_Iron_Json *out);
+void Iron_jsonnative_push_number(Iron_List_Iron_Json *out, int64_t kind, uint64_t bits);
+/* Append consecutive decimal rows from start and return the next byte.
+ * A consumed closing bracket completes the enclosing array. */
+int64_t Iron_jsonnative_decimal_rows(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t data, int64_t start, Iron_List_Iron_Json *out, bool *closed);
+void Iron_jsonnative_push_pair(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_Json *out, int64_t k1, uint64_t a, int64_t k2, uint64_t b);
+void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start, Iron_List_Iron_Json *out);
+Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b);
+Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_String *keys,
+                                              Iron_List_Iron_Json *values, int64_t count, bool more);
+Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input, bool batch_containers);
+Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state);
+int64_t Iron_jsonnative_object_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
+                                       int64_t next, int64_t depth, Iron_JsonObject *object, bool *closed);
+bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ handle);
+Iron_Json Iron_jsonnative_repeated_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+        int64_t start, int64_t depth, int64_t *end);
+void Iron_jsonnative_sample_object(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t data,
+        int64_t start, int64_t end, Iron_Json value);
+int64_t Iron_jsonnative_object_sequence(Iron_Optional_Iron_JsonBuildContext_ handle, Iron_View_uint8_t bytes,
+                                       int64_t start, int64_t depth, Iron_List_Iron_Json *values, bool *closed);
+int64_t Iron_jsonnative_array_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
+                                      int64_t next, int64_t depth, Iron_List_Iron_Json *values, bool *closed);
+Iron_Optional_Iron_JsonObject_ Iron_jsonnative_context_shape(Iron_Optional_Iron_JsonBuildContext_ state,
+    int64_t base, int64_t slot);
+Iron_Optional_Iron_JsonObject_ Iron_jsonnative_start_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot);
+void Iron_jsonnative_remember_shape(Iron_Optional_Iron_JsonBuildContext_ state, int64_t slot, Iron_Json value);
+void Iron_jsonnative_shorter_shape(Iron_JsonObject *obj, int64_t count);
+int64_t Iron_jsonnative_key_end(Iron_View_uint8_t bytes, int64_t position, Iron_JsonObject *obj, int64_t field);
 Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values);
 Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values);
 

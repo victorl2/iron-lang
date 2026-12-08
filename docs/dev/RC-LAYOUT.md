@@ -88,6 +88,14 @@ The reverse layout `[IronAllocHdr][Iron_RcHeader][payload]` would silently
 break Phase 19's deref check on `*T` pointers derived from rc-allocated
 memory. This is intentional and locked.
 
+### Bounded allocation pages
+
+The eager JSON reader uses 8 KiB pages for a single large document. On native POSIX targets, repeated short requests can use 32 KiB pages shared by similarly sized allocations on the same thread. The reader periodically counts live cells. If a half-full page has retained fewer than three quarters of its cells, it seals the page and returns to individual allocations before retrying. Thread exit seals every open page.
+
+Every container has its usual strong and weak counts, allocation header, and destructor. Each inline list owns one weak reference to its container. A moved list can grow or outlive that container. Each immutable string handle retains its page. Its heap pointer still addresses NUL-terminated bytes. A growing concatenation allocates separate storage. Retaining a small child keeps at most one page per surviving allocation, irrespective of the input document's size.
+
+The builder seals a page when it fills or parsing ends. The final live allocation reclaims the page. Creating a weak handle permanently marks the page before publishing the handle. For a marked page, strong release follows the regular atomic decrement and upgrade protocol. On an unmarked page, an acquire load that observes one strong owner allows that owner to release the cell exclusively. No other strong owner can retain it and no weak handle can upgrade it. The acquire observes any earlier owner's downgrade that preceded its release.
+
 ## 2. Allocation + Free Protocol
 
 ### `iron_rc_alloc(size, drop_fn)`

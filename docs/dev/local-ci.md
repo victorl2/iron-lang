@@ -73,6 +73,12 @@ still fails twice and fails the leg. The console summary lists every test
 that needed the second pass, even when the leg ultimately passes. The
 per-leg `.result` files are key/value records suitable for scripts.
 
+GitHub Actions selects suites from the tested diff. The VS Code and Zed
+dependency manifests and lockfiles select their respective editor checks.
+An isolated edit to the benchmark, build-time, coverage, parity, release,
+or v4 acceptance workflow selects that workload. Shared workflow and
+toolchain changes select all dependent suites.
+
 Each Linux leg has its own 3 GB MySQL server. Readiness requires a TCP query
 that creates, writes, reads, and drops a table. A ping alone is not considered
 ready. Keeping servers separate prevents one leg's statements from delaying
@@ -86,18 +92,20 @@ Each shard is internally serial, so CTest owns the parallelism and reports
 which slice is running or failed. A contract test verifies that acceptance
 shards form an exact, non-overlapping partition of the v4 corpus.
 
-`test_opt_parity` uses `ironc` directly and runs the optimized and
-non-optimized compilation for a fixture concurrently. The outer pair pool
-never exceeds `PARITY_JOBS`. The two resulting programs run sequentially so
-fixtures that bind a fixed port cannot contend with their parity partner. Its
-report ends with the ten slowest fixtures.
-A fixture may request a longer runtime watchdog with an Iron line comment:
+`test_opt_parity` uses `ironc` directly. CTest supplies its configured
+`IRON_TEST_JOBS` as the compiler budget. When invoking the oracle directly,
+use `PARITY_JOBS`. A single worker compiles the two versions sequentially.
+Larger budgets allow pairs of compilers to run together. The resulting programs
+run sequentially so each can use its fixture's fixed resources. The report
+lists the ten slowest fixtures. Set a longer deadline in the fixture with
+an Iron line comment.
 
 ```iron
 -- @parity-timeout: 120
 ```
 
-The value is still multiplied by `IRON_TEST_TIMEOUT_SCALE`.
+The value is multiplied by `IRON_TEST_TIMEOUT_SCALE`. If either program
+times out, the oracle reports the fixture and the affected pipeline and fails.
 
 On the two-CPU shared test container, the complete 774-fixture sweep took
 2453 seconds after this change. That workload projects to about 613 seconds

@@ -41,8 +41,12 @@ def main():
             # dsymutil retains runtime records only when the program uses them.
             handles_source = source.with_name("regress.iron")
             handles = work / "handles"
-            subprocess.run([compiler, "build", "--debug", "--target=" + target,
-                            handles_source, "-o", handles], cwd=work, check=True)
+            built = subprocess.run([compiler, "build", "--debug", "--target=" + target,
+                                    handles_source, "-o", handles], cwd=work,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            print(built.stdout, end="")
+            built.check_returncode()
+            assert "excess elements in struct initializer" not in built.stdout, target
             symbols = Path(str(handles) + ".dSYM") if target.startswith("macos-") else handles
             writer = subprocess.check_output([dump, "--name=JsonWriter", symbols], text=True)
             assert "DW_TAG_typedef" in writer and "iron_json.c" in writer, (target, writer)

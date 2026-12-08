@@ -228,6 +228,7 @@ enum {
     IRON_CPU_X86_V3 = 2,
     IRON_CPU_X86_V4 = 4,
     IRON_CPU_ARM_AES = 8,
+    IRON_CPU_X86_V3_PCLMUL = 16,
 };
 #define IRON_ALIGN_CACHELINE 0xFFFFu
 

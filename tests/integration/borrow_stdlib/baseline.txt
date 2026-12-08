@@ -15,9 +15,9 @@ module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2
 module io.iron verified=0 vouched=0 foreign=29
-module json.iron verified=188 vouched=0 foreign=39
+module json.iron verified=221 vouched=0 foreign=69
 module kernels/http_head.iron verified=11 vouched=0 foreign=0
-module kernels/json.iron verified=9 vouched=0 foreign=0
+module kernels/json.iron verified=45 vouched=1 foreign=19
 module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
 module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
@@ -35,6 +35,7 @@ module url.iron verified=29 vouched=0 foreign=0
 module websocket.iron verified=0 vouched=0 foreign=19
 vouched concurrency.iron Pool.drop
 vouched concurrency.iron Pool.init
+vouched kernels/json.iron json_compact_walk
 exclude hashable.iron | declares the Hashable interface only: its two methods have no body and no stub
 exclude map.iron | declares the Map object only: its methods are resolved by name in the compiler
 exclude set.iron | declares the Set object only: its methods are resolved by name in the compiler

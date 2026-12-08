@@ -55,7 +55,10 @@ names such as `U8x64`, `I16x8`, and `F32x4`.
 | `a & b`, `a \| b`, `a ^ b`, `~a` | Bitwise operations on integer vectors or masks |
 | `a == b`, `a < b` and other comparisons | A `Mask[T, N]` with one result per lane |
 | `m.any()`, `m.all()`, `m.none()`, `m.count()` | Test or count set lanes |
-| `m.bits()` | Pack up to 64 lanes into a UInt64, starting at bit zero |
+| `m.bits()` | Pack up to 64 lanes into a UInt64, or 128 byte lanes into a pair of UInt64 words |
+| `M8x128.from_bits((lo, hi))` | Restore mask lanes 0 through 63 from lo and lanes 64 through 127 from hi |
+| `v.reduce_and()`, `v.reduce_or()`, `v.reduce_xor()` | Combine all integer lanes with the selected bitwise operation and return one scalar |
+| `v.low()`, `v.high()` | Read the first or second half of the vector in lane order |
 | `m.select(a, b)` | Select a lane from a where set and b where clear |
 | `table.lookup(indices)` | For a U8x16 table, select each result byte with the low four bits of its index |
 
@@ -112,6 +115,13 @@ support. Other architectures use the baseline. Add `x86-64-v4` to request
 an AVX-512 copy. Use `IRON_CPU=baseline` when running a binary to test its
 baseline copy. The override can cap the detected CPU capabilities.
 
+For x86 kernels that use `prefix_xor` or `carryless_mul`, add
+`x86-64-v3+pclmul` to the function's target list. That copy can use AVX2
+and the PCLMULQDQ instruction. Include `x86-64-v3` to give v3 processors
+without PCLMULQDQ an AVX2 implementation. A portable build can exercise the
+two copies on a capable host with `IRON_CPU=x86-64-v3+pclmul` and
+`IRON_CPU=x86-64-v3`.
+
 ```sh
 iron build --simd=dispatch scan.iron
 iron build --simd=baseline scan.iron
@@ -145,6 +155,11 @@ logical block sizing and clears all feature bits.
 A direct `//iron:target=x86-64-v3` helper requires an equally capable caller.
 Use a multiversion function as the public entry point. Pass views to specialized
 functions so vector register widths stay local to a compiled copy.
+
+A call between two functions with the same `//iron:multiversion` target list
+uses the caller's selected implementation directly. Give a helper the same
+list when it uses target-dependent operations such as byte-table lookup or
+`Target.has`. Function values still refer to the public dispatcher.
 
 ## Working with lanes
 
@@ -210,6 +225,30 @@ their external calling convention. Use views when passing bulk data across
 CPU target boundaries.
 
 ## Parsing JSON
+
+Use `Json.parse(text)` for a mutable tree. The eager reader selects its
+SIMD kernels automatically for supported inputs and CPUs. Check the result
+before accessing `value`. Changes through a child handle appear in the
+parent's compact output.
+
+```iron
+import json
+
+func main() {
+    val result = Json.parse("[[1.0,0],[2.5,3]]")
+    if result.error != 0 {
+        println(result.error_message)
+        return
+    }
+    val first = result.value.at(0)
+    first.set_at(1, Json.int(7))
+    println(result.value.to_string())
+}
+```
+
+```output
+[[1.0,7],[2.5,3]]
+```
 
 Import `json` and call `JsonDoc.vector(text)` to use the vector parser. Check
 `doc.error()` before reading from the document. Use `doc.get(key)` or

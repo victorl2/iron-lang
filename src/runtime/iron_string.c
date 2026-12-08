@@ -1,4 +1,5 @@
 #include "iron_runtime.h"
+#include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
 #include "runtime/iron_panic.h"  /* Phase 19-02: iron_panic_init_from_env */
 
@@ -12,10 +13,10 @@
 #include "vendor/stb_ds.h"
 
 /* A heap string's characters are shared by every copy of the value: the
- * buffer sits behind a header holding an atomic reference count. A copy
- * retains, a drop releases, and the last release frees the block. Interned
- * literals belong to the runtime and are never counted. */
-typedef struct { _Atomic uint64_t rc; uint64_t _pad; } IronStrHdr;
+ * allocations have their own atomic count. Immutable paged strings use the
+ * count on their bounded backing page. The last release frees the allocation
+ * or page. Interned literals belong to the runtime. */
+typedef struct { _Atomic uint64_t rc; uint64_t capacity; } IronStrHdr;
 
 /* heap.codepoint_count of a string from iron_string_seal_bytes: not
  * counted yet, IRON_STRING_COUNT_UNKNOWN in iron_runtime.h
@@ -25,7 +26,7 @@ static char *iron__str_alloc(size_t byte_len, const char *where) {
     IronStrHdr *h = (IronStrHdr *)malloc(sizeof(IronStrHdr) + byte_len + 1);
     if (!h) iron_oom_abort(where);
     atomic_init(&h->rc, 1);
-    h->_pad = 0;
+    h->capacity = 0;
     return (char *)(h + 1);
 }
 
@@ -38,7 +39,8 @@ static inline bool iron__str_counted(const Iron_String *s) {
 }
 
 static void iron__str_free(Iron_String *s) {
-    free(iron__str_hdr(s));
+    if (s->heap.flags & IRON_STRING_PAGED) iron_page_release(iron_string_storage_page(s));
+    else free(iron__str_hdr(s));
 }
 
 /* ── Intern table ────────────────────────────────────────────────────────── */
@@ -132,6 +134,19 @@ void iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes) {
     s->heap.byte_length = (uint32_t)byte_len;
     s->heap.flags       = 0x01; /* is_heap */
     *bytes = buf;
+}
+
+void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage **cursor) {
+    if (cursor && len > IRON_STRING_SSO_MAX && len <= 2048) {
+        void *page;
+        char *data = iron_page_alloc(cursor, len + 1, &page);
+        if (data) {
+            *dst = data;
+            iron_string_init_on_page(s, data, len, page, IRON_STRING_COUNT_UNKNOWN, 0);
+            return;
+        }
+    }
+    iron_string_alloc_bytes(s, len, dst);
 }
 
 /* Finishes a string from iron_string_alloc_bytes once its bytes are
@@ -315,9 +330,9 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
     size_t count = ca + cb;
 
     Iron_String s;
-    if (iron__str_counted(a)) {
+    if (iron__str_counted(a) && !(a->heap.flags & IRON_STRING_PAGED)) {
         IronStrHdr *h = iron__str_hdr(a);
-        size_t cap = h->_pad ? (size_t)h->_pad : la;
+        size_t cap = h->capacity ? (size_t)h->capacity : la;
         if (atomic_load_explicit(&h->rc, memory_order_acquire) == 1 && cap >= total) {
             memcpy(a->heap.data + la, bd, lb);
             a->heap.data[total] = '\0';
@@ -334,7 +349,7 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
     if (cap < 64) cap = 64;
     if (cap >= (size_t)UINT32_MAX) cap = total;
     char *buf = iron__str_alloc(cap, "iron_string.c:iron_string_concat_append");
-    (((IronStrHdr *)buf) - 1)->_pad = cap;
+    (((IronStrHdr *)buf) - 1)->capacity = cap;
     memcpy(buf, ad, la);
     memcpy(buf + la, bd, lb);
     buf[total] = '\0';
@@ -419,7 +434,7 @@ Iron_String iron_string_intern(Iron_String s) {
             }
         }
         Iron_String bin = s;
-        if (blen > IRON_STRING_SSO_MAX) bin.heap.flags = 0x03; /* is_heap | is_interned */
+        if (blen > IRON_STRING_SSO_MAX) bin.heap.flags |= 0x02;
         arrput(s_intern_bin, bin);
         IRON_MUTEX_UNLOCK(s_intern_lock);
         return bin;
@@ -446,7 +461,7 @@ Iron_String iron_string_intern(Iron_String s) {
     } else {
         /* Heap string: mark as interned (intern table key owns a separate copy) */
         interned = s;
-        interned.heap.flags = 0x03; /* is_heap | is_interned */
+        interned.heap.flags |= 0x02;
     }
 
     shput(s_intern_table, cstr, interned);
@@ -457,12 +472,15 @@ Iron_String iron_string_intern(Iron_String s) {
 
 void iron_string_retain(const Iron_String *s) {
     if (!s || !iron__str_counted(s)) return;
-    (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(iron__str_hdr(s)->rc, 1);
+    if (s->heap.flags & IRON_STRING_PAGED) iron_page_retain(iron_string_storage_page(s));
+    else (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(iron__str_hdr(s)->rc, 1);
 }
 
 void iron_string_release(Iron_String *s) {
     if (!s) return;
-    if (iron__str_counted(s)) {
+    if (iron__str_counted(s) && (s->heap.flags & IRON_STRING_PAGED)) {
+        iron_page_release(iron_string_storage_page(s));
+    } else if (iron__str_counted(s)) {
         IRON_HB_BEFORE(&iron__str_hdr(s)->rc);
         uint64_t prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(iron__str_hdr(s)->rc, 1);
         if (prev == 1) {
@@ -1244,7 +1262,7 @@ void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
     IronStrHdr *old = sb->data ? ((IronStrHdr *)(uintptr_t)sb->data) - 1 : NULL;
     IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
     if (!h) iron_oom_abort("StringBuilder");
-    if (!old) { atomic_init(&h->rc, 1); h->_pad = 0; }
+    if (!old) { atomic_init(&h->rc, 1); h->capacity = 0; }
     sb->data = (int64_t)(uintptr_t)(h + 1);
     sb->capacity = cap;
 }

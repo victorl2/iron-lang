@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile parity partners together, but never run them together."""
+"""Exercise the parity oracle's compiler budget, exit codes and deadlines."""
 
 import os
 import stat
@@ -50,6 +50,14 @@ cat > "$name" <<'PROGRAM'
 #!/usr/bin/env bash
 set -eu
 state=$IRON_PARITY_TEST_STATE
+case "${IRON_PARITY_TEST_MODE:-locks}:$(basename "$(dirname "$0")")" in
+    hang:o|hang:n|hang-opt:o|hang-no-opt:n) sleep 4; exit 0 ;;
+    status-124:*) exit 124 ;;
+    different:n) exit 23 ;;
+    different:o) exit 17 ;;
+    locks:*) ;;
+    *) exit 0 ;;
+esac
 if ( set -C; : > "$state/run-lock" ) 2>/dev/null; then
     sleep 0.2
     echo ok
@@ -63,23 +71,33 @@ chmod +x "$name"
 """,
         )
 
-        environment = os.environ.copy()
-        environment.update(
-            IRON_PARITY_TEST_STATE=str(state),
-            PARITY_JOBS="2",
-            PARITY_TIMEOUT="5",
-        )
-        result = subprocess.run(
-            [str(source_dir / "tests/oracles/opt_parity.sh"), str(compiler), str(fixtures)],
-            check=False,
-            capture_output=True,
-            text=True,
-            env=environment,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert (state / "build-overlap").exists(), "compile partners did not overlap"
+        def check(mode: str, workers: int, status: int, message: str) -> None:
+            environment = dict(
+                os.environ,
+                IRON_PARITY_TEST_STATE=str(state),
+                IRON_PARITY_TEST_MODE=mode,
+                PARITY_JOBS=str(workers),
+                PARITY_TIMEOUT="1" if mode.startswith("hang") else "5",
+                IRON_TEST_TIMEOUT_SCALE="1",
+            )
+            result = subprocess.run(
+                [str(source_dir / "tests/oracles/opt_parity.sh"), str(compiler), str(fixtures)],
+                capture_output=True, text=True, timeout=12, env=environment,
+            )
+            output = result.stdout + result.stderr
+            assert result.returncode == status, output
+            assert message in result.stdout, output
+
+        check("locks", 1, 0, "1 agree, 0 disagree")
+        assert not (state / "build-overlap").exists(), "two compilers used a single slot"
+        check("locks", 2, 0, "1 agree, 0 disagree")
+        assert (state / "build-overlap").exists(), "two reserved compiler slots went unused"
         assert not (state / "run-overlap").exists(), "runtime partners overlapped"
-        assert "1 agree, 0 disagree" in result.stdout
+        check("status-124", 2, 0, "1 agree, 0 disagree")
+        check("different", 2, 1, "exit 17 vs 23")
+        check("hang-opt", 2, 1, "optimized=timeout, --no-optimize=0")
+        check("hang-no-opt", 2, 1, "optimized=0, --no-optimize=timeout")
+        check("hang", 2, 1, "optimized=timeout, --no-optimize=timeout")
     return 0
 
 

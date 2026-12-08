@@ -65,8 +65,19 @@ func main() {
     val mid = inner(b)
     assert(mid.to_string() == "ell", "slice and return")
     assert(b.index_of(UInt8(108)) == 2, "index_of")
+    assert(b.slice(0, 0).index_of(UInt8(108)) == -1, "empty byte search")
+    assert(b.slice(0, 2).index_of(UInt8(108)) == -1, "byte search stops at view end")
+    val signed_bytes: [Int8] = [0, -1, 1, -1]
+    val negative_byte: Int8 = -1
+    assert(signed_bytes.view().index_of(negative_byte) == 1, "signed byte search finds first occurrence")
+
     assert(b.starts_with("he") and b.ends_with("lo") and b.equals("hello"), "view compare")
     assert(b.load_u64_le_or(3, UInt8(0x2e)) == UInt64(0x2e2e2e2e2e2e6f6c), "tail load")
+    val words = "0123456789".bytes()
+    assert(words.load_u64_le_or(1, 0) == UInt64(0x3837363534333231), "unaligned full word")
+    assert(words.load_u64_le_or(2, 255) == UInt64(0x3938373635343332), "exact full word")
+    assert(words.load_u64_le_or(3, 0) == UInt64(0x0039383736353433), "seven-byte tail")
+    assert(words.load_u64_le_or(9, 127) == UInt64(0x7f7f7f7f7f7f7f39), "single-byte tail")
     val exact = String.from_utf8(b)
     assert(exact != null and exact == "hello", "valid utf8")
 
