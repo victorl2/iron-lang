@@ -2893,6 +2893,38 @@ static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
     return values;
 }
 
+/* A var argument supplies storage. Identifiers use the binding's slot,
+ * while the C emitter addresses a field or index through its place chain. */
+static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Func *callee,
+                                          IronHIR_Expr *arg, int index, int arg_count,
+                                          bool **by_addr) {
+    if (!callee || !callee->param_is_var || index >= callee->param_count ||
+        !callee->param_is_var[index] || !arg)
+        return IRON_LIR_VALUE_INVALID;
+
+    IronLIR_ValueId place;
+    if (arg->kind == IRON_HIR_EXPR_IDENT) {
+        if (arg->ident.var_id == IRON_HIR_VAR_INVALID)
+            place = global_ident_slot(ctx, arg);
+        else
+            place = hmget(ctx->var_alloca_map, arg->ident.var_id);
+    } else if (arg->kind == IRON_HIR_EXPR_FIELD_ACCESS || arg->kind == IRON_HIR_EXPR_INDEX) {
+        place = lower_expr(ctx, arg);
+    } else {
+        return IRON_LIR_VALUE_INVALID;
+    }
+
+    if (place != IRON_LIR_VALUE_INVALID) {
+        if (!*by_addr) {
+            *by_addr = iron_arena_alloc(ctx->lir_arena, (size_t)arg_count * sizeof(bool),
+                                        _Alignof(bool));
+            if (!*by_addr) iron_oom_abort("hir_to_lir.c:var argument flags");
+        }
+        (*by_addr)[index] = true;
+    }
+    return place;
+}
+
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     if (!expr) return IRON_LIR_VALUE_INVALID;
     if (!ctx->current_block) return IRON_LIR_VALUE_INVALID; /* dead code after return */
@@ -3162,53 +3194,19 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 if (strcmp(tf->name, cal_name) == 0) { callee_hf = tf; break; }
             }
         }
-        bool callee_has_var_param = (callee_hf && callee_hf->param_is_var);
         bool *by_addr_flags = NULL;
-        if (callee_has_var_param && expr->call.arg_count > 0) {
-            by_addr_flags = (bool *)iron_arena_alloc(
-                ctx->lir_arena, (size_t)expr->call.arg_count * sizeof(bool),
-                _Alignof(bool));
-            if (!by_addr_flags) iron_oom_abort("hir_to_lir.c:EXPR_CALL by_addr_flags");
-        }
-        bool any_by_addr = false;
 
         /* Lower callee expression to get callee info */
         IronLIR_ValueId *args = NULL;
         TempOwned *temps = NULL;
         for (int i = 0; i < expr->call.arg_count; i++) {
-            /* PARM-02: arg bound to a `var` param — pass the binding's
-             * alloca; emit_c renders it "&_vN". E0267 already guarantees
-             * the source is mutable. IDENT sources (var local or var
-             * param) own an alloca slot and get full reference semantics.
-             * A `var` field or an element (`f(obj.field)`, `f(xs[i])`,
-             * the other shapes E0267 accepts) is lowered as the place's
-             * value chain and flagged by address too: emit_c addresses
-             * the field or element in its own storage, so the callee's
-             * writes land there (passed by value it was invalid C, a
-             * struct handed to a pointer parameter). */
-            if (by_addr_flags && i < callee_hf->param_count &&
-                callee_hf->param_is_var[i] &&
-                expr->call.args[i] &&
-                expr->call.args[i]->kind == IRON_HIR_EXPR_IDENT) {
-                ptrdiff_t aai = hmgeti(ctx->var_alloca_map,
-                                       expr->call.args[i]->ident.var_id);
-                if (aai >= 0) {
-                    arrput(args, ctx->var_alloca_map[aai].value);
-                    by_addr_flags[i] = true;
-                    any_by_addr = true;
-                    continue;
-                }
-            }
-            IronLIR_ValueId av = lower_expr(ctx, expr->call.args[i]);
-            if (by_addr_flags && i < callee_hf->param_count &&
-                callee_hf->param_is_var[i] && expr->call.args[i] &&
-                (expr->call.args[i]->kind == IRON_HIR_EXPR_FIELD_ACCESS ||
-                 expr->call.args[i]->kind == IRON_HIR_EXPR_INDEX)) {
+            IronLIR_ValueId av = lower_var_argument(ctx, callee_hf, expr->call.args[i],
+                                                    i, expr->call.arg_count, &by_addr_flags);
+            if (av != IRON_LIR_VALUE_INVALID) {
                 arrput(args, av);
-                by_addr_flags[i] = true;
-                any_by_addr = true;
                 continue;
             }
+            av = lower_expr(ctx, expr->call.args[i]);
             /* An owned temporary is noted with its own type, before it is
              * wrapped for a T? parameter: the drop slot was typed T and
              * stored the optional (C type error for an object argument). */
@@ -3283,7 +3281,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                                               args, expr->call.arg_count,
                                               type, span);
         /* PARM-02: record which args pass their binding's address. */
-        if (call && any_by_addr) call->call.args_by_addr = by_addr_flags;
+        call->call.args_by_addr = by_addr_flags;
         arrfree(args);
         release_owned_temps(ctx, &temps, span);
         return call->id;
@@ -4397,64 +4395,24 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * call. (List push / insert take ownership on the collection path
          * above.) */
         bool *m_by_addr = NULL;
-        bool m_any_by_addr = false;
-        for (int i = (ufcs_static ? 1 : 0); i < expr->method_call.arg_count; i++) {
+        int first_arg = ufcs_static ? 1 : 0;
+        int total_args = (int)arrlen(args) + expr->method_call.arg_count - first_arg;
+        for (int i = first_arg; i < expr->method_call.arg_count; i++) {
             IronHIR_Expr *ae = expr->method_call.args[i];
-            /* A `var` parameter of the method takes the binding by address,
-             * as for a free function (#604). */
-            {
-                int vpi = (int)arrlen(args);
-                if (callee_tf && callee_tf->param_is_var && vpi < callee_tf->param_count &&
-                    callee_tf->param_is_var[vpi] && ae && ae->kind == IRON_HIR_EXPR_IDENT) {
-                    ptrdiff_t aai = hmgeti(ctx->var_alloca_map, ae->ident.var_id);
-                    if (aai >= 0) {
-                        if (!m_by_addr) {
-                            m_by_addr = (bool *)iron_arena_alloc(
-                                ctx->lir_arena, (size_t)(callee_tf->param_count + expr->method_call.arg_count + 1) * sizeof(bool),
-                                _Alignof(bool));
-                            if (!m_by_addr) iron_oom_abort("hir_to_lir.c:method by_addr");
-                            memset(m_by_addr, 0, (size_t)(callee_tf->param_count + expr->method_call.arg_count + 1) * sizeof(bool));
-                        }
-                        m_by_addr[vpi] = true;
-                        m_any_by_addr = true;
-                        arrput(args, ctx->var_alloca_map[aai].value);
-                        continue;
-                    }
-                }
+            int pi = (int)arrlen(args);
+            IronLIR_ValueId av = lower_var_argument(ctx, callee_tf, ae, pi, total_args,
+                                                    &m_by_addr);
+            if (av != IRON_LIR_VALUE_INVALID) {
+                arrput(args, av);
+                continue;
             }
-            IronLIR_ValueId av = lower_expr(ctx, ae);
-            /* A `var` field or an element given to a `var` parameter
-             * (`c.bump(d.n)`, `c.bump(xs[0])`): the place's value chain,
-             * flagged by address, as for a free function. emit_c addresses
-             * the field or element in its own storage; passed by value it
-             * was an integer handed to a pointer parameter (#731). */
-            {
-                int vpi = (int)arrlen(args);
-                if (callee_tf && callee_tf->param_is_var && vpi < callee_tf->param_count &&
-                    callee_tf->param_is_var[vpi] && ae &&
-                    (ae->kind == IRON_HIR_EXPR_FIELD_ACCESS ||
-                     ae->kind == IRON_HIR_EXPR_INDEX)) {
-                    if (!m_by_addr) {
-                        size_t n = (size_t)(callee_tf->param_count +
-                                            expr->method_call.arg_count + 1);
-                        m_by_addr = (bool *)iron_arena_alloc(ctx->lir_arena,
-                                                             n * sizeof(bool), _Alignof(bool));
-                        if (!m_by_addr) iron_oom_abort("hir_to_lir.c:method by_addr place");
-                        memset(m_by_addr, 0, n * sizeof(bool));
-                    }
-                    m_by_addr[vpi] = true;
-                    m_any_by_addr = true;
-                    arrput(args, av);
-                    continue;
-                }
-            }
+            av = lower_expr(ctx, ae);
             note_owned_temp(ctx, &temps, ae, av, span);
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
              * function call does: `w.show("x")` and `T("t")` through an
              * init passed the bare String to an Iron_Optional_Iron_String.
              * The callee's params include self when args do, so the
              * argument's position is its parameter's index. */
-            int pi = (int)arrlen(args);
             if (callee_tf && pi < callee_tf->param_count && callee_tf->params[pi].type)
                 av = coerce_to_optional(ctx, av, callee_tf->params[pi].type, span);
             else if (!callee_tf && iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count &&
@@ -4491,7 +4449,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             callee_is_mut_receiver) {
             call->call.self_by_addr = true;
         }
-        if (m_any_by_addr) call->call.args_by_addr = m_by_addr;
+        call->call.args_by_addr = m_by_addr;
         arrfree(args);
         release_owned_temps(ctx, &temps, span);
         return call->id;

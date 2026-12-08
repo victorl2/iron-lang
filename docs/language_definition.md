@@ -1606,9 +1606,10 @@ mutated (`E0266`, `E0234`). A parameter declared `var` is a copy that the
 body may assign to and mutate; when the function returns, the final value
 is written back to the caller's `var` binding, so `var` parameters behave
 like in-out arguments; the same holds for a `var` parameter of a method or
-an `init`. The argument is a `var` binding, or a mutable field or list
-element of one (`E0267` for anything read-only). The original place stays
-where it is for the call and receives the final value: the list it is in is
+an `init`. The argument is a local, captured or module-level `var`
+binding, or a mutable field or list element of one (`E0267` for anything
+read-only). The original place stays where it is for the call and
+receives the final value: the list it is in is
 pinned and the heap, arena or pointed-to value it is in is kept alive, so
 changing that list, or freeing or resetting that value, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
@@ -3787,7 +3788,9 @@ func main() {
 
 A task may not write a global, and may not read a global that some
 function writes, unless the global is a lock, a channel or an atomic
-(`E0380`). A global only its initializer writes is free to read.
+(`E0380`). Passing a global to a `var` parameter counts as a write
+because the call writes its final value back. A global only its
+initializer writes is free to read.
 
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the

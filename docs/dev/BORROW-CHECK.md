@@ -215,7 +215,9 @@ declared `globals(r|w|rw)` states: globals the summary cannot name. B7
 reads all of it for a call made by a task (`check_call_globals` in
 `borrow_threads.c`): a written global is `E0380`, a read one is `E0380`
 when some function writes it (the program-wide scan `build_written`, whose
-hash is in the key of every function that starts a task). The names and
+hash is in the key of every function that starts a task). Passing a global
+as a `var` argument in a task counts as a write to that global
+(`thread_global_var_argument`). The names and
 the touching function are part of the summary's signature in the cache
 key.
 
