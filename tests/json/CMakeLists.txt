@@ -16,6 +16,18 @@ if(NOT WIN32)
                 ${CMAKE_CURRENT_SOURCE_DIR}/rounding.iron
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rounding)
     set_tests_properties(test_json_rounding PROPERTIES LABELS "stdlib")
+    # ironc links the fixture and generated program outside CMake. Use the
+    # same sanitizer runtime for both. The pinned clang has no profile runtime.
+    if(IRON_ENABLE_COVERAGE)
+        target_compile_options(json_rounding_env PRIVATE -fno-profile-instr-generate -fno-coverage-mapping)
+    endif()
+    if(IRON_ENABLE_SANITIZERS)
+        get_directory_property(rounding_link_options LINK_OPTIONS)
+        list(FILTER rounding_link_options INCLUDE REGEX "^-fsanitize=")
+        string(JOIN " " rounding_link_flags ${rounding_link_options})
+        set_tests_properties(test_json_rounding PROPERTIES ENVIRONMENT_MODIFICATION
+            "IRON_CFLAGS=string_append: ${rounding_link_flags}")
+    endif()
     add_test(
         NAME test_json_scan_bounds
         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/json/test_scan_bounds.py
