@@ -1726,20 +1726,7 @@ patch object Text {
 -- owns raylib's buffer lifecycle (calls UnloadCodepoints after memcpy) —
 -- no user-facing unload needed.
 
--- Task 2 probe: Iron String allocation from raylib's 6-byte static
--- char buffer (CodepointToUTF8 writes into `static char utf8[6]` at
--- rtext.c:1914 and zeroes it BEFORE the next call). Shim copies the
--- bytes into a fresh Iron String immediately — Phase 61
--- Iron_window_get_clipboard_text pattern extended to a second static
--- buffer site.
---
--- Text.codepoint_to_utf8: convert a single codepoint to its UTF-8 byte
--- sequence (1-4 bytes for valid codepoints). Shim copies raylib's
--- 6-byte static buffer into a fresh Iron String.
-
--- Text.load_utf8: build a UTF-8 string from an array of codepoints.
--- Shim owns raylib's caller-must-free char* (LoadUTF8 allocates;
--- UnloadUTF8 frees) — no user-facing unload.
+-- Text.codepoint_to_utf8 and Text.load_utf8 encode into per-call storage.
 
 -- Text.codepoint_count: count codepoints (not bytes) in a UTF-8 string.
 
@@ -3413,10 +3400,10 @@ patch object Shader {
 --   compress / decompress / decode_base64: raylib RL_MALLOC → shim memcpy + MemFree.
 --   encode_base64: raylib RL_MALLOC char* → Iron_String (iron_string_from_cstr + MemFree).
 --   compute_crc32: scalar return, no allocation.
---   compute_md5 / compute_sha1: raylib STATIC BUFFER → shim memcpy ONLY; DO NOT FREE.
+--   compute_md5 / compute_sha1: fresh byte list containing raylib's native-endian digest words.
 -- Hash sizes:
 --   md5  -> [UInt8] count=16 (RFC 1321; "abc" = 900150983cd24fb0d6963f7d28e17f72).
---   sha1 -> [UInt8] count=20 (FIPS 180; "abc" = a9993e364706816aba3e25717850c26c9cd0d89d).
+--   sha1 -> [UInt8] count=20 (on little-endian machines "abc" starts with 36 3e 99 a9).
 --   crc32 -> UInt32 (ISO 3309; "123456789" = 0xcbf43926).
 
 -- FILE-06: Random (4 entries under the new Random.* namespace declared line 964)

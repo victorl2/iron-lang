@@ -1393,14 +1393,13 @@ struct Iron_Rectangle  Iron_font_get_glyph_atlas_rec(struct Iron_Font font,
 /* ── UTF-8 / codepoint (TEXT-12) — Task 1 probe: [Int32] RETURN ─── */
 Iron_List_int32_t Iron_text_load_codepoints(Iron_String text);
 
-/* ── UTF-8 / codepoint (TEXT-12) — Task 2 probe: Iron_String from raylib char* ─── */
+/* ── UTF-8 / codepoint (TEXT-12) — Encode a single codepoint ─── */
 Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 3 bulk ─────────────────────
  *
  * 5 remaining TEXT-12 shims:
- *   - Text.load_utf8([Int32]) -> String: caller-must-free variant of
- *     Pattern 5 (LoadUTF8 returns heap char*; shim copies + UnloadUTF8).
+ *   - Text.load_utf8([Int32]) -> String: encode directly into private storage.
  *   - Text.codepoint_count(String) -> Int32: trivial scalar wrap.
  *   - Text.codepoint_{at,next,previous}(String, Int32) -> (Int32, Int32):
  *     first 2-tuple RETURN with primitive elements. Typedef name per
@@ -1444,8 +1443,7 @@ Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t of
  * RETURN of a String list. Runtime helpers live in iron_string.c:434-491
  * (Iron_List_Iron_String_create/push/get/len).
  *
- * TextReplace + TextInsert return RL_CALLOC'd char* that the caller
- * MUST free (Pitfall 4). Shim copies into Iron_String then frees. */
+ * All string results use per-call storage. */
 Iron_String Iron_text_copy(Iron_String source);
 bool        Iron_text_is_equal(Iron_String a, Iron_String b);
 int32_t     Iron_text_length(Iron_String text);
@@ -1478,13 +1476,9 @@ float       Iron_text_to_float(Iron_String text);
  * Iron's closure ABI is Iron_Closure { void *env; void (*fn)(void *); }.
  * The trampoline bridges them via a 16-slot fixed-size pool — raylib
  * receives a plain function pointer (audio_cb_N) that invokes the
- * corresponding Iron_Closure entry with (env, buffer, frames).  See
- * Plan 68-01 Task 3 implementation in iron_raylib.c.
- *
- * Plan 68-05 will bind the 5 AUDIO-12 callback entries
- * (SetAudioStreamCallback, AttachAudioStreamProcessor,
- * DetachAudioStreamProcessor, AttachAudioMixedProcessor,
- * DetachAudioMixedProcessor) on top of this. */
+ * corresponding Iron_Closure entry with (env, buffer, frames). Published
+ * entries are immutable, so the mixer can dispatch without a shim lock.
+ * Detaching a processor does not recycle its trampoline. */
 typedef Iron_Closure Iron_AudioCallback;
 
 /* ── Phase 81 AUDIO-04 AudioError ABI + Result[Void, AudioError] ────
@@ -2017,7 +2011,7 @@ void                     Iron_files_unload_list(struct Iron_FilePathList list);
 
 /* FILE-05: Data utilities (7).
  * Pitfall 3 (heap + MemFree): compress / decompress / encode_base64 / decode_base64.
- * Pitfall 2 (static buffer — NO FREE): compute_md5 / compute_sha1. */
+ * compute_md5 / compute_sha1 return independently owned digest bytes. */
 Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data);
 Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data);
 Iron_String       Iron_files_encode_base64(Iron_List_uint8_t data);

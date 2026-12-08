@@ -178,10 +178,10 @@ belong to one thread.
 | Graphics context (`RLGL`, GL): drawing, and loading or unloading a texture, shader, font, mesh or model | 144 | `main-thread` |
 | Both (`Draw.begin`, `Draw.end`, `Window.init`, `Window.take_screenshot`, ...) | 14 | `main-thread` |
 | `Window.get_clipboard_image`, which goes to the window system through a path the scan does not follow | 1 | `main-thread` |
-| No shared state: the vector, matrix, quaternion and color math, collision tests, `Image` and `Wave` decoding and processing, file reading and writing, UTF-8 helpers | 337 | nothing |
+| No shared state: the vector, matrix, quaternion and color math, collision tests, `Image` and `Wave` decoding and processing, file reading and writing, UTF-8 helpers and the 26 bindings with per-call storage below | 363 | nothing |
 | Reads only what `Window.init` sets once (the default font, the default shader and texture ids): `Font.default`, `Font.measure_ex`, `Text.measure`, `Image.text_ex`, `Image.draw_text_ex`, `Material.default`, `Model.from_mesh`, `Window.is_ready` | 8 | nothing |
 | Audio (see below) | 54 | nothing |
-| Shared state without a lock, not tied to a thread (see below) | 35 | nothing |
+| Shared state without a lock, not tied to a thread (see below) | 9 | nothing |
 
 `main-thread` is the right statement for the first four rows, not a
 pseudo-global: GLFW and the GL context serve the thread that opened the
@@ -195,21 +195,33 @@ variant that takes it and is free to call from a task
 `Window.get_time` and `Window.wait_time` only read the clock, which GLFW
 documents as callable from any thread, and are not declared.
 
+**Safe from worker threads.** Each of these 26 bindings uses per-call
+storage for its text, path, digest or generated C source:
+
+`Text.format_i`, `format_f`, `format_s`,
+`subtext`, `replace`, `insert`, `join`, `split`, `to_upper`, `to_lower`,
+`to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`, `load_utf8`;
+`Files.stem`, `directory`, `parent_directory`, `working_directory`,
+`application_directory`, `compute_md5`, `compute_sha1`,
+`export_data_as_code`; `Image.export_as_code`, `Wave.export_as_code`,
+`Mesh.export_as_code`.
+
+`Files.compute_crc32` also uses a read-only lookup table. The font loaders
+`Font.load`, `Font.load_ex` and `Font.from_memory` still use raylib scratch
+buffers and carry the existing `main-thread` requirement.
+
+Of the 54 audio bindings, 51 can be called
+on an initialized device. The shim serializes `Sound.play`, `Sound.stop`,
+`Music.play`, `Music.stop` and `Audio.detach_all` and exposes their count
+through `Audio.active_slot_count`. It also serializes
+`Audio.attach_mixed_processor`, `Audio.detach_mixed_processor`,
+`AudioStream.attach_processor`, `AudioStream.detach_processor` and
+`AudioStream.set_callback`. The mixer reads immutable callback slots.
+The program still coordinates the lifetime of each sound or stream.
+
 **Not declared, and why.** These touch state every caller shares, with no
 lock, and the checker says nothing about them:
 
-- **Scratch buffers** (26): raylib formats into a `static` buffer and
-  returns a pointer into it. The shim copies the result into an Iron
-  string at once, so nothing dangles, but two threads in the same function
-  at once write one buffer. `Text.format_i`, `format_f`, `format_s`,
-  `subtext`, `replace`, `insert`, `join`, `split`, `to_upper`, `to_lower`,
-  `to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`, `load_utf8`;
-  `Files.stem`, `directory`, `parent_directory`, `working_directory`,
-  `application_directory`, `compute_md5`, `compute_sha1`,
-  `export_data_as_code`; `Image.export_as_code`, `Wave.export_as_code`,
-  `Mesh.export_as_code`. (`Files.compute_crc32` has a `static` table it
-  only reads, and is counted with the safe ones.) Three `main-thread` loaders also use one:
-  `Font.load`, `Font.load_ex`, `Font.from_memory`.
 - **The random generator** (5): `Random.get_value`, `Random.set_seed`,
   `Random.load_sequence`, `Image.white_noise`, `Image.cellular`.
 - **Set by one call, read by many** (3): `Text.set_line_spacing` (read by
@@ -218,30 +230,16 @@ lock, and the checker says nothing about them:
   working directory, read by every relative path).
 - **`Image.draw_text`**: loads the default font when there is none, which
   only happens before `Window.init`.
-- **Audio** (54): raylib takes its own lock around every operation on a
-  sound, a music stream or an audio stream (play, stop, pause, volume,
-  pitch, pan, update, the processors), and miniaudio's master volume is
-  atomic, so 40 of them reach the shared audio state safely from any
-  thread (what two threads do to one sound is theirs to coordinate). What
-  is not safe:
-  the shim's own table of playing sounds, which has no lock
-  (`Sound.play`, `Sound.stop`, `Music.play`, `Music.stop`,
-  `Audio.detach_all`, `Audio.active_slot_count`), its table of callbacks
-  (`Audio.attach_mixed_processor`, `Audio.detach_mixed_processor`,
-  `AudioStream.attach_processor`, `AudioStream.detach_processor`,
-  `AudioStream.set_callback`), the device itself (`Audio.init`,
-  `Audio.close`), and `AudioStream.set_buffer_size_default`.
+- **Audio device state**: coordinate `Audio.init`, `Audio.close`, and
+  `AudioStream.set_buffer_size_default` with other users of the device.
 
 A summary could name each of these as a global (`globals(w: ...)`), and B7
 would then report every task that calls one. That would reject correct
-programs: a lone worker that formats text or draws random numbers shares
+programs: a lone worker that draws random numbers shares
 the state with nobody, and a program that takes its own lock around the
 calls has no way to show the checker. The rule for an Iron global is the
 same and is accepted there because the fix is at hand (put the global in
-a `Mutex`); here there is none. Two things would close the gap for real:
-a lock in the shim around its two tables (the audio functions are then
-all safe), and shims for the text functions that format into the Iron
-string directly and never touch raylib's buffers.
+a `Mutex`); here there is none.
 
 Not followed by the scan: the decoders raylib embeds (stb_image, dr_wav,
 stb_vorbis and the others), taken to keep their state in the object they
