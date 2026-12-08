@@ -25,10 +25,29 @@
  *     byte-for-byte layout compatibility at build time via _Static_assert.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <direct.h>
+/* As in rcore.c, avoid windows.h's conflicting raylib names. */
+struct HINSTANCE__;
+__declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(struct HINSTANCE__ *, char *, unsigned long);
+__declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(struct HINSTANCE__ *, wchar_t *, unsigned long);
+__declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned long, const wchar_t *,
+                                                       int, char *, int, const char *, int *);
+#else
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__FreeBSD__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+#endif
 #include <string.h>
 #include "iron_raylib.h"
 #include "raylib.h"
+#include "iron_raylib_digest.h"
 /* raymath.h reuses raylib's Vector2/3/4/Matrix typedefs via the
  * RL_VECTOR2_TYPE guard family. raylib.h defines those guards BEFORE
  * declaring the typedefs (line 167), so raylib.h must be included
@@ -2968,11 +2987,88 @@ bool Iron_image_export(struct Iron_Image img, Iron_String path) {
     return (bool)(ExportImage(src, cpath ? cpath : "") != 0);
 }
 
+/* Match GetFileNameWithoutExt: truncate the basename to 255 bytes before
+ * looking for the last dot. A leading dot belongs to the stem. */
+static void file_stem(const char *path, char stem[256]) {
+    snprintf(stem, 256, "%s", GetFileName(path));
+    char *dot = strrchr(stem, '.');
+    if (dot && dot != stem) *dot = 0;
+}
+
+/* The four AsCode exporters share a header and array layout. Append to a
+ * private growing buffer, including for meshes larger than raylib's 64 MiB
+ * estimate. SaveFileText preserves raylib's configured file writer. */
+static void code_printf(Iron_SBRT *out, const char *fmt, ...) {
+    iron_sb_reserve(out, 64);
+    size_t space = (size_t)(out->capacity - out->length) + 1;
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf((char *)(uintptr_t)out->data + out->length, space, fmt, args);
+    va_end(args);
+    if (n < 0) iron_oom_abort("raylib code exporter: formatting failed");
+    if ((size_t)n >= space) {
+        iron_sb_reserve(out, n);
+        va_start(args, fmt);
+        vsnprintf((char *)(uintptr_t)out->data + out->length, (size_t)n + 1, fmt, args);
+        va_end(args);
+    }
+    out->length += n;
+}
+
+static void code_header(Iron_SBRT *out, const char *path, char name[256],
+                        const char *description, const char *years, bool wave, bool data) {
+    file_stem(path, name);
+    for (char *p = name; *p; p++) {
+        if (*p >= 'a' && *p <= 'z') *p -= 32;
+        else if (data && strchr(".-?!+", *p)) *p = '_';
+    }
+    const char *rule = "////////////////////////////////////////////////////////////////////////////////////////";
+    int width = wave ? 82 : 88;
+    if (wave) iron_sb_push_byte(out, '\n');
+    code_printf(out, "%.*s\n", width, rule);
+    char copyright[80];
+    snprintf(copyright, sizeof(copyright), "Copyright (c) %s Ramon Santamaria (@raysan5)", years);
+    const char *lines[] = {"", description, "", "more info and bugs-report:  github.com/raysan5/raylib",
+                           "feedback and support:       ray[at]raylib.com", "", copyright, ""};
+    for (size_t i = 0; i < sizeof(lines)/sizeof(lines[0]); i++)
+        code_printf(out, "// %-*s //\n", width - 6, lines[i]);
+    code_printf(out, "%.*s\n\n", width, rule);
+}
+
+static bool code_save(Iron_SBRT *out, const char *path) {
+    Iron_String text = iron_sb_finish(out);
+    bool ok = SaveFileText(path, iron_string_cstr(&text));
+    iron_string_release(&text);
+    return ok;
+}
+
+static void code_bytes(Iron_SBRT *out, const uint8_t *bytes, size_t count, bool wave) {
+    for (size_t i = 0; i < count; i++) {
+        code_printf(out, "0x%x", (unsigned)bytes[i]);
+        if (i + 1 < count) {
+            const char *sep = ", ";
+            if (wave && (i+1)%20 == 0) sep = ",\n    ";
+            if (!wave && i%20 == 0) sep = ",\n";
+            code_printf(out, "%s", sep);
+        }
+    }
+    code_printf(out, " };\n");
+}
+
 bool Iron_image_export_as_code(struct Iron_Image img, Iron_String path) {
-    Image src;
-    memcpy(&src, &img, sizeof(Image));
-    const char *cpath = iron_string_cstr(&path);
-    return (bool)(ExportImageAsCode(src, cpath ? cpath : "") != 0);
+    const char *file = iron_string_cstr(&path);
+    int bytes = GetPixelDataSize(img.width, img.height, img.format);
+    if (bytes <= 0 || !img._data) return false;
+    char name[256];
+    Iron_SBRT out = {0};
+    code_header(&out, file, name, "ImageAsCode exporter v1.0 - Image pixel data exported as an array of bytes",
+                "2018-2026", false, false);
+    code_printf(&out, "// Image data information\n#define %s_WIDTH    %i\n#define %s_HEIGHT   %i\n",
+                name, img.width, name, img.height);
+    code_printf(&out, "#define %s_FORMAT   %i          // raylib internal pixel format\n\n", name, img.format);
+    code_printf(&out, "static unsigned char %s_DATA[%i] = { ", name, bytes);
+    code_bytes(&out, img._data, (size_t)bytes, false);
+    return code_save(&out, file);
 }
 
 /* TEX-06 data extraction — `-> [Color]` reverse-direction Iron_List.
@@ -4215,60 +4311,38 @@ Iron_List_int32_t Iron_text_load_codepoints(Iron_String text) {
     return out;
 }
 
-/* ══════════════════════════════════════════════════════════════════════
- * ── Plan 67-03 Task 2: PROBE — Iron_String allocation from raylib char*
- *
- * Pattern 5 (static-buffer variant): raylib's CodepointToUTF8 returns
- * a const char* into a 6-byte static buffer (rtext.c:1914 `static char
- * utf8[6] = { 0 }`). Buffer is reset to zero BEFORE the next call. Shim
- * iron_string_from_cstr's it immediately so Iron owns the returned
- * String lifetime.
- *
- * Template source: Iron_window_get_clipboard_text at iron_raylib.c:205-211
- * + Iron_window_get_monitor_name at lines 192-198 (Phase 61).
- *
- * Pitfalls 2 + 3 (67-RESEARCH.md): shim MUST copy before control returns
- * to user or to any subsequent raylib call. iron_string_from_cstr does
- * the copy.
- * ══════════════════════════════════════════════════════════════════════ */
-
-Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint) {
-    int size = 0;
-    const char *buf = CodepointToUTF8((int)codepoint, &size);
-    if (!buf || size <= 0) {
-        return iron_string_from_literal("", 0);
+/* Match raylib's byte encoding, including surrogate codepoints and its
+ * one-byte conversion for negative values. Values above U+10FFFF emit none. */
+static size_t encode_codepoint(int32_t cp, char bytes[4]) {
+    if (cp <= 0x7f) {
+        bytes[0] = (char)cp;
+        return 1;
     }
-    return iron_string_from_cstr(buf, (size_t)size);
+    if (cp > 0x10ffff) return 0;
+    size_t n = cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    for (size_t i = n - 1; i > 0; i--) {
+        bytes[i] = (char)(0x80 | (cp & 0x3f));
+        cp >>= 6;
+    }
+    bytes[0] = (char)((n == 2 ? 0xc0 : n == 3 ? 0xe0 : 0xf0) | cp);
+    return n;
 }
 
-/* ══════════════════════════════════════════════════════════════════════
- * ── Plan 67-03 Task 3: Bulk TEXT-12 — 5 remaining UTF-8 / codepoint shims
- *
- * Both probes (Task 1 = [Int32] RETURN, Task 2 = Iron_String from raylib
- * char*) green first-try. Bulk commits the remainder of TEXT-12:
- *
- *   1. Iron_text_load_utf8        — Pattern 5 caller-must-free variant
- *                                    (LoadUTF8 heap char* -> Iron_String;
- *                                    shim frees via UnloadUTF8 after copy)
- *   2. Iron_text_codepoint_count  — trivial scalar wrap
- *   3. Iron_text_codepoint_at     — Pattern 6 2-tuple (cp, byteSize)
- *   4. Iron_text_codepoint_next   — Pattern 6 2-tuple (cp, byteSize)
- *   5. Iron_text_codepoint_previous — Pattern 6 2-tuple (cp, byteSize)
- *
- * 2-tuple RETURN uses Iron_Tuple_Int32_Int32 (typedef in iron_raylib.h
- * guard block). First primitive-element tuple in the binding — Phase 64-01
- * (Iron_Tuple_Bool_Vector2) + Phase 65-04 (3-tuple) precedent confirms
- * ironc's tuple auto-emit is arity- and element-agnostic.
- * ══════════════════════════════════════════════════════════════════════ */
+Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint) {
+    char bytes[4];
+    size_t n = encode_codepoint(codepoint, bytes);
+    return iron_string_from_cstr(bytes, n);
+}
 
 Iron_String Iron_text_load_utf8(Iron_List_int32_t codepoints) {
-    /* LoadUTF8 returns heap char* (RL_MALLOC) that caller must UnloadUTF8.
-     * Copy bytes into Iron-owned String THEN free raylib's buffer. */
-    char *buf = LoadUTF8((const int *)codepoints.items, (int)codepoints.count);
-    Iron_String out = buf ? iron_string_from_cstr(buf, strlen(buf))
-                          : iron_string_from_literal("", 0);
-    UnloadUTF8(buf);
-    return out;
+    Iron_SBRT out = {0};
+    for (int64_t i = 0; i < codepoints.count; i++) {
+        char bytes[4];
+        size_t n = encode_codepoint(codepoints.items[i], bytes);
+        if (n && !bytes[0]) break;  /* The bulk result used strlen. */
+        iron_sb_push_bytes(&out, (Iron_View_uint8_t){(uint8_t *)bytes, (int64_t)n});
+    }
+    return iron_sb_finish(&out);
 }
 
 int32_t Iron_text_codepoint_count(Iron_String text) {
@@ -4305,17 +4379,7 @@ Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t of
 /* ══════════════════════════════════════════════════════════════════════
  * ── Plan 67-04 Task 1: TEXT-13 string utilities (20 shims)
  *
- * Binds 17 Text.* utilities + 3 TextFormat overloads (20 entry points
- * total). Every string-returning shim uses Pattern 5 (iron_string_from_cstr
- * copy-out) because raylib's Text.* returns point into rotating/shared
- * static char buffers (rtext.c:1820 `MAX_TEXT_BUFFER_LENGTH = 1024`,
- * rotating index mechanism). Pitfalls 2 + 3 (67-RESEARCH.md) mandate
- * immediate copy before control returns to user or to any subsequent
- * raylib call.
- *
- * TextReplace + TextInsert are the two Pattern 5 caller-must-free
- * variants — raylib RL_CALLOC's a fresh buffer; shim copies into
- * Iron_String then free()s (Pitfall 4).
+ * The string utilities build results in caller-owned storage.
  *
  * Text.append OMITTED: raylib's TextAppend mutates a caller-provided
  * char buffer and advances int *position. Iron Strings are immutable —
@@ -4352,97 +4416,116 @@ int32_t Iron_text_length(Iron_String text) {
     return (int32_t)TextLength(iron_string_cstr(&text));
 }
 
+/* raylib 6 uses a 1024-byte buffer for these operations. Keep its formatting
+ * ellipsis and 1023-byte substring and case-conversion limits. Insert and
+ * replace return an empty string when the nominal result reaches 1023 bytes. */
+enum { text_capacity = 1024, split_capacity = 128 };
+
+static Iron_String text_format(const char *fmt, ...) {
+    char buf[text_capacity] = {0};
+    va_list args;
+    va_start(args, fmt);
+    int len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (len < 0) return iron_string_from_cstr("", 0);
+    if (len >= text_capacity) memcpy(buf + text_capacity - 4, "...", 4);
+    return iron_string_from_cstr(buf, strlen(buf));
+}
+
 Iron_String Iron_text_format_i(Iron_String fmt, int32_t value) {
-    const char *buf = TextFormat(iron_string_cstr(&fmt), (int)value);
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
+    return text_format(iron_string_cstr(&fmt), (int)value);
 }
 
 Iron_String Iron_text_format_f(Iron_String fmt, float value) {
-    /* C promotes float -> double for varargs; %f expects double. */
-    const char *buf = TextFormat(iron_string_cstr(&fmt), (double)value);
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
+    return text_format(iron_string_cstr(&fmt), (double)value);
 }
 
 Iron_String Iron_text_format_s(Iron_String fmt, Iron_String value) {
-    const char *buf = TextFormat(iron_string_cstr(&fmt), iron_string_cstr(&value));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
+    return text_format(iron_string_cstr(&fmt), iron_string_cstr(&value));
 }
 
 Iron_String Iron_text_subtext(Iron_String text, int32_t position, int32_t length) {
-    const char *buf = TextSubtext(iron_string_cstr(&text), (int)position, (int)length);
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
+    const char *s = iron_string_cstr(&text);
+    size_t len = strlen(s);
+    if (position < 0 || (size_t)position >= len || length <= 0)
+        return iron_string_from_cstr("", 0);
+    size_t n = len - (size_t)position;
+    if (n > (size_t)length) n = (size_t)length;
+    if (n >= text_capacity) n = text_capacity - 1;
+    return iron_string_from_cstr(s + position, n);
 }
 
 Iron_String Iron_text_replace(Iron_String text, Iron_String replace, Iron_String by) {
-    /* Pitfall 4: caller MUST free TextReplace's return (RL_CALLOC). */
-    char *buf = TextReplace(iron_string_cstr(&text),
-                             iron_string_cstr(&replace),
-                             iron_string_cstr(&by));
-    Iron_String out = buf ? iron_string_from_cstr(buf, strlen(buf))
-                          : iron_string_from_literal("", 0);
-    free(buf);
-    return out;
+    const char *s = iron_string_cstr(&text);
+    const char *needle = iron_string_cstr(&replace), *replacement = iron_string_cstr(&by);
+    size_t n = strlen(needle), r = strlen(replacement);
+    if (n == 0) return iron_string_from_cstr("", 0);
+    char buf[text_capacity];
+    size_t written = 0;
+    for (;;) {
+        const char *hit = strstr(s, needle);
+        size_t prefix = hit ? (size_t)(hit - s) : strlen(s);
+        if (prefix >= text_capacity - 1 - written) return iron_string_from_cstr("", 0);
+        memcpy(buf + written, s, prefix);
+        written += prefix;
+        if (!hit) break;
+        if (r >= text_capacity - 1 - written) return iron_string_from_cstr("", 0);
+        memcpy(buf + written, replacement, r);
+        written += r;
+        s = hit + n;
+    }
+    return iron_string_from_cstr(buf, written);
 }
 
 Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t position) {
-    /* Pitfall 4: caller MUST free TextInsert's return (RL_CALLOC). */
-    char *buf = TextInsert(iron_string_cstr(&text),
-                            iron_string_cstr(&insert_text),
-                            (int)position);
-    Iron_String out = buf ? iron_string_from_cstr(buf, strlen(buf))
-                          : iron_string_from_literal("", 0);
-    free(buf);
-    return out;
+    const char *s = iron_string_cstr(&text), *insert = iron_string_cstr(&insert_text);
+    size_t len = strlen(s), n = strlen(insert);
+    if (position < 0 || (size_t)position > len || len >= text_capacity - 1 ||
+        n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
+    /* In raylib 6 the suffix starts at the destination index in the source,
+     * skipping n source bytes. Stop at the source NUL even if n crosses it. */
+    size_t end = (size_t)position + n;
+    size_t suffix = end < len ? len - end : 0;
+    char buf[text_capacity];
+    memcpy(buf, s, position);
+    memcpy(buf + position, insert, n);
+    if (suffix) memcpy(buf + end, s + end, suffix);
+    return iron_string_from_cstr(buf, end + suffix);
 }
 
 Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
-    /* raylib TextJoin takes `const char **textList, int count, const char
-     * *delimiter` and returns a pointer into its own static buffer (no
-     * free needed). Build a transient const char ** from the Iron_String
-     * list, call TextJoin, copy the result into a fresh Iron String. */
-    int32_t count = (int32_t)Iron_List_Iron_String_len(&parts);
-    if (count <= 0) {
-        return iron_string_from_literal("", 0);
+    /* Grow past raylib's buffer limit. Copy each part while its inline
+     * characters are still in scope. All text arguments follow C NUL rules. */
+    Iron_SBRT out = {0};
+    const char *sep = iron_string_cstr(&delimiter);
+    Iron_View_uint8_t sep_bytes = {(uint8_t *)sep, (int64_t)strlen(sep)};
+    for (int64_t i = 0; i < Iron_List_Iron_String_len(&parts); i++) {
+        Iron_String item = Iron_List_Iron_String_get(&parts, i);
+        const char *s = iron_string_cstr(&item);
+        if (i) iron_sb_push_bytes(&out, sep_bytes);
+        iron_sb_push_bytes(&out, (Iron_View_uint8_t){(uint8_t *)s, (int64_t)strlen(s)});
     }
-    char **c_parts = (char **)calloc((size_t)count, sizeof(char *));
-    if (!c_parts) {
-        return iron_string_from_literal("", 0);
-    }
-    /* Materialize all cstr pointers first — every iron_string_cstr call
-     * reads from the Iron_String struct by reference, and the Iron_Strings
-     * live in the list's items array for the duration of this shim. */
-    for (int32_t i = 0; i < count; i++) {
-        Iron_String p = Iron_List_Iron_String_get(&parts, (int64_t)i);
-        c_parts[i] = (char *)iron_string_cstr(&p);
-    }
-    char *joined = TextJoin(c_parts, (int)count, iron_string_cstr(&delimiter));
-    Iron_String out = joined ? iron_string_from_cstr(joined, strlen(joined))
-                             : iron_string_from_literal("", 0);
-    free(c_parts);
-    return out;
+    return iron_sb_finish(&out);
 }
 
 Iron_List_Iron_String Iron_text_split(Iron_String text, Iron_String delimiter) {
-    /* raylib TextSplit uses internal static char buffers + a static
-     * const char ** result array — no free needed. Copy each part into
-     * Iron_List_Iron_String before returning. Delimiter is a single
-     * char (raylib signature is `char delimiter`); if the Iron caller
-     * passes a multi-byte String, only the first byte is used. */
-    int count = 0;
-    const char *d = iron_string_cstr(&delimiter);
-    char delim = (d && d[0]) ? d[0] : ',';
-    char **parts = TextSplit(iron_string_cstr(&text), delim, &count);
+    const char *s = iron_string_cstr(&text);
+    char delim = iron_string_cstr(&delimiter)[0];
+    if (!delim) delim = ',';
     Iron_List_Iron_String out = Iron_List_Iron_String_create();
-    for (int i = 0; i < count; i++) {
-        Iron_String part = parts[i]
-            ? iron_string_from_cstr(parts[i], strlen(parts[i]))
-            : iron_string_from_literal("", 0);
-        Iron_List_Iron_String_push(&out, part);
+    /* Keep raylib's first 127 fields and empty last field on saturation.
+     * Limit long input to 1023 bytes so the final field always terminates. */
+    size_t start = 0, i = 0;
+    for (; i < text_capacity - 1 && s[i]; i++) {
+        if (s[i] != delim) continue;
+        Iron_List_Iron_String_push(&out, iron_string_from_cstr(s + start, i - start));
+        start = i + 1;
+        if (out.count == split_capacity - 1) {
+            i = start;
+            break;
+        }
     }
+    Iron_List_Iron_String_push(&out, iron_string_from_cstr(s + start, i - start));
     return out;
 }
 
@@ -4450,35 +4533,50 @@ int32_t Iron_text_find_index(Iron_String text, Iron_String find) {
     return (int32_t)TextFindIndex(iron_string_cstr(&text), iron_string_cstr(&find));
 }
 
-Iron_String Iron_text_to_upper(Iron_String text) {
-    const char *buf = TextToUpper(iron_string_cstr(&text));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
+typedef enum { TEXT_UPPERCASE, TEXT_LOWERCASE, TEXT_PASCAL, TEXT_SNAKE, TEXT_CAMEL } TextCase;
+
+static char ascii_upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
+static char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+
+static Iron_String text_case(Iron_String text, TextCase style) {
+    const char *s = iron_string_cstr(&text);
+    char buf[text_capacity];
+    size_t n = 0;
+    while (*s && n < sizeof(buf) - 1) {
+        char c = *s++;
+        switch (style) {
+        case TEXT_UPPERCASE: c = ascii_upper(c); break;
+        case TEXT_LOWERCASE: c = ascii_lower(c); break;
+        case TEXT_SNAKE:
+            if (c != ascii_lower(c) && n) {
+                buf[n++] = '_';
+                if (n == sizeof(buf) - 1) return iron_string_from_cstr(buf, n);
+            }
+            c = ascii_lower(c);
+            break;
+        case TEXT_PASCAL:
+        case TEXT_CAMEL:
+            if (!n) c = style == TEXT_PASCAL ? ascii_upper(c) : ascii_lower(c);
+            else if (c == '_') {
+                /* An unsupported byte after '_' leaves a NUL in raylib's
+                 * buffer. Pascal also accepts digits here, camel does not. */
+                c = *s++;
+                if (c >= 'a' && c <= 'z') c = ascii_upper(c);
+                else if (!(style == TEXT_PASCAL && c >= '0' && c <= '9'))
+                    return iron_string_from_cstr(buf, n);
+            }
+            break;
+        }
+        buf[n++] = c;
+    }
+    return iron_string_from_cstr(buf, n);
 }
 
-Iron_String Iron_text_to_lower(Iron_String text) {
-    const char *buf = TextToLower(iron_string_cstr(&text));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
-}
-
-Iron_String Iron_text_to_pascal(Iron_String text) {
-    const char *buf = TextToPascal(iron_string_cstr(&text));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
-}
-
-Iron_String Iron_text_to_snake(Iron_String text) {
-    const char *buf = TextToSnake(iron_string_cstr(&text));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
-}
-
-Iron_String Iron_text_to_camel(Iron_String text) {
-    const char *buf = TextToCamel(iron_string_cstr(&text));
-    return buf ? iron_string_from_cstr(buf, strlen(buf))
-               : iron_string_from_literal("", 0);
-}
+Iron_String Iron_text_to_upper(Iron_String text) { return text_case(text, TEXT_UPPERCASE); }
+Iron_String Iron_text_to_lower(Iron_String text) { return text_case(text, TEXT_LOWERCASE); }
+Iron_String Iron_text_to_pascal(Iron_String text) { return text_case(text, TEXT_PASCAL); }
+Iron_String Iron_text_to_snake(Iron_String text) { return text_case(text, TEXT_SNAKE); }
+Iron_String Iron_text_to_camel(Iron_String text) { return text_case(text, TEXT_CAMEL); }
 
 int32_t Iron_text_to_integer(Iron_String text) {
     return (int32_t)TextToInteger(iron_string_cstr(&text));
@@ -4736,9 +4834,32 @@ bool Iron_wave_export(struct Iron_Wave wave, Iron_String file_name) {
 }
 
 bool Iron_wave_export_as_code(struct Iron_Wave wave, Iron_String file_name) {
-    Wave rl;
-    memcpy(&rl, &wave, sizeof(Wave));
-    return (bool)(ExportWaveAsCode(rl, iron_string_cstr(&file_name)) != 0);
+    const char *file = iron_string_cstr(&file_name);
+    uint64_t samples = (uint64_t)wave.frameCount * wave.channels;
+    unsigned sample_bytes = wave.sampleSize / 8;
+    if (!samples || !wave._data || !sample_bytes || samples > SIZE_MAX / sample_bytes) return false;
+    size_t bytes = (size_t)samples * sample_bytes;
+    char name[256];
+    Iron_SBRT out = {0};
+    code_header(&out, file, name, "WaveAsCode exporter v1.1 - Wave data exported as an array of bytes",
+                "2018-2026", true, false);
+    code_printf(&out, "// Wave data information\n#define %s_FRAME_COUNT      %u\n", name, wave.frameCount);
+    code_printf(&out, "#define %s_SAMPLE_RATE      %u\n#define %s_SAMPLE_SIZE      %u\n",
+                name, wave.sampleRate, name, wave.sampleSize);
+    code_printf(&out, "#define %s_CHANNELS         %u\n\n", name, wave.channels);
+    if (wave.sampleSize == 32) {
+        code_printf(&out, "static float %s_DATA[%zu] = {\n", name, bytes/4);
+        const float *pcm = wave._data;
+        for (size_t i = 0; i < bytes/4; i++) {
+            code_printf(&out, "%.4ff", pcm[i]);
+            if (i + 1 < bytes/4) code_printf(&out, (i+1)%20 == 0 ? ",\n    " : ", ");
+        }
+        code_printf(&out, " };\n");
+    } else {
+        code_printf(&out, "static unsigned char %s_DATA[%zu] = { ", name, bytes);
+        code_bytes(&out, wave._data, bytes, true);
+    }
+    return code_save(&out, file);
 }
 
 /* ── AUDIO-03 Wave manipulation (4 shims; wave.to_sound in 68-03) ──── */
@@ -5921,10 +6042,48 @@ bool Iron_mesh_export(struct Iron_Mesh mesh, Iron_String file_name) {
     return (bool)(ExportMesh(rm, iron_string_cstr(&file_name)) != 0);
 }
 
+static void code_floats(Iron_SBRT *out, const char *name, const char *attribute,
+                        const float *values, size_t count) {
+    if (!values || !count) return;
+    code_printf(out, "static float %s_%s_DATA[%zu] = { ", name, attribute, count);
+    for (size_t i = 0; i < count; i++) {
+        code_printf(out, "%.3ff", values[i]);
+        if (i + 1 < count) code_printf(out, i%20 == 0 ? ",\n" : ", ");
+    }
+    code_printf(out, " };\n\n");
+}
+
 bool Iron_mesh_export_as_code(struct Iron_Mesh mesh, Iron_String file_name) {
-    Mesh rm;
-    memcpy(&rm, &mesh, sizeof(Mesh));
-    return (bool)(ExportMeshAsCode(rm, iron_string_cstr(&file_name)) != 0);
+    if (mesh.vertexCount < 0 || mesh.triangleCount < 0 ||
+        (uint64_t)mesh.vertexCount > SIZE_MAX / 4 || (uint64_t)mesh.triangleCount > SIZE_MAX / 3)
+        return false;
+    const char *file = iron_string_cstr(&file_name);
+    size_t vertices = (size_t)mesh.vertexCount, indices = (size_t)mesh.triangleCount * 3;
+    char name[256];
+    Iron_SBRT out = {0};
+    code_header(&out, file, name, "MeshAsCode exporter v1.0 - Mesh vertex data exported as arrays",
+                "2023", false, false);
+    code_printf(&out, "// Mesh basic information\n#define %s_VERTEX_COUNT    %i\n", name, mesh.vertexCount);
+    code_printf(&out, "#define %s_TRIANGLE_COUNT   %i\n\n", name, mesh.triangleCount);
+    code_floats(&out, name, "VERTEX", mesh._vertices, vertices*3);
+    code_floats(&out, name, "TEXCOORD", mesh._texcoords, vertices*2);
+    code_floats(&out, name, "TEXCOORD2", mesh._texcoords2, vertices*2);
+    code_floats(&out, name, "NORMAL", mesh._normals, vertices*3);
+    code_floats(&out, name, "TANGENT", mesh._tangents, vertices*4);
+    if (mesh._colors && vertices) {
+        code_printf(&out, "static unsigned char %s_COLOR_DATA[%zu] = { ", name, vertices*4);
+        code_bytes(&out, mesh._colors, vertices*4, false);
+        code_printf(&out, "\n");
+    }
+    if (mesh._indices && indices) {
+        code_printf(&out, "static unsigned short %s_INDEX_DATA[%zu] = { ", name, indices);
+        for (size_t i = 0; i < indices; i++) {
+            code_printf(&out, "%i", (int)mesh._indices[i]);
+            if (i + 1 < indices) code_printf(&out, i%20 == 0 ? ",\n" : ", ");
+        }
+        code_printf(&out, " };\n");
+    }
+    return code_save(&out, file);
 }
 
 struct Iron_BoundingBox Iron_mesh_bounding_box(struct Iron_Mesh mesh) {
@@ -6466,13 +6625,18 @@ bool Iron_files_save_data(Iron_String path, Iron_List_uint8_t data) {
     return (bool)(SaveFileData(cpath, (void *)data.items, (int)data.count) != 0);
 }
 
-/* FILE-01: 2-arg Iron surface — raylib auto-derives the C identifier from
- * the filename (RESEARCH.md Q4 — CONTEXT.md's 3-arg example was an oversight).
- * raylib.h:1118 signature is (data, dataSize, fileName); size from data.count. */
+/* The data exporter also replaces punctuation in its C identifier. */
 bool Iron_files_export_data_as_code(Iron_List_uint8_t data, Iron_String path) {
-    const char *cpath = iron_string_cstr(&path);
-    return (bool)(ExportDataAsCode((const unsigned char *)data.items,
-                                    (int)data.count, cpath) != 0);
+    if (!data.items || data.count <= 0 || (uint64_t)data.count > SIZE_MAX) return false;
+    const char *file = iron_string_cstr(&path);
+    char name[256];
+    Iron_SBRT out = {0};
+    code_header(&out, file, name, "DataAsCode exporter v1.0 - Raw data exported as an array of bytes",
+                "2022-2026", false, true);
+    code_printf(&out, "#define %s_DATA_SIZE     %zu\n\n", name, (size_t)data.count);
+    code_printf(&out, "static unsigned char %s_DATA[%s_DATA_SIZE] = { ", name, name);
+    code_bytes(&out, data.items, (size_t)data.count, false);
+    return code_save(&out, file);
 }
 
 /* FILE-02: Text I/O — heap char* → Iron_String (Phase 67-03 pattern).
@@ -6538,11 +6702,7 @@ int32_t Iron_files_make_directory(Iron_String path) {
     return (int32_t)MakeDirectory(iron_string_cstr(&path));
 }
 
-/* FILE-03: 7 String returns — static-buffer const char* pattern.
- * Pitfall 4: GetFileExtension returns NULL when path has no dot
- * (rcore.c:1993). All 7 queries return pointers into raylib-owned
- * static buffers — shim iron_string_from_cstr's immediately so Iron
- * owns its copy before any subsequent raylib call could overwrite. */
+/* Extension and basename are slices of the input path. */
 Iron_String Iron_files_extension(Iron_String path) {
     const char *p = iron_string_cstr(&path);
     const char *ext = GetFileExtension(p);
@@ -6558,36 +6718,89 @@ Iron_String Iron_files_basename(Iron_String path) {
 }
 
 Iron_String Iron_files_stem(Iron_String path) {
-    const char *p = iron_string_cstr(&path);
-    const char *s = GetFileNameWithoutExt(p);
-    if (s == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(s, strlen(s));
+    char stem[256];
+    file_stem(iron_string_cstr(&path), stem);
+    return iron_string_from_cstr(stem, strlen(stem));
 }
 
 Iron_String Iron_files_directory(Iron_String path) {
-    const char *p = iron_string_cstr(&path);
-    const char *d = GetDirectoryPath(p);
-    if (d == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(d, strlen(d));
+    const char *s = iron_string_cstr(&path);
+    const char *base = GetFileName(s);
+    bool relative = (!*s || s[1] != ':') && *s != '/' && *s != '\\';
+    size_t n = base == s ? 0 : (size_t)(base - s - 1);
+    if (base == s + 1) n = 1;  /* Keep the root separator. */
+    /* Path slices can exceed raylib's fixed path buffer. */
+    Iron_String out;
+    char *buf;
+    size_t prefix = relative ? 2 : 0;
+    iron_string_alloc_bytes(&out, prefix + n, &buf);
+    if (relative) memcpy(buf, "./", 2);
+    memcpy(buf + prefix, s, n);
+    iron_string_seal_bytes(&out, prefix + n);
+    return out;
 }
 
 Iron_String Iron_files_parent_directory(Iron_String path) {
-    const char *p = iron_string_cstr(&path);
-    const char *pd = GetPrevDirectoryPath(p);
-    if (pd == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(pd, strlen(pd));
+    const char *s = iron_string_cstr(&path);
+    size_t len = strlen(s);
+    if (len <= 3) return iron_string_from_cstr(s, len);
+    const char *base = GetFileName(s);
+    size_t n = base == s ? 0 : (size_t)(base - s - 1);
+    if (base == s + 1 || (n == 2 && s[1] == ':')) n++;
+    return iron_string_from_cstr(s, n);
 }
 
 Iron_String Iron_files_working_directory(void) {
-    const char *cwd = GetWorkingDirectory();
-    if (cwd == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(cwd, strlen(cwd));
+    /* Match raylib's getcwd limit and empty result on failure. */
+#ifdef _WIN32
+    char buf[256];
+    const char *cwd = _getcwd(buf, sizeof(buf) - 1);
+#else
+    char buf[4096];
+    const char *cwd = getcwd(buf, sizeof(buf) - 1);
+#endif
+    return iron_string_from_cstr(cwd, cwd ? strlen(cwd) : 0);
 }
 
 Iron_String Iron_files_application_directory(void) {
-    const char *ad = GetApplicationDirectory();
-    if (ad == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(ad, strlen(ad));
+    /* Keep the final separator. Use raylib's platform-specific fallback
+     * if the executable path is unavailable or exceeds this buffer. */
+    char buf[4096] = {0};
+    char separator = '/';
+    bool ok = false;
+#if defined(_WIN32)
+    separator = '\\';
+    #if defined(UNICODE)
+    wchar_t wide[260];
+    unsigned long count = GetModuleFileNameW(NULL, wide, 260);
+    ok = count && count < 260 &&
+         WideCharToMultiByte(0, 0, wide, count, buf, sizeof(buf)-1, NULL, NULL) > 0;
+    #else
+    unsigned long count = GetModuleFileNameA(NULL, buf, 260);
+    ok = count && count < 260;
+    #endif
+#elif defined(__linux__)
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf));
+    ok = n > 0 && (size_t)n < sizeof(buf);
+#elif defined(__APPLE__)
+    uint32_t size = sizeof(buf);
+    ok = _NSGetExecutablePath(buf, &size) == 0;
+#elif defined(__FreeBSD__)
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    size_t size = sizeof(buf);
+    ok = sysctl(mib, 4, buf, &size, NULL, 0) == 0;
+#elif defined(__wasm__)
+    return iron_string_from_cstr("/", 1);
+#else
+    return iron_string_from_cstr("", 0);
+#endif
+    if (!ok) {
+        char fallback[] = {'.', separator};
+        return iron_string_from_cstr(fallback, 2);
+    }
+    char *last = strrchr(buf, separator);
+    size_t len = last ? (size_t)(last - buf + 1) : strlen(buf);
+    return iron_string_from_cstr(buf, len);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -6720,44 +6933,23 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* Pitfall 2: ComputeMD5 returns pointer into static unsigned int hash[4] (rcore.c:2654).
- * DO NOT call MemFree on the returned pointer (static storage → crash).
- * MUST memcpy 16 bytes into Iron-owned buffer BEFORE any subsequent raylib call. */
-Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
-    unsigned int *hash = ComputeMD5((unsigned char *)data.items, (int)data.count);
-    Iron_List_uint8_t out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (hash) {
-        out.items    = (uint8_t *)calloc(16, sizeof(uint8_t));
-        out.capacity = 16;
-        if (out.items) {
-            memcpy(out.items, hash, 16);
-            out.count = 16;
-        }
-    }
-    return out;
+/* The Iron byte lists expose raylib's native-endian digest words. In
+ * particular SHA-1 on little-endian targets reverses each four-byte group
+ * of the usual hexadecimal digest. Write directly into the returned list. */
+static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
+    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
+    unsigned int *words = malloc(size);
+    if (!words) return (Iron_List_uint8_t){0};
+    raylib_digest_words(data.items, (size_t)data.count, words, sha1);
+    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
 }
 
-/* Pitfall 2: ComputeSHA1 returns pointer into static unsigned int hash[5] (rcore.c:2771).
- * DO NOT call MemFree on the returned pointer (static storage → crash).
- * MUST memcpy 20 bytes into Iron-owned buffer BEFORE any subsequent raylib call. */
+Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
+    return file_digest(data, false);
+}
+
 Iron_List_uint8_t Iron_files_compute_sha1(Iron_List_uint8_t data) {
-    unsigned int *hash = ComputeSHA1((unsigned char *)data.items, (int)data.count);
-    Iron_List_uint8_t out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (hash) {
-        out.items    = (uint8_t *)calloc(20, sizeof(uint8_t));
-        out.capacity = 20;
-        if (out.items) {
-            memcpy(out.items, hash, 20);
-            out.count = 20;
-        }
-    }
-    return out;
+    return file_digest(data, true);
 }
 
 /* ── FILE-06 Random (new object Random {} namespace) ────────────────── */

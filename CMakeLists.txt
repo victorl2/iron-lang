@@ -1864,7 +1864,8 @@ endif()
 # Exercise the real mixer thread without an audio device or a window system.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(raylib_headless STATIC src/stdlib/iron_raylib.c
-        src/vendor/raylib/rcore.c src/vendor/raylib/raudio.c)
+        src/vendor/raylib/rcore.c src/vendor/raylib/raudio.c
+        src/vendor/raylib/rtextures.c src/vendor/raylib/rmodels.c)
     target_include_directories(raylib_headless PRIVATE src/vendor/raylib)
     target_compile_definitions(raylib_headless PRIVATE PLATFORM_MEMORY GRAPHICS_API_OPENGL_SOFTWARE
         MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_NULL)
@@ -1876,6 +1877,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
         ${CMAKE_SOURCE_DIR}/tests/assets/loop.ogg)
+    add_executable(test_raylib_scratch tests/unit/test_raylib_scratch.c)
+    target_link_libraries(test_raylib_scratch PRIVATE raylib_headless)
+    add_test(NAME test_stdlib_raylib_scratch COMMAND test_raylib_scratch)
     set_tests_properties(test_stdlib_raylib_audio_threads PROPERTIES TIMEOUT 30)
 endif()
 
