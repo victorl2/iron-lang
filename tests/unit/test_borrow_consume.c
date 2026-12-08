@@ -456,8 +456,21 @@ void test_read_of_list_after_await_in_worker(void) {
     expect_reason(res, "f", 8, "`jobs[0]` is used after it was awaited");
 }
 
+void test_negated_literal_skips_use_of_awaited_handle(void) {
+    Iron_BorrowResult *res = analyze(
+        "func observe(t: *Task[Int]) -> Bool { return true }\n"
+        "func f() -> Int {\n"
+        "    val t = spawn(\"worker\") { return 4 }\n"
+        "    val n = await t\n"
+        "    while not true { observe(t) }\n"
+        "    return n\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_verified(res, "f");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_negated_literal_skips_use_of_awaited_handle);
     RUN_TEST(test_read_of_list_after_await_in_worker);
     RUN_TEST(test_handle_used_after_await);
     RUN_TEST(test_handle_used_after_take);

@@ -1,0 +1,18 @@
+object Item { val n: Int }
+object Pair {
+    val a: *Item
+    val b: *Item
+}
+val permanent = Item(11)
+var saved: ?*Item = null
+func choose() {
+    val short = Item(2)
+    val p = Pair(&permanent, &short)
+    val other = p
+    saved = other.a
+}
+func main() {
+    choose()
+    val q = saved
+    if q != null { println("{q.n}") }
+}

@@ -1,0 +1,10 @@
+object Item { val n: Int }
+func sample(p: *Item, cleanup: func()) -> Int {
+    defer cleanup()
+    return p.n
+}
+func main() {
+    val a = Arena(4096)
+    val item = heap(in: a) Item(7)
+    println("{sample(&item, func() { a.reset() })}")
+}

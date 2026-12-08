@@ -957,6 +957,16 @@ void test_callback_reads_an_already_evaluated_scalar(void) {
         "    val p = heap(in: a) P(6)\n    return call(func() { a.reset() }, p.hp)\n}\n");
 }
 
+void test_negated_literal_skips_arena_callback(void) {
+    expect_verified(
+        "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
+        "func read(p: *P, cb: func() -> Bool) -> Int {\n"
+        "    val done = (not false) or cb()\n    return p.hp\n}\n"
+        "func f(a: Arena) -> Int {\n"
+        "    val p = heap(in: a) P(6)\n"
+        "    return read(&p, func() -> Bool { a.reset()\n        return true })\n}\n");
+}
+
 void test_narrowed_variable_kept_by_a_callee(void) {
     expect_b1(
         NARROW_TYPES
@@ -1690,6 +1700,7 @@ int main(void) {
     RUN_TEST(test_address_of_a_copy_a_closure_captured);
     RUN_TEST(test_list_of_values_with_drop_declared_before_their_target);
     RUN_TEST(test_callback_reads_an_already_evaluated_scalar);
+    RUN_TEST(test_negated_literal_skips_arena_callback);
     RUN_TEST(test_narrowed_variable_kept_by_a_callee);
     RUN_TEST(test_interface_variable_replaced_under_a_pointer_or_a_method);
     RUN_TEST(test_lambda_stores_its_parameter_in_a_global);

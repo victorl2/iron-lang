@@ -1,0 +1,17 @@
+-- @multi-file
+-- @file: dep/lib.iron
+pub func observe(t: *Task[Int]) -> Int { return 1 }
+
+pub func score() -> Int {
+    val t = spawn("score") { return 8 }
+    val n = await t
+    return n + observe(t)
+}
+patch object Int {
+    pub readonly func with_score() -> Int { return self + score() }
+}
+-- @file: src/main.iron
+func main() {
+    val base: Int = 1
+    defer println("{base.with_score()}")
+}

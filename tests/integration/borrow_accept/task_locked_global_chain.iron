@@ -1,0 +1,14 @@
+val counter = Mutex(0)
+func increment() {
+    val guard = counter.lock()
+    guard.set(guard.get() + 1)
+}
+func main() {
+    val worker = spawn("worker") {
+        increment()
+        return 0
+    }
+    increment()
+    await worker
+    println("{counter.lock().get()}")
+}

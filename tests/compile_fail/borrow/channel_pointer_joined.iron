@@ -1,0 +1,12 @@
+object Item { val n: Int }
+//iron:borrow
+func main() {
+    val item = Item(6)
+    val ch = Channel[*Item](1)
+    val t = spawn("consumer") {
+        val p: *Item = ch.recv()
+        return p.n + 1
+    }
+    ch.send(&item)
+    println("{await t}")
+}

@@ -1,0 +1,11 @@
+-- @multi-file
+-- @file: dep/box.iron
+pub func close_box() -> Int {
+    val box = Box(6)
+    box.free()
+    val ptr = box.unwrap()
+    return 1
+}
+
+-- @file: src/main.iron
+func main() { println("{close_box()}") }
