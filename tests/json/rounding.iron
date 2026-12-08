@@ -4,26 +4,38 @@ extern func json_test_rounding(mode: Int) -> Bool
 extern func json_test_environment(mode: Int) -> Bool
 extern func json_test_decimal_comma() -> Bool
 
+// The C shim sets rounding and exception flags on the calling thread.
+//iron:noborrow
+func set_test_rounding(mode: Int) -> Bool { return json_test_rounding(mode) }
+
+// The C shim reads the flags and returns a boolean.
+//iron:noborrow
+func test_environment_matches(mode: Int) -> Bool { return json_test_environment(mode) }
+
+// The C shim selects a decimal-comma locale for this test process.
+//iron:noborrow
+func use_test_decimal_comma() -> Bool { return json_test_decimal_comma() }
+
 func check_number(token: String, expected: UInt64, mode: Int) {
     val eager = Json.parse(token)
     assert(eager.error == 0 and eager.value.float_or(0.0).to_bits() == expected, "eager {token}, mode {mode}")
-    assert(json_test_environment(mode), "eager changed the floating-point environment")
+    assert(test_environment_matches(mode), "eager changed the floating-point environment")
     val doc = JsonDoc(token)
     val number = doc.float()
     assert(doc.error() == 0 and number != null and number.to_bits() == expected, "document {token}, mode {mode}")
-    assert(json_test_environment(mode), "document changed the floating-point environment")
+    assert(test_environment_matches(mode), "document changed the floating-point environment")
     val tape = JsonDoc.vector(token)
     assert(tape.error() == 0 and tape.value().float_or(0.0).to_bits() == expected, "vector {token}, mode {mode}")
-    assert(json_test_environment(mode), "vector reader changed the floating-point environment")
+    assert(test_environment_matches(mode), "vector reader changed the floating-point environment")
     var reader = JsonReader(token)
     assert(reader.error == 0 and reader.float_or(0.0).to_bits() == expected, "reader {token}, mode {mode}")
-    assert(json_test_environment(mode), "pull reader changed the floating-point environment")
-    assert(Json.validate(token) and json_test_environment(mode), "validator {token}, mode {mode}")
+    assert(test_environment_matches(mode), "pull reader changed the floating-point environment")
+    assert(Json.validate(token) and test_environment_matches(mode), "validator {token}, mode {mode}")
 }
 
 func check_modes() {
     for mode in range(4) {
-        assert(json_test_rounding(mode), "rounding mode {mode}")
+        assert(set_test_rounding(mode), "rounding mode {mode}")
         check_number("0.1", 0x3fb999999999999a, mode)
         check_number("-0.1", 0xbfb999999999999a, mode)
         check_number("1.00000000000000011102230246251565404236316680908203125", 0x3ff0000000000000, mode)
@@ -40,17 +52,17 @@ func check_modes() {
             assert(Json.parse(token).error != 0 and JsonDoc(token).error() != 0 and
                    JsonDoc.vector(token).error() != 0 and JsonReader(token).error != 0 and
                    not Json.validate(token), "invalid number {token}, mode {mode}")
-            assert(json_test_environment(mode), "invalid number changed the floating-point environment")
+            assert(test_environment_matches(mode), "invalid number changed the floating-point environment")
         }
         val text = "[" + "\{\"v\":0.1,\"flag\":true},".repeat(200) + "\{\"v\":-0.1,\"flag\":true}]"
         val records = Json.parse(text)
         assert(records.error == 0 and records.value.at(120).get("v").float_or(0.0).to_bits() == 0x3fb999999999999a and
                records.value.at(200).get("v").float_or(0.0).to_bits() == 0xbfb999999999999a, "record decimals, mode {mode}")
-        assert(json_test_environment(mode), "record reader changed the floating-point environment")
+        assert(test_environment_matches(mode), "record reader changed the floating-point environment")
     }
 }
 
 func main() {
     check_modes()
-    if json_test_decimal_comma() { check_modes() }
+    if use_test_decimal_comma() { check_modes() }
 }
