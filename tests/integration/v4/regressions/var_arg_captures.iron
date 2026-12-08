@@ -1,0 +1,15 @@
+func bump(var n: Int) { n += 3 }
+
+func main() {
+    var total = 1
+    val add = func() { bump(total) }
+    add()
+    println("{total}")
+
+    val worker = spawn("add") {
+        bump(total)
+        return total
+    }
+    val result = await worker
+    println("{result} {total}")
+}

@@ -428,6 +428,57 @@ void test_hir_to_lir_call(void) {
     TEST_ASSERT_GREATER_OR_EQUAL(1, calls);
 }
 
+/* The same global used as a value and as a var argument should produce
+ * a LOAD and its underlying global slot, respectively. */
+void test_hir_to_lir_var_argument_uses_global_slot(void) {
+    Iron_Span span = zero_span();
+    Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
+    IronHIR_Global global = { .name = "count", .type = int_t, .is_mutable = true, .span = span };
+    g_mod->globals = &global;
+    g_mod->global_count = 1;
+
+    IronHIR_Param params[] = {
+        { iron_hir_alloc_var(g_mod, "value", int_t, false), "value", int_t },
+        { iron_hir_alloc_var(g_mod, "out", int_t, true), "out", int_t },
+    };
+    bool modifiers[] = { false, true };
+    IronHIR_Func *set = iron_hir_func_create(g_mod, "set", params, 2, void_t);
+    set->param_is_var = modifiers;
+    set->body = iron_hir_block_create(g_mod);
+
+    IronHIR_Func *caller = iron_hir_func_create(g_mod, "caller", NULL, 0, void_t);
+    caller->body = iron_hir_block_create(g_mod);
+    IronHIR_Expr *ref = iron_hir_expr_func_ref(g_mod, "set", void_t, span);
+    IronHIR_Expr *count = iron_hir_expr_ident(g_mod, IRON_HIR_VAR_INVALID, "count", int_t, span);
+    IronHIR_Expr *args[] = { count, count };
+    IronHIR_Expr *call = iron_hir_expr_call(g_mod, ref, args, 2, void_t, span);
+    iron_hir_block_add_stmt(caller->body, iron_hir_stmt_expr(g_mod, call, span));
+    iron_hir_module_add_func(g_mod, caller);
+    iron_hir_module_add_func(g_mod, set);
+
+    IronLIR_Module *lir = do_lower();
+    TEST_ASSERT_NOT_NULL(lir);
+    IronLIR_Func *fn = lir->funcs[0];
+    IronLIR_Block *entry = fn->blocks[0];
+    for (int i = 0; i < entry->instr_count; i++) {
+        IronLIR_Instr *in = entry->instrs[i];
+        if (in->kind != IRON_LIR_CALL) continue;
+        TEST_ASSERT_EQUAL_INT(2, in->call.arg_count);
+        TEST_ASSERT_NOT_NULL(in->call.args_by_addr);
+        TEST_ASSERT_FALSE(in->call.args_by_addr[0]);
+        TEST_ASSERT_TRUE(in->call.args_by_addr[1]);
+        IronLIR_Instr *load = fn->value_table[in->call.args[0]];
+        IronLIR_Instr *slot = fn->value_table[in->call.args[1]];
+        TEST_ASSERT_EQUAL_INT(IRON_LIR_LOAD, load->kind);
+        TEST_ASSERT_EQUAL_INT(IRON_LIR_ALLOCA, slot->kind);
+        TEST_ASSERT_EQUAL_UINT32(slot->id, load->load.ptr);
+        TEST_ASSERT_EQUAL_STRING("count", slot->alloca.global_name);
+        return;
+    }
+    TEST_FAIL_MESSAGE("missing call to set");
+}
+
 /* ── Test 10: ALLOCAs are in entry block even for loop-declared vars ─────── */
 
 void test_hir_to_lir_alloca_in_entry(void) {
@@ -2513,6 +2564,7 @@ int main(void) {
     RUN_TEST(test_hir_to_lir_return_value);
     RUN_TEST(test_hir_to_lir_binop);
     RUN_TEST(test_hir_to_lir_call);
+    RUN_TEST(test_hir_to_lir_var_argument_uses_global_slot);
     RUN_TEST(test_temporary_guard_drop);
     RUN_TEST(test_hir_to_lir_alloca_in_entry);
     RUN_TEST(test_hir_to_lir_phi_at_merge);
