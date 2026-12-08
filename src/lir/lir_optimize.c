@@ -6896,6 +6896,10 @@ static void run_function_inlining(IronLIR_Module *module,
         if (strncmp(fn->name, "__lambda_", 9) == 0 ||
             strncmp(fn->name, "__spawn_",  8) == 0 ||
             strncmp(fn->name, "__pfor_",   7) == 0) continue;
+        /* The pointer-receiver ABI also depends on the callee's self
+         * parameter identity. Substituting the caller's global slot for
+         * self turns a field read into dot access on a C pointer. */
+        if (fn->is_mut_receiver_method) continue;
         /* PARM-02: skip var-param callees — their by-ref ABI (caller passes
          * &binding, callee derefs through the synthetic param id) relies on
          * emit-side special cases keyed to THIS function's param ids; the
