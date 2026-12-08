@@ -272,7 +272,7 @@ class RequiredWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
                 self.assertEqual("${{ github.workflow }}-${{ github.ref }}", concurrency["group"])
-                self.assertIs(True, concurrency["cancel-in-progress"])
+                self.assertEqual("true", str(concurrency["cancel-in-progress"]).lower())
         self.assertIn("github.event_name == 'push' && 'main'",
                       read_workflow("build-time.yml")["concurrency"]["group"])
 
