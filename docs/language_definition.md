@@ -3171,6 +3171,9 @@ build (section 4.2).
 Reading the length of a local list preserves the consumed state of its
 elements. Task bodies are checked independently. A loop with a known
 single iteration carries its final state to the code after the loop.
+A Boolean literal under `not` also has a known value. For example,
+`while not true` cannot consume a binding, and `(not false) or f()`
+cannot invoke the callback.
 
 A local binding that was freed, by `free x` or by `defer free x` when its
 block ends (section 6.2), is not read, written, passed, captured or freed a

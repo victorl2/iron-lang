@@ -181,6 +181,14 @@ void test_literal_conditions_visit_only_reachable_bodies(void) {
                  "    while false { note(4) }\n    note(5)\n}\n", IRON_FLOW_CLOSURE_SKIP));
 }
 
+void test_negated_conditions_preserve_evaluation(void) {
+    TEST_ASSERT_EQUAL_STRING("call:note2 call:flag call:note3 call:note4",
+        trace_of("func t() {\n"
+                 "    if not (not false) { note(1) } elif not false { note(2) }\n"
+                 "    if not flag() { note(3) } else { note(4) }\n"
+                 "}\n", IRON_FLOW_CLOSURE_SKIP));
+}
+
 void test_assignment_reads_before_it_writes(void) {
     TEST_ASSERT_EQUAL_STRING(
         "decl:a decl:x use:a set:x use:x use:a set:x exit(fall):x exit(fall):a",
@@ -807,6 +815,7 @@ int main(void) {
     RUN_TEST(test_binding_indices_follow_parameter_order);
     RUN_TEST(test_evaluation_order);
     RUN_TEST(test_literal_conditions_visit_only_reachable_bodies);
+    RUN_TEST(test_negated_conditions_preserve_evaluation);
     RUN_TEST(test_assignment_reads_before_it_writes);
     RUN_TEST(test_defers_run_at_every_exit_last_first_before_locals);
     RUN_TEST(test_deferred_statements_know_how_their_scope_is_left);

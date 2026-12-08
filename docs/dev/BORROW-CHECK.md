@@ -79,7 +79,8 @@ When a direct setter takes the address of a narrowed, changeable variable,
 B1 tracks the expired pointer in the destination field and in a local
 `val` copied from it. A field read or method invocation through that pointer
 is E0376. The fact must hold on every incoming path. Forward flow skips
-branches and loop bodies excluded by a literal Boolean condition. An intervening call or
+branches, loop bodies and short-circuit operands excluded by a Boolean
+literal, including one under `not`. An intervening call or
 indirect assignment can replace the field through an alias. It preserves a
 pointer already copied into an immutable binding.
 
@@ -381,6 +382,7 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
+| Forward flow (B1, B2, B7) | A condition read from a binding or returned by a call can lead to either branch. The pass resolves Boolean literals and chains of `not` applied to them in branches, loops and short-circuit expressions. |
 | B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a call-scoped pointer into a narrowed variable stored through an unknown setter or alias; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
 | B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
