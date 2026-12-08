@@ -1,0 +1,17 @@
+-- An observation of a list leaves its consumed element in place.
+func start() -> Task[Int] {
+    val h = spawn("job") { return 1 }
+    return h.take()
+}
+
+func peek(task: *Task[Int]) -> Bool { return true }
+
+//iron:borrow
+func probe() {
+    val jobs = [start()]
+    val result = await jobs[0]
+    val count = jobs.len()
+    println("{result} {count} {peek(jobs[0])}")
+}
+
+func main() {}

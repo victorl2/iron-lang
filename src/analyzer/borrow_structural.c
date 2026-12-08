@@ -192,9 +192,12 @@ static bool place_of(const Iron_Node *e, Place *out) {
 }
 
 static bool same_root(const Place *a, const Place *b) {
+    /* One symbol, or two symbols of one declaration that have the same
+     * name: `val (left, right) = ...` declares two different variables. */
     if (a->root && b->root)
         return a->root == b->root ||
-               (a->root->decl_node && a->root->decl_node == b->root->decl_node);
+               (a->root->decl_node && a->root->decl_node == b->root->decl_node &&
+                a->root->name && b->root->name && strcmp(a->root->name, b->root->name) == 0);
     if (a->root || b->root) return false;
     return strcmp(a->root_name, b->root_name) == 0;
 }
@@ -295,6 +298,7 @@ typedef struct {
     NodeSet         *callees;   /* identifiers that are the callee of a call */
     int              nested;    /* lambdas and spawns entered */
     bool             other_use;
+    bool             called;    /* called at least once, in the body itself */
 } OnlyCalled;
 
 static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -306,9 +310,12 @@ static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
             hmput(x->callees, (const Iron_Node *)ce->callee, 1);
     } else if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
-        if (sym && sym->decl_node == x->param &&
-            (x->nested > 0 || hmgeti(x->callees, (const Iron_Node *)n) < 0))
-            x->other_use = true;
+        if (sym && sym->decl_node == x->param) {
+            if (x->nested > 0 || hmgeti(x->callees, (const Iron_Node *)n) < 0)
+                x->other_use = true;
+            else
+                x->called = true;
+        }
     }
     return !x->other_use;
 }
@@ -318,17 +325,19 @@ static void only_called_leave(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
 }
 
-/* Does the callee do nothing with this parameter but call it, in its own
- * body? Then a lambda passed for it runs during the call and not after. */
+/* Does the callee call this parameter, in its own body, and do nothing
+ * else with it? Then a lambda passed for it runs during the call and not
+ * after. A parameter the callee never mentions is not called at all: the
+ * lambda does not run, and nothing in it happens during the call. */
 bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param) {
     Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
                                                         : ((const Iron_MethodDecl *)decl)->body;
     if (!body || !param || param->kind != IRON_NODE_PARAM) return false;
-    OnlyCalled x = { param, NULL, 0, false };
+    OnlyCalled x = { param, NULL, 0, false, false };
     Iron_Visitor v = { &x, only_called_visit, only_called_leave };
     iron_ast_walk(body, &v);
     hmfree(x.callees);
-    return !x.other_use;
+    return !x.other_use && x.called;
 }
 
 /* ── What a callee changes ───────────────────────────────────────────────── */
@@ -1164,7 +1173,14 @@ static void start_call(Structural *c, Iron_Node *call) {
 
     for (int i = 0; decl && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
-        if (!iron_borrow_param_only_called(decl, params[i])) continue;
+        /* Only a reachable call can execute the callback while the hold
+         * is live. Its other uses must also rule out escape. */
+        const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, decl);
+        int first = decl->kind == IRON_NODE_METHOD_DECL
+                        ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
+        int slot = iron_borrow_summary_slot(summary, decl, first + i);
+        if (!iron_borrow_summary_param(summary, slot)->calls ||
+            !iron_borrow_param_only_called(decl, params[i])) continue;
         Hold *given = NULL;
         Iron_Node *body = ((Iron_LambdaExpr *)args[i])->body;
         for (int k = 0; k < (int)arrlen(elements); k++)

@@ -1,0 +1,35 @@
+val m = RWLock[Int](1)
+
+func value(g: RWReadGuard[Int]) -> Int {
+    return g.get()
+}
+
+func result() -> Int {
+    return m.read().get()
+}
+
+func main() {
+    val own = RWLock[Int](7).read()
+    println("{own.get()}")
+    m.read()
+    m.write().set(2)
+    println("{m.read().get()}")
+    println("{value(m.read())}")
+    println("{result()}")
+    if m.read().get() == 2 {
+        m.write().set(3)
+    }
+    while m.read().get() == 3 {
+        m.write().set(4)
+    }
+    match m.read().get() {
+        4 -> { m.write().set(5) }
+        else -> { println("unexpected") }
+    }
+    {
+        val named = m.read()
+        println("{named.get()} {named.get()}")
+    }
+    m.write().set(6)
+    println("{m.read().get()}")
+}

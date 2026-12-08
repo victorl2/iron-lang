@@ -1602,8 +1602,37 @@ void test_summary_that_did_not_finish_taints_its_callers(void) {
     free(src);
 }
 
+void test_field_replacement_and_projection(void) {
+    expect_verified(
+        "object Pair { val a: *P\n val b: *P }\n"
+        "val global = P(7)\nvar saved: ?*P = null\n"
+        "func f() {\n var s = Slot()\n { val local = P(1)\n"
+        " s.p = &local\n s.p = null\n"
+        " val pair = Pair(&local, &global)\n saved = pair.b\n }\n"
+        " println(\"{s.p == null}\")\n}\n");
+}
+
+void test_list_member_result_keeps_its_loan(void) {
+    Iron_BorrowResult *res = analyze(
+        "var saved: ?*Int = null\nfunc f() { val x = 1\n"
+        " var xs: [*Int] = [&x]\n saved = xs.pop()\n}\n");
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_LONG_LIVED, find(res, "f")->reason_code);
+}
+
+void test_setter_replaces_a_local_loan_with_a_global(void) {
+    expect_verified(
+        "val stable = P(7)\n"
+        "func assign(s: *var Slot, q: *P) { s.p = q }\n"
+        "func f() { var s = Slot()\n { val x = P(3)\n"
+        " assign(&s, &x)\n assign(&s, &stable)\n }\n"
+        " println(\"{s.p != null}\")\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_setter_replaces_a_local_loan_with_a_global);
+    RUN_TEST(test_list_member_result_keeps_its_loan);
+    RUN_TEST(test_field_replacement_and_projection);
     RUN_TEST(test_pointer_to_block_local_read_after_the_block);
     RUN_TEST(test_enforced_violation_is_an_error_that_points_at_the_end);
     RUN_TEST(test_vouched_function_keeps_its_stamp);

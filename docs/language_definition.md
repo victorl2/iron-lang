@@ -2287,7 +2287,9 @@ place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
 temporary (`make().name`) copies the field out and then drops the
-temporary. Destruction runs the object's `drop` block, if any (section
+temporary. Lock guards and the resource temporaries listed in section 7.3
+live through the enclosing full expression. Destruction runs the object's
+`drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
 
 ```iron
@@ -2975,6 +2977,8 @@ as an error.
 
 #### 6.9.1 Turning it on
 
+Strict reachability includes instance methods added to primitive types.
+
 There are three switches, from the most to the least specific:
 
 | Switch | Where | Effect |
@@ -3113,6 +3117,11 @@ on.
 
 #### 6.9.3 Raw memory stays in vouched functions
 
+An object field or enum payload can carry raw memory through a parameter
+even when the function only reads a scalar sibling. A vouched object may
+encapsulate a private raw field. Reading that field still requires a vouched
+function.
+
 A borrow-checked function may not obtain an unchecked pointer: a parameter,
 a result, a field or an element whose type holds `*unchecked T` or
 `RawPtr`, or a call that yields one such as `Box.unwrap()`, `RawPtr.of(x)`
@@ -3158,6 +3167,10 @@ function could read is a `var` without a value, which is `E0314` on every
 build (section 4.2).
 
 #### 6.9.4 A freed binding is not used again
+
+Reading the length of a local list preserves the consumed state of its
+elements. Task bodies are checked independently. A loop with a known
+single iteration carries its final state to the code after the loop.
 
 A local binding that was freed, by `free x` or by `defer free x` when its
 block ends (section 6.2), is not read, written, passed, captured or freed a
@@ -3225,6 +3238,10 @@ The same rule covers the other ways a binding is used up:
 empty and usable, so neither uses the binding up.
 
 #### 6.9.5 A pointer does not outlive what it points to
+
+Restoring an arena through a helper ends loans known to have been
+allocated after the supplied save point. A save taken inside the helper
+preserves allocations already present on entry.
 
 A pointer borrows from the storage it points to, and so does any value
 that holds one: an object with a pointer field, a list of pointers, an enum
@@ -3470,6 +3487,10 @@ func main() {
 
 #### 6.9.6 A long-lived place holds no pointer to a local
 
+Reading a field carries the origins known for that field. Replacing its
+value ends its previous borrow. Removing an element from a list can return
+a pointer that still borrows its original storage.
+
 Some places the checker cannot follow at all, because anything may read
 them at any later time: a global, and an `rc` object, reached through any
 handle or just being built. Such a place may not be given a value that
@@ -3646,6 +3667,10 @@ after `o` was assigned `null` or another nullable value. An interface
 `var` known to hold one implementor (`if sh is Sq`) is treated alike, and
 there any assignment to the variable ends the value.
 
+Passing a callback to a function that ignores it does not run the callback
+during iteration. Two independent lists bound by the same destructuring
+declaration remain distinct for the iteration check.
+
 An interface value is also in use while one of its methods runs. A lambda
 passed to that method, which the method may call, may not assign the
 variable the method was called on (`E0377`):
@@ -3677,6 +3702,12 @@ func main() {
 ```
 
 #### 6.9.8 A task shares only what is safe to share
+
+A deferred access takes place when its scope exits. In a string
+interpolation the expressions run from left to right, so a read before an
+await can overlap the task. A channel created and used only inside one
+worker stays local to that worker. Passing a global as a `var` argument
+in a task counts as a write to that global.
 
 What a task (the body of a `spawn` or of a parallel `for`, section 7.1)
 shares with other threads must be safe to share (`E0379`).
@@ -3857,7 +3888,7 @@ given, and the caller is checked against that:
 | `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
-| `resets(a)` | an arena reached from `a` may be reset or restored |
+| `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
 | `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
@@ -4039,9 +4070,9 @@ body. It is not a proof about the program, for these reasons:
     call, or held by a `val` or by a `var` that is never assigned again
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
-  - A pointer into the value of a narrowed `var` after the `var` was
-    assigned a value that is not null: the storage then holds the new
-    value.
+  - A pointer into a narrowed, changeable `var` that a callee stores and
+    the caller later reads. The pointer expires when the call returns,
+    even if the caller has yet to reassign the variable (section 6.4).
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when the cell ends before the function does.
@@ -4201,6 +4232,17 @@ these are `nocopy`. A lock owns its value: `Mutex(v)`, `RWLock(v)` and
 or an object holding one, is `E0328`), `get()` hands out a copy the caller
 owns, `set` drops the value it replaces, and the value is dropped with the
 lock.
+
+A named guard releases its lock when its binding leaves scope. An unnamed
+mutex, read or write guard lives through the full expression that borrows
+or discards it. Temporary `Mutex`, `RWLock`, `Box`, `Channel`, `FileHandle`
+and `StringBuilder` values follow the same rule. These temporaries are
+destroyed in reverse creation order. For example, the guard in
+`println("{m.lock().get()}")` lasts through the call to `println`. In an
+`if` or `while` condition or a `match` subject, cleanup runs before control
+enters the selected body, on every evaluation. A `return` computes its
+value before releasing temporaries. Storing or returning the guard itself
+transfers ownership to the destination.
 
 ```iron
 func main() {

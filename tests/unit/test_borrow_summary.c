@@ -1107,11 +1107,43 @@ void test_high_callback_preserves_uses_of_slot_zero(void) {
     TEST_ASSERT_EQUAL_STRING(find(res, "rd")->summary, find(res, "rd_stub")->summary);
 }
 
+void test_restore_summary_names_its_point(void) {
+    Iron_BorrowResult *res = analyze(
+        "object ArenaSave { val n: Int }\n"
+        "object Arena { val n: Int\n"
+        " readonly func save() -> ArenaSave { return ArenaSave(0) }\n"
+        " readonly func restore(point: ArenaSave) {}\n}\n"
+        "//iron:summary resets(point)\n"
+        "extern func restore_to(a: *var Arena, point: ArenaSave)\n"
+        "func checkpoint(a: *var Arena) { val m = a.save()\n a.restore(m) }\n"
+        "func rewind(a: *var Arena, point: ArenaSave) { restore_to(a, point) }\n",
+        "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_FALSE(summary(res, "checkpoint")->params[0].resets);
+    TEST_ASSERT_FALSE(summary(res, "rewind")->params[0].resets);
+    TEST_ASSERT_TRUE(summary(res, "rewind")->params[1].resets);
+}
+
+void test_callback_order_includes_scope_exit(void) {
+    Iron_BorrowResult *res = analyze(
+        "func read(n: Int) {}\n"
+        "func early(p: Int, f: func()) {\n"
+        "    defer f()\n    val n = p\n}\n"
+        "func late(p: Int, f: func()) {\n"
+        "    defer read(p)\n    defer f()\n}\n"
+        "func main() {}\n", "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("calls(f)", find(res, "early")->summary);
+    TEST_ASSERT_EQUAL_STRING("calls(f: p)", find(res, "late")->summary);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
     RUN_TEST(test_alias_of_implicit_receiver_carries_its_loans);
     RUN_TEST(test_recursive_rotation_reaches_every_result_parameter);
+    RUN_TEST(test_callback_order_includes_scope_exit);
+    RUN_TEST(test_restore_summary_names_its_point);
     RUN_TEST(test_call_order_guarded_and_stale_are_read_and_printed);
     RUN_TEST(test_call_order_is_inferred_into_the_text);
     RUN_TEST(test_main_thread_is_read_printed_and_inferred);

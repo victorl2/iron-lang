@@ -1,4 +1,4 @@
--- Arena.restore is declared `resets(self)`: every value allocated after
+-- Arena.restore is declared `resets(point)`: every value allocated after
 -- the save point is gone after it.
 object Item {
     val id: Int

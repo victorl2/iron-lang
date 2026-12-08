@@ -1,0 +1,15 @@
+-- A var argument writes back to the global when the worker calls set_one.
+var count = 0
+
+func set_one(var x: Int) { x = 1 }
+
+//iron:borrow
+func probe() {
+    val t = spawn("writer") {
+        set_one(count)
+        return 0
+    }
+    await t
+}
+
+func main() {}

@@ -645,6 +645,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
     if (reached_again(k, od)) return h;
     arrput(k->open, (const void *)od);
     h = mix(h, od->is_nocopy ? 1 : 0);
+    h = mix(h, od->hints & IRON_HINT_NOBORROW);
     h = mix(h, od->name && hmgeti(k->drop_types, mix_str(0, od->name)) >= 0 ? 1 : 0);
     h = mix(h, (uint64_t)od->field_count);
     for (int i = 0; i < od->field_count; i++) {
@@ -653,6 +654,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
         const Iron_Field *fd = (const Iron_Field *)fn;
         h = mix_str(h, fd->name);
         h = mix(h, fd->is_var ? 1 : 0);
+        h = mix(h, fd->is_pub ? 1 : 0);
         const Iron_Type *ft = field_type(fd);
         h = mix(h, ft ? type_sig(k, ft, depth + 1) : (fd->type_ann ? 0x756e : 0x6e6f));
     }
@@ -847,6 +849,7 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
     }
     h = mix(h, iron_borrow_decl_is_foreign(d) ? 1 : 0);
     h = mix(h, summary_sig(iron_borrow_summary_of(k->summaries, d)));
+    h = mix_str(h, iron_borrow_direct_store_field(d));
     /* B3 reads the body of a callee that takes a function: does it only
      * call it? */
     {
@@ -1040,7 +1043,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
      * the write: a function that starts a task depends on all of them. */
     if (k->cur_has_task) {
         if (!k->global_writes_known) {
-            k->global_writes = iron_borrow_global_writes_hash(k->program);
+            k->global_writes = iron_borrow_global_writes_hash(k->program, k->summaries);
             k->global_writes_known = true;
         }
         k->h = mix(k->h, k->global_writes);

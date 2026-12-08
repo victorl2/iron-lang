@@ -6,6 +6,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "lexer/lexer.h"
 
 #include "vendor/stb_ds.h"
 
@@ -477,6 +478,48 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
     return NULL;
 }
 
+/* Refine a parameter-to-parameter summary when the entire body is a
+ * direct store. There is then exactly one destination field for that flow. */
+const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
+                                                               : NULL;
+    if (!body || body->kind != IRON_NODE_BLOCK) return NULL;
+    const Iron_Block *block = (const Iron_Block *)body;
+    if (block->stmt_count != 1 || block->stmts[0]->kind != IRON_NODE_ASSIGN) return NULL;
+    const Iron_AssignStmt *a = (const Iron_AssignStmt *)block->stmts[0];
+    if (a->op != IRON_TOK_ASSIGN || !a->target || a->target->kind != IRON_NODE_FIELD_ACCESS || !a->value ||
+        a->value->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a->target;
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *dst = ((const Iron_Ident *)fa->object)->resolved_sym;
+    const Iron_Symbol *src = ((const Iron_Ident *)a->value)->resolved_sym;
+    if (!src || !src->decl_node || src->decl_node->kind != IRON_NODE_PARAM || !dst ||
+        !dst->decl_node || (dst->decl_node->kind != IRON_NODE_PARAM && dst->decl_node != decl))
+        return NULL;
+    return fa->field;
+}
+
+/* The runtime target of a regular call or an explicit object initializer.
+ * Positional construction and desugared outer nodes have no such target. */
+const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *callee = iron_borrow_callee_of(table, n);
+    if (callee || !table || !n) return callee;
+    if (n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
+        if (!ce->desugared && ce->type_name)
+            return iron_borrow_init_decl(table, ce->type_name, ce->arg_count);
+    } else if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->desugared || ce->is_primitive_cast || !ce->callee ||
+            ce->callee->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->name)
+            return iron_borrow_init_decl(table, sym->name, ce->arg_count);
+    }
+    return NULL;
+}
+
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call) {
     if (!table || !call) return NULL;
     if (call->kind == IRON_NODE_CALL) {
@@ -507,6 +550,9 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     if (!t) return NULL;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name)
         return iron_borrow_method_decl(table, t->object.decl->name, mc->method);
+    /* Primitive extensions use the same method table as object methods. */
+    if (iron_type_make_primitive(t->kind))
+        return iron_borrow_method_decl(table, iron_type_to_string(t, NULL), mc->method);
     if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name)
         return iron_borrow_method_decl(table, t->interface.decl->name, mc->method);
     /* The list methods the library declares (`func [T].map`); the built-in

@@ -7,17 +7,15 @@
  * body may still use once it returned. Both are read off the body and kept
  * in the summary (`calls`, `then_uses`).
  *
- * `then_uses` errs towards "not used": only a mention that comes after the
- * call in a block that contains it, or anywhere in a loop that contains
- * it, counts, and the search stops at a `return`, `break` or `continue`.
- * What a deferred statement or the rest of the calling expression uses is
- * not counted, and neither is a call made from a nested closure. */
+ * The flow engine evaluates calls after their arguments and executes
+ * registered defers at each exit. Nested task and lambda bodies have a
+ * separate invocation and do not contribute to this summary. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
-#include "vendor/stb_ds.h"
 
 #include <string.h>
 
@@ -26,8 +24,7 @@ typedef struct {
     Iron_BorrowSummary *s;
     Iron_Node         **params;
     int                 param_count;
-    const Iron_Node   **stack;    /* stb_ds: the nodes above the one visited */
-    int                 nested;   /* closures entered */
+    int                 words;   /* of the state: one bit per summary slot */
 } Order;
 
 /* The slot a mention of `ident` is a use of, or -1. */
@@ -42,76 +39,57 @@ static int slot_of_ident(const Order *x, const Iron_Node *ident) {
     return -1;
 }
 
-typedef struct { const Order *x; uint64_t mask; } Uses;
-
-static bool uses_visit(Iron_Visitor *v, Iron_Node *n) {
-    Uses *u = (Uses *)v->ctx;
-    if (n->kind != IRON_NODE_IDENT) return true;
-    int slot = slot_of_ident(u->x, n);
-    if (slot >= 0 && slot < IRON_BORROW_SUMMARY_MAX_SLOTS) u->mask |= (uint64_t)1 << slot;
-    return true;
+/* The state is the set of function parameters that may have been called,
+ * over every slot: a callback past the 64th still records the uses of the
+ * first 64 that follow it. */
+static void order_init(Iron_Flow *f, void *state) {
+    const Order *x = iron_flow_ctx(f);
+    memset(state, 0, sizeof(uint64_t) * (size_t)x->words);
 }
 
-static uint64_t uses_in(const Order *x, const Iron_Node *n) {
-    Uses u = { x, 0 };
-    Iron_Visitor v = { &u, uses_visit, NULL };
-    if (n) iron_ast_walk((Iron_Node *)n, &v);
-    return u.mask;
+static void order_copy(Iron_Flow *f, void *dst, const void *src) {
+    const Order *x = iron_flow_ctx(f);
+    memcpy(dst, src, sizeof(uint64_t) * (size_t)x->words);
 }
 
-/* What may be used after `call` returned, from where it stands. */
-static uint64_t uses_after(const Order *x, const Iron_Node *call) {
-    uint64_t mask = 0;
-    const Iron_Node *child = call;
-    for (int i = (int)arrlen(x->stack) - 1; i >= 0; i--) {
-        const Iron_Node *up = x->stack[i];
-        if (up->kind == IRON_NODE_WHILE || up->kind == IRON_NODE_FOR) {
-            mask |= uses_in(x, up);     /* the next iteration */
-        } else if (up->kind == IRON_NODE_BLOCK) {
-            const Iron_Block *b = (const Iron_Block *)up;
-            int at = 0;
-            while (at < b->stmt_count && b->stmts[at] != child) at++;
-            for (int k = at + 1; k < b->stmt_count; k++) {
-                const Iron_Node *st = b->stmts[k];
-                if (!st) continue;
-                mask |= uses_in(x, st);
-                if (st->kind == IRON_NODE_RETURN || st->kind == IRON_NODE_BREAK ||
-                    st->kind == IRON_NODE_CONTINUE)
-                    return mask;
-            }
-        }
-        child = up;
+static bool order_join(Iron_Flow *f, void *dst, const void *src) {
+    const Order *x = iron_flow_ctx(f);
+    uint64_t *d = dst;
+    const uint64_t *s = src;
+    bool changed = false;
+    for (int i = 0; i < x->words; i++) {
+        uint64_t next = d[i] | s[i];
+        if (next != d[i]) { d[i] = next; changed = true; }
     }
-    return mask;
+    return changed;
 }
 
-static bool order_visit(Iron_Visitor *v, Iron_Node *n) {
-    Order *x = (Order *)v->ctx;
-    if (n->kind == IRON_NODE_CALL && x->nested == 0) {
-        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-        const Iron_Symbol *sym = (ce->callee && ce->callee->kind == IRON_NODE_IDENT)
-                                     ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
-        for (int i = 0; sym && sym->decl_node && i < x->param_count; i++) {
-            if (sym->decl_node != x->params[i]) continue;
-            int slot = iron_borrow_summary_slot(x->s, x->decl, i);
-            if (slot < 0 || slot >= x->s->param_count) break;
-            Iron_BorrowParamSummary *p = &x->s->params[slot];
-            p->calls = true;
-            uint64_t used = uses_after(x, n);
-            if (slot < IRON_BORROW_SUMMARY_MAX_SLOTS) used &= ~((uint64_t)1 << slot);
-            p->then_uses |= used;
-            break;
+static bool any_called(const Order *x, const uint64_t *called) {
+    for (int i = 0; i < x->words; i++)
+        if (called[i]) return true;
+    return false;
+}
+
+static void order_event(Iron_Flow *f, void *state, Iron_Node *n) {
+    Order *x = iron_flow_ctx(f);
+    uint64_t *called = state;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
+        int slot = callee && callee->kind == IRON_NODE_IDENT ? slot_of_ident(x, callee) : -1;
+        if (slot >= 0 && slot < x->s->param_count) {
+            called[slot / 64] |= (uint64_t)1 << (slot % 64);
+            if (iron_flow_final(f)) x->s->params[slot].calls = true;
         }
+        return;
     }
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested++;
-    arrput(x->stack, (const Iron_Node *)n);
-    return true;
-}
-
-static void order_leave(Iron_Visitor *v, Iron_Node *n) {
-    Order *x = (Order *)v->ctx;
-    if (arrlen(x->stack) > 0) (void)arrpop(x->stack);
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
+    if (!iron_flow_final(f) || !any_called(x, called)) return;
+    const Iron_Node *use = n->kind == IRON_NODE_ASSIGN ? ((const Iron_AssignStmt *)n)->target : n;
+    if (!use || use->kind != IRON_NODE_IDENT) return;
+    int slot = slot_of_ident(x, use);
+    if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) return;
+    uint64_t used = (uint64_t)1 << slot;
+    for (int i = 0; i < x->s->param_count; i++)
+        if (i != slot && (called[i / 64] >> (i % 64) & 1u)) x->s->params[i].then_uses |= used;
 }
 
 void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) {
@@ -139,8 +117,11 @@ void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) 
         if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
         any = t && t->kind == IRON_TYPE_FUNC;
     }
-    if (!any || !body) return;
-    Iron_Visitor v = { &x, order_visit, order_leave };
-    iron_ast_walk(body, &v);
-    arrfree(x.stack);
+    if (!any || !body || s->param_count <= 0) return;
+    x.words = (s->param_count + 63) / 64;
+    Iron_FlowClient client = { &x, sizeof(uint64_t) * (size_t)x.words, order_init, order_copy, order_join,
+                               NULL, order_event, order_event, NULL, NULL, NULL };
+    Iron_Arena scratch = iron_arena_create(32768);
+    (void)iron_flow_run(&client, (Iron_Node *)decl, &scratch, NULL);
+    iron_arena_free(&scratch);
 }

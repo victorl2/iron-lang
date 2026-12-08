@@ -268,6 +268,32 @@ static void flow_closure_body(Iron_Flow *f, Iron_Node *n, St *s) {
     f->ret = saved_ret;
 }
 
+/* -1 when the number of iterations is unknown. The parser normalizes
+ * integer literals. A user function named range has its own declaration. */
+static int small_trip_count(const Iron_Node *n) {
+    if (n->kind != IRON_NODE_FOR) return -1;
+    const Iron_Node *it = ((const Iron_ForStmt *)n)->iterable;
+    if (!it) return -1;
+    if (it->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *lit = (const Iron_ArrayLit *)it;
+        const Iron_Type *t = lit->resolved_type;
+        if (t && t->kind == IRON_TYPE_ARRAY && !t->array.is_bounded && t->array.size >= 0)
+            return t->array.size > 1 ? 2 : (int)t->array.size;
+        return lit->size ? -1 : lit->element_count;
+    }
+    if (it->kind != IRON_NODE_CALL) return -1;
+    const Iron_CallExpr *call = (const Iron_CallExpr *)it;
+    if (!call->callee || call->callee->kind != IRON_NODE_IDENT || call->arg_count != 1 ||
+        !call->args[0] || call->args[0]->kind != IRON_NODE_INT_LIT) return -1;
+    const Iron_Ident *id = (const Iron_Ident *)call->callee;
+    if (!id->name || strcmp(id->name, "range") != 0 ||
+        (id->resolved_sym && id->resolved_sym->decl_node)) return -1;
+    const char *bound = ((const Iron_IntLit *)call->args[0])->value;
+    if (bound && strcmp(bound, "0") == 0) return 0;
+    if (bound && strcmp(bound, "1") == 0) return 1;
+    return -1;
+}
+
 /* One pass over a repeated body from the state at its head. `out` collects
  * the states that leave the loop, `back` those that reach the head again. */
 static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *back) {
@@ -285,7 +311,7 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            st_join(f, out, &cur);
+            if (small_trip_count(n) != 1) st_join(f, out, &cur);
             Loop lp = { (int)arrlen(f->frames), out, back };
             arrput(f->loops, lp);
             /* The loop variable is a fresh local in each iteration. */
@@ -308,6 +334,15 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
 
 static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     St head = st_dup(f, s);
+    int count = small_trip_count(n);
+    if (count == 0) return;
+    if (count == 1) {
+        St out = st_new(f), back = st_new(f);
+        loop_pass(f, n, &head, &out, &back);
+        st_join(f, &out, &back);   /* the end of the one turn leaves the loop */
+        *s = out;
+        return;
+    }
     St out = st_new(f);
     f->quiet++;
     for (int pass = 0;; pass++) {
@@ -1003,7 +1038,10 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
             Iron_ForStmt *fs = n->kind == IRON_NODE_FOR ? (Iron_ForStmt *)n : NULL;
             if (fs) body = fs->body;
             else { cond = ((Iron_WhileStmt *)n)->condition; body = ((Iron_WhileStmt *)n)->body; }
-            if (fs && fs->is_parallel) {
+            int count = small_trip_count(n);
+            if (count == 0) {
+                /* Only the iterable is evaluated. */
+            } else if (fs && fs->is_parallel) {
                 add_uses(lv, cur, body);
             } else {
                 /* `head` is what is live where an iteration starts. */
@@ -1019,6 +1057,7 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
                         clear_bit(in, lv_index(lv, b1));
                         if (fs->var_name2) clear_bit(in, lv_index(lv, b2));
                     }
+                    if (count == 1) { cur = in; break; }
                     if (!set_or(lv, head, in)) break;
                 }
                 (void)arrpop(L->loops);

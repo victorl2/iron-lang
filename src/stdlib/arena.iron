@@ -89,7 +89,7 @@ patch object Arena {
     -- Lowers the bump pointer back to point.offset AND bumps the arena generation
     -- so any pointer allocated after the save point panics on dereference.
     -- Receiver-form: implicit `self: Arena`. Wraps iron_arena_rt_restore.
-    //iron:summary resets(self)
+    //iron:summary resets(point)
     readonly func restore(point: ArenaSave) {}
 
     -- arena.reset()      (ARENA-06)

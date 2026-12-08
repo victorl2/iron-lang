@@ -536,8 +536,45 @@ void test_call_near_misses(void) {
         "}\n");
 }
 
+void test_unused_callback_and_distinct_destructured_roots(void) {
+    expect_verified(
+        "func ignore(f: func()) {}\n"
+        "\n"
+        "var xs: [Int] = [1]\n"
+        "func grow(n: Int) { xs.push(n) }\n"
+        "\n"
+        "func unused_callback() {\n"
+        "    for x in xs {\n"
+        "        ignore(func() { grow(x) })\n"
+        "    }\n"
+        "    println(\"{xs.len()}\")\n"
+        "}\n"
+        "\n"
+        "func empty(r: rc [Int]) { r.clear() }\n"
+        "\n"
+        "func f() {\n"
+        "    unused_callback()\n"
+        "    val a: rc [Int] = rc [1]\n"
+        "    val b: rc [Int] = rc [2]\n"
+        "    val (left, right) = (a, b)\n"
+        "    for x in left {\n"
+        "        empty(right)\n"
+        "        println(\"{x} {right.len()}\")\n"
+        "    }\n"
+        "}\n");
+}
+
+void test_zero_executions_do_not_call_a_callback(void) {
+    expect_verified(
+        "var items: [Int] = [1]\nfunc grow(n: Int) { items.push(n) }\n"
+        "func never(cb: func()) { for i in range(0) { cb() } }\n"
+        "func f() { for n in items { never(func() { grow(n) }) } }\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_zero_executions_do_not_call_a_callback);
+    RUN_TEST(test_unused_callback_and_distinct_destructured_roots);
     RUN_TEST(test_field_list_grown_in_its_loop);
     RUN_TEST(test_enforced_violation_is_an_error_with_the_loop_as_related);
     RUN_TEST(test_owner_replaced_in_the_loop);
