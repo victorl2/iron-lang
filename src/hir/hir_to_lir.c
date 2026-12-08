@@ -2853,6 +2853,40 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     return r;
 }
 
+/* Lambdas and spawned tasks capture the same representation. A heap
+ * binding carries the checked handle even though its surface type is T. */
+static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId *ids,
+                                              Iron_CaptureEntry *entries, int count,
+                                              Iron_Span span) {
+    IronLIR_ValueId *values = NULL;
+    for (int i = 0; ids && i < count; i++) {
+        Iron_CaptureEntry *cap = entries ? &entries[i] : NULL;
+        bool mut = cap && cap->is_mutable;
+        ptrdiff_t vi = hmgeti(ctx->val_binding_map, ids[i]);
+        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, ids[i]);
+        IronLIR_ValueId value = IRON_LIR_VALUE_INVALID;
+        bool slot = ai >= 0 && (mut || vi < 0);
+        if (slot) value = ctx->var_alloca_map[ai].value;
+        else if (!mut && vi >= 0) value = ctx->val_binding_map[vi].value;
+        else if (!mut) value = hmget(ctx->param_map, ids[i]);
+
+        IronLIR_Instr *def = value && (ptrdiff_t)value < arrlen(ctx->current_func->value_table)
+                             ? ctx->current_func->value_table[value] : NULL;
+        Iron_Type *storage = def && slot && def->kind == IRON_LIR_ALLOCA
+                             ? def->alloca.alloc_type : def ? def->type : NULL;
+        if (cap && cap->type && cap->type->kind != IRON_TYPE_PTR && def &&
+            (def->kind == IRON_LIR_HEAP_ALLOC ||
+             (storage && storage->kind == IRON_TYPE_PTR && !storage->ptr.is_unchecked)))
+            cap->is_heap_handle = true;
+        if (slot && !mut) {
+            Iron_Type *t = cap && cap->is_heap_handle ? storage : cap ? cap->type : NULL;
+            value = iron_lir_load(ctx->current_func, ctx->current_block, value, t, span)->id;
+        }
+        arrput(values, value);
+    }
+    return values;
+}
+
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     if (!expr) return IRON_LIR_VALUE_INVALID;
     if (!ctx->current_block) return IRON_LIR_VALUE_INVALID; /* dead code after return */
@@ -4502,82 +4536,9 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * scope's end: the type checker (E0328) only lets a lambda passed
          * directly as an argument, or a spawn awaited in the same block,
          * capture one, so the borrow never outlives the list. */
-        IronLIR_ValueId *cap_vals = NULL;
         int cap_count = expr->closure.capture_count;
-        if (cap_count > 0 && expr->closure.capture_var_ids) {
-            for (int ci = 0; ci < cap_count; ci++) {
-                IronHIR_VarId vid = expr->closure.capture_var_ids[ci];
-                IronLIR_ValueId lir_val = IRON_LIR_VALUE_INVALID;
-                bool is_mutable = expr->closure.captures
-                                  ? expr->closure.captures[ci].is_mutable
-                                  : false;
-
-                /* A `heap` binding's slot / value is its Iron_FatPtr handle
-                 * (the binding's surface type is the pointee). */
-                Iron_Type *cap_surface = expr->closure.captures
-                                         ? expr->closure.captures[ci].type : NULL;
-                bool surface_is_ptr = cap_surface && cap_surface->kind == IRON_TYPE_PTR;
-                if (expr->closure.captures && !surface_is_ptr) {
-                    ptrdiff_t hvi = hmgeti(ctx->val_binding_map, vid);
-                    ptrdiff_t hai = hmgeti(ctx->var_alloca_map, vid);
-                    IronLIR_Instr *hin = NULL;
-                    if (hvi >= 0) {
-                        IronLIR_ValueId hv = ctx->val_binding_map[hvi].value;
-                        if ((ptrdiff_t)hv < arrlen(ctx->current_func->value_table))
-                            hin = ctx->current_func->value_table[hv];
-                        if (hin && (hin->kind == IRON_LIR_HEAP_ALLOC ||
-                                    (hin->type && hin->type->kind == IRON_TYPE_PTR &&
-                                     !hin->type->ptr.is_unchecked)))
-                            expr->closure.captures[ci].is_heap_handle = true;
-                    } else if (hai >= 0) {
-                        IronLIR_ValueId ha = ctx->var_alloca_map[hai].value;
-                        if ((ptrdiff_t)ha < arrlen(ctx->current_func->value_table))
-                            hin = ctx->current_func->value_table[ha];
-                        if (hin && hin->kind == IRON_LIR_ALLOCA && hin->alloca.alloc_type &&
-                            hin->alloca.alloc_type->kind == IRON_TYPE_PTR &&
-                            !hin->alloca.alloc_type->ptr.is_unchecked)
-                            expr->closure.captures[ci].is_heap_handle = true;
-                    }
-                }
-                bool cap_heap = expr->closure.captures &&
-                                expr->closure.captures[ci].is_heap_handle;
-
-                if (!is_mutable) {
-                    /* val capture: emit a LOAD to get the current value */
-                    ptrdiff_t vi = hmgeti(ctx->val_binding_map, vid);
-                    if (vi >= 0) {
-                        lir_val = ctx->val_binding_map[vi].value;
-                    } else {
-                        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                        if (ai >= 0) {
-                            IronLIR_ValueId alloca_id = ctx->var_alloca_map[ai].value;
-                            Iron_Type *val_ty = expr->closure.captures
-                                               ? expr->closure.captures[ci].type
-                                               : NULL;
-                            /* A heap binding is captured as its handle. */
-                            if (cap_heap && alloca_id < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
-                                ctx->current_func->value_table[alloca_id])
-                                val_ty = ctx->current_func->value_table[alloca_id]->alloca.alloc_type;
-                            IronLIR_Instr *load = iron_lir_load(ctx->current_func,
-                                                                  ctx->current_block,
-                                                                  alloca_id, val_ty, span);
-                            lir_val = load->id;
-                        } else {
-                            ptrdiff_t pi2 = hmgeti(ctx->param_map, vid);
-                            if (pi2 >= 0) lir_val = ctx->param_map[pi2].value;
-                        }
-                    }
-                } else {
-                    /* var capture: pass the alloca ValueId (its address) */
-                    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                    if (ai >= 0) {
-                        lir_val = ctx->var_alloca_map[ai].value;
-                    }
-                }
-
-                arrput(cap_vals, lir_val);
-            }
-        }
+        IronLIR_ValueId *cap_vals = lower_capture_values(ctx, expr->closure.capture_var_ids,
+                                                        expr->closure.captures, cap_count, span);
 
         /* Phase 26 OQ-03 + Phase 27 OQ-04: closure capture retain emission.
          * For each val-captured field whose type is rc OR weak rc, emit a
@@ -6500,37 +6461,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 : iron_type_make_primitive(IRON_TYPE_VOID);
 
             /* Evaluate capture values from the outer scope */
-            IronLIR_ValueId *cap_vals = NULL;
             int cap_count = stmt->spawn.capture_count;
             Iron_CaptureEntry *cap_meta = stmt->spawn.captures;
-            if (cap_count > 0 && stmt->spawn.capture_var_ids) {
-                for (int ci = 0; ci < cap_count; ci++) {
-                    IronHIR_VarId vid = stmt->spawn.capture_var_ids[ci];
-                    IronLIR_ValueId lir_val = IRON_LIR_VALUE_INVALID;
-                    bool is_mutable = cap_meta ? cap_meta[ci].is_mutable : false;
-                    if (is_mutable) {
-                        /* var capture: pass the alloca ValueId */
-                        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                        if (ai >= 0) lir_val = ctx->var_alloca_map[ai].value;
-                    } else {
-                        /* val capture: load the current value */
-                        ptrdiff_t vi2 = hmgeti(ctx->val_binding_map, vid);
-                        if (vi2 >= 0) {
-                            lir_val = ctx->val_binding_map[vi2].value;
-                        } else {
-                            ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                            if (ai >= 0) {
-                                Iron_Type *cap_ty = cap_meta ? cap_meta[ci].type : NULL;
-                                IronLIR_Instr *load = iron_lir_load(
-                                    ctx->current_func, ctx->current_block,
-                                    ctx->var_alloca_map[ai].value, cap_ty, span);
-                                lir_val = load->id;
-                            }
-                        }
-                    }
-                    arrput(cap_vals, lir_val);
-                }
-            }
+            IronLIR_ValueId *cap_vals = lower_capture_values(ctx, stmt->spawn.capture_var_ids,
+                                                            cap_meta, cap_count, span);
 
             IronLIR_ValueId pool = stmt->spawn.pool ? lower_expr(ctx, stmt->spawn.pool)
                                                     : IRON_LIR_VALUE_INVALID;
