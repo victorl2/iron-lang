@@ -2287,7 +2287,9 @@ place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
 temporary (`make().name`) copies the field out and then drops the
-temporary. Destruction runs the object's `drop` block, if any (section
+temporary. Lock guards and the resource temporaries listed in section 7.3
+live through the enclosing full expression. Destruction runs the object's
+`drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
 
 ```iron
@@ -4232,9 +4234,10 @@ owns, `set` drops the value it replaces, and the value is dropped with the
 lock.
 
 A named guard releases its lock when its binding leaves scope. An unnamed
-`nocopy` value with a destructor, including any of the three guards, lives
-through the full expression that borrows or discards it. Such temporaries
-are destroyed in reverse creation order. For example, the guard in
+mutex, read or write guard lives through the full expression that borrows
+or discards it. Temporary `Mutex`, `RWLock`, `Box`, `Channel`, `FileHandle`
+and `StringBuilder` values follow the same rule. These temporaries are
+destroyed in reverse creation order. For example, the guard in
 `println("{m.lock().get()}")` lasts through the call to `println`. In an
 `if` or `while` condition or a `match` subject, cleanup runs before control
 enters the selected body, on every evaluation. A `return` computes its
