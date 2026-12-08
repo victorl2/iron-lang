@@ -4068,9 +4068,9 @@ body. It is not a proof about the program, for these reasons:
     call, or held by a `val` or by a `var` that is never assigned again
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
-  - A pointer into the value of a narrowed `var` after the `var` was
-    assigned a value that is not null: the storage then holds the new
-    value.
+  - A pointer into a narrowed, changeable `var` that a callee stores and
+    the caller later reads. The pointer expires when the call returns,
+    even if the caller has yet to reassign the variable (section 6.4).
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when the cell ends before the function does.

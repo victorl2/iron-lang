@@ -1722,10 +1722,9 @@ if(NOT WIN32)
         NAME test_borrow_corpus
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
     )
-    set_tests_properties(test_borrow_corpus PROPERTIES
-        PASS_REGULAR_EXPRESSION "borrow_corpus OK"
-        TIMEOUT 300
-    )
+    # The runner reports failures by exit status and prints the program's
+    # output for diagnosis. Give the suite room for the per-program deadlines.
+    set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 600)
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
