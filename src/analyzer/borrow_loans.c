@@ -11,8 +11,10 @@
  *
  *   - the block of a local ends (a parameter never ends; a `var` a closure
  *     captures lives in a cell the closure keeps alive, so it is not ended
- *     there: it ends with the function when no closure that shares it is
- *     kept past it, find_dying_cells());
+ *     there unless no closure that shares it is kept past the function,
+ *     find_dying_cells(): every closure that holds it is then a local of
+ *     its block or a lambda that ends with its call, so the cell ends with
+ *     the block);
  *   - a `heap` binding is freed;
  *   - an arena is reset, restored to a save point taken before the value
  *     was allocated, or itself ends.
@@ -2859,12 +2861,12 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
         if (col < 0 || c->kind[idx] != KIND_STACK) continue;
         bool returned = final && kind == IRON_FLOW_EXIT_RETURN &&
                         test(row_loans(c, state, c->n), col);
-        if (test(c->pinned, idx)) {
-            /* A cell no closure keeps past the function ends with it. */
-            if (returned && c->cell_dies && test(c->cell_dies, idx))
-                report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
-            continue;
-        }
+        /* A cell that a closure may keep past the block is not ended here.
+         * One that no closure keeps past the function ends with its block:
+         * every closure that holds it is a local declared inside that
+         * block, or a lambda that does not outlive its call
+         * (find_dying_cells). */
+        if (test(c->pinned, idx) && !(c->cell_dies && test(c->cell_dies, idx))) continue;
         end_origin(c, state, col, end_of(scope), IRON_LOAN_END_SCOPE);
         if (returned) report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
     }
