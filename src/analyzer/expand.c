@@ -775,6 +775,12 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             ((Iron_ComptimeExpr *)node)->inner =
                 expand_expr(ctx, ((Iron_ComptimeExpr *)node)->inner);
             return node;
+        case IRON_NODE_SPAWN: {
+            Iron_SpawnStmt *spawn = (Iron_SpawnStmt *)node;
+            spawn->pool_expr = expand_expr(ctx, spawn->pool_expr);
+            expand_block(ctx, spawn->body);
+            return node;
+        }
         case IRON_NODE_LAMBDA: {
             Iron_LambdaExpr *l = (Iron_LambdaExpr *)node;
             for (int i = 0; i < l->param_count; i++) {
@@ -1153,6 +1159,12 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
                 expand_expr(ctx, ((Iron_WhileStmt *)stmt)->condition);
             expand_block(ctx, ((Iron_WhileStmt *)stmt)->body);
             break;
+        case IRON_NODE_IN_ARENA: {
+            Iron_InArenaBlock *arena = (Iron_InArenaBlock *)stmt;
+            arena->arena_expr = expand_expr(ctx, arena->arena_expr);
+            expand_block(ctx, arena->body);
+            break;
+        }
         case IRON_NODE_DEFER: {
             Iron_DeferStmt *defer = (Iron_DeferStmt *)stmt;
             if (!defer->expr) break;

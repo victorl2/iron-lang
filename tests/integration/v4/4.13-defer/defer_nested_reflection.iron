@@ -1,0 +1,22 @@
+object Pair {
+    val left: Int
+    val right: Int
+}
+
+func main() {
+    val worker = spawn("fields") {
+        defer comptime for f in fields(Pair) {
+            println("worker {f.name}")
+        }
+    }
+    await worker
+
+    val arena = Arena(4096)
+    in arena {
+        defer {
+            comptime for f in fields(Pair) {
+                println("arena {f.name}")
+            }
+        }
+    }
+}
