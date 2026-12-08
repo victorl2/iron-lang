@@ -1,0 +1,6 @@
+func answer() -> Int {
+    for i in range(2) parallel { return i }
+    return 42
+}
+
+func main() { println("{answer()}") }

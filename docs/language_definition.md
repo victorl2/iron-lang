@@ -1520,7 +1520,8 @@ loop body, deferred statements run at the end of each iteration. The most
 common form is `defer free x` for a heap value (section 6.2). A deferred
 body runs while its block exits and cannot leave it: `return` inside it is
 an error (`E0336`), as are `break` and `continue` (`E0335`). A lambda
-inside a deferred body may return from itself.
+inside a deferred body may return from itself. In a parallel loop inside
+deferred work, a bare `return` ends only the current iteration.
 
 ```iron
 func main() {
@@ -4400,8 +4401,9 @@ func main() {
 ### 7.4 Parallel `for`
 
 `for x in xs parallel { ... }` runs the iterations of the loop on several
-threads and waits for all of them. The body must not write bindings of the
-enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
+threads and waits for all of them. A bare `return` finishes one iteration.
+Returning a value from an iteration is an error (`E0215`). The body must
+not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
 capture a `nocopy` value (`E0286`): share it as `rc` and guard it with a

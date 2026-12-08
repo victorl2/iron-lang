@@ -1,0 +1,14 @@
+func answer() -> Int {
+    defer {
+        for i in range(2) parallel {
+            if i == 0 { return }
+            println("iteration {i}")
+        }
+        println("cleanup finished")
+    }
+    return 42
+}
+
+func main() {
+    println("{answer()}")
+}
