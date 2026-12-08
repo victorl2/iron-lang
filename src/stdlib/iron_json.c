@@ -2220,71 +2220,14 @@ static inline __attribute__((always_inline)) char *compact_string(Compact *w, ch
     return dst;
 }
 
-static inline void compact_uint4(char *dst, uint32_t n) {
-    memcpy(dst, json_digits2 + 2 * (n / 100), 2);
-    memcpy(dst + 2, json_digits2 + 2 * (n % 100), 2);
-}
-static inline char *compact_uint8(char *dst, uint32_t n) {
-    uint32_t first = n;
-    if (n >= 10000) first /= 10000;
-    if (first >= 100) {
-        uint32_t high = first / 100;
-        if (high >= 10) {
-            memcpy(dst, json_digits2 + 2 * high, 2);
-            dst += 2;
-        } else
-            *dst++ = (char)('0' + high);
-        memcpy(dst, json_digits2 + 2 * (first % 100), 2);
-        dst += 2;
-    } else if (first >= 10) {
-        memcpy(dst, json_digits2 + 2 * first, 2);
-        dst += 2;
-    } else
-        *dst++ = (char)('0' + first);
-    if (n >= 10000) {
-        compact_uint4(dst, n % 10000);
-        dst += 4;
-    }
-    return dst;
-}
-static inline char *compact_integer(char *dst, int64_t v) {
-    uint64_t n = (uint64_t)v;
-    if (v < 0) {
-        *dst++ = '-';
-        n = 0 - n;
-    }
-    if (n < 100000000) return compact_uint8(dst, (uint32_t)n);
-    uint64_t high = n / 100000000;
-    if (high >= 100000000) {
-        dst = compact_uint8(dst, (uint32_t)(high / 100000000));
-        uint32_t part = (uint32_t)(high % 100000000);
-        compact_uint4(dst, part / 10000);
-        compact_uint4(dst + 4, part % 10000);
-        dst += 8;
-    } else
-        dst = compact_uint8(dst, (uint32_t)high);
-    uint32_t low = (uint32_t)(n % 100000000);
-    compact_uint4(dst, low / 10000);
-    compact_uint4(dst + 4, low % 10000);
-    return dst + 8;
-}
+static int64_t Iron_json_compact_integer_bytes(Iron_View_uint8_t out, Iron_View_uint32_t digits,
+                                              int64_t value);
 
-/* A full 32-bit word needs one or two leading digits, then two complete
- * four-digit groups. The narrower divisions fit the input exactly. */
-static inline char *compact_word_integer(char *dst, int64_t v) {
-    uint64_t u = (uint64_t)v;
-    if (u < 100000000 || u > UINT32_MAX) return compact_integer(dst, v);
-    uint32_t n = (uint32_t)u;
-    uint32_t top = n / 100000000u, mid = n / 10000u;
-    if (top < 10) {
-        *dst++ = (char)('0' + top);
-    } else {
-        memcpy(dst, json_digits2 + 2 * top, 2);
-        dst += 2;
-    }
-    json_write_four_digits(dst, mid - top * 10000u);
-    json_write_four_digits(dst + 4, n - mid * 10000u);
-    return dst + 8;
+static inline char *compact_integer(char *dst, int64_t value) {
+    /* The caller reserves the 20 bytes needed for a signed 64-bit integer. */
+    Iron_View_uint8_t out = {(uint8_t *)dst, 20};
+    Iron_View_uint32_t digits = {(uint32_t *)(uintptr_t)json_digits4, sizeof(json_digits4) / sizeof(*json_digits4)};
+    return dst + Iron_json_compact_integer_bytes(out, digits, value);
 }
 
 /* Write adjacent integer nodes in one bounded reservation per group. */
@@ -2327,7 +2270,7 @@ static __attribute__((noinline)) char *compact_integer_run(Compact *w, char *dst
                 memcpy(dst, &text, sizeof text);
                 dst += len + 1;
             } else {
-                dst = compact_word_integer(dst, p->node.data.Int._0);
+                dst = compact_integer(dst, p->node.data.Int._0);
                 *dst++ = ',';
             }
             p++;
@@ -2468,12 +2411,12 @@ static __attribute__((noinline)) char *compact_long_floats(Compact *w, char *dst
  * An exactly representable small integer float still carries its decimal point. */
 static inline char *compact_pair_number(char *dst, const Iron_JsonNode *node) {
     if (node->tag == Iron_JsonNode_TAG_Int)
-        return compact_word_integer(dst, node->data.Int._0);
+        return compact_integer(dst, node->data.Int._0);
     double value = node->data.Float._0;
     double magnitude = fabs(value);
     if (magnitude < 100000000 && (double)(uint32_t)magnitude == magnitude) {
         if (signbit(value)) *dst++ = '-';
-        dst = compact_uint8(dst, (uint32_t)magnitude);
+        dst = compact_integer(dst, (int64_t)magnitude);
         memcpy(dst, ".0", 2);
         return dst + 2;
     }
@@ -2669,7 +2612,7 @@ static __attribute__((noinline)) char *compact_record_run(Compact *w, char *dst,
             switch (node->tag) {
             case Iron_JsonNode_TAG_Int:
                 memcpy(dst, "\":", 2);
-                dst = compact_word_integer(dst + 2, node->data.Int._0);
+                dst = compact_integer(dst + 2, node->data.Int._0);
                 break;
             case Iron_JsonNode_TAG_Str: {
                 const Iron_String *str = &node->data.Str._0;
@@ -2759,7 +2702,7 @@ static inline bool JsonCompactTrue(int64_t node) {
 
 static inline int64_t JsonCompactInteger(int64_t output, int64_t input) {
     const Iron_Json *node = (const Iron_Json *)(uintptr_t)input;
-    char *dst = compact_word_integer((char *)(uintptr_t)output, node->node.data.Int._0);
+    char *dst = compact_integer((char *)(uintptr_t)output, node->node.data.Int._0);
     *dst++ = ',';
     return (int64_t)(uintptr_t)dst;
 }

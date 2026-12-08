@@ -578,6 +578,8 @@ The parsing and quoting kernels take bounded byte views. Their callers in
 - `jw_quote` reserves streaming output space with `iron_sb_reserve`.
   The compact tree writer uses `compact_grow` when it needs more room.
   Each call to the Iron quoting kernel receives a view of the available space.
+  The integer formatter receives a 20-byte output view and the read-only
+  four-digit table. It handles both signed limits without floating-point conversion.
 - `Iron_jsonnative_begin_numbers` and `Iron_jsonnative_end_numbers` save
   and restore the caller's floating-point environment around number parsing.
   The native decimal fallback also preserves that environment across its

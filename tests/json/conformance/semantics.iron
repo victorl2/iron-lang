@@ -350,6 +350,9 @@ func parsed_page_ownership(t: Tally) {
 }
 
 func parsed_integer_batches(t: Tally) {
+    val limits = "[-9223372036854775808,-10000000000000000,-4294967296,-10000,-1,0,9999,10000,99999999,100000000,4294967295,4294967296,9999999999999999,10000000000000000,9223372036854775807]"
+    ok(t, "signed integer spelling at group boundaries", parsed(limits).to_string() == limits,
+       "preserve the sign, internal zeros and both signed limits")
     val widths = ["0", "7", "13", "127", "1023", "83001", "102381", "7000001", "72000123",
                   "123456789", "4278190080", "21234567890", "998877665544", "1379988998877",
                   "12340098765001", "123456789765432", "7896543210123456"]

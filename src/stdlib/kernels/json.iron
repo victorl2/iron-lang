@@ -1078,6 +1078,76 @@ pub func json_record_separator(data: Bytes, start: Int, close: UInt8, var closed
     return json_record_space_end(data, at + 1)
 }
 
+// The table contains four ASCII digits in increasing byte order in each word.
+// A complete group is written even when only its leading bytes are consumed.
+//iron:inline
+func json_put_integer_group(out: ViewMut[UInt8], at: Int, word: UInt32) {
+    if UInt64(at) > UInt64(out.len()) or out.len() - at < 4 { return }
+    out[at] = UInt8(word & 255)
+    out[at + 1] = UInt8((word >> 8) & 255)
+    out[at + 2] = UInt8((word >> 16) & 255)
+    out[at + 3] = UInt8(word >> 24)
+}
+
+//iron:inline
+func json_put_integer_prefix(out: ViewMut[UInt8], at: Int, table: View[UInt32], n: UInt32) -> Int {
+    if n < 10 and UInt64(at) < UInt64(out.len()) {
+        out[at] = UInt8(n + 48)
+        return at + 1
+    }
+    if UInt64(n) >= UInt64(table.len()) { return at }
+    val word = table[Int(n)]
+    val skip = ((word ^ UInt32(0x30303030)) | UInt32(0x01000000)).trailing_zeros() / 8
+    json_put_integer_group(out, at, word >> (8 * skip))
+    return at + 4 - skip
+}
+
+// Format the magnitude in base 10,000. Unsigned subtraction also covers Int.min.
+//iron:inline
+pub func json_compact_integer_bytes(out: ViewMut[UInt8], digits: View[UInt32], value: Int) -> Int {
+    if out.len() < 20 or digits.len() < 10000 { return 0 }
+    var magnitude = UInt64(value)
+    var at = 0
+    if value < 0 {
+        magnitude = UInt64(0) - magnitude
+        out[0] = 45
+        at = 1
+    }
+    if magnitude <= 0xffffffff {
+        val word = UInt32(magnitude & 0xffffffff)
+        if word < 10000 { return json_put_integer_prefix(out, at, digits, word) }
+        val high = word / 10000
+        if high < 10000 { at = json_put_integer_prefix(out, at, digits, high) }
+        else {
+            at = json_put_integer_prefix(out, at, digits, high / 10000)
+            json_put_integer_group(out, at, digits[Int(high % 10000)])
+            at += 4
+        }
+        json_put_integer_group(out, at, digits[Int(word % 10000)])
+        return at + 4
+    }
+    val upper = magnitude / 100000000
+    if upper >= 100000000 {
+        at = json_put_integer_prefix(out, at, digits, UInt32(upper / 100000000))
+        val mid = UInt32(upper % 100000000)
+        json_put_integer_group(out, at, digits[Int(mid / 10000)])
+        json_put_integer_group(out, at + 4, digits[Int(mid % 10000)])
+        at += 8
+    } else {
+        val small = UInt32(upper)
+        if small < 10000 { at = json_put_integer_prefix(out, at, digits, small) }
+        else {
+            at = json_put_integer_prefix(out, at, digits, small / 10000)
+            json_put_integer_group(out, at, digits[Int(small % 10000)])
+            at += 4
+        }
+    }
+    val low = UInt32(magnitude % 100000000)
+    json_put_integer_group(out, at, digits[Int(low / 10000)])
+    json_put_integer_group(out, at + 4, digits[Int(low % 10000)])
+    return at + 8
+}
+
 // Index quotes, escapes, non-ASCII bytes and control characters for a bounded
 // input window. A string starting in the window needs its full string decoder
 // only when the first marked byte is an escape, a control or a UTF-8 byte.
