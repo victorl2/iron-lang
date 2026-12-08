@@ -1,0 +1,36 @@
+-- B1: the element was lent to `pass`, which has returned by the time `show`
+-- reads the pointer it gave back.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *var Int {
+        return &self.x
+    }
+}
+
+object Hub {
+    var q: ?*Int
+    init() {
+        self.q = null
+    }
+}
+
+func keep(h: *var Hub, q: *Int) {
+    h.q = q
+}
+
+func pass(q: *Int) -> *Int {
+    return q
+}
+
+func show(q: *Int) {
+    println("{q}")
+}
+
+//iron:borrow
+func main() {
+    var ps: [P] = [P(7), P(8)]
+    show(pass(&ps[1].x))
+}

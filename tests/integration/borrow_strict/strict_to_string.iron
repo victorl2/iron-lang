@@ -1,0 +1,25 @@
+-- Strict: an interpolation calls `to_string()`.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Label {
+    pub val id: Int
+    pub readonly func to_string() -> String {
+        return "{bad_read()}"
+    }
+}
+
+-- @file: src/main.iron
+func main() {
+    val l = Label(1)
+    println("{l}")
+}

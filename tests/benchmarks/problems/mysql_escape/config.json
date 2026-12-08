@@ -1,0 +1,6 @@
+{
+  "iterations": 4096,
+  "timeout_sec": 30,
+  "max_ratio": 1.15,
+  "rationale": "The public Mysql.escape path checks complete 512-byte ordinary and escaped values against a scalar encoder. In 30 interleaved samples its elapsed time was 0.41 times the reference on Apple M5 and 0.8 times on Linux i7-13700K. The ceiling allows for host variation."
+}

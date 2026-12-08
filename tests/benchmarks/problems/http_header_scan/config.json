@@ -1,0 +1,6 @@
+{
+  "iterations": 8192,
+  "timeout_sec": 30,
+  "max_ratio": 0.8,
+  "rationale": "Two public Http.header lookups check the first and last fields. In 30 interleaved samples elapsed time was 0.52 times the picohttpparser reference on Apple M5 and 0.24 times on Linux i7-13700K. The ceiling allows for host variation."
+}

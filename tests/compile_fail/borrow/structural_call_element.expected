@@ -1,0 +1,1 @@
+error[E0377]: cannot call `bump`, which changes list `s.xs`, while a pointer to one of its elements is in use

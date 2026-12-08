@@ -1,0 +1,1 @@
+error[E0375]: `shared` is unwrapped after it was freed

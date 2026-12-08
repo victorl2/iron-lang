@@ -1,0 +1,30 @@
+-- B1: a setter that replaces what the receiver held makes it borrow from
+-- its new argument alone, and that one ends first.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: *P
+    init(p: *P) {
+        self.p = p
+    }
+    func set(p: *P) {
+        self.p = p
+    }
+}
+
+//iron:borrow
+func main() {
+    val outer = P(1)
+    var s = Slot(&outer)
+    if true {
+        val inner = P(2)
+        s.set(&outer)
+        s.set(&inner)
+    }
+    println("{s.p.hp}")
+}

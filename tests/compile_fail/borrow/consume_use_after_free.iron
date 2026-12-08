@@ -1,0 +1,11 @@
+-- B2: a field read after `free`.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{buf.id}")
+}

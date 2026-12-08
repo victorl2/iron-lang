@@ -1,0 +1,20 @@
+-- B4: a pointer to a local pushed to a list a global holds.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+var all: [*P] = []
+
+//iron:borrow
+func remember() {
+    val x = P(1)
+    all.push(&x)
+}
+
+func main() {
+    remember()
+    println("{all.len()}")
+}

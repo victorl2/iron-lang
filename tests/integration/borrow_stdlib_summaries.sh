@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Declared summaries of the standard library's runtime stubs (#969).
+#   - a handful of key functions report the summary their C code calls for
+#   - the number of stubs that declare one matches DECLARED below, so an
+#     annotation that is removed (or added without review) is noticed
+#   - no `//iron:summary` of the library is rejected (E0382)
+# Usage: borrow_stdlib_summaries.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+TESTS="$2"
+fail() { echo "FAIL: $*"; exit 1; }
+
+# Stubs with a declared summary: 291 in all. all_modules.iron sees the 24
+# outside raylib; raylib.iron sees raylib's 267 (3 that keep a callback,
+# 264 that must run on the main thread) and those 24 less the 4 of json,
+# which it does not import (the two cannot share a file).
+# docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
+# tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
+DECLARED_ALL=24
+DECLARED_RAYLIB=287
+
+report() {
+    local f="$1" out
+    out="$("${IRONC}" check "${f}" --report-borrow=json 2>&1)" || { echo "${out}"; fail "check failed: ${f}"; }
+    grep -q 'E0382' <<< "${out}" && { echo "${out}" | grep -A4 'E0382'; fail "summary rejected in: ${f}"; }
+    grep '"group": "stdlib"' <<< "${out}"
+}
+
+# NAME SUMMARY: the stdlib function NAME reports exactly SUMMARY.
+expect() {
+    local rows="$1" name="$2" summary="$3" row
+    row="$(grep -F "\"name\": \"${name}\"," <<< "${rows}")"
+    [ -n "${row}" ] || fail "no standard library function named ${name}"
+    grep -qF "\"summary\": \"${summary}\"" <<< "${row}" || { echo "${row}"; fail "${name}: expected summary ${summary}"; }
+    grep -qF '"stamp": "foreign"' <<< "${row}" || { echo "${row}"; fail "${name}: expected a foreign stub"; }
+}
+
+count_declared() {
+    grep -v '"summary": "none"' <<< "$1" | grep -c '"stamp": "foreign"'
+}
+
+rows="$(report "${TESTS}/integration/borrow_stdlib/all_modules.iron")" || { echo "${rows}"; exit 1; }
+expect "${rows}" "__Array.map"                "self>result, f>result"
+expect "${rows}" "__Array.filter"             "self>result"
+expect "${rows}" "__Array.reduce"             "self>result, init>result, f>result"
+expect "${rows}" "Channel.send"           "value>self"
+expect "${rows}" "Channel.recv"           "self>result"
+expect "${rows}" "Mutex.new"              "value>result"
+expect "${rows}" "Mutex.lock"             "self>result, result>self"
+expect "${rows}" "MutexGuard.get"         "self>result"
+expect "${rows}" "MutexGuard.set"         "value>self, replaces(value>self)"
+expect "${rows}" "RWLock.read"            "self>result"
+expect "${rows}" "RWLock.write"           "self>result, result>self"
+expect "${rows}" "Box.unwrap"             "&self>result"
+expect "${rows}" "RawPtr.of"              "&x>result"
+expect "${rows}" "Arena.reset"            "resets(self)"
+expect "${rows}" "Arena.restore"          "resets(point)"
+expect "${rows}" "JsonNative.own_array"   "values>result, restructures(values)"
+expect "${rows}" "JsonNative.own_object"  "keys>result, restructures(keys), values>result, restructures(values)"
+expect "${rows}" "JsonNative.take_object" "keys>result, restructures(keys), values>result, restructures(values)"
+expect "${rows}" "JsonNative.small_object" "k1>result, v1>result, k2>result, v2>result"
+# The default is reported as such.
+expect "${rows}" "JsonNative.number_pair" "none"
+expect "${rows}" "Arena.save"             "none"
+expect "${rows}" "Channel.new"            "none"
+n="$(count_declared "${rows}")"
+[ "${n}" -eq "${DECLARED_ALL}" ] || {
+    grep -v '"summary": "none"' <<< "${rows}" | grep '"stamp": "foreign"'
+    fail "${n} standard library stubs declare a summary, expected ${DECLARED_ALL}"
+}
+# With the stubs described, the library's Iron code that calls them is
+# still verified: a function that hands its list to own_array does not
+# return a borrow of it.
+bad="$(grep '"stamp": "unverified"' <<< "${rows}")"
+[ -z "${bad}" ] || { echo "${bad}"; fail "unverified standard library functions"; }
+
+rows="$(report "${TESTS}/integration/borrow_stdlib/raylib.iron")" || { echo "${rows}"; exit 1; }
+expect "${rows}" "Audio.attach_mixed_processor" "escapes(cb)"
+expect "${rows}" "AudioStream.set_callback"     "escapes(cb)"
+expect "${rows}" "AudioStream.attach_processor" "escapes(cb)"
+# The window, input and drawing calls belong to the main thread; work on
+# an image or a vector does not.
+expect "${rows}" "Window.init"      "main-thread"
+expect "${rows}" "Draw.rectangle"   "main-thread"
+expect "${rows}" "Keyboard.is_down" "main-thread"
+expect "${rows}" "Texture.load"     "main-thread"
+expect "${rows}" "Image.load"       "none"
+expect "${rows}" "Image.resize"     "none"
+expect "${rows}" "Window.get_time"  "none"
+n="$(count_declared "${rows}")"
+[ "${n}" -eq "${DECLARED_RAYLIB}" ] || {
+    grep -v '"summary": "none"' <<< "${rows}" | grep '"stamp": "foreign"'
+    fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
+}
+
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 267 declared)"

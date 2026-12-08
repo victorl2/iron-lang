@@ -1,0 +1,7 @@
+func observe(t: *Task[Int]) -> Int { return 1 }
+//iron:borrow
+func main() {
+    val t = spawn("job") { return 6 }
+    val n = await t
+    println("{n + observe(t)}")
+}

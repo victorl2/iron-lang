@@ -1,0 +1,1 @@
+error[E0381]: `Int.with_score` can reach `score`, which is not verified

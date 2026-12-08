@@ -1,0 +1,9 @@
+// A stamp is written by the compiler in the stub of a library.
+//iron:stamp verified
+object Counter {
+    val n: Int
+}
+
+func main() {
+    println("{Counter(1).n}")
+}

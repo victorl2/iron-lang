@@ -1,0 +1,11 @@
+-- B2: the same binding freed twice.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    free buf
+}

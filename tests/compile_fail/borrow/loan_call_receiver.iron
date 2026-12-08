@@ -1,0 +1,21 @@
+-- B1: a method that returns a pointer into its receiver.
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func handle() -> *var Int {
+        return &self.n
+    }
+}
+
+//iron:borrow
+func main() {
+    var outer = Counter(1)
+    var h = outer.handle()
+    {
+        var c = Counter(2)
+        h = c.handle()
+    }
+    println("{h}")
+}

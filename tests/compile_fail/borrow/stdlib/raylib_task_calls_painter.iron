@@ -1,0 +1,20 @@
+-- The requirement follows calls: `frame` must run on the main thread
+-- because it calls Draw.begin.
+import raylib
+
+func frame() {
+    Draw.begin()
+    Draw.clear(BLACK)
+    Draw.end()
+}
+
+//iron:borrow
+func main() {
+    Window.init(Int32(320), Int32(200), "tasks")
+    val t = spawn("renderer") {
+        frame()
+        return 0
+    }
+    await t
+    Window.close()
+}

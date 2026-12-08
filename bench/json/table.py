@@ -26,7 +26,7 @@ MODES = [("parse", "Parse to a tree"), ("validate", "Validation only"), ("serial
          ("small_select", "Many small documents: parse, read 3 fields"),
          ("small_serialize", "Many small documents: serialize each")]
 CORPORA = ["twitter.json", "citm_catalog.json", "canada.json", "gsoc-2018.json", "mesh.json", "numbers.json",
-           "small.ndjson"]
+           "github_events.json", "api.json", "small.ndjson", "small-repeat.ndjson"]
 
 
 def mad(xs):
@@ -83,12 +83,18 @@ def main():
             ratio = "%.2fx" % (iron / best) if iron and best else "-"
             print("| %s (%.1f MB) | %s | %s |" % (c, sizes[c] / 1e6, " | ".join(cells), ratio))
 
-    targets = [("validate", "simdjson_dom", "stage1"), ("parse_vector", "yyjson", "parse"),
-               ("parse_vector", "simdjson_dom", "parse"), ("serialize", "yyjson", "serialize")]
+    targets = [
+        ("Validate / simdjson stage 1", "validate", "simdjson_dom", "stage1"),
+        ("Eager tree / yyjson", "parse", "yyjson", "parse"),
+        ("Eager tree / simdjson DOM", "parse", "simdjson_dom", "parse"),
+        ("Tape + tree / yyjson", "parse_vector", "yyjson", "parse"),
+        ("Tape + tree / simdjson DOM", "parse_vector", "simdjson_dom", "parse"),
+        ("Serialize / yyjson", "serialize", "yyjson", "serialize"),
+    ]
     comparisons = []
     for corpus in CORPORA:
         cells = []
-        for mode, reference, ref_mode in targets:
+        for _, mode, reference, ref_mode in targets:
             iron = runs.get(("iron", mode, corpus))
             other = runs.get((reference, ref_mode, corpus))
             if iron and other:
@@ -102,8 +108,8 @@ def main():
             comparisons.append([corpus, *cells])
     if comparisons:
         print("\n**Iron release throughput relative to the reference**\n")
-        print("| Input | Validate / simdjson stage 1 | Vector tree / yyjson | Vector tree / simdjson DOM | Serialize / yyjson |")
-        print("|---|---:|---:|---:|---:|")
+        print("| Input | " + " | ".join(title for title, *_ in targets) + " |")
+        print("|---|" + "---:|" * len(targets))
         for row in comparisons:
             print("| " + " | ".join(row) + " |")
 

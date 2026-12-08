@@ -395,6 +395,7 @@ static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
     /* The arena keeps no pointers into the source text (tokens and the AST
      * copy what they keep), so the prelude buffer can go now. */
     free(source);
+    if (req && req->borrow_out) *req->borrow_out = r.borrow;
     keep_document_diags(diags, doc_file);
     /* A stdlib file opened in the editor (go to definition lands there) is
      * analyzed with a prelude that already contains it, so every

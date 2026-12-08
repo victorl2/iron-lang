@@ -1,0 +1,9 @@
+extern func getpid() -> Int32
+
+//iron:noborrow
+func running() -> Bool { return getpid() > 0 }
+
+func main() {
+    val status = running
+    println("{status()}")
+}

@@ -1,0 +1,17 @@
+-- [T].map is declared `self>result, f>result`: the list it returns carries
+-- what the elements of the receiver carry.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func firsts() -> [*P] {
+    val a = P(1)
+    val ps: [*P] = [&a]
+    return ps.map(func(p: *P) -> *P { return p })
+}
+
+func main() {
+    val got = firsts()
+    println("{got[0].hp}")
+}

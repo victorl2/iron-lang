@@ -1,0 +1,26 @@
+-- A channel that is a global is a long-lived place (#963) and a way to
+-- another thread. A pointer to a local sent on it is one bug and one
+-- report, by the thread rule (B7, E0379), not also E0378 for the global.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+val inbox = Channel[*P](4)
+
+//iron:borrow
+func feed() {
+    val x = P(3)
+    inbox.send(&x)
+}
+
+func main() {
+    val reader = spawn("reader") {
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    feed()
+    println("{await reader}")
+}

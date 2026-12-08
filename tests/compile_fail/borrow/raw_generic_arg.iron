@@ -1,0 +1,8 @@
+// B5: an unchecked pointer as the element type of a list.
+//iron:borrow
+func count(ps: [*unchecked Int]) -> Int {
+    return ps.len()
+}
+
+func main() {
+}

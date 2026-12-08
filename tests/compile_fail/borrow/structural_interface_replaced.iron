@@ -1,0 +1,36 @@
+-- B3: the lambda runs during the call and replaces the interface value whose
+-- method is running, which frees the value the method reads.
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        f()
+        self.n += 1
+        println("small {self.n}")
+    }
+}
+
+object Other impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        f()
+        println("other {self.n}")
+    }
+}
+
+//iron:borrow
+func main() {
+    var x: Act = Other(7)
+    x.act(func() {
+        x = Small(1)
+    })
+}

@@ -1,0 +1,15 @@
+-- The inner handle has been consumed in the worker that owns it.
+func peek(task: *Task[Int]) -> Bool { return true }
+
+//iron:borrow
+func probe() {
+    val outer = spawn("outer") {
+        val inner = spawn("inner") { return 1 }
+        val result = await inner
+        println("{result} {peek(inner)}")
+        return 0
+    }
+    await outer
+}
+
+func main() {}

@@ -5,13 +5,13 @@
  *
  * The parser validates the text and lowers it to a flat tape that the Iron
  * side turns into a Json tree; the writer appends encoded JSON to a growable
- * byte buffer behind an opaque handle. Neither touches compiler-generated
- * types: the tape only uses the runtime-owned list types ([Int], [Float],
- * [String]) and the writer is addressed by an Int handle. */
+ * byte buffer behind an opaque handle. The compact whole-tree writer
+ * borrows nodes of the compiler-generated DOM types. */
 
 #include <stdint.h>
 #include <stdbool.h>
 #include "runtime/iron_runtime.h"
+#include "iron_json_dom.generated.h"
 
 /* Tape opcodes. An OP_INT word is followed by the value word; OP_FLOAT,
  * OP_STR and OP_KEY take the next element of `floats` / `strs`. */
@@ -58,8 +58,11 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
                                       uint64_t *string_mask, uint64_t *atom,
                                       uint64_t *special, uint64_t *special_quotes);
 
-/* The structural scanner has already proved every byte is plain ASCII. */
+/* Copy a borrowed byte span (optionally checking for plain ASCII), or
+ * decode one complete quoted JSON token using the strict string scanner. */
 Iron_String Iron_jsonnative_ascii_string(Iron_View_uint8_t bytes);
+Iron_String Iron_jsonnative_copy_string(Iron_View_uint8_t bytes);
+Iron_String Iron_jsonnative_decoded_string(Iron_View_uint8_t bytes, bool *ok);
 
 /* Correctly rounded binary64 bits for an exact, nonzero significand of
  * at most 19 digits. Zero requests the general decimal conversion path. */
@@ -76,6 +79,16 @@ Iron_String Iron_jsonnative_quote(Iron_String s);
 Iron_String Iron_jsonnative_format_float(double f);
 
 /* ── Writer ───────────────────────────────────────────────────────────── */
+/* Move owned lists into containers with stack-bounded child finalization. */
+Iron_Json Iron_jsonnative_small_object(bool two, Iron_String *k1, Iron_Json *v1, Iron_String *k2, Iron_Json *v2);
+Iron_JsonObject *Iron_jsonnative_take_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values,
+                                            int64_t count, bool more);
+Iron_Json Iron_jsonnative_number_pair(int64_t k1, uint64_t a, int64_t k2, uint64_t b);
+Iron_Json Iron_jsonnative_own_array(Iron_List_Iron_Json *values);
+Iron_Json Iron_jsonnative_own_object(Iron_List_Iron_String *keys, Iron_List_Iron_Json *values);
+
+/* A valid compact string, or an empty sentinel to use the Iron traversal. */
+Iron_String Iron_jsonnative_compact_tree(Iron_Json tree);
 int64_t     Iron_jsonnative_w_new(int64_t indent);
 void        Iron_jsonnative_w_free(int64_t h);
 void        Iron_jsonnative_w_begin_object(int64_t h);

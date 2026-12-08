@@ -89,7 +89,7 @@ def main():
             "xs": "[1, 2, 3]", "color": "Green", "nm": 'Line {tag = "seg"}',
             "gb": "Box2[Int] {item = 99}", "r": "rc Point {x = 8, y = 9} (strong=2, weak=1)",
             "r2": "rc Point {x = 8, y = 9} (strong=2, weak=1)", "alias": "62", "q": "17",
-            "rem": "5", "hp": "Point {x = 11, y = 12}", "js": 'Json {"id": 7, "tags": ["a"]}',
+            "rem": "5", "hp": "Point {x = 11, y = 12}", "js": 'Json {"id": 7, "tags": ["a", "é", "abcdefghijklmnopqrstuvwxyz"]}',
             "jw": 'JsonWriter "{\\"visits\\":3"'}
     for n, w in want.items():
         check(val(n) == w, "%s shows %r, want %r" % (n, val(n), w))

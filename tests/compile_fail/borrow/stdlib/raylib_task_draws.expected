@@ -1,0 +1,1 @@
+error[E0380]: task `painter` calls `Draw.rectangle`, which must run on the main thread

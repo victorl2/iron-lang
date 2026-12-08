@@ -22,6 +22,10 @@
  * IRON_ERR_NET_* / IRON_ERR_TLS_* / IRON_ERR_MYSQL_* codes.
  */
 
+/* The bundled archive's private helpers share this translation unit. */
+#ifndef IRON_BUILDING_ARCHIVE
+#define IRON_BUILDING_ARCHIVE
+#endif
 #include "iron_mysql.h"
 #include "iron_net.h"
 #include "iron_tls.h"
@@ -230,6 +234,11 @@ static void rd_skip(Rd *r, size_t k) { if (rd_need(r, k)) r->i += k; }
  * transport, including its precompiled runtime bundle. */
 static int64_t Iron_mysql_kernel_read_length(Iron_View_uint8_t data, int64_t start,
                                               uint64_t *value);
+static bool Iron_mysql_kernel_text_row(Iron_View_uint8_t data, uint32_t base,
+                                       Iron_View_uint32_t cells);
+static int64_t Iron_mysql_kernel_escape(Iron_View_uint8_t data, Iron_View_uint8_t out,
+                                        bool no_backslash);
+static int64_t Iron_mysql_kernel_escape_extra(Iron_View_uint8_t data, bool no_backslash);
 
 /* Length-encoded integer. *is_null is set for 0xfb. */
 static uint64_t rd_lenenc(Rd *r, int *is_null) {
@@ -1855,26 +1864,15 @@ static int64_t binary_value_len(uint8_t type, const uint8_t *p, size_t n, size_t
  * and each value is indexed by offset and length. */
 static int store_row(MySet *s, const uint8_t *p, size_t n, int binary) {
     if (!set_grow_rows(s)) return IRON_ERR_MYSQL_NO_MEMORY;
-    if (s->data.len > (size_t)UINT32_MAX - n) return IRON_ERR_MYSQL_RESULT_TOO_LARGE;
+    if (n > UINT32_MAX - s->data.len) return IRON_ERR_MYSQL_RESULT_TOO_LARGE;
     size_t base = s->data.len;
     if (!set_data_put(s, p, n)) return IRON_ERR_MYSQL_NO_MEMORY;
     uint32_t *cell = s->cells + (size_t)s->nrows * s->ncols * 2;
     if (!binary) {
-        Rd r = { p, n, 0, 0 };
-        for (uint32_t i = 0; i < s->ncols; i++) {
-            if (r.i < n && p[r.i] == 0xfb) {
-                r.i++;
-                cell[2 * i] = 0;
-                cell[2 * i + 1] = CELL_NULL;
-                continue;
-            }
-            size_t len;
-            const uint8_t *v = rd_lenstr(&r, &len);
-            if (r.bad) return IRON_ERR_MYSQL_PROTOCOL;
-            cell[2 * i] = (uint32_t)(base + (size_t)(v - p));
-            cell[2 * i + 1] = (uint32_t)len;
-        }
-        if (r.i != n) return IRON_ERR_MYSQL_PROTOCOL;
+        Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)n};
+        Iron_View_uint32_t cells = {cell, (int64_t)s->ncols * 2};
+        if (!Iron_mysql_kernel_text_row(data, (uint32_t)base, cells))
+            return IRON_ERR_MYSQL_PROTOCOL;
     } else {
         size_t bitmap = (s->ncols + 7 + 2) / 8;
         if (n < 1 + bitmap || p[0] != 0x00) return IRON_ERR_MYSQL_PROTOCOL;
@@ -2799,40 +2797,29 @@ static Iron_String cell_text(const Cell *c) {
 
 size_t iron_mysql_escape_bytes(char *out, const char *in, size_t len,
                                bool no_backslash_escapes) {
-    size_t o = 0;
-    for (size_t i = 0; i < len; i++) {
-        char ch = in[i];
-        if (no_backslash_escapes) {
-            if (ch == '\'') out[o++] = '\'';
-            out[o++] = ch;
-            continue;
-        }
-        char esc = 0;
-        switch (ch) {
-            case '\0': esc = '0'; break;
-            case '\n': esc = 'n'; break;
-            case '\r': esc = 'r'; break;
-            case '\\': esc = '\\'; break;
-            case '\'': esc = '\''; break;
-            case '"': esc = '"'; break;
-            case '\032': esc = 'Z'; break;
-        }
-        if (esc) { out[o++] = '\\'; out[o++] = esc; }
-        else out[o++] = ch;
-    }
-    out[o] = '\0';
-    return o;
+    if (len > INT64_MAX / 2) { out[0] = '\0'; return 0; }
+    Iron_View_uint8_t data = {(uint8_t *)in, (int64_t)len};
+    Iron_View_uint8_t dest = {(uint8_t *)out, (int64_t)len * 2};
+    size_t written = (size_t)Iron_mysql_kernel_escape(data, dest, no_backslash_escapes);
+    out[written] = '\0';
+    return written;
 }
 
 static Iron_String escape_string(Iron_String s, int no_backslash) {
     size_t len = iron_string_byte_len(&s);
-    char stack[256];
-    stack[0] = '\0';
-    char *buf = len * 2 + 1 <= sizeof(stack) ? stack : (char *)malloc(len * 2 + 1);
-    if (!buf) return str_of("", 0);
-    size_t n = iron_mysql_escape_bytes(buf, iron_string_cstr(&s), len, no_backslash != 0);
-    Iron_String out = str_of(buf, n);
-    if (buf != stack) free(buf);
+    Iron_View_uint8_t data = {(uint8_t *)iron_string_cstr(&s), (int64_t)len};
+    size_t extra = (size_t)Iron_mysql_kernel_escape_extra(data, no_backslash != 0);
+    if (extra == 0) {
+        iron_string_retain(&s);
+        return s;
+    }
+    if (extra > UINT32_MAX - len) return str_of("", 0);
+    Iron_String out;
+    char *bytes;
+    iron_string_alloc_bytes(&out, len + extra, &bytes);
+    Iron_View_uint8_t dest = {(uint8_t *)bytes, (int64_t)(len + extra)};
+    size_t written = (size_t)Iron_mysql_kernel_escape(data, dest, no_backslash != 0);
+    iron_string_seal_bytes(&out, written);
     return out;
 }
 

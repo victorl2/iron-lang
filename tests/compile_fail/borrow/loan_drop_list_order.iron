@@ -1,0 +1,29 @@
+-- B1: a list of values with a `drop` block, declared before what its
+-- elements point to: the elements are dropped after that local is gone.
+object Cnt {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+object Guard {
+    var c: ?*Cnt
+    init() {
+        self.c = null
+    }
+    drop {
+        val q = self.c
+        if q != null {
+            println("sees {q.n}")
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    var gs: [Guard] = []
+    gs.push(Guard())
+    var c = Cnt(4)
+    gs[0].c = &c
+    println("end")
+}

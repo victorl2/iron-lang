@@ -1,0 +1,1 @@
+error[E0381]: the compiler runs `Pt.equals` for a value used here, and it can reach `bad_read`, which is not verified

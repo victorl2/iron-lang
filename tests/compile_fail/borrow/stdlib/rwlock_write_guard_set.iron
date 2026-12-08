@@ -1,0 +1,18 @@
+-- RWWriteGuard.set is declared `value>self`: the value is kept, and the
+-- guard hands it back.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val first = P(1)
+    val l = RWLock(&first)
+    val g = l.write()
+    {
+        val inner = P(8)
+        g.set(&inner)
+    }
+    val back: *P = g.get()
+    println("{back.hp}")
+}

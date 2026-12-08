@@ -1,0 +1,18 @@
+-- B3: replacing the object that owns the iterated list destroys the list.
+object Bag {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+}
+
+//iron:borrow
+func main() {
+    var b = Bag()
+    var total = 0
+    for x in b.xs {
+        total += x
+        b = Bag()
+    }
+    println("{total}")
+}

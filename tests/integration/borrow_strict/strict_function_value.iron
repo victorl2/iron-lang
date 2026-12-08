@@ -1,0 +1,37 @@
+-- Strict: a call through a function value may be to any function whose
+-- value is taken.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub func good() -> Int {
+    return 1
+}
+
+pub func via_bad() -> Int {
+    return bad_read() + 1
+}
+
+//iron:noborrow
+pub func reviewed() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+-- @file: src/main.iron
+func apply(g: func() -> Int) -> Int {
+    return g()
+}
+
+func main() {
+    println("{apply(bad_read)}")
+}

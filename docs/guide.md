@@ -79,6 +79,7 @@ version     = "0.1.0"
 type        = "bin"             # "bin" (default) or "lib"
 description = "A cool project"  # optional
 iron        = ">= 4.6.0-alpha"  # optional compiler version constraint
+borrow_check = "off"            # optional: "off" (default), "on" or "strict"
 ```
 
 | Field | Required | Meaning |
@@ -88,6 +89,7 @@ iron        = ">= 4.6.0-alpha"  # optional compiler version constraint
 | `type` | no | `"bin"` (default) or `"lib"` |
 | `description` | no | A short description |
 | `iron` | no | A Cargo-style semver constraint on the compiler, checked by `iron build` and `iron run` |
+| `borrow_check` | no | The package's default for the borrow checker: `"off"` (default), `"on"` or `"strict"`. See the [borrow checking guide](borrow-checking.md) |
 
 An optional `[fmt]` table configures the formatter (`indent_width`,
 default 4, `line_width`, `use_tabs`), and a `[web]` table configures the
@@ -352,6 +354,14 @@ $ iron check
 
 Type-checks the project, vendored code included, without producing a
 binary.
+
+`iron check --report-borrow` also prints what the borrow checker found for
+each function: `verified`, `vouched`, `unverified` or `foreign`. It works
+whether the checker is on or off, so it is the way to see what turning it
+on would report. `--borrow-check` and `--no-borrow-check` replace the
+manifest's `borrow_check` for one invocation; `iron build`, `run` and
+`test` accept them too. The [borrow checking guide](borrow-checking.md)
+walks through adopting it.
 
 ### iron test
 

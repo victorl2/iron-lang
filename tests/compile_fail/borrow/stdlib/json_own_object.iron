@@ -1,0 +1,14 @@
+-- JsonNative.own_object is declared `keys>result, values>result,
+-- restructures(keys), restructures(values)`: it takes both lists' elements
+-- away.
+import json
+
+//iron:borrow
+func main() {
+    var keys: [String] = ["a", "b"]
+    var values: [Json] = [Json.int(1), Json.int(2)]
+    for key in keys {
+        val taken = JsonNative.own_object(keys, values)
+        println("{key}")
+    }
+}

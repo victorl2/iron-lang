@@ -80,6 +80,54 @@ static void test_escape_both_modes(void) {
     iron_string_release(&q);
 }
 
+static void test_escape_vector_blocks_and_tails(void) {
+    const uint8_t special[] = {0, 10, 13, 26, 34, 39, 92};
+    const uint8_t escapes[] = {'0', 'n', 'r', 'Z', '"', 39, 92};
+    uint8_t in[304], out[2 * sizeof(in) + 2], expected[2 * sizeof(in) + 1];
+    for (size_t offset = 0; offset < 16; offset++) {
+        memset(in, 'a', sizeof(in));
+        for (size_t i = 0; i < 256; i++) in[16 + offset + i] = (uint8_t)i;
+        size_t len = 288 + offset;
+        for (int quoted = 0; quoted <= 1; quoted++) {
+            size_t n = 0;
+            for (size_t i = 0; i < len; i++) {
+                uint8_t c = in[i];
+                const uint8_t *match = memchr(special, c, sizeof(special));
+                if (!quoted && match) {
+                    expected[n++] = 92;
+                    expected[n++] = escapes[match - special];
+                } else {
+                    if (quoted && c == 39) expected[n++] = 39;
+                    expected[n++] = c;
+                }
+            }
+            expected[n] = 0;
+            memset(out, 0xa5, sizeof(out));
+            TEST_ASSERT_EQUAL_size_t(n, iron_mysql_escape_bytes(
+                (char *)out, (const char *)in, len, quoted != 0));
+            TEST_ASSERT_EQUAL_MEMORY(expected, out, n + 1);
+            TEST_ASSERT_EQUAL_UINT8(0xa5, out[n + 1]);
+            if (!quoted) {
+                Iron_String source = iron_string_from_cstr((const char *)in, len);
+                Iron_String value = Iron_mysqlnative_escape(0, source);
+                iron_string_release(&source);
+                TEST_ASSERT_EQUAL_size_t(n, iron_string_byte_len(&value));
+                TEST_ASSERT_EQUAL_MEMORY(expected, iron_string_cstr(&value), n + 1);
+                iron_string_release(&value);
+            }
+        }
+    }
+}
+
+static void test_escape_retains_unchanged_input(void) {
+    const char *plain = "0123456789abcdef0123456789abcdefX";
+    Iron_String input = S(plain);
+    Iron_String escaped = Iron_mysqlnative_escape(0, input);
+    iron_string_release(&input);
+    TEST_ASSERT_TRUE(str_eq(escaped, plain));
+    iron_string_release(&escaped);
+}
+
 static void config_release(Iron_MysqlConfig *c) {
     iron_string_release(&c->host);
     iron_string_release(&c->user);
@@ -725,6 +773,8 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_scrambles_match_reference_vectors);
     RUN_TEST(test_escape_both_modes);
+    RUN_TEST(test_escape_vector_blocks_and_tails);
+    RUN_TEST(test_escape_retains_unchanged_input);
     RUN_TEST(test_parse_url);
     RUN_TEST(test_format_values);
     RUN_TEST(test_zero_handles_are_closed_objects);

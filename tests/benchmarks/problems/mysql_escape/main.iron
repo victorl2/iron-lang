@@ -1,0 +1,21 @@
+import mysql
+import os
+import time
+
+func main() {
+    val part = "0123456789abcdef"
+    val plain = part.repeat(32)
+    val mixed = ("customer's note\n" + part.repeat(3)).repeat(8)
+    val expected = ("customer\\'s note\\n" + part.repeat(3)).repeat(8)
+    var total = 0
+    val start = Time.now_ns()
+    for i in range(4096) {
+        val a = Mysql.escape(plain)
+        val b = Mysql.escape(mixed)
+        if a != plain or b != expected { OS.exit(1) }
+        total += a.byte_len() + b.byte_len()
+    }
+    val elapsed = Time.now_ns() - start
+    println("Test 1: {total} (expected 4259840)")
+    println("Total time: {elapsed} ns")
+}

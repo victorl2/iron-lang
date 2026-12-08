@@ -1,0 +1,30 @@
+-- B1: the same store made by a callee: it keeps one argument in what the
+-- other points to, and that is storage of this function's caller.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+func keep(h: *var Hub, p: ?*P) {
+    h.p = p
+}
+
+//iron:borrow
+func fill_hub(h: *var Hub) {
+    val x = P(1)
+    keep(h, &x)
+}
+
+func main() {
+    var hub = Hub()
+    fill_hub(&hub)
+}

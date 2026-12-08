@@ -1,0 +1,12 @@
+var items: [Int] = [4, 5]
+func append(x: Int) { items.push(x) }
+func invoke(f: func()) { f() }
+//iron:borrow
+func main() {
+    var visited = 0
+    for x in items {
+        visited += 1
+        if x == 4 { invoke(func() { append(6) }) }
+    }
+    println("{visited} {items.len()}")
+}

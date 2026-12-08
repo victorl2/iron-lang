@@ -691,6 +691,18 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_VIEW_SOURCE           370   /* the source of a live view is resized, reassigned, taken or passed to a var parameter, or is not borrowable (a temporary, a list behind a pointer) */
 #define IRON_ERR_SIMD_SHAPE            371   /* unsupported vector lane type or count */
 #define IRON_ERR_SIMD_CONDITION        372   /* mask used as a scalar condition */
+#define IRON_ERR_BORROW_CONFIG         373   /* `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` value that is not off, on or strict */
+/* Borrow-checker rules (docs/plans/2026-12-05-borrow-checker-design.md):
+ * numbers reserved, emitted as each rule lands. */
+#define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `RawPtr`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */
+#define IRON_ERR_BORROW_CONSUMED          375   /* B2: use of a binding after it was freed, moved or awaited */
+#define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone, or stored in storage of the caller that outlives it */
+#define IRON_ERR_BORROW_STRUCTURAL        377   /* B3: a list changed, directly or by a called function, while a `for` loop over it runs or a call holds a pointer to one of its elements; a pointer into a nullable used after it may be null */
+#define IRON_ERR_BORROW_LONG_LIVED        378   /* B4: a value that borrows from a local stored in a global or an `rc` object, or passed to a function that keeps it in one */
+#define IRON_ERR_BORROW_NOT_SENDABLE      379   /* B7: a task captures, or a channel is sent, a value that is not sendable; a captured `var` written while the other thread may use it */
+#define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
+#define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
+#define IRON_ERR_BORROW_SUMMARY           382   /* a malformed `//iron:summary`, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */

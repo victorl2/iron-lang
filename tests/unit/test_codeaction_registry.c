@@ -84,11 +84,11 @@ static void test_lookup_unknown_code_returns_null(void) {
 
 static void test_table_sorted_asc_by_code(void) {
     /* Sort order by NUMERIC value:
-     *   176, 200, 238, 239, 262, 264, 292, 293, 296, 606, 611, 612, 613, 820
+     *   176, 200, 238, 239, 262, 264, 292, 293, 296, 374, 606, 611, 612, 613, 820
      * The strict ASC invariant is checked unconditionally. */
     size_t n = ilsp_quickfix_table_size;
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(14, n,
-        "ilsp_quickfix_table_size must be 14");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(15, n,
+        "ilsp_quickfix_table_size must be 15");
     for (size_t i = 1; i < n; i++) {
         TEST_ASSERT_TRUE_MESSAGE(
             ilsp_quickfix_table[i - 1].code < ilsp_quickfix_table[i].code,
@@ -103,11 +103,12 @@ static void test_table_sorted_asc_by_code(void) {
     TEST_ASSERT_EQUAL_INT(IRON_ERR_TYPE_MISMATCH_LITERAL,    ilsp_quickfix_table[6].code);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_MISSING_RETURN,           ilsp_quickfix_table[7].code);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_PTR_AMP_ON_RC,            ilsp_quickfix_table[8].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_FORGOTTEN_FREE,          ilsp_quickfix_table[9].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_IMPORT,           ilsp_quickfix_table[10].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_REDUNDANT_CAST,          ilsp_quickfix_table[11].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_VAR,              ilsp_quickfix_table[12].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_READONLY_MEMORY,          ilsp_quickfix_table[13].code);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_RAW_MEMORY,        ilsp_quickfix_table[9].code);
+    TEST_ASSERT_EQUAL_INT(IRON_WARN_FORGOTTEN_FREE,          ilsp_quickfix_table[10].code);
+    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_IMPORT,           ilsp_quickfix_table[11].code);
+    TEST_ASSERT_EQUAL_INT(IRON_WARN_REDUNDANT_CAST,          ilsp_quickfix_table[12].code);
+    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_VAR,              ilsp_quickfix_table[13].code);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_READONLY_MEMORY,          ilsp_quickfix_table[14].code);
     TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_missing_val_var,
                             ilsp_quickfix_table[0].handler);
     TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_write_self,
@@ -121,11 +122,11 @@ static void test_table_sorted_asc_by_code(void) {
     TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_amp_on_rc,
                             ilsp_quickfix_table[8].handler);
     TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_forgotten_free,
-                            ilsp_quickfix_table[9].handler);
+                            ilsp_quickfix_table[10].handler);
     TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_unused_var_alloc,
-                            ilsp_quickfix_table[12].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_memory,
                             ilsp_quickfix_table[13].handler);
+    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_memory,
+                            ilsp_quickfix_table[14].handler);
 }
 
 /* ── Shared fixture helpers ───────────────────────────────────────── */

@@ -1,0 +1,40 @@
+-- B1: the function that leaves the stale element pointer is two calls
+-- away, and the receiver is what holds it.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *var Int {
+        return &self.x
+    }
+}
+
+object Team {
+    var members: [P]
+    var best: ?*Int
+    init() {
+        self.members = [P(1), P(2)]
+        self.best = null
+    }
+    func choose() {
+        self.best = self.members[1].handle()
+    }
+    func show() {
+        val q = self.best
+        if q != null {
+            println("{q}")
+        }
+    }
+}
+
+func relay(t: *var Team) {
+    t.choose()
+}
+
+//iron:borrow
+func main() {
+    var t = Team()
+    relay(&t)
+    t.show()
+}

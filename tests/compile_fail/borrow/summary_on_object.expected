@@ -1,0 +1,1 @@
+error[E0382]: `//iron:summary` applies to a function or method with no Iron body

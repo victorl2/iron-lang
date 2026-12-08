@@ -1,0 +1,27 @@
+-- B7: a task calls a function that grows a global through a method of its
+-- type.
+object Registry {
+    var names: [String]
+    init() {
+        self.names = []
+    }
+    func add(name: String) {
+        self.names.push(name)
+    }
+}
+
+var registry = Registry()
+
+func register(name: String) {
+    registry.add(name)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        register("a")
+        return 0
+    }
+    register("b")
+    await t
+}

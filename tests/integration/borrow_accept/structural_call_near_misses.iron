@@ -1,0 +1,105 @@
+-- B3 through calls: functions that change lists, called where no loop and
+-- no element pointer is on the list they change.
+var queue: [Int] = [1, 2, 3]
+
+func enqueue(x: Int) {
+    queue.push(x)
+}
+
+object Sack {
+    var xs: [Int]
+    var ys: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+        self.ys = []
+    }
+    func wipe() {
+        self.xs.clear()
+    }
+    func note(x: Int) {
+        self.ys.push(x)
+    }
+    -- Another list of the same object.
+    func copy_over() {
+        for x in self.xs {
+            self.note(x)
+        }
+        self.wipe()
+    }
+}
+
+func grow(var xs: [Int]) {
+    xs.push(0)
+}
+
+func total(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs {
+        n += x
+    }
+    return n
+}
+
+func empty(s: *var Sack) {
+    s.wipe()
+}
+
+func bump(var x: Int, s: *var Sack) {
+    s.note(x)
+    x += 1
+}
+
+object Names {
+    val all: rc [String]
+    init(all: rc [String]) {
+        self.all = all
+    }
+    func add(name: String) {
+        self.all.push(name)
+    }
+}
+
+-- A list the function made itself is nobody else's.
+func fresh() -> Int {
+    val mine: rc [Int] = rc [1]
+    mine.push(2)
+    return mine.len()
+}
+
+func main() {
+    var s = Sack()
+    var t = Sack()
+    s.copy_over()
+    s.note(1)
+    for x in s.ys {
+        -- The same list of another object, and a list passed by value.
+        t.wipe()
+        empty(&t)
+        grow(s.xs)
+        println("{x} {total(s.ys)}")
+    }
+    -- A loop over a copy, and over another list than the one that grows.
+    for x in queue.copy() {
+        enqueue(x)
+    }
+    var xs = [1, 2, 3]
+    for x in xs {
+        enqueue(x)
+    }
+    grow(xs)
+    -- The callee changes another list of the object than the element's.
+    bump(s.xs[0], &s)
+    -- Two `rc` lists.
+    val r: rc [Int] = rc [1, 2, 3]
+    val other: rc [Int] = rc [4]
+    for x in r {
+        other.push(x)
+    }
+    -- A shared list of another element type, and a list the callee owns.
+    var names = Names(rc ["a"])
+    for x in r {
+        names.add("{x}")
+        println("{fresh()}")
+    }
+    println("{queue.len()} {xs.len()} {s.ys.len()} {other.len()}")
+}

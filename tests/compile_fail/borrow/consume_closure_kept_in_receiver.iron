@@ -1,0 +1,27 @@
+-- B2: a method keeps the lambda it is given in its receiver, which is used
+-- again after the value the lambda uses was freed.
+object Buffer {
+    val id: Int
+}
+object Hub {
+    var cb: func() -> Int
+    init() {
+        self.cb = func() -> Int {
+            return 0
+        }
+    }
+    func on(f: func() -> Int) {
+        self.cb = f
+    }
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(5)
+    var hub = Hub()
+    hub.on(func() -> Int {
+        return buf.id
+    })
+    free buf
+    println("{hub.cb()}")
+}

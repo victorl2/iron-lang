@@ -40,4 +40,5 @@
 -- because `RawPtr.of` IS the address-producer). The address remains valid
 -- only while `x`'s storage is live; after-scope use is UB (UNCHECKED-LAYOUT
 -- §4). The receiver-form `x.raw_ptr()` is NOT provided — call `RawPtr.of(x)`.
+//iron:summary &x>result
 func RawPtr.of[T](x: T) -> RawPtr {}

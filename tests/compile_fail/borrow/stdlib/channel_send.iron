@@ -1,0 +1,15 @@
+-- Channel.send is declared `value>self`: the channel keeps what is sent.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val ch = Channel[*P](1)
+    {
+        val inner = P(8)
+        ch.send(&inner)
+    }
+    val back: *P = ch.recv()
+    println("{back.hp}")
+}

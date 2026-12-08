@@ -1,0 +1,29 @@
+-- B7: a task calls a function that hands a pointer to a global to a
+-- function which assigns a field through it.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+var counter = Counter()
+
+func bump(c: *var Counter) {
+    c.n = c.n + 1
+}
+
+func tick() {
+    bump(&counter)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        tick()
+        return 0
+    }
+    tick()
+    await t
+    println("{counter.n}")
+}

@@ -1,7 +1,30 @@
+import simd
+
+// Entry l contains bit h when (h << 4) | l is tchar. The high-nibble
+// table selects that bit and maps control and non-ASCII bytes to zero.
+val HTTP_TCHAR_LOW: [UInt8; 16] = [232, 252, 248, 252, 252, 252, 252, 252,
+                                    248, 248, 244, 84, 208, 84, 244, 112]
+val HTTP_TCHAR_HIGH: [UInt8; 16] = [0, 0, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0]
+
 // Return the byte offset of the header delimiter, or -1. A partial
 // delimiter at the end is left to the transport's next read.
 pub func http_kernel_head_end(data: Bytes) -> Int {
     var i = 0
+    while data.len() - i >= 16 {
+        val bytes = U8x16.load(data, i)
+        val cr = (bytes == 13).bits()
+        if cr != 0 {
+            val pairs = cr & ((bytes == 10).bits() >> 1)
+            val ends = pairs & (pairs >> 2)
+            if ends != 0 { return i + ends.trailing_zeros() }
+            // Revisit only candidates whose four bytes straddle the block.
+            if (cr & 0xe000) != 0 {
+                i += 13
+                continue
+            }
+        }
+        i += 16
+    }
     while i + 3 < data.len() {
         if data[i] == 13 and data[i+1] == 10 and data[i+2] == 13 and data[i+3] == 10 { return i }
         i += 1
@@ -11,11 +34,38 @@ pub func http_kernel_head_end(data: Bytes) -> Int {
 
 pub func http_kernel_line_end(data: Bytes, start: Int) -> Int {
     var i = start
+    while data.len() - i >= 16 {
+        val bytes = U8x16.load(data, i)
+        val cr = (bytes == 13).bits()
+        if cr != 0 {
+            val ends = cr & ((bytes == 10).bits() >> 1)
+            if ends != 0 { return i + ends.trailing_zeros() }
+            if (cr & 0x8000) != 0 {
+                i += 15
+                continue
+            }
+        }
+        i += 16
+    }
     while i + 1 < data.len() {
         if data[i] == 13 and data[i+1] == 10 { return i }
         i += 1
     }
     return -1
+}
+
+// Find a field colon or a request-line space. The view ends at the line
+// boundary, and its length is the sentinel for an absent separator.
+pub func http_kernel_find_byte(data: Bytes, start: Int, needle: UInt8) -> Int {
+    var p = start
+    val wanted = U8x16.splat(needle)
+    while data.len() - p >= 16 {
+        val hits = U8x16.load(data, p) == wanted
+        if hits.any() { return p + hits.bits().trailing_zeros() }
+        p += 16
+    }
+    while p < data.len() and data[p] != needle { p += 1 }
+    return p
 }
 
 // RFC 9110 tchar, including the punctuation allowed in extension methods.
@@ -27,27 +77,51 @@ pub func http_kernel_tchar(c: UInt8) -> Bool {
            c == 124 or c == 126
 }
 
+// A value may contain horizontal tabs, visible ASCII and obs-text.
+// CR ends a field; every other control byte causes its caller to reject it.
+func http_kernel_value_end(data: Bytes, start: Int) -> Int {
+    var p = start
+    while data.len() - p >= 16 {
+        val bytes = U8x16.load(data, p)
+        val stops = ((bytes < 32) & (bytes != 9)) | (bytes == 127)
+        if stops.any() { return p + stops.bits().trailing_zeros() }
+        p += 16
+    }
+    while p < data.len() {
+        val c = data[p]
+        if c == 127 or (c < 32 and c != 9) { break }
+        p += 1
+    }
+    return p
+}
+
 pub func http_kernel_version(data: Bytes, at: Int) -> Int {
     if at < 0 or data.len() - at < 8 { return 0 }
-    if data[at] != 72 or data[at+1] != 84 or data[at+2] != 84 or
-       data[at+3] != 80 or data[at+4] != 47 or data[at+5] != 49 or
-       data[at+6] != 46 { return 0 }
-    if data[at+7] == 48 { return 10 }
-    if data[at+7] == 49 { return 11 }
+    val word = data.load_u64_le_or(at, 0)
+    if word == 0x302e312f50545448 { return 10 } // HTTP/1.0
+    if word == 0x312e312f50545448 { return 11 } // HTTP/1.1
     return 0
 }
 
 pub func http_kernel_request_line(line: Bytes, var method_end: Int, var target_end: Int) -> Int {
+    if line.len() < 12 { return 0 }
     var p = 0
-    while p < line.len() and line[p] != 32 {
-        if not http_kernel_tchar(line[p]) { return 0 }
-        p += 1
+    val word = line.load_u64_le_or(0, 0)
+    val first_four = word & 0xffffffff
+    val first_five = word & 0xffffffffff
+    if first_four == 0x20544547 or first_four == 0x20545550 { p = 3 } // GET or PUT and space
+    elif first_five == 0x2054534f50 or first_five == 0x2044414548 { p = 4 } // POST or HEAD and space
+    else {
+        while p < line.len() and line[p] != 32 {
+            if not http_kernel_tchar(line[p]) { return 0 }
+            p += 1
+        }
     }
     if p == 0 or p >= line.len() { return 0 }
     method_end = p
     p += 1
     val start = p
-    while p < line.len() and line[p] != 32 { p += 1 }
+    p = http_kernel_find_byte(line, p, 32)
     if start == p or line.len() - p != 9 { return 0 }
     target_end = p
     return http_kernel_version(line, p + 1)
@@ -64,10 +138,7 @@ pub func http_kernel_status_line(line: Bytes, var status: Int) -> Int {
         code = code * 10 + digit
     }
     if code < 100 or code > 599 { return 0 }
-    for i in range(line.len() - 13) {
-        val c = line[i + 13]
-        if (c < 32 and c != 9) or c == 127 { return 0 }
-    }
+    if http_kernel_value_end(line, 13) != line.len() { return 0 }
     status = code
     return version
 }
@@ -76,12 +147,24 @@ pub func http_kernel_status_line(line: Bytes, var status: Int) -> Int {
 // count (two also represents duplicates) and the trimmed first value's
 // length. A parsed header block excludes the final CRLF, while raw
 // headers supplied to the public writing API may include it.
+//iron:multiversion=x86-64-v2,x86-64-v3
 pub func http_kernel_headers(data: Bytes, trailing_crlf: Bool, var host_len: Int) -> Int {
     var pos = 0
     var hosts = 0
     host_len = 0
+    val low = U8x16.load(HTTP_TCHAR_LOW.view(), 0)
+    val high = U8x16.load(HTTP_TCHAR_HIGH.view(), 0)
     while pos < data.len() {
         val name = pos
+        while data.len() - pos >= 16 {
+            val bytes = U8x16.load(data, pos)
+            val stop = (low.lookup(bytes) & high.lookup(bytes >> 4)) == 0
+            if stop.any() {
+                pos += stop.bits().trailing_zeros()
+                break
+            }
+            pos += 16
+        }
         while pos < data.len() and http_kernel_tchar(data[pos]) { pos += 1 }
         if pos == name or pos == data.len() or data[pos] != 58 { return -1 }
         val host = pos - name == 4 and (data[name] | 32) == 104 and
@@ -89,11 +172,7 @@ pub func http_kernel_headers(data: Bytes, trailing_crlf: Bool, var host_len: Int
                    (data[name+3] | 32) == 116
         pos += 1
         val value = pos
-        while pos < data.len() and data[pos] != 13 {
-            val c = data[pos]
-            if c == 127 or (c < 32 and c != 9) { return -1 }
-            pos += 1
-        }
+        pos = http_kernel_value_end(data, pos)
         if host {
             if hosts == 0 {
                 var first = value
@@ -105,7 +184,7 @@ pub func http_kernel_headers(data: Bytes, trailing_crlf: Bool, var host_len: Int
             if hosts < 2 { hosts += 1 }
         }
         if pos < data.len() {
-            if data.len() - pos < 2 or data[pos+1] != 10 { return -1 }
+            if data.len() - pos < 2 or data[pos] != 13 or data[pos+1] != 10 { return -1 }
             pos += 2
             if pos == data.len() and not trailing_crlf { return -1 }
         }

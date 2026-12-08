@@ -10,6 +10,26 @@ func main() {
     println("{b.reduce_add()} {bytes[7]} {lanes.high()[0]} {lanes.low()[0]}")
     val shifted = (v << 1) >> U8x8.iota()
     println("{shifted[1]} {(v << 256)[0]} {v.reverse()[0]} {v.prev(2, bytes)[0]}")
+    val signed = I8x8(-128, -1, -3, 64, 32, 16, 8, 4)
+    val wide = U8x64.iota()
+    assert((wide >> 4)[63] == 3 and (wide << 3)[63] == 248, "wide uniform shifts")
+    assert((wide >> -1)[63] == 0 and (wide << 8)[63] == 0, "out-of-range unsigned count")
+    assert((signed >> 8)[0] == -1 and (signed >> -1)[3] == 0, "sign fill")
+    assert((signed >> 1)[2] == -2 and (signed << 1)[1] == -2, "shift negative lanes")
+    assert((signed << 1)[3] == -128 and (signed << -1)[2] == 0, "signed left shift")
+    for count in [-1, 0, 1, 15, 16, 31, 32, 63, 64, 65] {
+        val s16 = I16x8.splat(-32768) >> count
+        val u32 = U32x4.splat(2147483648) >> count
+        val s64 = I64x2.splat(-3) << count
+        var e16 = -1
+        var e32: UInt64 = 0
+        var e64: UInt64 = 0
+        if count >= 0 and count < 16 { e16 = -32768 >> count }
+        if count >= 0 and count < 32 { e32 = UInt64(2147483648) >> count }
+        if count >= 0 and count < 64 { e64 = (UInt64(0) - 3) << count }
+        assert(Int(s16[0]) == e16 and UInt64(u32[0]) == e32 and UInt64(s64[0]) == e64,
+               "uniform shift count across lane widths")
+    }
     println("{v.min(bytes).reduce_max()} {v.max(bytes).reduce_min()} {v.abs().reduce_or()} {v.reduce_xor()}")
     val (lo, hi) = M8x128.from_bits((UInt64(1), UInt64(8))).bits()
     println("{lo} {hi} {M8x8.from_bits(3).count()}")

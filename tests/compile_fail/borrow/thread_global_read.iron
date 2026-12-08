@@ -1,0 +1,15 @@
+-- B7: a task reads a global another function writes.
+var level = 0
+
+func set_level(n: Int) {
+    level = n
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("reader") {
+        return level
+    }
+    set_level(3)
+    println("{await t}")
+}

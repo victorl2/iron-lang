@@ -1,0 +1,40 @@
+-- B3: two functions that call each other, each changing one of the lists.
+-- Whichever is looked at first, both change both lists.
+func a(var xs: [Int], var ys: [Int], n: Int) {
+    if n > 0 {
+        b(xs, ys, n - 1)
+    }
+    xs.push(0)
+}
+
+func b(var xs: [Int], var ys: [Int], n: Int) {
+    if n > 0 {
+        a(xs, ys, n - 1)
+    }
+    ys.push(0)
+}
+
+//iron:borrow
+func over_ys() {
+    var xs = [1, 2, 3]
+    var ys = [1, 2, 3]
+    for y in ys {
+        a(xs, ys, 1)
+        println("{y}")
+    }
+}
+
+//iron:borrow
+func over_xs() {
+    var xs = [1, 2, 3]
+    var ys = [1, 2, 3]
+    for x in xs {
+        b(xs, ys, 1)
+        println("{x}")
+    }
+}
+
+func main() {
+    over_xs()
+    over_ys()
+}

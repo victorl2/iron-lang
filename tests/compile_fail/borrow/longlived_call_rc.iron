@@ -1,0 +1,26 @@
+-- B4: the callee stores one argument in the `rc` object another one is a
+-- handle to.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+func attach(h: rc Hub, p: *P) {
+    h.p = p
+}
+
+//iron:borrow
+func main() {
+    val h = rc Hub()
+    val x = P(1)
+    attach(h, &x)
+}

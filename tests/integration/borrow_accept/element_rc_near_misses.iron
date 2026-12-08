@@ -1,0 +1,222 @@
+-- Near misses of the element, `rc` object and in-use cases of B1 and B3:
+-- each is one step away from a rejected program and stays within the rules.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *var P {
+        return &self
+    }
+    func twice() -> Int {
+        return self.x * 2
+    }
+    func run(f: func()) {
+        f()
+        self.x += 1
+    }
+}
+
+object V {
+    val p: *P
+}
+
+object Hub {
+    var q: ?*P
+    var uses: Int
+    init() {
+        self.q = null
+        self.uses = 0
+    }
+}
+
+object Outer {
+    var inner: P
+    init(inner: P) {
+        self.inner = inner
+    }
+    func view() -> V {
+        return V(&self.inner)
+    }
+}
+
+object H {
+    var r: rc Outer
+    init(r: rc Outer) {
+        self.r = r
+    }
+}
+
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        f()
+        self.n += 1
+    }
+}
+
+func keep(h: *var Hub, q: *P) {
+    h.q = q
+}
+
+func count(h: *var Hub, q: *P) {
+    h.uses += q.x
+}
+
+func read(q: *P) -> Int {
+    return q.x
+}
+
+func peek(q: *P, h: *var H) -> Int {
+    return q.x + h.r.inner.x
+}
+
+func swap(h: *var H) {
+    h.r = rc Outer(P(9))
+}
+
+object Team {
+    var members: [P]
+    var best: ?*P
+    init() {
+        self.members = [P(1), P(2)]
+        self.best = null
+    }
+}
+
+-- Reviewed by hand: it leaves a pointer to an element in `t`, which is
+-- stale when it returns, and every caller below replaces it before a read.
+//iron:noborrow
+func choose(t: *var Team) {
+    t.best = t.members[0].me()
+}
+
+-- Keeps the handle in a `val` of its own while it replaces the field: the
+-- object lives until this function returns.
+func swap_keeping(q: *var P, h: *var H) -> Int {
+    val keep = h.r
+    h.r = rc Outer(P(9))
+    q.x += 1
+    return q.x + keep.inner.x
+}
+
+-- An element is lent to a call that keeps nothing of it.
+func elements_lent() -> Int {
+    var ps: [P] = [P(7), P(8)]
+    var hub = Hub()
+    count(&hub, &ps[0])
+    val a = read(&ps[1])
+    val b = read(ps[0])
+    val c = ps[1].twice()
+    return hub.uses + a + b + c
+}
+
+-- What the callee kept is replaced before it is read.
+func element_forgotten() -> Int {
+    var ps: [P] = [P(7), P(8)]
+    var hub = Hub()
+    val own = P(5)
+    keep(&hub, &ps[0])
+    hub.q = &own
+    val q = hub.q
+    if q != null {
+        return q.x
+    }
+    return 0
+}
+
+-- The pointer is read while the handle still holds the object.
+func rc_read_before_replace() -> Int {
+    var h = H(rc Outer(P(3)))
+    val v = V(&h.r.inner)
+    val n = v.p.x
+    h.r = rc Outer(P(9))
+    return n + h.r.inner.x
+}
+
+-- Another handle keeps the object alive.
+func rc_second_handle() -> Int {
+    var h = H(rc Outer(P(3)))
+    val other = h.r
+    val v = V(&h.r.inner)
+    h.r = rc Outer(P(9))
+    return v.p.x + other.inner.x
+}
+
+-- The callee reads through the handle and does not replace it.
+func rc_callee_reads() -> Int {
+    var h = H(rc Outer(P(3)))
+    val v = h.r.view()
+    val n = peek(&h.r.inner, &h)
+    return n + v.p.x
+}
+
+-- The pointer is taken after the callee replaced the handle.
+func rc_taken_after() -> Int {
+    var h = H(rc Outer(P(3)))
+    swap(&h)
+    val v = V(&h.r.inner)
+    return v.p.x
+}
+
+-- The callee holds a handle of its own while it replaces the only other one.
+func rc_callee_keeps() -> Int {
+    var h = H(rc Outer(P(3)))
+    return swap_keeping(&h.r.inner, &h)
+}
+
+-- The stale pointer a callee left is replaced before it is read.
+func stale_replaced() -> Int {
+    var t = Team()
+    val own = P(5)
+    choose(&t)
+    t.best = &own
+    val q = t.best
+    if q != null {
+        return q.x
+    }
+    return 0
+}
+
+-- A field that cannot hold the stale pointer is still read.
+func stale_not_read() -> Int {
+    var t = Team()
+    choose(&t)
+    return t.members.len()
+}
+
+-- The lambda resets another arena than the one that holds the receiver.
+func other_arena_reset() -> Int {
+    val a = Arena(4096)
+    val b = Arena(4096)
+    var q = heap(in: a, allow_drop_skip: true) P(1)
+    q.run(func() {
+        b.reset()
+    })
+    return q.x
+}
+
+-- The lambda replaces another interface value than the receiver.
+func other_value_replaced() {
+    var x: Act = Small(7)
+    var y: Act = Small(8)
+    x.act(func() {
+        y = Small(1)
+    })
+    y.act(func() {
+    })
+}
+
+func main() {
+    println("{elements_lent()} {element_forgotten()}")
+    println("{rc_read_before_replace()} {rc_second_handle()} {rc_callee_reads()} {rc_taken_after()}")
+    println("{other_arena_reset()} {rc_callee_keeps()} {stale_replaced()} {stale_not_read()}")
+    other_value_replaced()
+}

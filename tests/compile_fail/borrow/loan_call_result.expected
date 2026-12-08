@@ -1,0 +1,1 @@
+error[E0376]: `best` is used after `challenger`, which it borrows from, went out of scope

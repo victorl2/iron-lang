@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Log.reset`, which may change list `r`, while a `for` loop over it is running

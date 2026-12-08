@@ -1,0 +1,38 @@
+-- Strict: //iron:noborrow vouches for a function's own body, not for what
+-- it calls. `risky` is not reported, its caller is.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub func good() -> Int {
+    return 1
+}
+
+pub func via_bad() -> Int {
+    return bad_read() + 1
+}
+
+//iron:noborrow
+pub func reviewed() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+-- @file: src/main.iron
+//iron:noborrow
+func risky() -> Int {
+    return via_bad()
+}
+
+func main() {
+    println("{risky()}")
+}

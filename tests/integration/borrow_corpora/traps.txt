@@ -1,0 +1,123 @@
+# Trap corpus (#970): fixtures written to show a memory error, and what the
+# borrow checker says about each under --borrow-check=on. Written by
+#   python3 tests/integration/borrow_corpora.py build/ironc . --update
+# and checked by the ctest test_borrow_corpora. Reasons are kept across updates.
+#
+# path | kind | codes, or `missed: reason`
+#
+# Reasons for a missed trap:
+#   needs-call-effects     the error happens in a callee, or through a closure it is given
+#   store-through-pointer  the pointer is stored through another pointer, `self` or a global
+#   rc-object              the storage is an `rc` object another handle may keep alive
+#   list-element           a pointer to an element of a growable list
+#   needs-threads-rule     the value crosses to another thread
+#   vouched-or-foreign     the error originates in vouched or foreign code
+#   runtime-only           no static rule applies: the fixture tests a runtime check as such
+#   checker-gap            a case the rules should cover and do not yet
+tests/integration/v4-fail/regressions/spawn_captured_list_mutation.iron | race | E0379
+tests/integration/v4-fail/regressions/spawn_reads_mutable_list.iron | race | E0379
+tests/integration/v4/10-tooling/boundary_debug_allocator_uaf.iron | stale | E0375
+tests/integration/v4/3.2-heap/panic_use_after_free.iron | stale | E0376
+tests/integration/v4/3.7-arena/panic_after_reset.iron | stale | E0376
+tests/integration/v4/4.11-ptr-check-elision/defer_panic.iron | stale | E0376
+tests/integration/v4/4.11-ptr-check-elision/drop_on_assignment.iron | stale | E0376
+tests/integration/v4/4.12-debug-leak/unreachable_free.iron | stale | E0375
+tests/integration/v4/4.2-checked-ptr/closure_pointer_capture.iron | dangling | E0376
+tests/integration/v4/4.2-checked-ptr/closure_var_pointer_capture.iron | dangling | E0376
+tests/integration/v4/regressions/arena_restore_foreign_save_point.iron | stale | E0376
+tests/integration/v4/regressions/arena_restore_no_revival.iron | stale | E0376
+tests/integration/v4/regressions/arena_stale_field.iron | stale | E0376
+tests/integration/v4/regressions/for_list_cleared_by_lambda.iron | list-changed | E0377
+tests/integration/v4/regressions/for_list_cleared_by_method.iron | list-changed | E0377
+tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E0377
+tests/integration/v4/regressions/for_list_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/for_list_rc_cleared.iron | list-changed | E0377
+tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/heap_capture_after_free.iron | stale | E0375
+tests/integration/v4/regressions/heap_mut_method_after_free.iron | stale | E0375
+tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0376
+tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376
+tests/integration/v4/regressions/heap_pointer_to_heap_field_stale.iron | stale | E0376
+tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
+tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
+tests/integration/v4/regressions/iface_through_stale_pointer.iron | stale | E0376
+tests/integration/v4/regressions/list_elem_auto_address.iron | list-changed | E0377
+tests/integration/v4/regressions/list_elem_ptr_escape_stale.iron | stale | E0376
+tests/integration/v4/regressions/list_elem_ptr_global.iron | list-changed | E0377
+tests/integration/v4/regressions/list_elem_ptr_grow_in_call.iron | list-changed | E0377
+tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E0377
+tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_arena_in_field.iron | stale | E0376
+tests/integration/v4/regressions/ptr_arena_outlives_arena.iron | stale | E0376
+tests/integration/v4/regressions/ptr_arena_reset_in_callee.iron | stale | E0376
+tests/integration/v4/regressions/ptr_block_defer_then_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_block_local_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_break_leaves_block.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_callee_repoints_field.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_captured_val_copy_dangles.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_captured_var_cell_freed.iron | stale | E0376
+tests/integration/v4/regressions/ptr_closure_block_local_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_deep_frame_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_derived_field_escapes_block.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_drop_reads_later_local.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_drop_reads_later_local_closure.iron | dangling | E0378
+tests/integration/v4/regressions/ptr_drop_reads_later_local_later_loop.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_drop_reads_later_local_later_return.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_drop_reads_later_local_list_later.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_drop_reads_later_local_param.iron | dangling | E0378
+tests/integration/v4/regressions/ptr_drop_reads_later_local_rc_later.iron | dangling | E0378
+tests/integration/v4/regressions/ptr_enum_payload_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_for_var_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_generic_block_local_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_heap_in_field.iron | stale | E0376
+tests/integration/v4/regressions/ptr_heap_in_field_callee.iron | stale | E0376
+tests/integration/v4/regressions/ptr_heap_interior_after_free.iron | stale | E0376
+tests/integration/v4/regressions/ptr_iface_block_local_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_aos_elem_clear.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_aos_elem_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_aos_elem_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_aos_field_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_aos_field_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_aos_recv_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_aos_recv_handle_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_of_pointers_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_list_soa_auto_addr_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_soa_elem_clear.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_soa_elem_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_soa_elem_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_soa_field_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_soa_field_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_list_soa_recv_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/ptr_list_soa_recv_handle_kept.iron | stale | E0376
+tests/integration/v4/regressions/ptr_loop_iteration_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_match_arm_local_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_method_through_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_mut_method_through_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_narrowed_interface_kept.iron | stale | E0377
+tests/integration/v4/regressions/ptr_narrowed_val_block_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_narrowed_var_kept_by_callee.iron | stale | E0377
+tests/integration/v4/regressions/ptr_narrowed_var_receiver_field.iron | stale | E0377
+tests/integration/v4/regressions/ptr_nullable_param_escapes.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_rc_field_after_last_handle.iron | stale | E0376
+tests/integration/v4/regressions/ptr_self_as_pointer_argument_stale.iron | stale | E0376
+tests/integration/v4/regressions/ptr_self_field_arena_reset.iron | stale | E0376
+tests/integration/v4/regressions/ptr_self_field_block_receiver.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_self_field_heap_freed.iron | stale | E0376
+tests/integration/v4/regressions/ptr_self_field_rc_released.iron | stale | E0376
+tests/integration/v4/regressions/ptr_self_field_through_param_block.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_self_field_through_param_escapes.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_self_return.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_store_through_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_thread_reads_dead_frame.iron | dangling | E0379
+tests/integration/v4/regressions/ptr_variable_reassigned_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/receiver_arena_reset_in_method.iron | in-use | E0376
+tests/integration/v4/regressions/receiver_interface_replaced_in_method.iron | in-use | E0377
+tests/integration/v4/regressions/receiver_rc_field_released_in_method.iron | in-use | E0376
+tests/integration/v4/regressions/stack_pointer_escapes_block.iron | dangling | E0376
+tests/integration/v4/regressions/stack_pointer_escapes_object.iron | dangling | E0376
+tests/integration/v4/regressions/stale_pointer_argument.iron | stale | E0376
+tests/integration/v4/regressions/string_method_through_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/var_param_arena_field_reset.iron | in-use | E0376
+tests/integration/v4/regressions/var_param_list_element_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/var_param_list_element_list_grown.iron | list-changed | E0377

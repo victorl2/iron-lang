@@ -1,0 +1,6 @@
+// B6: reading an unassigned `var` is the existing E0314, enforced or not.
+//iron:borrow
+func main() {
+    var n: Int
+    println("{n}")
+}

@@ -1,0 +1,70 @@
+-- Correct programs near B2's element rule when the index is a field of a
+-- local: the field, or the local, changes between the `await` and the
+-- next use, or the two indexes are different fields.
+object Pick {
+    var at: Int
+    var other: Int
+    init(at: Int, other: Int) {
+        self.at = at
+        self.other = other
+    }
+    func advance() {
+        self.at += 1
+    }
+}
+
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") {
+        return n
+    }
+    return h.take()
+}
+
+func finish(var task: Task[Int]) -> Int {
+    val t = task.take()
+    return await t
+}
+
+func field_written() -> Int {
+    var jobs = [start(1), start(2)]
+    var pick = Pick(0, 1)
+    val a = await jobs[pick.at]
+    pick.at = 1
+    return a + finish(jobs[pick.at])
+}
+
+func field_compound() -> Int {
+    var jobs = [start(3), start(4)]
+    var pick = Pick(0, 1)
+    val a = await jobs[pick.at]
+    pick.at += 1
+    return a + finish(jobs[pick.at])
+}
+
+func method_writes() -> Int {
+    var jobs = [start(5), start(6)]
+    var pick = Pick(0, 1)
+    val a = await jobs[pick.at]
+    pick.advance()
+    return a + finish(jobs[pick.at])
+}
+
+func local_replaced() -> Int {
+    var jobs = [start(7), start(8)]
+    var pick = Pick(0, 1)
+    val a = await jobs[pick.at]
+    pick = Pick(1, 0)
+    return a + finish(jobs[pick.at])
+}
+
+func other_field() -> Int {
+    var jobs = [start(9), start(10)]
+    val pick = Pick(0, 1)
+    val a = await jobs[pick.at]
+    return a + finish(jobs[pick.other])
+}
+
+func main() {
+    println("{field_written()} {field_compound()} {method_writes()}")
+    println("{local_replaced()} {other_field()}")
+}

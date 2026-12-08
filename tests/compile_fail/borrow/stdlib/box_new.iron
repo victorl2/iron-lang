@@ -1,0 +1,16 @@
+-- Box.new is declared `value>result`: the box holds the value it is made
+-- from.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func boxed() -> Box[*P] {
+    val p = P(8)
+    return Box(&p)
+}
+
+func main() {
+    var b = boxed()
+    b.free()
+}

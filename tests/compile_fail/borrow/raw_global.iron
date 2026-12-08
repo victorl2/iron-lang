@@ -1,0 +1,13 @@
+// B5: a global that holds an unchecked pointer, read by name.
+//iron:noborrow
+func make() -> RawPtr {
+    var n: Int = 7
+    return RawPtr.of(n)
+}
+
+val SAVED: RawPtr = make()
+
+//iron:borrow
+func main() {
+    val kept = SAVED
+}

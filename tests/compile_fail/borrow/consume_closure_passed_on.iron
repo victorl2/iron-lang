@@ -1,0 +1,17 @@
+-- B2: the closure is handed to other code before the binding is freed.
+object Number {
+    val value: Int
+}
+
+func keep(f: func() -> Int) {
+}
+
+//iron:borrow
+func main() {
+    val number = heap Number(7)
+    val read = func() -> Int {
+        return number.value
+    }
+    keep(read)
+    free number
+}

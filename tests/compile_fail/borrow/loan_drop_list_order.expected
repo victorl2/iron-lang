@@ -1,0 +1,1 @@
+error[E0376]: `gs` still borrows from `c` when its `drop` block runs, and `c` is destroyed first

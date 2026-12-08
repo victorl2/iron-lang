@@ -1,0 +1,8 @@
+// B5: an extern function taken as a value.
+extern func getpid() -> Int32
+
+//iron:borrow
+func main() {
+    val f = getpid
+    println("{f()}")
+}

@@ -13,6 +13,10 @@ static _Thread_local bool  g_unknown;
 /* Every name a `-- @file:` marker gave while lexing this compile. */
 static _Thread_local char **g_markers;
 static _Thread_local int    g_marker_count, g_marker_cap;
+/* The borrow format version each library stub stated. */
+typedef struct { char *file; int version; } StubVersion;
+static _Thread_local StubVersion *g_stubs;
+static _Thread_local int          g_stub_count, g_stub_cap;
 
 void iron_stdlib_origin_reset(void) {
     for (int i = 0; i < g_count; i++) free(g_paths[i]);
@@ -22,6 +26,35 @@ void iron_stdlib_origin_reset(void) {
     free(g_markers);
     g_markers = NULL;
     g_marker_count = g_marker_cap = 0;
+    for (int i = 0; i < g_stub_count; i++) free(g_stubs[i].file);
+    free(g_stubs);
+    g_stubs = NULL;
+    g_stub_count = g_stub_cap = 0;
+}
+
+void iron_stub_borrow_version_set(const char *filename, int version) {
+    if (!filename) return;
+    for (int i = 0; i < g_stub_count; i++)
+        if (strcmp(g_stubs[i].file, filename) == 0) { g_stubs[i].version = version; return; }
+    if (g_stub_count == g_stub_cap) {
+        int cap = g_stub_cap ? g_stub_cap * 2 : 4;
+        StubVersion *grown = (StubVersion *)realloc(g_stubs, sizeof(StubVersion) * (size_t)cap);
+        if (!grown) return;
+        g_stubs = grown;
+        g_stub_cap = cap;
+    }
+    char *copy = strdup(filename);
+    if (!copy) return;
+    g_stubs[g_stub_count].file = copy;
+    g_stubs[g_stub_count].version = version;
+    g_stub_count++;
+}
+
+int iron_stub_borrow_version(const char *filename) {
+    if (!filename) return 0;
+    for (int i = 0; i < g_stub_count; i++)
+        if (strcmp(g_stubs[i].file, filename) == 0) return g_stubs[i].version;
+    return 0;
 }
 
 void iron_source_marker_add(const char *path) {

@@ -1,0 +1,1 @@
+error[E0380]: task `seeder` calls `srand`, which writes mutable globals without a lock

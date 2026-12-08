@@ -1,0 +1,52 @@
+val m = RWLock[Int](1)
+
+func value(g: RWWriteGuard[Int]) -> Int {
+    return g.get()
+}
+
+func result() -> Int {
+    return m.write().get()
+}
+
+-- A competing thread must be able to acquire the lock. A recursive write
+-- lock attempt on the same thread can return an OS error immediately.
+func read_on_worker() -> Int {
+    val h = spawn("reader") {
+        val guard = m.read()
+        return guard.get()
+    }
+    return await h
+}
+
+func main() {
+    val own = RWLock[Int](7).write()
+    println("{own.get()}")
+    m.write()
+    println("{read_on_worker()}")
+    m.write().set(2)
+    println("{m.write().get()}")
+    println("{value(m.write())}")
+    println("{result()}")
+    println("{read_on_worker()}")
+    if m.write().get() == 2 {
+        println("{read_on_worker()}")
+        m.write().set(3)
+    }
+    while m.write().get() == 3 {
+        println("{read_on_worker()}")
+        m.write().set(4)
+    }
+    match m.write().get() {
+        4 -> {
+            println("{read_on_worker()}")
+            m.write().set(5)
+        }
+        else -> { println("unexpected") }
+    }
+    {
+        val named = m.write()
+        println("{named.get()} {named.get()}")
+    }
+    m.write().set(6)
+    println("{m.write().get()}")
+}
