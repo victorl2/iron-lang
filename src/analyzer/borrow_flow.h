@@ -151,6 +151,9 @@ Iron_Arena *iron_flow_arena(const Iron_Flow *f);
  * visited at each exit of its block. */
 bool iron_flow_final(const Iron_Flow *f);
 
+/* Analyze zero or more invocations after the caller evaluated its arguments. */
+void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda);
+
 /* While the deferred statements of a scope run, that scope (as given to
  * scope_exit); NULL at any other time. */
 const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f);

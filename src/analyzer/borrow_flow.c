@@ -366,6 +366,12 @@ static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     *s = out;
 }
 
+void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda) {
+    St nested = { true, state };
+    flow_loop(f, lambda, &nested);
+    if (nested.live) f->client->copy(f, state, nested.data);
+}
+
 static Iron_FlowClosureAction ask_closure(Iron_Flow *f, St *s, Iron_Node *n,
                                           Iron_FlowClosureKind kind) {
     if (!f->client->closure || !s->live) return IRON_FLOW_CLOSURE_SKIP;
@@ -384,6 +390,11 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
             flow_expr(f, b->left, s);
             if (b->op == IRON_TOK_AND || b->op == IRON_TOK_OR) {
+                if (b->left && b->left->kind == IRON_NODE_BOOL_LIT) {
+                    bool left = ((const Iron_BoolLit *)b->left)->value;
+                    if (left == (b->op == IRON_TOK_AND)) flow_expr(f, b->right, s);
+                    break;
+                }
                 /* The right side may not run. */
                 St rhs = st_dup(f, s);
                 flow_expr(f, b->right, &rhs);

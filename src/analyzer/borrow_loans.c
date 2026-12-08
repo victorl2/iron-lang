@@ -104,6 +104,8 @@ typedef struct {
     bool         swapped;   /* REPLACED: an interface value was assigned, not a null */
 } Dangle;
 
+enum { LAMBDA_INLINE = 1, LAMBDA_AT_CALL };
+
 enum { NONUSE_WRITE = 1, NONUSE_PLAIN_READ = 2 };
 
 /* Is a local the only holder of the `rc` object in one of its fields? */
@@ -2009,7 +2011,8 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
         if (fslot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k->s, fslot);
         if (!p->calls) continue;
-        if (lambda != args[i]) apply_lambda_ends(c, state, lambda);
+        if (lambda == args[i]) iron_flow_invoke_lambda(f, state, args[i]);
+        else apply_lambda_ends(c, state, lambda);
         if (!iron_flow_final(f)) continue;
         for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
             const Iron_Node *x = a < 0 ? recv : args[a];
@@ -2717,8 +2720,11 @@ static Iron_FlowClosureAction ls_closure(Iron_Flow *f, void *state, Iron_Node *n
     /* A lambda written as an argument runs during the call. Any other
      * closure runs at a time this pass does not follow: its body is
      * analyzed on its own, knowing nothing of what it captured. */
-    if (kind == IRON_FLOW_CLOSURE_LAMBDA && hmgeti(c->arg_lambdas, (const Iron_Node *)n) >= 0)
-        return IRON_FLOW_CLOSURE_INLINE;
+    if (kind == IRON_FLOW_CLOSURE_LAMBDA) {
+        int action = hmget(c->arg_lambdas, (const Iron_Node *)n);
+        if (action == LAMBDA_INLINE) return IRON_FLOW_CLOSURE_INLINE;
+        if (action == LAMBDA_AT_CALL) return IRON_FLOW_CLOSURE_SKIP;
+    }
     if (hmgeti(c->queued, (const Iron_Node *)n) < 0) {
         hmput(c->queued, (const Iron_Node *)n, 1);
         arrput(c->pending, n);
@@ -3444,7 +3450,17 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             for (int i = 0; i < arg_count; i++)
                 if (args[i] && args[i]->kind == IRON_NODE_LAMBDA) {
-                    hmput(c->arg_lambdas, (const Iron_Node *)args[i], 1);
+                    /* A known callee invokes its callbacks after argument evaluation.
+                     * Inference and intrinsic calls keep their inline traversal. */
+                    Callee k = callee_of(c, n);
+                    if (c->infer || !k.decl)
+                        hmput(c->arg_lambdas, (const Iron_Node *)args[i], LAMBDA_INLINE);
+                    else {
+                        const Iron_Param *param;
+                        int slot = arg_slot(&k, i, &param);
+                        if (iron_borrow_summary_param(k.s, slot)->calls)
+                            hmput(c->arg_lambdas, (const Iron_Node *)args[i], LAMBDA_AT_CALL);
+                    }
                     hmput(c->lambda_call, (const Iron_Node *)args[i], (const Iron_Node *)n);
                     /* A closure run by a method of an interface `var` may
                      * replace it: the call is looked at even when nothing

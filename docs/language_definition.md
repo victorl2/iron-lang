@@ -3667,6 +3667,8 @@ after `o` was assigned `null` or another nullable value. An interface
 `var` known to hold one implementor (`if sh is Sq`) is treated alike, and
 there any assignment to the variable ends the value.
 
+Arguments finish evaluating before a callee runs a callback. A callback on the
+skipped side of a literal short-circuit condition is never invoked.
 Passing a callback to a function that ignores it does not run the callback
 during iteration. Two independent lists bound by the same destructuring
 declaration remain distinct for the iteration check.
