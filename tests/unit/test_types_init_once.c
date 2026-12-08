@@ -37,7 +37,11 @@ typedef struct {
 
 static void *worker_run(void *arg) {
     worker_state_t *s = (worker_state_t *)arg;
-    const char *src = "func w() -> Int { return 1 }\n";
+    /* Each analysis must own its capture walk, even for a read-only lambda. */
+    const char *src = "func w(x: Int) -> Int {\n"
+                      "    val read = func() -> Int { return x }\n"
+                      "    return read()\n"
+                      "}\n";
     for (int i = 0; i < 100; i++) {
         iron_analyze_buffer(src, strlen(src), "concurrent.iron",
                             IRON_ANALYSIS_MODE_CLI,

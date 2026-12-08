@@ -74,6 +74,12 @@ jobs:
           TSAN_OPTIONS="halt_on_error=1" \
             ctest --test-dir build-tsan -R '^test_runtime_threads$' --output-on-failure
 
+      - name: Concurrent analyzer capture walks
+        run: |
+          cmake --build build-tsan -j4 --target test_types_init_once
+          TSAN_OPTIONS="halt_on_error=1:suppressions=$PWD/tests/lsp/tsan/suppressions.txt" \
+            ctest --test-dir build-tsan -R '^test_types_init_once$' --output-on-failure
+
       - name: Programs the thread rule accepts, under TSAN
         # The borrow checker's rule B7 (#967): every fixture it accepts is
         # built with -fsanitize=thread (program and runtime) and run. The
