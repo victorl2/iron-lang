@@ -1,0 +1,23 @@
+-- B2: a Box held in a field of `self` unwrapped after it was freed on one
+-- path.
+object Holder {
+    var cell: Box[Int]
+    init(value: Int) {
+        self.cell = Box(value)
+    }
+
+    //iron:borrow
+    func release(early: Bool) -> Bool {
+        if early {
+            self.cell.free()
+        }
+        val p = self.cell.unwrap()
+        println("{p}")
+        return early
+    }
+}
+
+func main() {
+    var holder = Holder(3)
+    println("{holder.release(true)}")
+}

@@ -1,0 +1,11 @@
+// B5: a lambda is part of the function it is written in.
+//iron:borrow
+func main() {
+    val read = func() -> Int {
+        val boxed = Box(1)
+        val p = boxed.unwrap()
+        boxed.free()
+        return 1
+    }
+    println("{read()}")
+}

@@ -1,0 +1,15 @@
+-- Arena.reset is declared `resets(self)`: every value allocated in the
+-- arena is gone after it.
+object Item {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val arena = Arena(4096)
+    val first = heap(in: arena) Item(7)
+    val p: *Item = &first
+    arena.reset()
+    val second = heap(in: arena) Item(8)
+    println("{p.id} {second.id}")
+}

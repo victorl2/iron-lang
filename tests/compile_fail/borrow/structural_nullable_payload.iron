@@ -1,0 +1,22 @@
+-- B3: a pointer into the value a nullable holds, read after the nullable
+-- was set to null. The storage is still there; the value is not.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+func show(p: *Int) {
+    println("{p}")
+}
+
+//iron:borrow
+func main() {
+    var opt: P? = P(1)
+    if opt != null {
+        val p = &opt.hp
+        opt = null
+        show(p)
+    }
+}

@@ -1,0 +1,23 @@
+-- B1: a pointer to a field of a heap value, freed on one path only.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func show(early: Bool) {
+    var h = heap P(7)
+    val hp = &h.hp
+    if early {
+        free h
+    } else {
+        leak h
+    }
+    println("{hp}")
+}
+
+func main() {
+    show(false)
+}

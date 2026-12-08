@@ -1,0 +1,13 @@
+-- B3: a set is emptied in a loop over it.
+//iron:borrow
+func main() {
+    var s = Set[Int]()
+    s.add(1)
+    s.add(2)
+    for x in s {
+        if x == 2 {
+            s.clear()
+        }
+    }
+    println("{s.len()}")
+}

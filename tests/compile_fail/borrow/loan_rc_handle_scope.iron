@@ -1,0 +1,32 @@
+-- B1: the object dies with the local that holds its only handle.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(&self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: rc P
+    init(r: rc P) {
+        self.r = r
+    }
+}
+
+//iron:borrow
+func make() -> V {
+    var h = H(rc P(3))
+    return V(&h.r.hp)
+}
+
+func main() {
+    val v = make()
+    println("{v.p}")
+}

@@ -1,0 +1,274 @@
+/* borrow_summary.h — function summaries (#964).
+ *
+ * What a call may do with the loans its arguments carry, in the terms the
+ * loan rules need: there is no lifetime syntax, so a rule that reaches a
+ * call applies the callee's summary to the arguments.
+ *
+ * A function with no Iron body (an `extern func`, a runtime stub of the
+ * standard library, a declaration of a `.iron-stub`) may declare its
+ * summary with `//iron:summary`; without one it has the default: it borrows
+ * its arguments for the call and keeps, ends and restructures nothing.
+ *
+ * Every fact is "may": the join is the union and the bottom is the default. */
+#ifndef IRON_BORROW_SUMMARY_H
+#define IRON_BORROW_SUMMARY_H
+
+#include "parser/ast.h"
+#include "diagnostics/diagnostics.h"
+#include "util/arena.h"
+
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+/* The facts a summary states about one parameter. */
+typedef enum {
+    IRON_BORROW_FACT_TO_RESULT = 0, /* the result may carry its loans */
+    IRON_BORROW_FACT_TO_PARAM,      /* another parameter may come to carry them */
+    IRON_BORROW_FACT_ESCAPES,       /* it may be stored in a long-lived place (B4) */
+    IRON_BORROW_FACT_RESTRUCTURES,  /* a list reached from it may change structurally (B3) */
+    IRON_BORROW_FACT_RESETS,        /* an arena reached from it may be reset or restored (B1) */
+    IRON_BORROW_FACT_STALE,         /* it may be left holding a stale pointer to a list element (B1) */
+    IRON_BORROW_FACT_COUNT
+} Iron_BorrowFact;
+
+/* to_param is one bit per slot: a summary describes the first 64 slots. */
+#define IRON_BORROW_SUMMARY_MAX_SLOTS 64
+
+typedef struct Iron_BorrowParamSummary {
+    const char *name;         /* `self` for the receiver */
+    bool        to_result;
+    uint64_t    to_param;     /* bit j: may be stored in something reached from slot j */
+    bool        escapes;
+    bool        restructures;
+    bool        resets;
+    /* When the call returns, storage reached from it may hold a pointer to
+     * an element of a growable list that was lent only to a call the
+     * function made: `stale(a)`. The pointer is stale already (manual 6.4). */
+    bool        stale;
+    /* One bit per Iron_BorrowFact, for to_result, to_param and escapes:
+     * set when the parameter's own storage may flow there (what a pointer
+     * or view parameter points to, the receiver itself, a `var` parameter's
+     * variable), clear when only what its value carries does. In the hint
+     * syntax `a>result` is the carried form and `&a>result` the direct
+     * one; for a pointer or view parameter the plain form is already
+     * direct, since the pointer is what its value carries. */
+    uint8_t     direct;
+    /* The parameter is a pointer or a view (after any `?`). */
+    bool        pointer;
+    /* A parameter that holds a function: the body may call it (`calls`),
+     * and bit j of `then_uses`: slot j may be used after it returned. Read
+     * off the body (borrow_callorder.c); in the hint syntax `calls(f)` and
+     * `calls(f: a b)`, which is how they reach the stub of a library. */
+    bool        calls;
+    uint64_t    then_uses;
+    /* A field of what it is rooted at may be assigned (the receiver of a
+     * method that sets a field, what a pointer parameter points to):
+     * `writes(a)`. Only B7 reads it: called on a global, the global is
+     * written. */
+    bool        writes;
+    /* The result stands for it: what is later stored in the result is
+     * stored in the parameter too (a lock guard and its lock). In the hint
+     * syntax `result>a`. */
+    bool        lent;
+    /* Bit j: whatever slot j carried before the call is gone when it
+     * returns, replaced by what this parameter carries: the body assigns
+     * the parameter to the only field of j that can hold a borrow, on every
+     * path. In the hint syntax `replaces(a>b)`, beside `a>b`. Read off the
+     * body of that one function (borrow_loans.c); it is not joined into an
+     * interface signature, where another implementation may not do so. */
+    uint64_t    replaces;
+    /* Where each fact comes from, for the note of a diagnostic that depends
+     * on it: the `//iron:summary` line of a declared summary (line 0 when
+     * the fact does not hold). */
+    Iron_Span   cause[IRON_BORROW_FACT_COUNT];
+} Iron_BorrowParamSummary;
+
+/* A global a function may touch: named by its declaration when the program
+ * has it, by name alone when a `//iron:summary` of a library names one the
+ * program cannot see. `in` is the function that touches it itself, which a
+ * caller's summary keeps as it is handed up (NULL when not known). */
+typedef struct Iron_BorrowGlobal {
+    const char      *name;
+    const Iron_Node *decl;
+    const char      *in;
+} Iron_BorrowGlobal;
+
+typedef struct Iron_BorrowSummary {
+    /* One slot per parameter. Slot 0 is the receiver when has_self; the
+     * declared parameters follow in order. The receiver is a slot whether
+     * the method writes it (receiver form, a method in an object body) or
+     * leaves it implicit (`func T.m()`): use iron_borrow_summary_slot to
+     * go from an index into the declaration's params[] to a slot. */
+    Iron_BorrowParamSummary *params;
+    int                      param_count;
+    bool                     has_self;
+    bool                     has_result;
+    /* Element types of the shared lists (reached through an `rc` handle or
+     * a global) it may structurally change, as written, sorted. */
+    const char             **shared_types;
+    int                      shared_type_count;
+    /* The globals it may read and may write, itself or through what it
+     * calls, sorted by name. Only globals with no lock of their own are
+     * listed: a `Mutex`, a `Channel` or an atomic synchronizes its users
+     * (iron_borrow_global_is_guarded). */
+    const Iron_BorrowGlobal *read_globals;
+    int                      read_global_count;
+    const Iron_BorrowGlobal *written_globals;
+    int                      written_global_count;
+    /* It may read, or write, mutable globals the summary cannot name: what
+     * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
+     * every caller. */
+    bool                     reads_globals;
+    bool                     writes_globals;
+    bool                     detaches;        /* starts a task it does not await */
+    /* It touches, itself or through what it calls, a global that
+     * synchronizes its users and so is in neither list above: in the hint
+     * syntax `globals(guarded)`. Only B1's "one local alone holds the
+     * handle" reads it. */
+    bool                     touches_guarded;
+    /* It must run on the main thread, itself or through what it calls
+     * outside a closure or a task of its own: the label of the function
+     * that says so (`Window.init`), NULL when it runs anywhere. A library
+     * that owns a window or a graphics context declares it on its stubs,
+     * in the hint syntax `main-thread`; a task is never the main thread
+     * (B7). */
+    const char              *main_thread;
+    /* Stated by `//iron:summary` (hint_span is its first line); false for
+     * the default. */
+    bool                     declared;
+    Iron_Span                hint_span;
+    /* Inference did not finish for this function, or for one it depends
+     * on (the flow engine's loop limit, cancellation, memory): the
+     * summary may lack facts. Not part of the summary's text. A function
+     * with such a summary, and every function that calls it, is reported
+     * unverified and is not cached (Iron_BorrowFunc.incomplete). */
+    bool                     incomplete;
+} Iron_BorrowSummary;
+
+/* The summaries of one program. */
+typedef struct Iron_BorrowSummaries Iron_BorrowSummaries;
+
+/* Reads and validates every `//iron:summary` of the program (E0382, an
+ * error whatever the borrow-check mode) and builds the table. Never NULL.
+ * A hint that is rejected leaves its function with the default. */
+Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Arena *arena,
+                                                  Iron_DiagList *diags);
+
+/* The summary of a function or method declaration of the program: the
+ * declared one, else the default. NULL for anything else (a lambda, a
+ * declaration of another program); every accessor below reads NULL as the
+ * default. */
+const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *table,
+                                                 const Iron_Node *callee_decl);
+
+/* The same, writable: inference (#964) joins what it finds into it. */
+Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
+                                            const Iron_Node *callee_decl);
+
+/* The slot of the receiver: 0, or -1 when the callee has none. */
+int iron_borrow_summary_self_slot(const Iron_BorrowSummary *s);
+
+/* The slot of params[param_index] of the callee's declaration; -1 when it
+ * is out of range. */
+int iron_borrow_summary_slot(const Iron_BorrowSummary *s, const Iron_Node *callee_decl,
+                             int param_index);
+
+/* The facts of one slot; those of the default when `s` is NULL or the slot
+ * is out of range. Never NULL. */
+const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummary *s, int slot);
+
+/* May the loans of slot `from` end up in something reached from slot `to`? */
+bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);
+
+/* May the parameter's own storage take part in `fact`, and not only what
+ * its value carries? */
+bool iron_borrow_summary_direct(const Iron_BorrowSummary *s, int slot, Iron_BorrowFact fact);
+
+/* May a call write what the slot's argument is rooted at: a list reached
+ * from it changes structurally, another argument is stored into it, or a
+ * field of it is assigned? */
+bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot);
+
+/* Nothing but the default. */
+bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s);
+
+/* A default summary shaped for a declaration (a function, a method, an
+ * interface method signature), allocated from the arena. NULL for any
+ * other node. A signature read on its own has no receiver slot: take the
+ * one of the table, which knows it belongs to an interface. */
+Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Arena *arena);
+
+/* dst becomes the union of dst and src, slot by slot (for an interface
+ * call: the join over the implementors, whose slots line up). True when
+ * dst changed. */
+bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                              Iron_Arena *arena);
+
+/* Adds an element type to the shared lists the function may structurally
+ * change (the string is copied). True when it was not there. */
+bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena);
+
+/* Adds a global to the ones the function may read (or write); `toucher`
+ * is the function whose body does it. A global that guards itself is not
+ * added. True when it was not there. */
+bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                    bool write, const Iron_Node *toucher, Iron_Arena *arena);
+
+/* dst comes to list the globals of src as well (a call: what the callee
+ * touches, its caller does). True when dst changed. */
+bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
+                                      Iron_Arena *arena);
+
+/* The summary in the syntax of the hint, in a fixed order, `none` for the
+ * default: what `--report-borrow` prints. Arena-owned. */
+const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena);
+
+/* ── Calls ───────────────────────────────────────────────────────────────── */
+
+/* The declaration a call resolves to, from what the analyzer recorded: a
+ * function, a method of the receiver's static type (for a list, one the
+ * library declares as `func [T].m`), or, for a call through
+ * an interface, the method's signature in the interface (whose summary is
+ * the join over the implementors). `call` is an IRON_NODE_CALL or an
+ * IRON_NODE_METHOD_CALL. NULL when the callee is not a declaration of the
+ * program: a function value, a built-in operation. */
+/* Field receiving a direct parameter-to-parameter store, when known. */
+const char *iron_borrow_direct_store_field(const Iron_Node *decl);
+
+const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
+const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
+
+/* The method `type_name.method_name`, or the signature of that name in the
+ * interface `type_name`; NULL when there is none. */
+const Iron_Node *iron_borrow_method_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                         const char *method_name);
+
+/* The anonymous `init` of a type that takes `arg_count` arguments, or for
+ * a type of the runtime its `new` stub (`Mutex(v)` is `Mutex.new(v)`);
+ * NULL when the type has neither (construction is then positional). */
+const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const char *type_name,
+                                       int arg_count);
+
+/* ── Call order ──────────────────────────────────────────────────────────── */
+
+/* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
+ * (a function or a method with a body) in its summary `s`. */
+void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s);
+
+/* Fills `replaces` of the parameters of the method `decl` in its summary
+ * `s`: a setter whose receiver has one field that can hold a borrow
+ * (borrow_loans.c). */
+void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                const Iron_Program *program);
+
+/* ── Inference ───────────────────────────────────────────────────────────── */
+
+/* Infers the summary of every function and method that has an Iron body,
+ * whatever its stamp, and the join for every interface method: a fixed
+ * point over the call graph (borrow_infer.c). Declared summaries are left
+ * as stated. */
+void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
+                                 Iron_Arena *arena, const _Atomic bool *cancel_flag);
+
+#endif /* IRON_BORROW_SUMMARY_H */

@@ -1,0 +1,1 @@
+error[E0376]: `item` is in use by the call to `Item.visit` when a closure that `Item.visit` runs resets the arena `a`

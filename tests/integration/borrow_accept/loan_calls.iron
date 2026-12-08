@@ -1,0 +1,111 @@
+-- B1 through calls: programs that hand out borrows and stay within the rule.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: ?*P
+    var uses: Int
+    init() {
+        self.p = null
+        self.uses = 0
+    }
+    func set(x: *P) {
+        self.p = x
+        self.uses += 1
+    }
+    func get() -> ?*P {
+        return self.p
+    }
+    func count() -> Int {
+        return self.uses
+    }
+}
+
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func handle() -> *var Int {
+        return &self.n
+    }
+}
+
+func same(x: *P) -> *P {
+    return x
+}
+
+func hp_of(x: *P) -> Int {
+    return x.hp
+}
+
+func stronger(a: *P, b: *P) -> *P {
+    if a.hp > b.hp {
+        return a
+    }
+    return b
+}
+
+-- The result is read while what it borrows from is still there.
+func in_scope() -> Int {
+    val a = P(1)
+    val b = P(2)
+    val best = stronger(&a, &b)
+    return best.hp
+}
+
+-- The callee reads its argument and returns a plain value.
+func plain_result() -> Int {
+    var total = 0
+    {
+        val inner = P(5)
+        total = hp_of(&inner)
+    }
+    return total
+}
+
+-- What a slot holds outlives the slot.
+func holder_goes_first() -> Int {
+    val far = P(9)
+    var keep: ?*P = null
+    {
+        var near = Slot()
+        near.set(&far)
+        keep = near.get()
+        println("uses {near.count()}")
+    }
+    if keep != null {
+        return keep.hp
+    }
+    return 0
+}
+
+-- The borrowed pointer is replaced before the local goes.
+func replaced() -> Int {
+    val outer = P(3)
+    var p = &outer
+    {
+        val inner = P(4)
+        p = same(&inner)
+        println("inner {p.hp}")
+        p = same(&outer)
+    }
+    return p.hp
+}
+
+-- The manual's example: a handle into a counter that is still alive.
+func handle_in_scope() {
+    var c = Counter(1)
+    val h = c.handle()
+    c.n = 5
+    println("{h}")
+}
+
+func main() {
+    println("{in_scope()} {plain_result()} {holder_goes_first()} {replaced()}")
+    handle_in_scope()
+}

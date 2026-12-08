@@ -1,0 +1,18 @@
+object Item { val n: Int }
+object Pair {
+    var left: ?*Item
+    val right: *Item
+    init(right: *Item) {
+        self.left = null
+        self.right = right
+    }
+}
+func set_left(pair: *var Pair, p: *Item) { pair.left = p }
+func main() {
+    val stable = Item(6)
+    var pair = Pair(&stable)
+    var maybe: Item? = Item(3)
+    if maybe != null { set_left(&pair, maybe) }
+    maybe = null
+    println("{pair.right.n}")
+}

@@ -1,0 +1,17 @@
+-- Channel.recv is declared `self>result`: what it returns is what the
+-- channel was given.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func last() -> *P {
+    val p = P(8)
+    val ch = Channel[*P](1)
+    ch.send(&p)
+    return ch.recv()
+}
+
+func main() {
+    println("{last().hp}")
+}

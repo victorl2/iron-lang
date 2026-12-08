@@ -1,0 +1,21 @@
+-- [T].reduce is declared `self>result, init>result, f>result`: the value it
+-- returns may be the initial one.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func strongest(ps: [*P]) -> *P {
+    val none = P(0)
+    return ps.reduce(&none, func(best: *P, p: *P) -> *P {
+        if p.hp > best.hp {
+            return p
+        }
+        return best
+    })
+}
+
+func main() {
+    val nobody: [*P] = []
+    println("{strongest(nobody).hp}")
+}

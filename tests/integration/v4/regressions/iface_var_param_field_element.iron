@@ -27,7 +27,11 @@ object Runner {
 }
 func run(var g: Game) { g.tick() }
 
+var global_game = Pong()
+
 func main() {
+    run(global_game)
+    println("{global_game.score()}")
     var p = Pong()
     run(p)
     var h = Held()

@@ -315,6 +315,21 @@ add_library(iron_compiler STATIC
     src/analyzer/global_order.c
     src/analyzer/list_ownership.c
     src/analyzer/view_check.c
+    src/analyzer/borrow_config.c
+    src/analyzer/borrow.c
+    src/analyzer/borrow_raw.c
+    src/analyzer/borrow_flow.c
+    src/analyzer/borrow_consume.c
+    src/analyzer/borrow_loans.c
+    src/analyzer/borrow_structural.c
+    src/analyzer/borrow_threads.c
+    src/analyzer/borrow_reach.c
+    src/analyzer/borrow_summary.c
+    src/analyzer/borrow_stub.c
+    src/analyzer/borrow_infer.c
+    src/analyzer/borrow_callorder.c
+    src/analyzer/borrow_builtins.c
+    src/analyzer/borrow_cache.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -916,6 +931,7 @@ if(IRON_BUILD_LSP)
         src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
         src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
         src/lsp/facade/edit/codeaction/quickfix_amp_rc.c
+        src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
         # Phase 34 Plan 34-04 (LSP-10): two-action quickfix for code 820
         # (IRON_ERR_READONLY_MEMORY). Both variants is_preferred = false
         # per D-31 semantic ambiguity.
@@ -1688,6 +1704,101 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "cli_strict_args_smoke OK"
         TIMEOUT 300
     )
+    add_test(
+        NAME test_borrow_switches_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_switches_smoke.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_switches_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_temporary_drops
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/run_iron_fixtures.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests/integration/temporary_drops
+    )
+    set_tests_properties(test_temporary_drops PROPERTIES LABELS "integration")
+    add_test(
+        NAME test_borrow_corpus
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    # The runner reports failures by exit status and prints the program's
+    # output for diagnosis. Give the suite room for the per-program deadlines.
+    set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 600)
+    # What the thread rule accepts runs clean under the thread sanitizer
+    # (#967). Skipped where the C compiler has no usable libtsan.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME test_borrow_tsan
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_tsan.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_tsan PROPERTIES
+            LABELS "integration;borrow;tsan"
+            PASS_REGULAR_EXPRESSION "borrow_tsan OK"
+            SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
+            TIMEOUT 600
+        )
+    endif()
+    # Declared summaries of the standard library's runtime stubs (#969).
+    add_test(
+        NAME test_borrow_stdlib_summaries
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stdlib_summaries.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_stdlib_summaries PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
+    )
+    add_test(
+        NAME test_borrow_stub
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stub.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_stub PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_stub OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_cache_package
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_cache_package PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_cache_corpus
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_cache_corpus PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
+        TIMEOUT 600
+    )
+    # Edits outside a function that change what its check reads.
+    add_test(
+        NAME test_borrow_cache_stale
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_stale.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_cache_stale PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_cache_stale OK"
+        TIMEOUT 120
+    )
+    # Programs shaped to cost more than their size: long call chains,
+    # recursive rings, deep types.
+    add_test(
+        NAME test_borrow_scale
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_scale.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_scale PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_scale OK"
+        TIMEOUT 300
+    )
+    # Strict mode and the fully verified fact (#966).
+    add_test(
+        NAME test_borrow_strict
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_strict.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_strict PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_strict OK"
+        TIMEOUT 300
+    )
 endif()
 
 if(NOT WIN32)
@@ -1743,6 +1854,51 @@ else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
 if(UNIX)
+    # The standard library under the borrow checker: nothing unverified, the
+    # vouched functions pinned, every module covered (#968).
+    add_test(NAME test_borrow_stdlib_gate
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stdlib_gate.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests ${CMAKE_SOURCE_DIR}/src/stdlib)
+    set_tests_properties(test_borrow_stdlib_gate PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 120
+        PASS_REGULAR_EXPRESSION "borrow_stdlib_gate OK")
+
+    # The cost of the borrow pass on the standard library and examples/
+    # (#959). The limits are wide: they catch a rule that stops scaling,
+    # not a loaded machine. The measured numbers are in
+    # docs/dev/BORROW-CHECK.md.
+    add_test(NAME test_borrow_cost
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
+            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 --max-pass-ms 250
+            --max-warm-ratio 1.25 --max-cold-ratio 1.75)
+    set_tests_properties(test_borrow_cost PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "total: check off"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
+
+    # The checker against existing code: the fixtures written to show a
+    # memory error must be rejected as traps.txt says, and every program
+    # that passes `ironc check` must be accepted, bar rejections.txt (#970).
+    add_test(NAME test_borrow_corpora
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_borrow_corpora PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
+        PASS_REGULAR_EXPRESSION "borrow_corpora OK")
+
+    # The result cache against the same files (#959): a check without the
+    # cache, a cold one and a warm one show the same thing.
+    add_test(NAME test_borrow_cache_whole_corpus
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} --cache-parity)
+    set_tests_properties(test_borrow_cache_whole_corpus PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
+        PASS_REGULAR_EXPRESSION "borrow_cache_parity OK")
+
     add_test(NAME test_local_ci_contract
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_local_ci_contract.py

@@ -1,4 +1,6 @@
 // Pool owns a fixed number of workers. Leaving its scope drains its queue.
+// The handle is the runtime's own pointer: nothing in Iron can check it.
+//iron:noborrow
 nocopy object Pool {
     val handle: *unchecked UInt8
 

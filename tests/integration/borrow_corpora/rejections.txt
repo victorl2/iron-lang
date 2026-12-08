@@ -1,0 +1,49 @@
+# Acceptance corpus (#970): programs that pass `ironc check` and that the
+# borrow checker rejects under --borrow-check=on. Every other program under
+# tests/ and examples/ must be accepted. Written by
+#   python3 tests/integration/borrow_corpora.py build/ironc . --update
+# and checked by the ctest test_borrow_corpora. Classes are kept across updates.
+#
+# path | codes | class
+#
+# Classes:
+#   raw-memory             uses raw memory or `extern` outside `//iron:noborrow` (B5, by design)
+#   correct-rejection      the program has the error the checker reports
+#   over-rejection         the program is correct: a precision gap in the checker
+#   needs-summaries        correct, and accepted once summaries cover the call
+tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
+tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory
+tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory
+tests/integration/v3-archive/hir_import_io.iron | E0374 | raw-memory
+tests/integration/v3-archive/hir_import_math.iron | E0374 | raw-memory
+tests/integration/v4-fail/10-tooling/double_free_warning.iron | E0375 | correct-rejection
+tests/integration/v4/4.10-rc-elision/extern_pair.iron | E0374 | raw-memory
+tests/integration/v4/4.3-unchecked-ptr/boundary_box_isnull.iron | E0374 | raw-memory
+tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron | E0374 | raw-memory
+tests/integration/v4/4.3-unchecked-ptr/happy.iron | E0374 | raw-memory
+tests/integration/v4/4.3-unchecked-ptr/panic_box_unwrap_null.iron | E0374 | raw-memory
+tests/integration/v4/7.5-stdlib/box_roundtrip.iron | E0374 | raw-memory
+tests/integration/v4/7.5-stdlib/rawptr_cast.iron | E0374 | raw-memory
+tests/integration/v4/8.5-composition-box/extends_box_in_loop.iron | E0374 | raw-memory
+tests/integration/v4/8.5-composition-box/happy.iron | E0374 | raw-memory
+tests/integration/v4/8.7-composition-mixing/happy.iron | E0374 | raw-memory
+tests/integration/v4/migrated-from-v3/misc/extern_basic.iron | E0374 | raw-memory
+tests/integration/v4/regressions/box_list.iron | E0374 | raw-memory
+tests/integration/v4/regressions/box_lists_and_pointer_methods.iron | E0374 | raw-memory
+tests/integration/v4/regressions/box_owning_elements.iron | E0374 | raw-memory
+tests/integration/v4/regressions/extern_func_as_value.iron | E0374 | raw-memory
+tests/integration/v4/regressions/extern_int32_c_int.iron | E0374 | raw-memory
+tests/integration/v4/regressions/extern_int_is_int64.iron | E0374 | raw-memory
+tests/integration/v4/regressions/extern_param_passed_on.iron | E0374 | raw-memory
+tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
+tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-rejection
+tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
+tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
+tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
+tests/integration/v4/regressions/rawptr_of_storage.iron | E0374 | raw-memory
+tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-rejection
+tests/integration/v4/regressions/spawn_var_outlives_block.iron | E0379 | correct-rejection
+tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | raw-memory
+tests/integration/v4/regressions/syntax_forms_4.iron | E0374 | raw-memory
+tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory

@@ -1,0 +1,1 @@
+error[E0380]: task `worker` calls `register`, which writes the global `registry` without a lock

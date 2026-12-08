@@ -1,0 +1,26 @@
+-- Strict: the `copy` block the compiler runs when a value is copied is a call.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Tag {
+    pub val id: Int
+    copy {
+        println("copy {bad_read()}")
+    }
+}
+
+-- @file: src/main.iron
+func main() {
+    val a = Tag(1)
+    val b = a
+    println("{a.id} {b.id}")
+}

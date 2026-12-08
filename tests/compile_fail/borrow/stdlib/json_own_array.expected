@@ -1,0 +1,1 @@
+error[E0377]: cannot call `JsonNative.own_array`, which changes list `items`, while a `for` loop over it is running

@@ -1,0 +1,25 @@
+// B5: raw memory is fine in a function marked `//iron:noborrow`, and a
+// borrow-checked function may call it.
+extern func getpid() -> Int32
+
+//iron:noborrow
+func process_id() -> Int {
+    return Int(getpid())
+}
+
+//iron:noborrow
+func peek(b: Box[Int]) -> Int {
+    val p = b.unwrap()
+    return 0
+}
+
+//iron:noborrow
+func erase(n: Int) -> Int {
+    val raw: RawPtr = RawPtr.of(n)
+    val p: *unchecked Int = Ptr.cast[Int](raw)
+    return 0
+}
+
+func main() {
+    println("{process_id() > 0} {erase(7)}")
+}

@@ -1,0 +1,1 @@
+error[E0374]: parameter `p` holds an unchecked pointer

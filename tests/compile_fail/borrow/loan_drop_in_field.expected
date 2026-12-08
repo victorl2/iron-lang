@@ -1,0 +1,1 @@
+error[E0376]: `o` still borrows from `later` when its `drop` block runs, and `later` is destroyed first

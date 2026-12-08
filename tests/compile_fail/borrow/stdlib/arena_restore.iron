@@ -1,0 +1,15 @@
+-- Arena.restore is declared `resets(point)`: every value allocated after
+-- the save point is gone after it.
+object Item {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val arena = Arena(4096)
+    val mark = arena.save()
+    val item = heap(in: arena) Item(7)
+    val p: *Item = &item
+    arena.restore(mark)
+    println("{p.id}")
+}

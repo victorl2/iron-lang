@@ -1,0 +1,22 @@
+// B5 is about unchecked pointers only: checked ones are ordinary values.
+object Player {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+func heal(p: *var Player) {
+    p.hp += 10
+}
+
+func observe(p: *Player) -> Int {
+    return p.hp
+}
+
+func main() {
+    var player = Player(80)
+    heal(&player)
+    val view: *Player = &player
+    println("{observe(player)} {view.hp}")
+}

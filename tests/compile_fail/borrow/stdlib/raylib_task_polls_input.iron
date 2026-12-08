@@ -1,0 +1,22 @@
+-- Keyboard.is_down is declared `main-thread`: it reads the input state
+-- the main thread rewrites every frame.
+import raylib
+
+//iron:borrow
+func main() {
+    Window.init(Int32(320), Int32(200), "tasks")
+    val t = spawn("listener") {
+        var presses = 0
+        if Keyboard.is_down(KeyboardKey.SPACE) {
+            presses = presses + 1
+        }
+        return presses
+    }
+    while not Window.should_close() {
+        Draw.begin()
+        Draw.clear(BLACK)
+        Draw.end()
+    }
+    println("{await t}")
+    Window.close()
+}

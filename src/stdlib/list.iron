@@ -3,10 +3,13 @@
 -- Actual implementations are provided by the C runtime (iron_collections.c).
 -- Phase 49 (Loop Fusion) will optimize chained calls into single-pass loops.
 
+//iron:summary self>result, f>result
 @fusible
 func [T].map[U](f: func(T) -> U) -> [U] {}
+//iron:summary self>result
 @fusible
 func [T].filter(f: func(T) -> Bool) -> [T] {}
+//iron:summary self>result, init>result, f>result
 @fusible
 func [T].reduce[U](init: U, f: func(U, T) -> U) -> U {}
 @fusible

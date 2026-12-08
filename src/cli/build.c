@@ -36,6 +36,7 @@
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
 #include "hir/hir_to_lir.h"
@@ -2685,8 +2686,13 @@ int iron_build(const char *source_path, const char *output_path,
             free(base_dir);
             return 1;
         }
-        pub_count = iron_print_pub_stubs((Iron_Program *)ast, stub_f,
-                                         stub_pkg_name, stub_pkg_version);
+        /* The stub carries each function's borrow stamp and summary, so a
+         * consumer checks calls into the library like calls into its own
+         * code (analyzer/borrow_stub.h). */
+        Iron_StubBorrow stub_borrow = iron_borrow_stub_writer(analysis.borrow);
+        pub_count = iron_print_pub_stubs_borrow((Iron_Program *)ast, stub_f,
+                                                stub_pkg_name, stub_pkg_version,
+                                                analysis.borrow ? &stub_borrow : NULL);
         fclose(stub_f);
 
         if (pub_count == 0) {

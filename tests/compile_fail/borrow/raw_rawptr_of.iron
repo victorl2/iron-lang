@@ -1,0 +1,6 @@
+// B5: `RawPtr.of` produces a type-erased unchecked pointer.
+//iron:borrow
+func main() {
+    var n: Int = 7
+    val raw = RawPtr.of(n)
+}

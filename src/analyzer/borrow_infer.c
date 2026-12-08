@@ -1,0 +1,265 @@
+/* borrow_infer.c — inferred function summaries (#964).
+ *
+ * Every function and method with an Iron body gets a summary, whatever its
+ * stamp: a caller is checked against what its callees do with what they
+ * are given, and never against their bodies. One function is summarized by
+ * the loan analysis with its parameters as origins
+ * (iron_borrow_loans_infer). This file is the fixed point around it, in
+ * the style of effects.c: callees first, and a function is analyzed again
+ * when the summary of something it calls changed, which is how recursion
+ * settles. A call through an interface reads the join of the summaries of
+ * the methods that implement it.
+ *
+ * Facts are only ever added and there are finitely many, so it ends. */
+
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_loans.h"
+#include "analyzer/borrow_summary.h"
+#include "vendor/stb_ds.h"
+
+#include <string.h>
+
+typedef struct {
+    const Iron_Node  *decl;
+    Iron_Node        *body;      /* NULL: nothing to infer from */
+    int              *callees;   /* stb_ds */
+    int              *callers;   /* stb_ds */
+    const Iron_Node **sigs;      /* stb_ds: interface signatures the method implements */
+    bool              queued;
+    bool              visited;
+} InferNode;
+
+typedef struct {
+    Iron_BorrowSummaries *table;
+    InferNode            *nodes;   /* stb_ds */
+    struct { const Iron_Node *key; int value; } *index;
+    int                   cur;
+} Infer;
+
+static int node_of(Infer *x, const Iron_Node *decl) {
+    ptrdiff_t at = decl ? hmgeti(x->index, decl) : -1;
+    return at >= 0 ? x->index[at].value : -1;
+}
+
+static void add_node(Infer *x, const Iron_Node *decl, Iron_Node *body) {
+    InferNode n;
+    memset(&n, 0, sizeof(n));
+    n.decl = decl;
+    n.body = body;
+    hmput(x->index, decl, (int)arrlen(x->nodes));
+    arrput(x->nodes, n);
+}
+
+static void add_edge(Infer *x, const Iron_Node *callee) {
+    int to = node_of(x, callee);
+    if (to < 0) return;
+    int *callees = x->nodes[x->cur].callees;
+    for (int i = 0; i < (int)arrlen(callees); i++)
+        if (callees[i] == to) return;
+    arrput(x->nodes[x->cur].callees, to);
+    arrput(x->nodes[to].callers, x->cur);
+}
+
+static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
+    Infer *x = (Infer *)v->ctx;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
+        if (!callee && n->kind == IRON_NODE_CALL) {
+            /* `T(a, b)`: the type's `init`. */
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            if (!ce->desugared && ce->callee && ce->callee->kind == IRON_NODE_IDENT) {
+                const Iron_Ident *id = (const Iron_Ident *)ce->callee;
+                callee = iron_borrow_init_decl(x->table, id->name, ce->arg_count);
+            }
+        }
+        add_edge(x, callee);
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
+        if (!ce->desugared && ce->type_name)
+            add_edge(x, iron_borrow_init_decl(x->table, ce->type_name, ce->arg_count));
+    }
+    return true;
+}
+
+/* Callees before callers, as far as the call graph allows. */
+static void post_order(Infer *x, int root, int **order) {
+    typedef struct { int node; int next; } Frame;
+    Frame *stack = NULL;
+    x->nodes[root].visited = true;
+    Frame first = { root, 0 };
+    arrput(stack, first);
+    while (arrlen(stack) > 0) {
+        Frame *top = &stack[arrlen(stack) - 1];
+        InferNode *n = &x->nodes[top->node];
+        if (top->next < (int)arrlen(n->callees)) {
+            int to = n->callees[top->next++];
+            if (!x->nodes[to].visited) {
+                x->nodes[to].visited = true;
+                Frame f = { to, 0 };
+                arrput(stack, f);
+            }
+        } else {
+            arrput(*order, top->node);
+            (void)arrpop(stack);
+        }
+    }
+    arrfree(stack);
+}
+
+static void enqueue(Infer *x, int **queue, int node) {
+    if (x->nodes[node].queued || !x->nodes[node].body) return;
+    x->nodes[node].queued = true;
+    arrput(*queue, node);
+}
+
+/* The method's summary joins the one of each interface signature it
+ * implements; whoever calls through the interface is analyzed again when
+ * that changes. */
+static void join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
+    InferNode *n = &x->nodes[node];
+    const Iron_BorrowSummary *own = iron_borrow_summary_of(x->table, n->decl);
+    for (int i = 0; own && i < (int)arrlen(n->sigs); i++) {
+        Iron_BorrowSummary *sig = iron_borrow_summary_mut(x->table, n->sigs[i]);
+        if (!sig || !iron_borrow_summary_join(sig, own, arena)) continue;
+        int at = node_of(x, n->sigs[i]);
+        if (at < 0 || !queue) continue;
+        for (int k = 0; k < (int)arrlen(x->nodes[at].callers); k++)
+            enqueue(x, queue, x->nodes[at].callers[k]);
+    }
+}
+
+void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
+                                 Iron_Arena *arena, const _Atomic bool *cancel_flag) {
+    if (!program || !table) return;
+    Infer x;
+    memset(&x, 0, sizeof(x));
+    x.table = table;
+    int total = program->decl_count + program->prelude_decl_count;
+
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+            Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)d)->body
+                                                             : ((const Iron_MethodDecl *)d)->body;
+            const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);
+            bool infer = body && s && !s->declared && !iron_borrow_decl_is_foreign(d);
+            add_node(&x, d, infer ? body : NULL);
+        } else if (d->kind == IRON_NODE_INTERFACE_DECL) {
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+            for (int m = 0; m < id->method_count; m++)
+                if (id->method_sigs[m] && iron_borrow_summary_of(table, id->method_sigs[m]))
+                    add_node(&x, id->method_sigs[m], NULL);
+        }
+    }
+
+    /* Which signatures each method implements. */
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        for (int k = 0; od->name && k < od->implements_count; k++) {
+            const char *iface = od->implements_names ? od->implements_names[k] : NULL;
+            for (int j = 0; iface && j < total; j++) {
+                const Iron_Node *cand = program->decls[j];
+                if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+                const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+                if (!id->name || strcmp(id->name, iface) != 0) continue;
+                for (int m = 0; m < id->method_count; m++) {
+                    const Iron_Node *sig = id->method_sigs[m];
+                    const char *name = (sig && sig->kind == IRON_NODE_FUNC_DECL)
+                                           ? ((const Iron_FuncDecl *)sig)->name : NULL;
+                    int impl = name ? node_of(&x, iron_borrow_method_decl(table, od->name, name))
+                                    : -1;
+                    if (impl >= 0 && node_of(&x, sig) >= 0) arrput(x.nodes[impl].sigs, sig);
+                }
+            }
+        }
+    }
+
+    /* The call graph. */
+    Iron_Visitor edges = { &x, edge_visit, NULL };
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        if (!x.nodes[i].body) continue;
+        x.cur = i;
+        iron_ast_walk(x.nodes[i].body, &edges);
+    }
+
+    /* When each function calls the functions it is given: read off the
+     * body once, nothing in it depends on another summary. */
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (x.nodes[i].body)
+            iron_borrow_call_order_infer(x.nodes[i].decl,
+                                         iron_borrow_summary_mut(table, x.nodes[i].decl));
+
+    /* A setter that replaces all its receiver held: read off the body too. */
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (x.nodes[i].body)
+            iron_borrow_replaces_infer(x.nodes[i].decl,
+                                       iron_borrow_summary_mut(table, x.nodes[i].decl), program);
+
+    /* What is declared, or default, is known from the start. */
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) join_sigs(&x, i, arena, NULL);
+
+    int *order = NULL, *queue = NULL;
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (!x.nodes[i].visited) post_order(&x, i, &order);
+    /* Pop callees first on the initial walk. Only pending nodes occupy
+     * the worklist. Each revisit follows growth in a finite set of facts. */
+    for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
+    while (arrlen(queue) > 0) {
+        if (cancel_flag && atomic_load(cancel_flag)) break;
+        int at = arrpop(queue);
+        x.nodes[at].queued = false;
+        Iron_Arena scratch = iron_arena_create(32 * 1024);
+        bool changed = iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
+                                               cancel_flag);
+        iron_arena_free(&scratch);
+        if (!changed) continue;
+        join_sigs(&x, at, arena, &queue);
+        for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++)
+            enqueue(&x, &queue, x.nodes[at].callers[k]);
+    }
+
+    /* A function whose turn never came (a cancelled run) has a
+     * summary that may lack facts, and so has every function that reads
+     * it: whoever calls it, and whoever calls through an interface
+     * signature it implements. */
+    int *work = NULL;
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].queued) s->incomplete = true;
+        x.nodes[i].visited = s && s->incomplete;
+        if (x.nodes[i].visited) arrput(work, i);
+    }
+    while (arrlen(work) > 0) {
+        int at = arrpop(work);
+        for (int k = 0; k < (int)arrlen(x.nodes[at].sigs); k++) {
+            int sig = node_of(&x, x.nodes[at].sigs[k]);
+            if (sig < 0 || x.nodes[sig].visited) continue;
+            x.nodes[sig].visited = true;
+            arrput(work, sig);
+        }
+        for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++) {
+            int caller = x.nodes[at].callers[k];
+            if (x.nodes[caller].visited) continue;
+            x.nodes[caller].visited = true;
+            arrput(work, caller);
+        }
+    }
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+        if (s && x.nodes[i].visited) s->incomplete = true;
+    }
+    arrfree(work);
+
+    arrfree(order);
+    arrfree(queue);
+    for (int i = 0; i < (int)arrlen(x.nodes); i++) {
+        arrfree(x.nodes[i].callees);
+        arrfree(x.nodes[i].callers);
+        arrfree(x.nodes[i].sigs);
+    }
+    arrfree(x.nodes);
+    hmfree(x.index);
+}

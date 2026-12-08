@@ -1,0 +1,1 @@
+error[E0375]: `self.cell` is unwrapped after it may have been freed

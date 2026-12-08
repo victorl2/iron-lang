@@ -1,0 +1,21 @@
+-- B1: the arena is reset by a function the caller hands it to.
+object DrawCmd {
+    val id: Int
+}
+
+func end_frame(frame: *var Arena) {
+    frame.reset()
+}
+
+func finish(frame: *var Arena) {
+    end_frame(frame)
+}
+
+//iron:borrow
+func main() {
+    var arena = Arena(4096)
+    val cmd = heap(in: arena) DrawCmd(42)
+    val ptr: *DrawCmd = &cmd
+    finish(&arena)
+    println("id: {ptr.id}")
+}

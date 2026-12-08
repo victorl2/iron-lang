@@ -1,0 +1,14 @@
+object Item {
+    val n: Int
+    func visit(f: func()) {
+        println("{self.n}")
+        f()
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    var item = heap(in: a) Item(7)
+    item.visit(func() { a.reset() })
+}

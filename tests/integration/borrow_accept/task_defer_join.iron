@@ -1,0 +1,9 @@
+func main() {
+    var value = 1
+    val writer = spawn("writer") {
+        value = 4
+        return 0
+    }
+    defer println("{value}")
+    defer await writer
+}

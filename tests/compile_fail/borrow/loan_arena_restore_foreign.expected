@@ -1,0 +1,1 @@
+error[E0376]: the arena `b` is restored to `m`, a save point of the arena `a`

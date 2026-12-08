@@ -1,0 +1,14 @@
+-- B2: freed while a closure that reads it can still be called.
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    val read = func() -> Int {
+        return buf.id
+    }
+    free buf
+    println("{read()}")
+}

@@ -1,0 +1,96 @@
+-- A setter that replaces all its receiver held (`replaces(p>self)`): the
+-- receiver no longer borrows from what it was given before. The same holds
+-- for a lock whose guard stores a new value.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: *P
+    var uses: Int
+    init(p: *P) {
+        self.p = p
+        self.uses = 0
+    }
+    func set(p: *P) {
+        self.uses = self.uses + 1
+        self.p = p
+    }
+    func swap(p: *P) -> Int {
+        val before = self.uses
+        self.p = p
+        return before
+    }
+}
+
+func slot_set_again() -> Int {
+    val outer = P(1)
+    var s = Slot(&outer)
+    if true {
+        val inner = P(2)
+        s.set(&inner)
+        println("{s.p.hp}")
+        s.set(&outer)
+    }
+    return s.p.hp
+}
+
+func slot_swapped_back() -> Int {
+    val outer = P(3)
+    var s = Slot(&outer)
+    if true {
+        val inner = P(4)
+        val n = s.swap(&inner)
+        println("{s.p.hp} {n}")
+        val m = s.swap(&outer)
+        println("{m}")
+    }
+    return s.p.hp
+}
+
+func slot_set_after_end() -> Int {
+    val outer = P(5)
+    var s = Slot(&outer)
+    if true {
+        val inner = P(6)
+        s.set(&inner)
+    }
+    s.set(&outer)
+    return s.p.hp
+}
+
+func guard_set_again() -> Int {
+    val outer = P(7)
+    val m = Mutex[*P](&outer)
+    if true {
+        val inner = P(8)
+        val g = m.lock()
+        g.set(&inner)
+        println("{g.get().hp}")
+        g.set(&outer)
+    }
+    val g2 = m.lock()
+    return g2.get().hp
+}
+
+func lock_call_set_again() -> Int {
+    val outer = P(9)
+    val m = Mutex[*P](&outer)
+    if true {
+        val inner = P(10)
+        m.lock().set(&inner)
+        m.lock().set(&outer)
+    }
+    return m.lock().get().hp
+}
+
+func main() {
+    println("{slot_set_again()}")
+    println("{slot_swapped_back()}")
+    println("{slot_set_after_end()}")
+    println("{guard_set_again()}")
+    println("{lock_call_set_again()}")
+}

@@ -1,0 +1,19 @@
+-- B7: a pointer sent to another thread.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val ch = Channel[*P](1)
+    val t = spawn("receiver") {
+        val p: *P = ch.recv()
+        return p.hp
+    }
+    val x = P(3)
+    ch.send(&x)
+    println("{await t}")
+}

@@ -116,15 +116,26 @@ The compiler keeps this metadata on each relevant AST node as its
 only for an object field. This is the representation available to the later
 compile-time reflection work in issue #455. Directives have no meaning of
 their own, except the `iron` key: `//iron:<hint>` is a compiler hint. A hint
-changes only how the compiler represents or optimizes a declaration (a
-function, object or field), never what the program does;
-anything that is part of a type or changes what type checks, such as
-`[T, layout: soa]` or `[I, unordered]`, is language syntax instead. The
-hints are:
+changes how the compiler represents, optimizes or checks a declaration (a
+function, object or field), never what the program does: a hint may make
+the compiler reject a program, but a program that is accepted behaves the
+same with its hints removed. Anything that is part of a type or changes
+the type of an expression, such as `[T, layout: soa]` or `[I, unordered]`,
+is language syntax instead. The hints are:
 
 | Hint | On | Meaning |
 |------|----|---------|
 | `//iron:fusible` | a function or method, on the line above `func` | the function can run inside a fused list loop: no effects, no panics (sections 5.2 and 9.3.2) |
+| `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 6.9) |
+| `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
+| `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
+| `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
+
+`//iron:borrow` and `//iron:noborrow` on an object are the default for the
+methods written in its body; a method's own hint comes first, and the
+methods of a `patch object` take only their own. The two together on one
+declaration are an error (`E0373`). A hint that restates the package
+default is accepted silently.
 
 An `//iron:` hint the compiler does not know, or one written above a
 declaration it does not apply to, is warning W0617, so a misspelling such
@@ -1345,6 +1356,10 @@ func main() {
 medium: 9 3
 ```
 
+With the borrow checker on (section 6.9.7), a change to the iterated list
+that this error does not see, such as one to a list named by a field, is a
+compile error (`E0377`) instead of the panic.
+
 ### 4.7 `match`
 
 ```text
@@ -1593,9 +1608,10 @@ mutated (`E0266`, `E0234`). A parameter declared `var` is a copy that the
 body may assign to and mutate; when the function returns, the final value
 is written back to the caller's `var` binding, so `var` parameters behave
 like in-out arguments; the same holds for a `var` parameter of a method or
-an `init`. The argument is a `var` binding, or a mutable field or list
-element of one (`E0267` for anything read-only). The original place stays
-where it is for the call and receives the final value: the list it is in is
+an `init`. The argument is a local, captured or module-level `var`
+binding, or a mutable field or list element of one (`E0267` for anything
+read-only). The original place stays where it is for the call and
+receives the final value: the list it is in is
 pinned and the heap, arena or pointed-to value it is in is kept alive, so
 changing that list, or freeing or resetting that value, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
@@ -2218,6 +2234,11 @@ func main() {
 5000000000 true true
 ```
 
+In a borrow-checked function a direct call to an `extern func` is an error
+(`E0374`): the call goes in a function marked `//iron:noborrow` (section
+6.9.3). What a C function does with the pointers it is given can be stated
+with `//iron:summary` above its declaration (section 6.9.9).
+
 ### 5.9 Imports
 
 `import name` makes a standard library module available (section 9), or
@@ -2269,7 +2290,9 @@ place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
 temporary (`make().name`) copies the field out and then drops the
-temporary. Destruction runs the object's `drop` block, if any (section
+temporary. Lock guards and the resource temporaries listed in section 7.3
+live through the enclosing full expression. Destruction runs the object's
+`drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
 
 ```iron
@@ -2655,6 +2678,10 @@ func main() {
 }
 ```
 
+The borrow checker (section 6.9.5) reports most of these mistakes when the
+program is compiled, where it is turned on: a pointer used after the
+storage it points to is gone is `E0376`.
+
 ### 6.5 Unchecked pointers, `Box` and `RawPtr`
 
 `*unchecked T` and `*var unchecked T` are plain C pointers with no
@@ -2754,6 +2781,10 @@ p1 (10,20) p2 (30,40)
 1 true
 0
 ```
+
+With the borrow checker on, a value allocated in an arena that is used
+after the arena was reset, restored past it or left is a compile error
+(`E0376`, section 6.9.5).
 
 ### 6.7 `drop`, `copy` and `nocopy`
 
@@ -2925,6 +2956,1211 @@ func main() {
 
 ---
 
+With the borrow checker on, a list changed while a call holds one of its
+elements, or while a `for` loop over it runs, is a compile error where the
+checker can see the change (`E0377`, section 6.9.7).
+
+### 6.9 Borrow checking
+
+The borrow checker is an optional compile-time check for the memory
+mistakes the earlier sections catch while the program runs: a pointer used
+after its storage is gone, a value used after `free`, a list changed while
+it is iterated, data shared between threads without a lock. Where it is
+turned on, such a mistake is a compile error instead of a panic.
+
+It changes nothing about how a program runs. No syntax is added, there are
+no lifetime annotations, and the run-time checks of sections 6.2 to 6.8
+stay in every build. A program that is accepted with the checker on
+behaves the same with it off.
+
+The check is per function. Every function of a program is analyzed on
+every build, and the result is recorded as its *stamp* (6.9.2). Turning the
+checker on for a function only decides whether a failure in it is reported
+as an error.
+
+#### 6.9.1 Turning it on
+
+Strict reachability includes instance methods added to primitive types.
+
+There are three switches, from the most to the least specific:
+
+| Switch | Where | Effect |
+|--------|-------|--------|
+| `//iron:borrow` | above a function, a method or an object | failures in it are errors |
+| `//iron:noborrow` | above a function, a method or an object | failures in it are not reported; the author vouches for it |
+| `--borrow-check`, `--borrow-check=strict`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
+| `borrow_check = "off" \| "on" \| "strict"` | `[package]` in `iron.toml` | the default for the package's own code |
+
+The setting of one function is the first of these that applies: the hint on
+the function, the hint on its object (section 1.2), the command line, the
+manifest, and otherwise off. So a package can leave the checker off and
+mark new code `//iron:borrow`, or turn it on and mark the exceptions
+`//iron:noborrow`. Both hints on one declaration, and a `borrow_check`
+value other than the three above, are errors (`E0373`).
+
+`"strict"` checks what `"on"` checks and adds one thing: a call that
+leaves the package's strict code for code that is not verified is an error
+too (`E0381`, 6.9.10).
+
+The package default and the command line cover the package's own code
+(`src/` and its tests). Vendored code (section 10.3) does not take them: a
+vendored directory with its own `iron.toml` follows the `borrow_check`
+written there, other vendored code is off, and hints apply in both. The
+standard library is never affected.
+
+```iron
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func checked() -> Int {
+    val buf = heap Buffer(7)
+    val id = buf.id
+    free buf
+    return id
+}
+
+func main() {
+    println("{checked()}")
+}
+```
+
+```output
+7
+```
+
+#### 6.9.2 Stamps and `--report-borrow`
+
+Every function, method, `test` block and global initializer has one of
+four stamps:
+
+| Stamp | Meaning |
+|-------|---------|
+| `verified` | its body breaks none of the rules below |
+| `vouched` | it is under `//iron:noborrow`: the author answers for it, the checker claims nothing |
+| `unverified` | it breaks a rule, and the checker is not turned on for it |
+| `foreign` | it has no Iron body: an `extern func`, a function of the runtime, or a function of a library stub that records no stamp. Nothing is claimed about it |
+
+A function that breaks a rule where the checker is turned on does not get a
+stamp: the program does not compile.
+
+A function the checker could not finish analyzing is `unverified` too, and
+so is every function that calls it: a loop that needs more passes than the
+checker allows is the one case in practice. Recursive summaries are revisited
+until their facts stop growing. That is not an error under
+`on`, since nothing was found; the report says "the analysis did not
+finish", and `strict` reports a call that reaches it (6.9.10). A function of a library used through
+its stub has the stamp the library's own build gave it (6.9.11).
+
+`verified` is a statement about the function's own body. What it calls is
+taken at its summary (6.9.9), and a `vouched` or `foreign` callee is
+trusted. A verified function is *fully verified* when nothing it can reach
+through calls is unverified either (6.9.10).
+
+The package borrow setting and command-line override apply to both test blocks
+and standalone `test_*.iron` programs run by `iron test`.
+
+`iron check --report-borrow` prints, on standard output, one line for each
+function of the package and of its vendored code: its stamp, its name and
+location, and `[on]` or `[strict]` when a failure in it would be an error.
+Under a function follow, each on a line of its own, where they apply: the
+first failure of an `unverified` function, the summary when it is not the
+default, and, for a verified function that is not fully verified, the
+shortest chain of calls to a function that is not verified with that
+function's first failure. When several `var` parameters carry expired loans
+at return, their declaration order determines which is reported first. Then come the totals for the package, the
+vendored code and the part of the standard library the program uses, how
+many of the verified functions of each are fully verified, and the foreign
+boundary: how many functions of the runtime (built-in functions such as
+`println` included) and how many `extern` functions the package's own code
+can reach.
+
+```text
+foreign     getpid      src/main.iron:1
+verified    Slot.init   src/main.iron:9
+verified    Slot.set    src/main.iron:12
+            summary: x>self
+unverified  read_pid    src/main.iron:17
+            E0374 at line 18: direct call to the extern function `getpid` in a function that is borrow-checked
+vouched     process_id  src/main.iron:22
+verified    report      src/main.iron:26
+            not fully verified: reaches read_pid (E0374 at src/main.iron:18)
+verified    main        src/main.iron:30
+            not fully verified: reaches report -> read_pid (E0374 at src/main.iron:18)
+package: 4 verified, 1 vouched, 1 unverified, 1 foreign
+standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
+package: 2 of 4 verified functions are fully verified
+standard library: 2 of 2 verified functions are fully verified
+foreign boundary: the package reaches 1 runtime functions and 1 extern functions
+cache: 10 analyzed, 0 loaded
+```
+
+The functions of a library used through its stub are counted on a line of
+their own, `libraries:`, with the stamps the stub states; those the
+library did not verify are listed too, marked `[library]`. In a package,
+the report ends with how many functions were analyzed and how many were
+loaded from the stored results (section 10.4).
+
+`--report-borrow=json` prints every function, the standard library's
+included, as JSON in a stable order, each with its `stamp`, its
+`enforcement`, its `summary` in the syntax of the hint (`none` for the
+default), the first failure, if any, `fully_verified`,
+`unverified_path` where there is one, and `foreign`, the names of the
+functions without an Iron body it calls itself; the totals and the two
+counts follow as `totals`, `fully_verified` and `foreign_boundary`, whose
+`functions` names each function of the boundary with its `kind`
+(`runtime` or `extern`). A function of the boundary that takes or returns
+a pointer, a view or a function and declares no `//iron:summary` is marked
+`"summary": "assumed"`: the checker takes it to keep nothing of what it is
+given (6.9.9), which nothing checks. They are counted as `assumed`, and
+the text report adds a line with that count when there are any. This is how a package
+that has the checker off finds what would have to change before turning it
+on.
+
+#### 6.9.3 Raw memory stays in vouched functions
+
+An object field or enum payload can carry raw memory through a parameter
+even when the function only reads a scalar sibling. A vouched object may
+encapsulate a private raw field. Reading that field still requires a vouched
+function.
+
+A borrow-checked function may not obtain an unchecked pointer: a parameter,
+a result, a field or an element whose type holds `*unchecked T` or
+`RawPtr`, or a call that yields one such as `Box.unwrap()`, `RawPtr.of(x)`
+or `Ptr.cast[T](raw)` (section 6.5). It may not call an `extern func`
+(section 5.8) or use one as a value either (`E0374`). The checker cannot
+follow such memory, so it has to stay in functions it does not check.
+
+<!-- doctest-expect-error: E0374 -->
+```iron
+extern func getpid() -> Int32
+
+//iron:borrow
+func main() {
+    println("{getpid()}")
+}
+```
+
+The code belongs in a function marked `//iron:noborrow`, which
+borrow-checked functions may call. That function is the boundary: it takes
+and returns ordinary values, and its author answers for what happens
+inside.
+
+```iron
+extern func getpid() -> Int32
+
+//iron:noborrow
+func process_id() -> Int {
+    return Int(getpid())
+}
+
+//iron:borrow
+func main() {
+    println("{process_id() > 0}")
+}
+```
+
+```output
+true
+```
+
+With raw memory out of the way, the only uninitialized storage a checked
+function could read is a `var` without a value, which is `E0314` on every
+build (section 4.2).
+
+#### 6.9.4 A freed binding is not used again
+
+Reading the length of a local list preserves the consumed state of its
+elements. Task bodies are checked independently. A loop with a known
+single iteration carries its final state to the code after the loop.
+A Boolean literal under `not` also has a known value. For example,
+`while not true` cannot consume a binding, and `(not false) or f()`
+cannot invoke the callback.
+
+A local binding that was freed, by `free x` or by `defer free x` when its
+block ends (section 6.2), is not read, written, passed, captured or freed a
+second time until it is assigned a new value (`E0375`). This holds on every
+path: a binding freed in one branch of an `if`, or in a loop body, counts
+as freed after it, and the message then says it *may* have been freed.
+
+<!-- doctest-expect-error: E0375 -->
+```iron
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{buf.id}")
+}
+```
+
+```iron
+object Buffer {
+    val id: Int
+}
+
+//iron:borrow
+func main() {
+    var buf = heap Buffer(1)
+    println("{buf.id}")
+    free buf
+    buf = heap Buffer(2)
+    println("{buf.id}")
+    free buf
+}
+```
+
+```output
+1
+2
+```
+
+The same rule covers the other ways a binding is used up:
+
+- A heap value read by a `spawn` body is freed only after that task was
+  awaited on every path, and a value a closure captures is freed only when
+  the closure cannot run afterwards. A lambda written as an argument runs
+  during the call, unless the callee keeps it: in a global, in its
+  receiver or in another argument, or in what it returns (its summary says
+  which, 6.9.9). What the lambda uses is then freed only once the value
+  that keeps the lambda is no longer used.
+- A task handle is consumed by `await h` and by `h.take()`: any later use
+  of `h` is `E0375`. The same holds for a handle in a field (`await
+  last.handle`) and for one in an element of a list whose index is an
+  integer literal, a local binding, a field of a local value (`pick.at`),
+  or `+`, `-` and `*` of those (`await jobs[0]`, `await jobs[i + 1]`,
+  `await jobs[pick.at]`): the same index written the same way names the
+  same element until a binding it mentions is assigned, or, for a field,
+  until a field of that local is written or a call names the local. A field
+  of a local that a closure mentions or whose address is taken is not
+  followed. A second `await` or
+  `take()` stays `E0325`, which is an error on every build (section 7.1)
+  and goes by the name the place starts with.
+- A `Box` is null after `b.free()`, so testing it or freeing it again is
+  allowed. Only `b.unwrap()` after the `free()` is reported, whether the
+  `Box` is a local, a global or a field.
+
+`leak x` frees nothing, and `take()` on a list, a map or a set leaves it
+empty and usable, so neither uses the binding up.
+
+#### 6.9.5 A pointer does not outlive what it points to
+
+Restoring an arena through a helper ends loans known to have been
+allocated after the supplied save point. A save taken inside the helper
+preserves allocations already present on entry.
+
+A pointer borrows from the storage it points to, and so does any value
+that holds one: an object with a pointer field, a list of pointers, an enum
+payload, a closure that uses one. Such a value is not used after that
+storage is gone (`E0376`):
+
+- after the block of a local it points to has ended;
+- after `free x` of a heap value it points into;
+- for a value allocated in an arena (section 6.6), and for pointers to it,
+  after `a.reset()`, after `a.restore(point)` to a save point taken before
+  the value was allocated, and after the block of the arena;
+- for a pointer to an element of a growable list, or into one (section
+  6.4), after the call it was passed to has returned;
+- for a pointer into an `rc` object, after the only handle to the object
+  was assigned or went out of scope (below).
+
+A value returned from a function may not borrow from a local of that
+function, also when a deferred `free` releases what it points to. A `var`
+parameter may not hold a pointer to a local when the function returns,
+since its final value is the caller's. And a value whose type has a `drop`
+block, or a list of such values, may not be destroyed after a local it
+points to: declare that local first.
+
+A save point belongs to the arena that took it: `b.restore(m)` with `m`
+taken from another arena is `E0376` when both arenas are locals declared
+with `Arena(...)`.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object Item {
+    val value: Int
+}
+
+//iron:borrow
+func main() {
+    var pointer: ?*Item = null
+    {
+        val inner = Item(5)
+        pointer = &inner
+    }
+    if pointer != null {
+        println("{pointer.value}")
+    }
+}
+```
+
+The fix is the one the run-time check of section 6.4 asks for: what is
+pointed to must live at least as long as the pointer.
+
+```iron
+object Item {
+    val value: Int
+}
+
+//iron:borrow
+func main() {
+    val item = Item(5)
+    var pointer: ?*Item = null
+    pointer = &item
+    if pointer != null {
+        println("{pointer.value}")
+    }
+}
+```
+
+```output
+5
+```
+
+An object counts as one holder: reading a field that cannot hold a pointer
+(`slot.count`) is not a use of what the object borrows. A parameter's
+storage never ends inside the function it is passed to.
+
+A `var` that a closure captures lives in a cell, which lasts as long as a
+closure that shares it, so its block ending does not end it. When no such
+closure is returned, stored, or passed to a callee that keeps it, every
+closure that shares the cell is a local of the `var`'s block or a lambda
+that ends with its call, so the cell ends with that block: a pointer to
+the `var` may not be used after the block, left in storage of the caller
+or returned. A `val` is captured by value. It stays
+an ordinary local, and `&x` inside the lambda is the address of the
+lambda's own copy, which is gone when the lambda returns: it may not be
+stored where it outlives that.
+
+A lambda written as an argument runs while the callee does. So does a
+lambda held by a `val` when the `val` is called or passed, and one held by
+a `var` that is never assigned again and only ever called. If it resets
+or restores an arena, what lived in the arena is gone for the rest of the
+callee:
+
+- a value that is the receiver of the call, or is passed to a `var`
+  parameter, is in use for the whole call, so the reset is reported;
+- a pointer argument is reported when the callee may use that parameter
+  after it called the function it was given. This is read off the callee's
+  body: a use that comes after the call in a block around it, or anywhere
+  in a loop around it.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+func read_twice(p: *P, f: func()) -> Int {
+    val before = p.hp
+    f()
+    return before + p.hp
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    println("{read_twice(&h, func() { a.reset() })}")
+}
+```
+
+A call is checked against the callee's summary (6.9.9), never against its
+body. Here `Slot.set` keeps its argument in the receiver, so after the call
+`slot` borrows from `inner`:
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object P {
+    val hp: Int
+}
+
+object Slot {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+    func set(x: *P) {
+        self.p = x
+    }
+}
+
+//iron:borrow
+func main() {
+    var slot = Slot()
+    {
+        val inner = P(8)
+        slot.set(&inner)
+    }
+    val q = slot.p
+    if q != null {
+        println("{q.hp}")
+    }
+}
+```
+
+The message names the callee and the line of it that makes it so
+(`` `Slot.set` keeps `x` in `self`, slot.iron:11 ``). In the same way the
+result of `wrap(&local)` borrows from `local` when `wrap` may return what it
+is given, and a function that resets the arena it is handed ends what was
+allocated in it. A function value that is a parameter is taken only to use
+what it is given; any other function value that is called (one read from a
+field, say) is assumed to return or keep it.
+
+What a call stores is added to what the destination held: after
+`pair.set_b(&inner)` and `pair.set_a(&outer)` the pair still borrows from
+`inner`. A setter that provably replaces everything its receiver held is
+the exception, and a local it is called on borrows from the new argument
+alone, as after an assignment: `slot.set(&inner)` then `slot.set(&outer)`
+leaves `slot` borrowing from `outer` only. The compiler finds this for a
+method that ends, on every path, by assigning a parameter to the only field
+of its object that can hold a pointer, without reading that field or using
+`self` as a whole before (`replaces(x>self)`, section 6.9.9). A setter of
+any other shape, or one called through a pointer or an `rc` handle, adds.
+
+Storage of the caller outlives every local of the function, so a value
+that borrows from a local may not be left there either (`E0376`): in what a
+pointer parameter points to, or in `self`, whether the function stores it
+itself (`h.p = &x` with `h` a `*var Hub` parameter and `x` a local) or
+calls a function that does. What a function does with a pointer it
+received as a parameter is its caller's to answer for.
+
+**Narrowed variables.** When a direct setter stores the address of a
+narrowed, changeable `var` in a field of a caller's local, the pointer
+expires on return. A later field or method access through that pointer
+is `E0376`, including through a local `val` copied from the field. To
+keep a pointer past the call, bind the narrowed value to a stable `val`
+first. Passing the local to a direct setter to replace the pointer field
+only writes the field.
+
+**List elements.** The address of an element of a growable list is lent to
+one call (section 6.4). What that call leaves behind is stale as soon as it
+returns, so it is reported where it is next used: a value the callee kept
+the pointer in (`keep(&hub, &xs[0])`, then a read of `hub`), the call's own
+result (`val q = xs[0].handle()` where `handle` returns `&self.x`), and a
+result passed straight on to another call (`show(pass(&xs[0]))`). Keeping
+such a pointer in storage of the caller, in a global or in an `rc` object
+is reported where it is stored. A function that does so in storage it was
+given says so in its summary (`stale(a)`, 6.9.9), so that a caller that is
+checked is told even when the function is not: the argument is reported
+where it is next used after the call, unless nothing read there can hold
+the pointer. An unchecked pointer is not followed here.
+
+**`rc` objects.** A pointer into an `rc` object is good while some handle
+keeps the object alive. The checker follows the object when it can tell
+that one local holds the only handle: the local is built in place from a
+new `rc` object (`var h = H(rc P(3))`), its type has that one handle field
+and nothing else that can hold a handle, the object cannot hold one either,
+and the function only ever reaches the handle to read or write inside the
+object, to call a method of the object, or to assign the field. Then
+assigning the field (`h.r = rc P(9)`), or the end of the local's block,
+frees the object, and whatever points into it is not used afterwards. A
+call that is given `&h` keeps this knowledge when it has nowhere to put a
+second handle (it reads and writes no global, starts no task, and neither
+its result nor its other arguments can hold one); if it may assign the
+field, what points into the object is stale after the call, and an argument
+of that same call that points into the object is reported at the call,
+unless the callee itself first copies the handle into a `val` of its body
+that lasts to the end of the function (`val keep = h.r`): the object then
+lives as long as the call. Any
+other use of the handle (`val other = h.r`, passing `h`, a closure that
+mentions it) means another handle may exist, and the object is not
+followed.
+
+A local that is itself the handle is followed in the same way when it is
+given a new object that can hold no handle (`var a = rc P(3)`): the object
+is freed when `a` is assigned or its block ends. Reading or writing inside
+the object (`a.hp`) and calling its methods leave `a` the only handle;
+copying it, passing it or mentioning it in a closure does not.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object P {
+    val hp: Int
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func fill_hub(h: *var Hub) {
+    val x = P(1)
+    h.p = &x
+}
+
+func main() {
+    var hub = Hub()
+    fill_hub(&hub)
+}
+```
+
+#### 6.9.6 A long-lived place holds no pointer to a local
+
+Reading a field carries the origins known for that field. Replacing its
+value ends its previous borrow. Removing an element from a list can return
+a pointer that still borrows its original storage.
+
+Some places the checker cannot follow at all, because anything may read
+them at any later time: a global, and an `rc` object, reached through any
+handle or just being built. Such a place may not be given a value that
+borrows from a local (`E0378`): by assignment to it or to a field of it, by
+`push` to a list in it (`all.push(&x)`), by building the object (`rc
+Ref(&x)`), or by a call to a function whose summary says it keeps its
+argument there (`escapes`, 6.9.9); the message then names the function and
+the line that stores it. A closure that holds such a pointer counts as the
+pointer does.
+
+<!-- doctest-expect-error: E0378 -->
+```iron
+object P {
+    val hp: Int
+}
+
+var saved: ?*P = null
+
+//iron:borrow
+func remember() {
+    val x = P(1)
+    saved = &x
+}
+
+func main() {
+    remember()
+}
+```
+
+A long-lived place may hold pointers to globals, values and `rc` handles,
+and a pointer read back out of one is used freely:
+
+```iron
+object P {
+    val hp: Int
+}
+
+var origin: P = P(4)
+var saved: ?*P = null
+
+//iron:borrow
+func remember() {
+    saved = &origin
+}
+
+func main() {
+    remember()
+    val back = saved
+    if back != null {
+        println("{back.hp}")
+    }
+}
+```
+
+```output
+4
+```
+
+Two stores that look like this one belong to other rules, and each is
+reported once, by the rule that knows more about it. A view kept in such a
+place is `E0369` on every build, with the checker on or off. A pointer to
+a local that goes to another thread, sent on a channel or captured by a
+task that is not awaited, is `E0379` (6.9.8): the place it is kept in is
+the other thread. This holds also when the channel is itself a global, or
+outlives the local: the send is reported once, as `E0379`.
+
+#### 6.9.7 A list is not changed while it is borrowed
+
+A growable list is not added to, removed from or replaced while its
+elements are borrowed (`E0377`): while a `for` loop over it runs (section
+4.6), and while a call holds a pointer to one of its elements (`f(&xs[i])`,
+an element passed to a `*T` or `var` parameter, a method called on an
+element; section 6.8). `push`, `pop`, `insert`, `remove`, `clear` and
+`take` change a list in this sense, and so does assigning to it or to the
+object that owns it. Writing an element (`xs[i] = v`) does not.
+
+A direct change in a loop over a list named by a plain binding is `E0346`
+on every build. The checker adds the cases that error does not see: a list
+named by a field path, a change made in a lambda written as an argument of
+a call in the loop body or of the call that holds the element (when the
+callee only calls that parameter), and a change made by a function that is
+called.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Bag {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+    //iron:borrow
+    func dup() {
+        for x in self.xs {
+            self.xs.push(x)
+        }
+    }
+}
+
+func main() {
+    var b = Bag()
+    b.dup()
+    println("{b.xs.len()}")
+}
+```
+
+Iterate a copy, or use an index loop, which borrows nothing:
+
+```iron
+object Bag {
+    var xs: [Int]
+    init() {
+        self.xs = [1, 2, 3]
+    }
+    //iron:borrow
+    func dup() {
+        for x in self.xs.copy() {
+            self.xs.push(x)
+        }
+    }
+}
+
+func main() {
+    var b = Bag()
+    b.dup()
+    println("{b.xs.len()}")
+}
+```
+
+```output
+6
+```
+
+For the last case the checker knows, for every function with an Iron body,
+which lists it adds to, removes from or replaces, itself or through what it
+calls: lists reached from a `var` or pointer parameter, from `self`, from
+an `rc` handle it is given, and globals. A call in the loop body, or the
+call that holds the element, is reported when one of them is the borrowed
+list, and the message names the function and the line that makes the
+change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+func grow(var xs: [Int]) {
+    xs.push(0)
+}
+
+//iron:borrow
+func main() {
+    var xs = [1, 2, 3]
+    for x in xs {
+        grow(xs)
+        println("{x}")
+    }
+}
+```
+
+A `val` that copies an `rc` handle names the same list as the handle it
+copies. A function that changes a list behind an `rc` handle it read out of
+a field may be changing any shared list of that element type, so a call to
+it is reported while a list of that element type behind an `rc` handle is
+borrowed; the message then says `may change`.
+
+A map or a set iterated by a `for` may not lose entries in the same way:
+`remove`, `clear`, `take` and replacing it are reported. `put` and `add`
+are not, since they change no entry when the key is present. And a pointer
+into the value a nullable `var` holds (`&opt.field`) is not used after
+`opt` was assigned `null` or another nullable value.
+
+The same holds when the pointer is made by a call. Under `if o != null`, a
+`var o: T?` passed to a pointer parameter, or used as the receiver of a
+method, hands the callee a pointer to the value `o` holds now. If the
+callee keeps it (its summary says so), what it is kept in is not used
+after `o` was assigned `null` or another nullable value. An interface
+`var` known to hold one implementor (`if sh is Sq`) is treated alike, and
+there any assignment to the variable ends the value.
+
+Arguments finish evaluating before a callee runs a callback. A numeric or
+Boolean field passed by value can still be read by the callee after the
+callback resets the arena that held the field. A callback on the
+skipped side of a literal short-circuit condition is never invoked.
+Passing a callback to a function that ignores it does not run the callback
+during iteration. Two independent lists bound by the same destructuring
+declaration remain distinct for the iteration check.
+
+An interface value is also in use while one of its methods runs. A lambda
+passed to that method, which the method may call, may not assign the
+variable the method was called on (`E0377`):
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func act(f: func()) {
+        f()
+        self.n += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    var x: Act = Small(7)
+    x.act(func() {
+        x = Small(1)
+    })
+}
+```
+
+#### 6.9.8 A task shares only what is safe to share
+
+A deferred access takes place when its scope exits. In a string
+interpolation the expressions run from left to right, so a read before an
+await can overlap the task. A channel created and used only inside one
+worker stays local to that worker. Passing a global as a `var` argument
+in a task counts as a write to that global.
+
+What a task (the body of a `spawn` or of a parallel `for`, section 7.1)
+shares with other threads must be safe to share (`E0379`).
+
+- **Pointers and views.** A value the task captures may not hold a checked
+  pointer or a view, which point into storage another thread owns. A
+  read-only pointer (`*T`) is allowed when the task is over before the code
+  that started it goes on: in a parallel `for`, and in a spawn surely
+  awaited in its own block.
+- **`rc` handles.** An `rc` or `weak rc` handle shares one object. When
+  that object can be written (it has a `var` field, or it is a list, a map
+  or a set), the code that started the task may not use the same binding
+  while the task may run: between the `spawn` and its sure `await`, or
+  anywhere after a spawn that has none. A second binding made from the
+  first by name (`val d = c`) is the same handle, as long as neither is
+  assigned again.
+- **Captured `var`s.** A captured `var` is one cell both threads see. The
+  task may not write it while the code around it may use it, and that code
+  may not write it while the task may read it. A task that writes it and is
+  awaited before anyone looks is allowed. In a borrow-checked function this
+  replaces the warning `W0604`.
+- **Channels.** A value sent on a channel may not hold a checked pointer or
+  a view, and an `rc` handle to an object that can be written may not be
+  sent from a binding the sender uses again, itself or through a second
+  binding of the handle. A channel that stays a local of one thread is
+  exempt.
+
+A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
+`Channel`, `Arena`, `Pool` and the atomic types are shared freely, and an
+`rc` handle inside a `Mutex` or `RWLock` is guarded by it.
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+//iron:borrow
+func main() {
+    var n = 0
+    val t = spawn("writer") {
+        n = 7
+        return 1
+    }
+    println("{n}")
+    await t
+}
+```
+
+```iron
+//iron:borrow
+func main() {
+    var n = 0
+    val t = spawn("writer") {
+        n = 7
+        return 1
+    }
+    await t
+    println("{n}")
+}
+```
+
+```output
+7
+```
+
+A task may not write a global, and may not read a global that some
+function writes, unless the global is a lock, a channel or an atomic
+(`E0380`). Passing a global to a `var` parameter counts as a write
+because the call writes its final value back. A global only its
+initializer writes is free to read.
+
+A call from a task counts as what the called function does. Its summary
+(6.9.9) lists the globals it may write and may read, itself or through the
+functions it calls, and the call is reported as the write or the read
+would be, with the function that touches the global:
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+var served = 0
+
+func count_one() {
+    served = served + 1
+}
+
+func handle() {
+    count_one()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        handle()
+        return 0
+    }
+    handle()
+    await t
+}
+```
+
+The message names the call, the global and the function: ``task `worker`
+calls `handle`, which writes the global `served` (in `count_one`) without
+a lock``. A call to a function declared with `globals(w)`, which names no
+global, is reported as a write of some global. A method called on a global
+writes it when it assigns a field of its receiver, grows a list of it or
+stores an argument in it, and so does a function that is given the address
+of the global and assigns through it.
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+var hits = 0
+
+//iron:borrow
+func main() {
+    val t = spawn("counter") {
+        hits = hits + 1
+        return 0
+    }
+    await t
+}
+```
+
+```iron
+val hits = Mutex(0)
+
+//iron:borrow
+func main() {
+    val t = spawn("counter") {
+        val guard = hits.lock()
+        guard.set(guard.get() + 1)
+        return 0
+    }
+    await t
+    val guard = hits.lock()
+    println("{guard.get()}")
+}
+```
+
+```output
+1
+```
+
+Some functions must run on the main thread: a library that owns a window
+or a graphics context serves the thread that opened it. Such a function is
+declared `main-thread` (6.9.9), every function that calls it outside a
+closure or a task of its own is inferred to be the same, and a task, which
+is never the main thread, may not call either (`E0380`):
+
+<!-- doctest-expect-error: E0380 -->
+```iron
+//iron:summary main-thread
+extern func paint(shade: Int)
+
+func frame() {
+    paint(7)
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("renderer") {
+        frame()
+        return 0
+    }
+    await t
+}
+```
+
+The message is ``task `renderer` calls `frame`, which must run on the main
+thread (it calls `paint`)``. A lambda the task builds and hands back is not
+a call by the task. The window, input and drawing functions of `raylib`
+(9.13) are declared this way; its functions that work only on their
+arguments (decoding and filtering an `Image`, the vector math) are not, and
+a task may call them.
+
+#### 6.9.9 Summaries
+
+A call is never checked against the body of the function it calls. Each
+function has a *summary* that says what it may do with the pointers it is
+given, and the caller is checked against that:
+
+| Item | Meaning |
+|------|---------|
+| `a>result`, `a>self`, `a>b` | a pointer carried by `a` may end up in the result, in the receiver, in parameter `b` |
+| `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
+| `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
+| `restructures(a)` | a list reached from `a` may gain, lose or move elements |
+| `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
+| `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
+| `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
+| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
+| `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
+| `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
+| `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
+| `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
+| `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
+| `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
+| `detaches` | it starts a task it does not await |
+| `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |
+| `none` | the default: it uses its arguments during the call and keeps nothing |
+
+Parameters are referred to by name, with `self` for the receiver and
+`result` for the returned value.
+
+The summary of a function with an Iron body is **inferred** from the body,
+whatever its stamp, for the whole program at once: callees before callers,
+and functions that call each other until nothing changes. A call through an
+interface uses what any of its implementors may do. Nothing is written in
+the source; `--report-borrow` shows what was inferred.
+
+A function with no Iron body (an `extern func`, a function of the runtime,
+a declaration of a library stub) cannot be analyzed, so the checker assumes
+`none` about it. `//iron:summary`
+above the declaration **declares** anything else, as items separated by
+commas:
+
+```iron
+//iron:summary name>result, globals(r)
+extern func getenv(name: String) -> String
+```
+
+Several `//iron:summary` lines above one declaration add up. A declared
+summary is trusted, not checked against the foreign code. A malformed item,
+a name that is not a parameter, `self` on a function with no receiver,
+`result` on a function that returns nothing, and the hint above anything
+that is not a function without an Iron body (a function with a body has its
+summary inferred; an interface method takes those of its implementors) are
+errors (`E0382`), whatever the borrow-check setting.
+
+The functions of the standard library that are implemented in the runtime
+declare their summaries this way, so `Mutex.lock()`, `Box.new()`,
+`Arena.reset()` and `map`, `filter` and `reduce` on a list are known to the
+checker: a pointer put in a `Mutex`, an `RWLock`, a `Box` or a `Channel`
+is followed into it and out again (also when one guard stores it and a
+later guard of the same lock reads it), and the list that `map` or `filter`
+returns carries what the elements and the closure carry. The built-in methods of lists, maps, sets, views, `String` and
+`StringBuilder` have no declaration; the compiler holds their summaries
+itself. A library's stub carries the summaries its build inferred (6.9.11).
+
+#### 6.9.10 Fully verified, and `strict`
+
+A stamp speaks for one body. A function is *fully verified* when it is
+verified and so is every Iron function it can reach through calls, or
+vouched; a function with no Iron body is outside the claim. A call reaches:
+
+- the function, method or `init` it names;
+- through an interface, the method of every type that implements it;
+- through a function value, every function whose value is taken somewhere
+  in the program and every function that writes a lambda, with the same
+  number of parameters.
+
+Calls the compiler inserts count as well: `to_string()` in an
+interpolation, a deferred call, the `drop` block of a value whose scope
+ends or that is overwritten, the `copy` block of a value that is copied,
+and `hash` and `equals` of the key of a `Map` or a `Set`. For the last
+three there is no call in the source, so a function is taken to reach the
+blocks of every type one of its expressions has, looking through fields,
+elements, payloads and handles. That may be more than what runs, never
+less. The error is reported at the first such expression:
+
+```text
+error[E0381]: the compiler runs `Res.drop` for a value used here, and it can reach `bad_read`, which is not verified
+```
+
+A stub has no bodies, so for a type that comes from a library the stub
+states the stamp of each of these blocks above the type (6.9.11), and that
+is what the consumer's build goes by:
+
+```text
+error[E0381]: the compiler runs `Res.drop` of a library type for a value used here, and it can reach code that is not verified
+```
+
+With `"strict"`, a call in the package's own code that can reach a function
+that is not verified is an error at the call (`E0381`). The message names
+the function called and the unverified function it reaches, with that
+function's first failure:
+
+```text
+error[E0381]: `bad_read` is not verified, and this function is checked as strict
+```
+
+One mistake is reported once. A function that fails where the checker is
+enforced has its own error, and its callers get none for it; and when a
+strict function is reported, the strict functions that call it are not. So
+`E0381` marks the calls that leave strict code for code that does not check
+itself: a vendored package whose `borrow_check` is off, or a library whose
+stub says so (6.9.11). `//iron:noborrow` vouches for a function's own body,
+not for what it calls: the vouched function is not reported, but a strict
+caller of it is when it can reach a function that is not verified. No
+function of the standard library is unverified, so calls into it pass.
+
+#### 6.9.11 Libraries
+
+A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
+which has no bodies, so the library's build writes there what the checker
+found. The second line of the stub is `-- iron-stub-borrow: 3`, the version
+of this format (a stub of format 2, which lacks only the items `writes`,
+`result>a` and `replaces`, is still read). Above each public function and method stands
+`//iron:stamp verified`, `//iron:stamp vouched` or
+`//iron:stamp unverified`, and the `//iron:summary` that was inferred when
+it is not the default. ` full` follows `verified` or `vouched` when the
+function can reach no function that is not verified.
+
+```text
+//iron:stamp verified full
+//iron:summary &self>result
+pub func first() -> *Item {}
+```
+
+Above a public object stands one such line for each block the compiler
+may run for a value of the type, named first: `drop`, `copy`, and `hash`
+and `equals` when they are not public. The stamp of `drop` and of `copy`
+speaks also for the blocks of the library's own types that the object
+holds in its fields and that the stub does not list.
+
+```text
+//iron:stamp drop verified full
+pub object Res {
+```
+
+A program that uses the stub checks its calls into the library against
+those summaries, as it does calls into its own code, and reports each
+library function with the stamp the library's build gave it. Under
+`"strict"` a function of a stub is a source of `E0381` when its stamp is
+`unverified`, and also when it is `verified` or `vouched` without ` full`:
+nothing in the consumer's build can report what the library let through.
+
+A stub with no such lines (one written by an older compiler) is used as
+before: its functions are `foreign` and get the default summary. So is a
+stub that states a newer format than the compiler reads, with one warning
+(`W0617`). A stub of format 1 has stamps and summaries but says nothing of
+the blocks of its types. Its functions are used as stated; under
+`"strict"`, a value that holds one of its types is an `E0381`, because
+nothing says the blocks are verified:
+
+```text
+error[E0381]: a value used here holds the library type `Clean`, whose stub does not say whether its `drop`, `copy`, `hash` and `equals` are verified
+```
+
+The compiler writes `//iron:stamp`; anywhere but above a function, a
+method or an object of a stub, or with another value, it is an error
+(`E0382`).
+
+A change to a public function's stamp or summary changes the stub, so it is
+a change to the library's interface: code that the old stub let through may
+be rejected against the new one.
+
+#### 6.9.12 What the checker does not follow
+
+A `verified` stamp means the rules above found nothing in the function's
+body. It is not a proof about the program, for these reasons:
+
+- **Foreign and vouched code is trusted.** C code is outside every
+  guarantee, a declared summary is taken at its word, and so is the body of
+  a `//iron:noborrow` function.
+- **Some flows are not followed yet.**
+  - A pointer to an element of a growable list that a function without a
+    body leaves in storage of its caller, unless its declared summary says
+    `stale(a)`.
+  - A pointer into an `rc` object, unless one local provably holds the only
+    handle to it (section 6.9.5), as the handle itself or in its one handle
+    field: an object reached through a handle that was copied, passed on,
+    stored in a list or received as a parameter is not followed.
+  - What a closure does when it runs later: one that a callee keeps, one
+    reached through a field or a parameter, one that a callee passes on to
+    another function before it is called. Only a lambda written at the
+    call, or held by a `val` or by a `var` that is never assigned again
+    and only called, is followed, and of what it does only arena
+    resets and restores, and the assignment of an interface variable.
+  - A call-scoped pointer into a narrowed variable stored through an unknown
+    setter or a destination alias.
+  - A pointer to a captured `val` taken inside a lambda and kept in a local
+    of the function around it, and a pointer to a captured `var` used
+    after its cell is gone when a closure that shares the cell is kept
+    past the `var`'s block, in a local that ends before the function
+    does.
+  - A value with a `drop` block reached through an `rc` handle, a pointer
+    or a generic container, destroyed after a local it points to. One held
+    by value in a field, a tuple or a list is followed.
+  - A task handle in an element of a list whose index is the result of a
+    call, a division or anything else than `+`, `-` and `*` of integer
+    literals, local bindings and fields of local values, and a
+    lambda kept by a function value or by a function without a body or a
+    declared summary.
+  - A pointer stored in a `Mutex` or an `RWLock` through a guard that was
+    passed to another function, kept in a field, or kept in a `var` that
+    holds guards of more than one lock over its life, and read back
+    through a later guard after what it points to is gone. A guard held by
+    a `val`, by a `var` whose every value is a guard of the same lock, or
+    used where `lock()` is written is followed. Taking a guard reads
+    nothing the lock holds, and neither does dropping a lock or a guard:
+    only a later use of the guard does.
+  - A resource of a C library that the program holds as a plain value
+    and ends with a call, used after that call: a raylib `Image` after
+    `unload()`. Files, sockets, database connections and the other handles
+    of the standard library do not have this gap: a closed one makes the
+    next call fail with an error, and its memory is freed by a `drop`.
+  - State a C library keeps for all its callers without a lock, when it is
+    not tied to the main thread: in `raylib`, the buffers its text and path
+    functions format into (`Text.format_i`, `Text.to_upper`, `Files.stem`,
+    ...), its random number generator, and the table of playing sounds.
+    Two threads that use one of these at once race, and the checker says
+    nothing: a lone task that uses one is correct, and no lock the program
+    could take is visible to the checker. `main-thread` covers the window,
+    input and drawing functions.
+  - In the thread rule, a second holder of the same `rc` handle that is
+    not a binding made from the first by name: a field, a list element,
+    an argument, a binding that is assigned again.
+  - In the thread rule, a write of a global made through a pointer to it
+    that was first stored somewhere (a field, a list, a local of another
+    function). A method that assigns a field of its receiver, grows a list
+    of it or stores an argument in it is followed, and so is a function
+    given `&global`.
+- **Some values count as safe.** In the thread rule a closure, an interface
+  value and a value of a generic type count as safe to share.
+- **There is no "shared or mutable" rule.** Two pointers to the same
+  storage may both write it. In Iron that cannot make either dangle; the
+  writes that can are the list changes of 6.9.7.
+
+The repository's own fixtures give a measure. Of the 107 test programs
+written to show a memory error at run time, the checker rejects all 107
+at compile time: 39 dangling pointers, 41 stale pointers, 21 lists changed
+while borrowed, 2 data races, and 4 values replaced or reset while one of
+their methods runs. That counts these fixtures, not the flows listed
+above.
+
+The run-time checks cover what the checker does not: the dangling and
+stale pointer checks of section 6.4, the list pin of sections 4.6 and 6.8,
+the arena checks of section 6.6. They stay in every build.
+
+Where the checker rejects code that is in fact correct, restructure it as
+the message suggests, or mark the function `//iron:noborrow` and keep the
+run-time checks as the safety net for it.
+
 ## 7. Concurrency
 
 ### 7.1 `spawn` and `await`
@@ -2954,7 +4190,8 @@ await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
 block; to hand one to a thread that may outlive the block, make it `rc`
 (and guard it with a `Mutex` when both threads use it). Writing a captured
-`var` from a thread is a data race and warns (`W0604`). A thread keeps what
+`var` from a thread is a data race and warns (`W0604`; an error, `E0379`,
+in a borrow-checked function, 6.9.8). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
 ends first (always possible for a spawn that is never awaited): it holds its
 own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `rc`
@@ -3026,6 +4263,17 @@ these are `nocopy`. A lock owns its value: `Mutex(v)`, `RWLock(v)` and
 or an object holding one, is `E0328`), `get()` hands out a copy the caller
 owns, `set` drops the value it replaces, and the value is dropped with the
 lock.
+
+A named guard releases its lock when its binding leaves scope. An unnamed
+mutex, read or write guard lives through the full expression that borrows
+or discards it. Temporary `Mutex`, `RWLock`, `Box`, `Channel`, `FileHandle`
+and `StringBuilder` values follow the same rule. These temporaries are
+destroyed in reverse creation order. For example, the guard in
+`println("{m.lock().get()}")` lasts through the call to `println`. In an
+`if` or `while` condition or a `match` subject, cleanup runs before control
+enters the selected body, on every evaluation. A `return` computes its
+value before releasing temporaries. Storing or returning the guard itself
+transfers ownership to the destination.
 
 ```iron
 func main() {
@@ -4164,6 +5412,14 @@ functions as `snake_case` methods on namespace objects (`Window.init`,
 The full binding list is `src/stdlib/raylib.iron`, and the graphics guide at
 [ironlang.dev/raylib](https://ironlang.dev/raylib/) shows complete programs.
 
+raylib is not thread-safe. Its window, input, timing and drawing functions,
+and everything that touches the graphics context (loading a `Texture`, a
+`Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread
+that opened the window: 264 of the bindings are declared `main-thread`, and
+a task that calls one is an error in a borrow-checked function (6.9.8).
+A task may decode, filter and draw into an `Image`, load a `Wave`, read
+and write files and do vector math, and hand the result to the main thread.
+
 ---
 
 ## 10. Programs, projects and the command line
@@ -4213,6 +5469,7 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
+borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
 ```
 
 Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
@@ -4229,6 +5486,13 @@ clauses are combined with AND (`">= 4.0.0, < 5.0.0"`). A pre-release such
 as `4.4.0-alpha` sorts before `4.4.0`. A mismatch stops the build with the
 version to install. There is no `[dependencies]` table: a manifest that
 declares one fails with a vendoring hint.
+
+`borrow_check` is the package's default for the borrow checker (section
+6.9): with `"on"` or `"strict"` a borrow-check failure in the package's own
+code (`src/` and its tests) is a compile error, with `"off"`, the default,
+it is not reported. Any other value stops the build (`E0373`). Hints on
+single functions and the command line come before it, and vendored code
+does not take it (section 6.9.1).
 
 #### 10.2.1 Test blocks
 
@@ -4283,7 +5547,23 @@ before the C compiler), `--dump-ir-passes`, `--report-compression`,
 `--report-bounds-checks`,
 `--warn-fusion-break`, `--force-comptime` (ignore the comptime cache),
 `--target=web` (section 10.5) and `--target=<os>-<arch>` (cross
-compilation, section 10.6). `--no-strict-v3` accepts a few removed syntax forms for
+compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
+`--borrow-check=strict` and `--no-borrow-check`, also accepted by `iron
+check` and `iron test`, replace the package's `borrow_check` for one
+invocation (section 6.9.1). `iron check --report-borrow` prints the stamp
+of each function, and `--report-borrow=json` the same as JSON (section
+6.9.2).
+In a package the borrow checker keeps each function's result in
+`target/.iron-cache/borrow/` and analyzes again only the functions an edit
+can affect: the one that changed, and those that call it when its stamp or
+its summary changed. Comments and layout are not an edit. The result is
+the same with and without the stored results; `--no-borrow-cache`, accepted
+by `iron check`, `build`, `run` and `test`, ignores them, and with them
+`--report-borrow` ends with how many functions were analyzed and how many
+were loaded. A single file given to `ironc` stores nothing, and neither
+does a package of fewer than 64 functions: there the stored results would
+cost more to read and write than analyzing again.
+`--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
 with. On Linux and macOS the environment variable `IRON_CFLAGS` adds C
@@ -4456,6 +5736,16 @@ codes cited in this manual:
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
+| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
+| E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
+| E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
+| E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0378 | a value that borrows from a local stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
+| E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
+| E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
+| E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
@@ -4471,7 +5761,7 @@ codes cited in this manual:
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |
 | W0611, W0613, W0614 | unused import; `var` never reassigned; `var` parameter never reassigned |
-| W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to |
+| W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 

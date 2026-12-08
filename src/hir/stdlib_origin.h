@@ -42,4 +42,11 @@ int iron_stdlib_origin_classify(const char *filename);
 void iron_source_marker_add(const char *path);
 const char *iron_source_marker_get(int i);   /* NULL past the last */
 
+/* The borrow format version a library stub states on its
+ * `-- iron-stub-borrow: <n>` line, recorded while the stub is lexed. 0 when
+ * `filename` stated none (a stub written before stamps existed, or any
+ * other file). Cleared by iron_stdlib_origin_reset. */
+void iron_stub_borrow_version_set(const char *filename, int version);
+int iron_stub_borrow_version(const char *filename);
+
 #endif

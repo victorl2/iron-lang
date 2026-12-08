@@ -1,0 +1,5 @@
+// `result` on a function that returns nothing.
+//iron:summary status>result
+extern func exit(status: Int32)
+
+func main() {}

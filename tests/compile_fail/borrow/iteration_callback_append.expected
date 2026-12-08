@@ -1,0 +1,1 @@
+error[E0377]: cannot call `append`, which changes list `items`, while a `for` loop over it is running

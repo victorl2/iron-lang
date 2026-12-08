@@ -1,0 +1,67 @@
+-- B7 near misses for a library that must run on the main thread
+-- (`main-thread`, raylib's window, input and drawing calls).
+import raylib
+
+func frame(shade: Color) {
+    Draw.begin()
+    Draw.clear(shade)
+    Draw.end()
+}
+
+-- Everything on the main thread.
+//iron:borrow
+func main_thread_only() {
+    Window.init(Int32(320), Int32(200), "near misses")
+    while not Window.should_close() {
+        if Keyboard.is_down(KeyboardKey.SPACE) {
+            frame(RED)
+        } else {
+            frame(BLACK)
+        }
+    }
+    Window.close()
+}
+
+-- A worker that only decodes and filters an image; the main thread
+-- uploads the result.
+//iron:borrow
+func worker_decodes() {
+    Window.init(Int32(320), Int32(200), "near misses")
+    val t = spawn("decoder") {
+        val img = Image.load("assets/hero.png")
+        return img.resize(Int32(64), Int32(64)).color_invert()
+    }
+    val img = await t
+    val tex = img.to_texture()
+    println("{tex.width}")
+    Window.close()
+}
+
+-- A worker that does vector math.
+//iron:borrow
+func worker_computes() -> Float32 {
+    val t = spawn("physics") {
+        val a = Vector2(Float32(1.0), Float32(2.0))
+        val b = Vector2(Float32(3.0), Float32(4.0))
+        return a.add(b).x
+    }
+    return await t
+}
+
+-- A task that builds a closure for the main thread to run does not draw.
+//iron:borrow
+func worker_plans() {
+    val t = spawn("planner") {
+        return func() {
+            Draw.rectangle(Int32(0), Int32(0), Int32(10), Int32(10), RED)
+        }
+    }
+    val paint = await t
+    Draw.begin()
+    paint()
+    Draw.end()
+}
+
+func main() {
+    println("{worker_computes()}")
+}

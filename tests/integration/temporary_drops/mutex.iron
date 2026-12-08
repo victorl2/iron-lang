@@ -1,0 +1,35 @@
+val m = Mutex[Int](1)
+
+func value(g: MutexGuard[Int]) -> Int {
+    return g.get()
+}
+
+func result() -> Int {
+    return m.lock().get()
+}
+
+func main() {
+    val own = Mutex[Int](7).lock()
+    println("{own.get()}")
+    m.lock()
+    m.lock().set(2)
+    println("{m.lock().get()}")
+    println("{value(m.lock())}")
+    println("{result()}")
+    if m.lock().get() == 2 {
+        m.lock().set(3)
+    }
+    while m.lock().get() == 3 {
+        m.lock().set(4)
+    }
+    match m.lock().get() {
+        4 -> { m.lock().set(5) }
+        else -> { println("unexpected") }
+    }
+    {
+        val named = m.lock()
+        println("{named.get()} {named.get()}")
+    }
+    m.lock().set(6)
+    println("{m.lock().get()}")
+}

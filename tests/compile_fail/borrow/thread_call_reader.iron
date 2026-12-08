@@ -1,0 +1,26 @@
+-- B7: a task calls a function that reads a global another function writes.
+var verbose = false
+
+func set_verbose(on: Bool) {
+    verbose = on
+}
+
+func log(msg: String) {
+    if verbose {
+        println(msg)
+    }
+}
+
+func step(n: Int) -> Int {
+    log("step {n}")
+    return n + 1
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("worker") {
+        return step(1)
+    }
+    set_verbose(true)
+    println("{await t}")
+}

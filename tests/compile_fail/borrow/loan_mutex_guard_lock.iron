@@ -1,0 +1,19 @@
+-- B1: Mutex.lock is declared `result>self`: what a guard stores, the lock
+-- holds, and the next guard reads it back.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val first = P(1)
+    val m = Mutex(&first)
+    {
+        val inner = P(8)
+        val g = m.lock()
+        g.set(&inner)
+    }
+    val g2 = m.lock()
+    val back: *P = g2.get()
+    println("{back.hp}")
+}

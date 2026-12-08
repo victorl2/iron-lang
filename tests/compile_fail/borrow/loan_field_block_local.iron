@@ -1,0 +1,27 @@
+-- B1: a pointer to a block local kept in a field of an outer object.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object V {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func main() {
+    var v = V()
+    {
+        val x = P(5)
+        v.p = &x
+    }
+    val q = v.p
+    if q != null {
+        println("{q.hp}")
+    }
+}

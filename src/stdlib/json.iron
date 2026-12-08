@@ -121,10 +121,18 @@ object JsonWriter {
 
 -- Native entry points (iron_json.c). Not part of the public API.
 object JsonNative {}
+-- Takes the keys and values out of the four arguments, which are left
+-- empty, and returns them as the members of one object.
+//iron:summary k1>result, v1>result, k2>result, v2>result
 func JsonNative.small_object(two: Bool, var k1: String, var v1: Json, var k2: String, var v2: Json) -> Json {}
+-- Moves the last `count` entries of both lists into the object it returns:
+-- the lists get shorter, or are taken over whole.
+//iron:summary keys>result, values>result, restructures(keys), restructures(values)
 func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
+//iron:summary values>result, restructures(values)
 func JsonNative.own_array(var values: [Json]) -> Json {}
+//iron:summary keys>result, values>result, restructures(keys), restructures(values)
 func JsonNative.own_object(var keys: [String], var values: [Json]) -> Json {}
 
 func JsonNative.marks(data: Bytes, base: Int, var escape: UInt64,

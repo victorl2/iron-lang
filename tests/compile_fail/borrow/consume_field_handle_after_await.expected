@@ -1,0 +1,1 @@
+error[E0375]: `last.handle` is used after it was awaited

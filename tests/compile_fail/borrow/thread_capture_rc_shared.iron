@@ -1,0 +1,17 @@
+-- B7: an rc object with a `var` field, used by both threads at once.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = rc Counter()
+    val t = spawn("worker") {
+        return c.n
+    }
+    c.n = 5
+    println("{await t}")
+}

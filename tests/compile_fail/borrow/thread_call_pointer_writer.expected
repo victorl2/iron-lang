@@ -1,0 +1,1 @@
+error[E0380]: task `worker` calls `tick`, which writes the global `counter` without a lock

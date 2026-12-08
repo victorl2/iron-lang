@@ -1,0 +1,33 @@
+-- Strict: dropping a value drops its fields, and their `drop` blocks run.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Res {
+    pub val id: Int
+    drop {
+        println("{bad_read()}")
+    }
+}
+
+pub object Holder {
+    pub val res: Res
+    pub val n: Int
+}
+
+-- @file: src/main.iron
+func size(h: Holder) -> Int {
+    return h.n
+}
+
+func main() {
+    println("ok")
+}

@@ -1,0 +1,16 @@
+-- [T].filter is declared `self>result`: the list it returns holds elements
+-- of the receiver, and what they carry.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func alive() -> [*P] {
+    val a = P(1)
+    val ps: [*P] = [&a]
+    return ps.filter(func(p: *P) -> Bool { return p.hp > 0 })
+}
+
+func main() {
+    println("{alive()[0].hp}")
+}

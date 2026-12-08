@@ -1,0 +1,14 @@
+-- JsonNative.take_object is declared `keys>result, values>result,
+-- restructures(keys), restructures(values)`: it moves the last entries of
+-- both lists into the object, here all of them.
+import json
+
+//iron:borrow
+func main() {
+    var keys: [String] = ["a", "b"]
+    var values: [Json] = [Json.int(1), Json.int(2)]
+    for value in values {
+        val taken = JsonNative.take_object(keys, values, 2, true)
+        println("{keys.len()}")
+    }
+}

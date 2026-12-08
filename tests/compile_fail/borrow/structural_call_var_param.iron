@@ -1,0 +1,18 @@
+-- B3: a helper given the list by `var` grows it during a loop over it. The
+-- helper reaches the change through another function.
+func add(var xs: [Int], x: Int) {
+    xs.push(x)
+}
+
+func grow(var xs: [Int]) {
+    add(xs, 0)
+}
+
+//iron:borrow
+func main() {
+    var xs = [1, 2, 3]
+    for x in xs {
+        grow(xs)
+        println("{x}")
+    }
+}

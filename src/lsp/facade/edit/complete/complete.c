@@ -476,11 +476,13 @@ static bool complete_hint(const IronLsp_Document *doc, size_t cursor, Iron_Arena
     while (start < cursor && (doc->text[start] == ' ' || doc->text[start] == '\t')) start++;
     if (cursor - start < 7 || memcmp(doc->text + start, "//iron:", 7)) return false;
     size_t n = cursor - start - 7;
-    const char *names[] = {"align=", "cold", "fusible", "inline", "multiversion=", "noinline", "target="};
-    IronLsp_CompletionCandidate *items = iron_arena_alloc(arena, sizeof(*items) * 7,
+    const char *names[] = {"align=", "borrow", "cold", "fusible", "inline", "multiversion=",
+                           "noborrow", "noinline", "summary ", "target="};
+    const size_t count = sizeof(names) / sizeof(names[0]);
+    IronLsp_CompletionCandidate *items = iron_arena_alloc(arena, sizeof(*items) * count,
                                                           _Alignof(IronLsp_CompletionCandidate));
     if (!items) return true;
-    for (size_t i = 0; i < 7; i++) {
+    for (size_t i = 0; i < count; i++) {
         if (strncmp(names[i], doc->text + start + 7, n)) continue;
         items[(*out_n)++] = (IronLsp_CompletionCandidate){
             .label = names[i], .insert_text = names[i], .kind = 14, .insert_text_format = 1,
