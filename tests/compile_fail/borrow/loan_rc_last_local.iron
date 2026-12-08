@@ -1,0 +1,24 @@
+object Point {
+    val x: Int
+}
+object BoxedPoint {
+    val point: Point
+}
+object ViewPoint {
+    val p: *Point
+}
+
+func read(a: rc BoxedPoint) -> Int {
+    return a.point.x
+}
+
+//iron:borrow
+func main() {
+    var first = rc BoxedPoint(Point(1))
+    var last = first
+    val view = ViewPoint(&last.point)
+    val n = read(last)
+    first = rc BoxedPoint(Point(2))
+    last = first
+    println("{view.p.x + n}")
+}

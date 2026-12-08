@@ -594,6 +594,32 @@ void test_a_binding_given_another_handle_is_not_the_same_one(void) {
                     "}\n");
 }
 
+void test_rc_parameter_and_reassigned_task_alias(void) {
+    expect_b7("func f(c: rc P) -> Int {\n"
+              "    var d = rc P(2)\n"
+              "    d = c\n"
+              "    val t = spawn(\"t\") { c.hp = 3\n return 0 }\n"
+              "    val n = d.hp\n"
+              "    return n + await t\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
+              "value both can write (`rc P`)");
+    expect_b7("func make(n: Int) -> rc P { return rc P(n) }\n"
+              "func f() -> Int {\n"
+              "    val c = make(2)\n"
+              "    var d = c\n"
+              "    val t = spawn(\"t\") { c.hp = 3\n return 0 }\n"
+              "    val n = d.hp\n"
+              "    await t\n"
+              "    d = make(5)\n"
+              "    return n + d.hp\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
+              "value both can write (`rc P`)");
+}
+
 void test_the_other_binding_used_after_the_await(void) {
     expect_verified("func f() -> Int {\n"
                     "    val c = rc P(1)\n"
@@ -717,6 +743,7 @@ int main(void) {
     RUN_TEST(test_a_lambda_the_task_builds_is_not_a_call_by_the_task);
     RUN_TEST(test_rc_object_captured_through_the_second_binding);
     RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
+    RUN_TEST(test_rc_parameter_and_reassigned_task_alias);
     RUN_TEST(test_the_other_binding_used_after_the_await);
     return UNITY_END();
 }

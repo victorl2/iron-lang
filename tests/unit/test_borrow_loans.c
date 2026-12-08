@@ -1379,6 +1379,84 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         "}\n");
 }
 
+void test_last_rc_local_ends_the_borrow(void) {
+    expect_b1(
+        RC_TYPES
+        "func read(h: rc Wrap, k: rc Wrap) -> Int { return h.inner.hp + k.inner.hp }\n"
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    var b = a\n"
+        "    val v = Holder(&b.inner)\n"
+        "    val n = read(a, b)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    b = a\n"
+        "    return v.p.hp + n\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `b` held the only "
+        "handle to it");
+    expect_b1(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    val v = Holder(&a.inner)\n"
+        "    {\n"
+        "        val last = a\n"
+        "        a = rc Wrap(P(9))\n"
+        "    }\n"
+        "    return v.p.hp\n"
+        "}\n",
+        "`v` is used after `last`, which it borrows from, went out of scope");
+    expect_b1(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    var last: rc Wrap? = a\n"
+        "    val v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    if last != null {\n"
+        "        last = null\n"
+        "        return v.p.hp\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n",
+        "`v` is used after the `rc` object it points into was released: `last` held the only "
+        "handle to it");
+}
+
+void test_external_handle_prevents_a_last_local_release(void) {
+    expect_verified(
+        RC_TYPES
+        "func keep(h: rc Wrap) { registry.push(h) }\n"
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    var b = a\n"
+        "    val v = Holder(&a.inner)\n"
+        "    keep(b)\n"
+        "    a = rc Wrap(P(4))\n"
+        "    b = a\n"
+        "    return v.p.hp\n"
+        "}\n");
+    expect_verified(
+        RC_TYPES
+        "func f(incoming: rc Wrap) -> Holder {\n"
+        "    var a = incoming\n"
+        "    val b = a\n"
+        "    val v = Holder(&b.inner)\n"
+        "    a = rc Wrap(P(9))\n"
+        "    return v\n"
+        "}\n");
+    expect_verified(
+        RC_TYPES
+        "func f() -> Int {\n"
+        "    var a = rc Wrap(P(3))\n"
+        "    val b = a\n"
+        "    val keep = func() -> Int { return b.inner.hp }\n"
+        "    val v = Holder(&a.inner)\n"
+        "    a = rc Wrap(P(4))\n"
+        "    return v.p.hp + keep()\n"
+        "}\n");
+}
+
 void test_drop_value_in_a_field_destroyed_after_what_it_points_to(void) {
     expect_b1(
         "object Q {\n    val hp: Int\n}\n"
@@ -1768,6 +1846,8 @@ int main(void) {
     RUN_TEST(test_pointer_into_rc_object_after_its_only_handle_is_replaced);
     RUN_TEST(test_pointer_into_rc_object_after_a_callee_replaces_the_handle);
     RUN_TEST(test_local_that_is_the_only_handle_to_an_rc_object);
+    RUN_TEST(test_last_rc_local_ends_the_borrow);
+    RUN_TEST(test_external_handle_prevents_a_last_local_release);
     RUN_TEST(test_drop_value_in_a_field_destroyed_after_what_it_points_to);
     RUN_TEST(test_rc_object_that_may_have_another_handle_is_not_followed);
     RUN_TEST(test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted);

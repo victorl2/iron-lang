@@ -3268,8 +3268,8 @@ storage is gone (`E0376`):
   the value was allocated, and after the block of the arena;
 - for a pointer to an element of a growable list, or into one (section
   6.4), after the call it was passed to has returned;
-- for a pointer into an `rc` object, after the only handle to the object
-  was assigned or went out of scope (below).
+- for a pointer into an `rc` object, after the last local handle to the object
+  was replaced or went out of scope (below).
 
 A value returned from a function may not borrow from a local of that
 function, also when a deferred `free` releases what it points to. A `var`
@@ -3477,11 +3477,15 @@ other use of the handle (`val other = h.r`, passing `h`, a closure that
 mentions it) means another handle may exist, and the object is not
 followed.
 
-A local that is itself the handle is followed in the same way when it is
-given a new object that can hold no handle (`var a = rc P(3)`): the object
-is freed when `a` is assigned or its block ends. Reading or writing inside
-the object (`a.hp`) and calling its methods leave `a` the only handle;
-copying it, passing it or mentioning it in a closure does not.
+When the handles are themselves locals, the checker follows copies such as
+`val b = a` and assignments such as `b = a`. A pointer into an object
+created by `rc` stays valid while any of these handles still holds it.
+Replacing the last handle or leaving its scope releases the object. A call
+can borrow a handle for its duration when the checker can establish that
+the callee keeps no copy. Storing a handle in a field, container, global
+or closure, returning it, or passing it to a callee that may keep it ends
+this tracking. A handle received as a parameter may have another holder
+in the caller.
 
 <!-- doctest-expect-error: E0376 -->
 ```iron
@@ -3751,9 +3755,10 @@ shares with other threads must be safe to share (`E0379`).
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
-  anywhere after a spawn that has none. A second binding made from the
-  first by name (`val d = c`) is the same handle, as long as neither is
-  assigned again.
+  anywhere after a spawn that has none. For direct local strong handles, the checker follows copies and
+  reassignments. A write through a handle in the task conflicts with an
+  access through another local that still holds that object. Assigning the
+  local a different object before the access ends that alias.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
   may not write it while the task may read it. A task that writes it and is
@@ -4092,10 +4097,9 @@ body. It is not a proof about the program, for these reasons:
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
-  - A pointer into an `rc` object, unless one local provably holds the only
-    handle to it (section 6.9.5), as the handle itself or in its one handle
-    field: an object reached through a handle that was copied, passed on,
-    stored in a list or received as a parameter is not followed.
+  - A pointer into an `rc` object whose handles may live outside the
+    function or whose last local holder is uncertain (section 6.9.5).
+    A sole handle in the single handle field of a local is also followed.
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the
@@ -4138,9 +4142,8 @@ body. It is not a proof about the program, for these reasons:
     nothing: a lone task that uses one is correct, and no lock the program
     could take is visible to the checker. `main-thread` covers the window,
     input and drawing functions.
-  - In the thread rule, a second holder of the same `rc` handle that is
-    not a binding made from the first by name: a field, a list element,
-    an argument, a binding that is assigned again.
+  - In the thread rule, a second holder reached through a field, a list
+    element, or another place whose handle identity is unknown.
   - In the thread rule, a write of a global made through a pointer to it
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list
