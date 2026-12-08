@@ -1,0 +1,25 @@
+nocopy object Token {
+    val id: Int
+    func seen() -> Bool {
+        return true
+    }
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func pair(a: Bool, b: Bool) {
+    println("{a} {b}")
+}
+
+func main() {
+    pair(Token(1).seen(), Token(2).seen())
+    var i = 0
+    while i < 2 {
+        pair(true, i == 0 and Token(3).seen())
+        i += 1
+    }
+    Box(Token(4)).is_null()
+    Box(Token(5)).free()
+    println("{StringBuilder.with_capacity(32).len()}")
+}

@@ -4231,6 +4231,16 @@ or an object holding one, is `E0328`), `get()` hands out a copy the caller
 owns, `set` drops the value it replaces, and the value is dropped with the
 lock.
 
+A named guard releases its lock when its binding leaves scope. An unnamed
+`nocopy` value with a destructor, including any of the three guards, lives
+through the full expression that borrows or discards it. Such temporaries
+are destroyed in reverse creation order. For example, the guard in
+`println("{m.lock().get()}")` lasts through the call to `println`. In an
+`if` or `while` condition or a `match` subject, cleanup runs before control
+enters the selected body, on every evaluation. A `return` computes its
+value before releasing temporaries. Storing or returning the guard itself
+transfers ownership to the destination.
+
 ```iron
 func main() {
     val ch = Channel[Int](4)

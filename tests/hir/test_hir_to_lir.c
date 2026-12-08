@@ -2462,6 +2462,42 @@ void test_h2l_for_loop_count_hoisted(void) {
         "header must LOAD the hoisted bound from count_alloca");
 }
 
+/* A factory hands over a guard. A nested call borrows it until the
+ * enclosing call completes, then the concrete unlock helper runs. */
+static void test_temporary_guard_drop(void) {
+    Iron_Span span = zero_span();
+    Iron_Type *it = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *vt = iron_type_make_primitive(IRON_TYPE_VOID);
+    Iron_ObjectDecl guard = { .name = "MutexGuard", .is_nocopy = true };
+    Iron_Type *gt = iron_type_make_object(&g_lir_arena, &guard);
+    gt->object.elem = it;
+    Iron_MethodDecl drop = { .kind = IRON_NODE_METHOD_DECL, .type_name = guard.name, .is_drop = true };
+    Iron_Node *decls[] = { (Iron_Node *)&drop };
+    Iron_Program program = { .decls = decls, .decl_count = 1 };
+    IronHIR_Expr *make = iron_hir_expr_func_ref(g_mod, "factory", NULL, span);
+    IronHIR_Expr *tmp = iron_hir_expr_call(g_mod, make, NULL, 0, gt, span);
+    IronHIR_Expr *get = iron_hir_expr_method_call(g_mod, tmp, "get", NULL, 0, it, span);
+    IronHIR_Expr *use = iron_hir_expr_func_ref(g_mod, "consume", NULL, span);
+    IronHIR_Expr *args[] = { get };
+    IronHIR_Expr *call = iron_hir_expr_call(g_mod, use, args, 1, vt, span);
+    IronHIR_Func *fn = iron_hir_func_create(g_mod, "example", NULL, 0, vt);
+    fn->body = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(fn->body, iron_hir_stmt_expr(g_mod, call, span));
+    iron_hir_module_add_func(g_mod, fn);
+
+    IronLIR_Module *lir = iron_hir_to_lir(g_mod, &program, NULL, &g_lir_arena, &g_diags);
+    IronLIR_Func *lf = lir->funcs[0];
+    const char *expected[] = { "factory", "Iron_MutexGuard_%s_get", "consume", "Iron_MutexGuard_%s_unlock" };
+    int calls = 0;
+    for (int i = 0; i < lf->blocks[0]->instr_count; i++) {
+        IronLIR_Instr *in = lf->blocks[0]->instrs[i];
+        if (in->kind != IRON_LIR_CALL) continue;
+        TEST_ASSERT_LESS_THAN(4, calls);
+        TEST_ASSERT_EQUAL_STRING(expected[calls++], lf->value_table[in->call.func_ptr]->func_ref.func_name);
+    }
+    TEST_ASSERT_EQUAL_INT(4, calls);
+}
+
 /* ── Runner ───────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -2477,6 +2513,7 @@ int main(void) {
     RUN_TEST(test_hir_to_lir_return_value);
     RUN_TEST(test_hir_to_lir_binop);
     RUN_TEST(test_hir_to_lir_call);
+    RUN_TEST(test_temporary_guard_drop);
     RUN_TEST(test_hir_to_lir_alloca_in_entry);
     RUN_TEST(test_hir_to_lir_phi_at_merge);
     RUN_TEST(test_hir_to_lir_verify_passes);

@@ -1713,6 +1713,12 @@ if(NOT WIN32)
         TIMEOUT 300
     )
     add_test(
+        NAME test_temporary_drops
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/run_iron_fixtures.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests/integration/temporary_drops
+    )
+    set_tests_properties(test_temporary_drops PROPERTIES LABELS "integration")
+    add_test(
         NAME test_borrow_corpus
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
     )
