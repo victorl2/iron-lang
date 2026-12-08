@@ -193,8 +193,7 @@ void test_break_leaves_the_block_too(void) {
         "    }\n"
         "    return 0\n"
         "}\n",
-        /* `while true` is not known to run: the loop may be skipped. */
-        "`last` may be used after `cur`, which it borrows from, went out of scope");
+        "`last` is used after `cur`, which it borrows from, went out of scope");
 }
 
 void test_copy_of_a_pointer_carries_the_loan(void) {
@@ -951,6 +950,13 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
     "}\n"
 
 void test_narrowed_variable_kept_by_a_callee(void) {
+    expect_b1(
+        NARROW_TYPES
+        "func f() -> Int {\n"
+        "    var h = HB()\n    var o: P? = P(3)\n    var n = 0\n"
+        "    if o != null {\n        hold(&h, o)\n        val q = h.p\n"
+        "        if q != null { n = q.hp }\n    }\n    o = null\n    return n\n}\n",
+        "this pointer into a narrowed variable expired when the storing call returned");
     expect_code(
         NARROW_TYPES
         "func f() -> Int {\n"
@@ -1624,7 +1630,7 @@ void test_setter_replaces_a_local_loan_with_a_global(void) {
         "val stable = P(7)\n"
         "func assign(s: *var Slot, q: *P) { s.p = q }\n"
         "func f() { var s = Slot()\n { val x = P(3)\n"
-        " assign(&s, &x)\n assign(&s, &stable)\n }\n"
+        " assign(&s, &x)\n }\n assign(&s, &stable)\n"
         " println(\"{s.p != null}\")\n}\n");
 }
 

@@ -3420,6 +3420,14 @@ itself (`h.p = &x` with `h` a `*var Hub` parameter and `x` a local) or
 calls a function that does. What a function does with a pointer it
 received as a parameter is its caller's to answer for.
 
+**Narrowed variables.** When a direct setter stores the address of a
+narrowed, changeable `var` in a field of a caller's local, the pointer
+expires on return. A later field or method access through that pointer
+is `E0376`, including through a local `val` copied from the field. To
+keep a pointer past the call, bind the narrowed value to a stable `val`
+first. Passing the local to a direct setter to replace the pointer field
+only writes the field.
+
 **List elements.** The address of an element of a growable list is lent to
 one call (section 6.4). What that call leaves behind is stale as soon as it
 returns, so it is reported where it is next used: a value the callee kept
@@ -4072,9 +4080,8 @@ body. It is not a proof about the program, for these reasons:
     call, or held by a `val` or by a `var` that is never assigned again
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
-  - A pointer into a narrowed, changeable `var` that a callee stores and
-    the caller later reads. The pointer expires when the call returns,
-    even if the caller has yet to reassign the variable (section 6.4).
+  - A call-scoped pointer into a narrowed variable stored through an unknown
+    setter or a destination alias.
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when the cell ends before the function does.
