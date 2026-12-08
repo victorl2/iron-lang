@@ -1861,6 +1861,24 @@ if(WIN32)
 else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
+# Exercise the real mixer thread without an audio device or a window system.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(raylib_headless STATIC src/stdlib/iron_raylib.c
+        src/vendor/raylib/rcore.c src/vendor/raylib/raudio.c)
+    target_include_directories(raylib_headless PRIVATE src/vendor/raylib)
+    target_compile_definitions(raylib_headless PRIVATE PLATFORM_MEMORY GRAPHICS_API_OPENGL_SOFTWARE
+        MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_NULL)
+    # The vendored sources and shim normally compile with the Iron driver flags.
+    target_compile_options(raylib_headless PRIVATE -w -ffunction-sections -fdata-sections)
+    target_link_options(raylib_headless INTERFACE -Wl,--gc-sections)
+    target_link_libraries(raylib_headless PUBLIC iron_runtime m ${CMAKE_DL_LIBS})
+    add_executable(test_raylib_audio_threads tests/unit/test_raylib_audio_threads.c)
+    target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
+    add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
+        ${CMAKE_SOURCE_DIR}/tests/assets/loop.ogg)
+    set_tests_properties(test_stdlib_raylib_audio_threads PROPERTIES TIMEOUT 30)
+endif()
+
 if(UNIX)
     # The standard library under the borrow checker: nothing unverified, the
     # vouched functions pinned, every module covered (#968).

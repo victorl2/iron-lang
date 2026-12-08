@@ -218,19 +218,17 @@ lock, and the checker says nothing about them:
   working directory, read by every relative path).
 - **`Image.draw_text`**: loads the default font when there is none, which
   only happens before `Window.init`.
-- **Audio** (54): raylib takes its own lock around every operation on a
-  sound, a music stream or an audio stream (play, stop, pause, volume,
-  pitch, pan, update, the processors), and miniaudio's master volume is
-  atomic, so 40 of them reach the shared audio state safely from any
-  thread (what two threads do to one sound is theirs to coordinate). What
-  is not safe:
-  the shim's own table of playing sounds, which has no lock
-  (`Sound.play`, `Sound.stop`, `Music.play`, `Music.stop`,
-  `Audio.detach_all`, `Audio.active_slot_count`), its table of callbacks
-  (`Audio.attach_mixed_processor`, `Audio.detach_mixed_processor`,
-  `AudioStream.attach_processor`, `AudioStream.detach_processor`,
-  `AudioStream.set_callback`), the device itself (`Audio.init`,
-  `Audio.close`), and `AudioStream.set_buffer_size_default`.
+- **Audio device state**: coordinate `Audio.init`, `Audio.close`, and
+  `AudioStream.set_buffer_size_default` with other users of the device.
+
+**Safe from worker threads.** Of the 54 audio bindings, 51 can be called
+on an initialized device. The shim serializes `Sound.play`, `Sound.stop`,
+`Music.play`, `Music.stop` and `Audio.detach_all` and exposes their count
+through `Audio.active_slot_count`. It also serializes
+`Audio.attach_mixed_processor`, `Audio.detach_mixed_processor`,
+`AudioStream.attach_processor`, `AudioStream.detach_processor` and
+`AudioStream.set_callback`. The mixer reads immutable callback slots.
+The program still coordinates the lifetime of each sound or stream.
 
 A summary could name each of these as a global (`globals(w: ...)`), and B7
 would then report every task that calls one. That would reject correct
@@ -238,10 +236,7 @@ programs: a lone worker that formats text or draws random numbers shares
 the state with nobody, and a program that takes its own lock around the
 calls has no way to show the checker. The rule for an Iron global is the
 same and is accepted there because the fix is at hand (put the global in
-a `Mutex`); here there is none. Two things would close the gap for real:
-a lock in the shim around its two tables (the audio functions are then
-all safe), and shims for the text functions that format into the Iron
-string directly and never touch raylib's buffers.
+a `Mutex`); here there is none. The text functions could instead format directly into Iron strings.
 
 Not followed by the scan: the decoders raylib embeds (stb_image, dr_wav,
 stb_vorbis and the others), taken to keep their state in the object they

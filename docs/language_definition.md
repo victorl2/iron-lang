@@ -4137,11 +4137,13 @@ body. It is not a proof about the program, for these reasons:
   - State a C library keeps for all its callers without a lock, when it is
     not tied to the main thread: in `raylib`, the buffers its text and path
     functions format into (`Text.format_i`, `Text.to_upper`, `Files.stem`,
-    ...), its random number generator, and the table of playing sounds.
+    ...), and its random number generator.
     Two threads that use one of these at once race, and the checker says
     nothing: a lone task that uses one is correct, and no lock the program
     could take is visible to the checker. `main-thread` covers the window,
-    input and drawing functions.
+    input and drawing functions. Tasks may play or stop audio and register
+    callbacks after the device is initialized. The program coordinates device
+    shutdown and the lifetime of each sound, stream and callback environment.
   - In the thread rule, a second holder reached through a field, a list
     element, or another place whose handle identity is unknown.
   - In the thread rule, a write of a global made through a pointer to it

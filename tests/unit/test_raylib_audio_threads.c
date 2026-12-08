@@ -1,0 +1,99 @@
+/* Real raylib streams and processors, driven by miniaudio's null device. */
+#include "stdlib/iron_raylib.h"
+#undef NDEBUG
+#include <assert.h>
+#include <pthread.h>
+#include <string.h>
+#include <time.h>
+
+enum { workers = 4 };
+static pthread_barrier_t barrier;
+
+typedef struct {
+    struct Iron_Sound sound;
+    struct Iron_Music music;
+    struct Iron_AudioStream stream;
+    atomic_int calls[3];
+} Worker;
+
+static void callback(void *env, void *buffer, unsigned frames) {
+    atomic_int *calls = env;
+    int count = Iron_audio_active_slot_count();
+    assert(count >= 0 && count <= 16);
+    memset(buffer, 0, frames * 2 * sizeof(float));
+    atomic_fetch_add(calls, 1);
+}
+
+static Iron_Closure closure(atomic_int *calls) {
+    Iron_Closure cb = { .env = calls };
+    void (*fn)(void *, void *, unsigned) = callback;
+    memcpy(&cb.fn, &fn, sizeof(fn));
+    return cb;
+}
+
+static void *run(void *arg) {
+    Worker *w = arg;
+    pthread_barrier_wait(&barrier);
+    Iron_audiostream_set_callback(w->stream, closure(&w->calls[0]));
+    Iron_audiostream_attach_processor(w->stream, closure(&w->calls[1]));
+    Iron_audio_attach_mixed_processor(closure(&w->calls[2]));
+    Iron_audiostream_play(w->stream);
+
+    for (int i = 0; i < 4; i++)
+        assert(Iron_sound_play(w->sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    pthread_barrier_wait(&barrier);
+    assert(Iron_audio_active_slot_count() == 16);
+    Iron_Result_void_AudioError full = Iron_music_play(w->music);
+    assert(full.tag == Iron_Result_void_AudioError_TAG_Err);
+    assert(full.data.Err._0 == Iron_AudioError_NoFreeSlot);
+    pthread_barrier_wait(&barrier);
+    Iron_audio_detach_all();
+
+    /* Detach and stop can overlap play on another thread's handles. */
+    for (int i = 0; i < 200; i++) {
+        assert(Iron_sound_play(w->sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+        assert(Iron_music_play(w->music).tag == Iron_Result_void_AudioError_TAG_Ok);
+        if (i % 7 == 0) Iron_audio_detach_all();
+        Iron_music_stop(w->music);
+        Iron_sound_stop(w->sound);
+    }
+    for (int i = 0; i < 3; i++) {
+        while (atomic_load(&w->calls[i]) == 0)
+            nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
+    }
+    pthread_barrier_wait(&barrier);
+    Iron_audio_detach_mixed_processor();
+    Iron_audiostream_detach_processor(w->stream);
+    return NULL;
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    Iron_String music_path = iron_string_from_cstr(argv[1], strlen(argv[1]));
+    unsigned char samples[128] = {0};
+    struct Iron_Wave wave = {128, 8000, 8, 1, samples};
+    Worker w[workers] = {0};
+    pthread_t threads[workers];
+    Iron_audio_init();
+    assert(Iron_audio_is_ready());
+    pthread_barrier_init(&barrier, NULL, workers);
+    for (int i = 0; i < workers; i++) {
+        w[i].sound = Iron_sound_from_wave(wave);
+        w[i].music = Iron_music_load(music_path);
+        w[i].stream = Iron_audiostream_load(44100, 32, 2);
+        assert(Iron_sound_is_valid(w[i].sound) && Iron_music_is_valid(w[i].music));
+        assert(Iron_audiostream_is_valid(w[i].stream));
+        assert(pthread_create(&threads[i], NULL, run, &w[i]) == 0);
+    }
+    for (int i = 0; i < workers; i++) pthread_join(threads[i], NULL);
+    assert(Iron_audio_active_slot_count() == 0);
+    for (int i = 0; i < workers; i++) {
+        Iron_audiostream_unload(w[i].stream);
+        Iron_music_unload(w[i].music);
+        Iron_sound_unload(w[i].sound);
+    }
+    iron_string_release(&music_path);
+    pthread_barrier_destroy(&barrier);
+    Iron_audio_close();
+    return 0;
+}

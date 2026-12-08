@@ -4505,19 +4505,30 @@ float Iron_text_to_float(Iron_String text) {
  * allocation, no GC, no blocking).  This constraint is documented in
  * raylib.iron's header comment above stream.set_callback in Plan 68-05.
  *
- * Detach semantics: stream.detach_processor / Audio.detach_mixed_processor
- * free ALL slots associated with the given Iron stream / mixer rather
- * than matching a specific Iron_Closure (detach-all per stream).  raylib's
- * DetachAudioStreamProcessor matches the C function pointer, not the
- * closure — Iron users passing the same lambda twice would create two
- * slots with the same Iron_Closure, and matching-by-closure is ambiguous.
- * Detach-all is simpler and matches 99% of real usage (users typically
- * detach AFTER stopping audio, not selectively). */
-
+ * Lock order: callers take either play_lock or callback_lock, then
+ * raylib's AUDIO.System.lock. OnSendAudioDataToDevice already holds the
+ * latter when it calls a stream callback or processor. Its trampoline
+ * takes neither shim lock: registration publishes the initialized closure
+ * through AUDIO.System.lock, and no slot is ever recycled or rewritten.
+ * The count query is atomic so it too can run inside a callback. As with
+ * native raylib, callback bodies must not call blocking audio controls.
+ */
 #define IRON_AUDIO_CB_SLOTS 16
 
+static iron_mutex_t play_lock, callback_lock;
+static iron_once_t audio_locks_once = IRON_ONCE_INIT;
 static Iron_Closure g_audio_cb[IRON_AUDIO_CB_SLOTS];
-static bool         g_audio_cb_used[IRON_AUDIO_CB_SLOTS];
+static int callback_count;
+
+static void init_audio_locks(void) {
+    iron_mutex_init(&play_lock);
+    iron_mutex_init(&callback_lock);
+}
+
+static void lock_audio_registry(iron_mutex_t *lock) {
+    iron_once(&audio_locks_once, init_audio_locks);
+    iron_mutex_lock(lock);
+}
 
 /* Cast closure fn to the 3-arg signature (env, buffer, frames) and invoke.
  * Uses memcpy through a typed function pointer to avoid
@@ -4556,46 +4567,20 @@ static void audio_cb_15(void *buf, unsigned int n) { audio_cb_slot_invoke(15, bu
  * Plan 68-05's stream.set_callback / attach_processor shims.
  * __attribute__((unused)) silences -Wunused-variable until Plan 68-05 lands. */
 __attribute__((unused))
-static AudioCallback g_audio_cb_fns[IRON_AUDIO_CB_SLOTS] = {
+static const AudioCallback g_audio_cb_fns[IRON_AUDIO_CB_SLOTS] = {
     audio_cb_0,  audio_cb_1,  audio_cb_2,  audio_cb_3,
     audio_cb_4,  audio_cb_5,  audio_cb_6,  audio_cb_7,
     audio_cb_8,  audio_cb_9,  audio_cb_10, audio_cb_11,
     audio_cb_12, audio_cb_13, audio_cb_14, audio_cb_15,
 };
 
-/* Allocate a trampoline slot for the given Iron closure.
- * Returns slot index on success, -1 on overflow.  Plan 68-05 uses this
- * from Iron_stream_set_callback and the 4 processor shims.
- * __attribute__((unused)) silences -Wunused-function until Plan 68-05. */
-__attribute__((unused))
-static int audio_cb_alloc(Iron_Closure c) {
-    for (int i = 0; i < IRON_AUDIO_CB_SLOTS; i++) {
-        if (!g_audio_cb_used[i]) {
-            g_audio_cb[i] = c;
-            g_audio_cb_used[i] = true;
-            return i;
-        }
-    }
-    return -1;  /* overflow — caller should log and no-op */
+/* Called with callback_lock held. Detach removes the native registration,
+ * but the trampoline and its closure keep their existing lifetime. */
+static AudioCallback audio_cb_alloc(Iron_Closure cb) {
+    if (callback_count == IRON_AUDIO_CB_SLOTS) return NULL;
+    g_audio_cb[callback_count] = cb;
+    return g_audio_cb_fns[callback_count++];
 }
-
-/* Free a trampoline slot.  Safe for slot = -1 (no-op).
- * __attribute__((unused)) silences -Wunused-function until Plan 68-05. */
-__attribute__((unused))
-static void audio_cb_free(int slot) {
-    if (slot >= 0 && slot < IRON_AUDIO_CB_SLOTS) {
-        g_audio_cb_used[slot] = false;
-        g_audio_cb[slot] = (Iron_Closure){0};
-    }
-}
-
-/* audio_cb_alloc / audio_cb_free / g_audio_cb_fns are currently unreferenced —
- * Plan 68-05 consumes them via the 5 AUDIO-12 callback shims.  Until then,
- * -Wunused-function would warn; prefix with __attribute__((unused)) if the
- * project's warning flags are strict (see below). */
-
-/* ── End of ABI-CALLBACK trampoline infrastructure ─────────────────── */
-/* Plan 68-02+ will add raudio binding shims after this block. */
 
 /* ══════════════════════════════════════════════════════════════════
  * Phase 81 AUDIO Play Registry (AUDIO-01..05)
@@ -4613,8 +4598,7 @@ static void audio_cb_free(int slot) {
  * For Sound/Music we reuse the embedded AudioStream._buffer field —
  * pointer identity is stable for the lifetime of the Sound/Music object.
  *
- * Thread safety: single-threaded at the Iron call-site. raylib's mixer
- * thread is independent (handled by miniaudio internals).
+ * play_lock orders each table change with its matching native play or stop.
  * ══════════════════════════════════════════════════════════════════ */
 
 #define IRON_PLAY_SLOTS 16
@@ -4637,7 +4621,7 @@ typedef struct {
 } PlaySlot;
 
 static PlaySlot g_play_slots[IRON_PLAY_SLOTS];
-static int      g_play_slots_used = 0;
+static atomic_int g_play_slots_used;
 
 /* Find a free slot index or return -1. O(16). */
 static int play_slot_find_free(void) {
@@ -4932,8 +4916,10 @@ Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
         out.data.Err._0 = Iron_AudioError_DeviceNotReady;
         return out;
     }
+    lock_audio_registry(&play_lock);
     if (g_play_slots_used >= IRON_PLAY_SLOTS) {
         out.tag = Iron_Result_void_AudioError_TAG_Err;
+        iron_mutex_unlock(&play_lock);
         out.data.Err._0 = Iron_AudioError_NoFreeSlot;
         return out;
     }
@@ -4948,6 +4934,7 @@ Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
     Sound rl;
     memcpy(&rl, &sound, sizeof(Sound));
     PlaySound(rl);
+    iron_mutex_unlock(&play_lock);
 
     out.tag = Iron_Result_void_AudioError_TAG_Ok;
     return out;
@@ -4957,10 +4944,12 @@ Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
  * dispatching StopSound. raylib's StopSound is idempotent for
  * unregistered sounds, so double-stop is a safe no-op. */
 void Iron_sound_stop(struct Iron_Sound sound) {
+    lock_audio_registry(&play_lock);
     play_slot_free_by_buffer(sound.stream._buffer);
     Sound rl;
     memcpy(&rl, &sound, sizeof(Sound));
     StopSound(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_sound_pause(struct Iron_Sound sound) {
@@ -5136,8 +5125,10 @@ Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music) {
         out.data.Err._0 = Iron_AudioError_DeviceNotReady;
         return out;
     }
+    lock_audio_registry(&play_lock);
     if (g_play_slots_used >= IRON_PLAY_SLOTS) {
         out.tag = Iron_Result_void_AudioError_TAG_Err;
+        iron_mutex_unlock(&play_lock);
         out.data.Err._0 = Iron_AudioError_NoFreeSlot;
         return out;
     }
@@ -5151,6 +5142,7 @@ Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music) {
     Music rl;
     memcpy(&rl, &music, sizeof(Music));
     PlayMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 
     out.tag = Iron_Result_void_AudioError_TAG_Ok;
     return out;
@@ -5172,10 +5164,12 @@ void Iron_music_update(struct Iron_Music music) {
  * dispatching StopMusicStream. raylib is idempotent for unregistered
  * streams, so double-stop is a safe no-op. */
 void Iron_music_stop(struct Iron_Music music) {
+    lock_audio_registry(&play_lock);
     play_slot_free_by_buffer(music.stream._buffer);
     Music rl;
     memcpy(&rl, &music, sizeof(Music));
     StopMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_music_pause(struct Iron_Music music) {
@@ -5204,6 +5198,7 @@ void Iron_music_resume(struct Iron_Music music) {
  * ══════════════════════════════════════════════════════════════════ */
 
 void Iron_audio_detach_all(void) {
+    lock_audio_registry(&play_lock);
     for (int i = 0; i < IRON_PLAY_SLOTS; i++) {
         if (g_play_slots[i].kind == PLAY_SLOT_NONE) continue;
         if (g_play_slots[i].kind == PLAY_SLOT_SOUND) {
@@ -5219,6 +5214,7 @@ void Iron_audio_detach_all(void) {
         g_play_slots[i].buffer_ptr = NULL;
     }
     g_play_slots_used = 0;
+    iron_mutex_unlock(&play_lock);
 }
 
 int32_t Iron_audio_active_slot_count(void) {
@@ -5377,79 +5373,46 @@ void Iron_audiostream_set_buffer_size_default(int32_t size) {
     SetAudioStreamBufferSizeDefault((int)size);
 }
 
-/* ── AUDIO-12 callback wirings (Phase 73-01) ───────────────────────────
- *
- * Closes the 5 AUDIO-12 callback entries deferred in Phase 68-05 by
- * consuming the 16-slot Iron_Closure → AudioCallback trampoline
- * registry built at iron_raylib.c:4518-4591. AUDIO-12 now reads
- * 19/19 bound (14 standard + 5 callback).
- *
- * FFI contract:
- *   Iron `cb: func(Int, UInt32)` lowers to Iron_Closure cb (verified
- *   by a probe: `.iron-build/<file>.c` emits `Iron_Closure cb` for
- *   the foreign-method stub). Trampoline unwraps the closure's
- *   (env, fn) pair and calls fn(env, buffer, frames).
- *
- * Detach semantics (CRITICAL — plan-text documented "NULL detaches all"
- * is INCORRECT per raylib source at src/vendor/raylib/raudio.c:2264.
- * raylib's DetachAudio{Stream,Mixed}Processor matches by function
- * pointer; passing NULL silently no-ops):
- *
- *   For `detach_processor(stream)` we iterate all 16 slots and call
- *   DetachAudioStreamProcessor(stream, audio_cb_fns[slot]) for each
- *   used slot — raylib no-ops for processor pointers not attached to
- *   THIS stream (rAudioProcessor list walk at raudio.c:2258-2274).
- *   This is a "detach-all-my-processors-from-this-stream" semantic.
- *
- *   Slots are NOT freed by detach because the registry is global
- *   (no per-stream tracking). Over a long runtime slot-exhaustion
- *   can occur; v2.0.0-alpha accepts this trade-off (16 slots, detach
- *   rare in game loops). A dedicated post-alpha slot-GC pass can add
- *   per-stream bookkeeping if user feedback demands.
- *
- *   Same iterate-and-detach pattern for the mixed pipeline. */
-
+/* Each registration or detach sweep is one caller operation. */
 void Iron_audiostream_set_callback(struct Iron_AudioStream stream, Iron_Closure cb) {
-    int slot = audio_cb_alloc(cb);
-    if (slot < 0) return;  /* registry full — silent no-op per 68-01 design */
     AudioStream s;
-    memcpy(&s, &stream, sizeof(AudioStream));
-    SetAudioStreamCallback(s, g_audio_cb_fns[slot]);
+    memcpy(&s, &stream, sizeof(s));
+    lock_audio_registry(&callback_lock);
+    AudioCallback fn = audio_cb_alloc(cb);
+    if (fn) SetAudioStreamCallback(s, fn);
+    iron_mutex_unlock(&callback_lock);
 }
 
 void Iron_audiostream_attach_processor(struct Iron_AudioStream stream, Iron_Closure cb) {
-    int slot = audio_cb_alloc(cb);
-    if (slot < 0) return;
     AudioStream s;
-    memcpy(&s, &stream, sizeof(AudioStream));
-    AttachAudioStreamProcessor(s, g_audio_cb_fns[slot]);
+    memcpy(&s, &stream, sizeof(s));
+    lock_audio_registry(&callback_lock);
+    AudioCallback fn = audio_cb_alloc(cb);
+    if (fn) AttachAudioStreamProcessor(s, fn);
+    iron_mutex_unlock(&callback_lock);
 }
 
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
     AudioStream s;
-    memcpy(&s, &stream, sizeof(AudioStream));
-    /* Iterate all registry slots; raylib no-ops non-matching pointers. */
-    for (int slot = 0; slot < IRON_AUDIO_CB_SLOTS; slot++) {
-        if (g_audio_cb_used[slot]) {
-            DetachAudioStreamProcessor(s, g_audio_cb_fns[slot]);
-        }
-    }
-    /* Slots intentionally NOT freed — see header comment. */
+    memcpy(&s, &stream, sizeof(s));
+    lock_audio_registry(&callback_lock);
+    for (int i = 0; i < callback_count; i++)
+        DetachAudioStreamProcessor(s, g_audio_cb_fns[i]);
+    iron_mutex_unlock(&callback_lock);
 }
 
 void Iron_audio_attach_mixed_processor(Iron_Closure cb) {
-    int slot = audio_cb_alloc(cb);
-    if (slot < 0) return;
-    AttachAudioMixedProcessor(g_audio_cb_fns[slot]);
+    lock_audio_registry(&callback_lock);
+    AudioCallback fn = audio_cb_alloc(cb);
+    if (fn) AttachAudioMixedProcessor(fn);
+    iron_mutex_unlock(&callback_lock);
 }
 
 void Iron_audio_detach_mixed_processor(void) {
-    for (int slot = 0; slot < IRON_AUDIO_CB_SLOTS; slot++) {
-        if (g_audio_cb_used[slot]) {
-            DetachAudioMixedProcessor(g_audio_cb_fns[slot]);
-        }
-    }
-    /* Slots intentionally NOT freed — see header comment. */
+    lock_audio_registry(&callback_lock);
+    for (int i = 0; i < callback_count; i++)
+        DetachAudioMixedProcessor(g_audio_cb_fns[i]);
+    iron_mutex_unlock(&callback_lock);
 }
 
 /* ── 3D Drawing (Phase 69) ────────────────────────────────────────── */

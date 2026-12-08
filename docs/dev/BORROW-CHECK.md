@@ -249,7 +249,8 @@ and a task is reported where it is started. B7 reports a call by a task
 to either, once per called function, and not a call in a lambda the task
 only builds. The label is in the report, so it is in the summary's
 signature. raylib's 264 window, input and drawing stubs carry it; the
-classification, and what it leaves out, are in
+audio play and callback registries are safe to use from tasks. The full
+classification is in
 [BORROW-STDLIB-STUBS.md](BORROW-STDLIB-STUBS.md#raylib-and-threads).
 
 ## I5. Silence over a guess
@@ -410,7 +411,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | callback invocation through an unknown function value; an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's text buffers, random generator and table of playing sounds: a lone task that uses them is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's text buffers and random generator: a lone task that uses them is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take
