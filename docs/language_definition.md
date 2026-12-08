@@ -3325,9 +3325,11 @@ storage never ends inside the function it is passed to.
 
 A `var` that a closure captures lives in a cell, which lasts as long as a
 closure that shares it, so its block ending does not end it. When no such
-closure is returned, stored, or passed to a callee that keeps it, the cell
-ends with the function, and a pointer to the `var` may then not be left in
-storage of the caller or returned. A `val` is captured by value. It stays
+closure is returned, stored, or passed to a callee that keeps it, every
+closure that shares the cell is a local of the `var`'s block or a lambda
+that ends with its call, so the cell ends with that block: a pointer to
+the `var` may not be used after the block, left in storage of the caller
+or returned. A `val` is captured by value. It stays
 an ordinary local, and `&x` inside the lambda is the address of the
 lambda's own copy, which is gone when the lambda returns: it may not be
 stored where it outlives that.
@@ -4096,7 +4098,9 @@ body. It is not a proof about the program, for these reasons:
     setter or a destination alias.
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
-    after its cell is gone when the cell ends before the function does.
+    after its cell is gone when a closure that shares the cell is kept
+    past the `var`'s block, in a local that ends before the function
+    does.
   - A value with a `drop` block reached through an `rc` handle, a pointer
     or a generic container, destroyed after a local it points to. One held
     by value in a field, a tuple or a list is followed.

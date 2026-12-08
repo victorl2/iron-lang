@@ -861,6 +861,61 @@ void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
         "}\n");
 }
 
+void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
+    /* Every closure that holds the cell is a local of the block, or a
+     * lambda that ends with its call: the cell ends with the block. */
+    expect_b1(
+        "func f() -> Int {\n"
+        "    var q: ?*P = null\n"
+        "    {\n"
+        "        var x = P(5)\n"
+        "        val g = func() {\n"
+        "            x.hp += 1\n"
+        "        }\n"
+        "        g()\n"
+        "        q = &x\n"
+        "    }\n"
+        "    val r = q\n"
+        "    return 0\n"
+        "}\n",
+        "`q` is used after `x`, which it borrows from, went out of scope");
+    /* Used inside the block only. */
+    expect_verified(
+        "func f() -> Int {\n"
+        "    var q: ?*P = null\n"
+        "    var n = 0\n"
+        "    {\n"
+        "        var x = P(5)\n"
+        "        val g = func() {\n"
+        "            x.hp += 1\n"
+        "        }\n"
+        "        g()\n"
+        "        q = &x\n"
+        "        val r = q\n"
+        "        n = x.hp\n"
+        "    }\n"
+        "    return n\n"
+        "}\n");
+    /* The closure is kept outside the block: the cell lives on with it. */
+    expect_verified(
+        CLOSURE_TYPES
+        "func f() -> Int {\n"
+        "    var q: ?*P = null\n"
+        "    var keep = FB(func() {})\n"
+        "    {\n"
+        "        var x = P(5)\n"
+        "        val g = func() {\n"
+        "            x.hp += 1\n"
+        "        }\n"
+        "        keep = FB(g)\n"
+        "        q = &x\n"
+        "    }\n"
+        "    val r = q\n"
+        "    keep.g()\n"
+        "    return 0\n"
+        "}\n");
+}
+
 void test_address_of_a_copy_a_closure_captured(void) {
     expect_code(
         CLOSURE_TYPES
@@ -1697,6 +1752,7 @@ int main(void) {
     RUN_TEST(test_long_lived_near_misses);
     RUN_TEST(test_var_parameter_left_pointing_to_a_local);
     RUN_TEST(test_cell_that_no_closure_keeps_ends_with_the_function);
+    RUN_TEST(test_cell_that_no_closure_keeps_ends_with_its_block);
     RUN_TEST(test_address_of_a_copy_a_closure_captured);
     RUN_TEST(test_list_of_values_with_drop_declared_before_their_target);
     RUN_TEST(test_callback_reads_an_already_evaluated_scalar);
