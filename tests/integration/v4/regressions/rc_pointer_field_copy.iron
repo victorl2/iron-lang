@@ -1,0 +1,14 @@
+object Element {
+    val n: Int
+    copy { println("copy {self.n}") }
+}
+
+object Pair { val item: Element }
+
+func same(pair: *Pair) -> *Pair { return pair }
+
+func main() {
+    val pair = Pair(Element(2))
+    val boxed = rc (same(&pair).item)
+    println("{pair.item.n} {boxed.n}")
+}
