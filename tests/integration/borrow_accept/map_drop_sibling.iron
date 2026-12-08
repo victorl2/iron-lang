@@ -1,0 +1,26 @@
+object Target {
+    val n: Int
+}
+
+object Reader {
+    val p: *Target
+    drop {
+        println("drop {self.p.n}")
+    }
+}
+
+object Holder {
+    val readers: Map[Int, Reader]
+    var spare: ?*Target
+    init() {
+        self.readers = Map[Int, Reader]()
+        self.spare = null
+    }
+}
+
+func main() {
+    var holder = Holder()
+    val target = Target(42)
+    holder.spare = &target
+    println("done")
+}
