@@ -1,0 +1,29 @@
+-- B2: a task handle in an element whose index is a field of a local that
+-- is not written in between, used after it was awaited: `finish` takes the
+-- handle again and the task has already been awaited.
+object Pick {
+    var at: Int
+    init(at: Int) {
+        self.at = at
+    }
+}
+
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") {
+        return n
+    }
+    return h.take()
+}
+
+func finish(var task: Task[Int]) -> Int {
+    val t = task.take()
+    return await t
+}
+
+//iron:borrow
+func main() {
+    var jobs = [start(7), start(9)]
+    val pick = Pick(1)
+    val a = await jobs[pick.at]
+    println("{a} {finish(jobs[pick.at])}")
+}

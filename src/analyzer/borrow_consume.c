@@ -30,9 +30,11 @@
  * (`await last.handle`, `await jobs[i]`). Such a place is followed like a
  * Box in a field; a second `await` or `take()` under the same name is
  * E0325 here too. An element is followed when its
- * index is an integer literal, a local binding or `+`, `-`, `*` over those
- * (`jobs[i + 1]`), and is forgotten when a binding it names gets a new
- * value. When the place is inside a local value
+ * index is an integer literal, a local binding, a field of a local value
+ * that no closure mentions and whose address is not taken (`cfg.at`), or
+ * `+`, `-`, `*` over those (`jobs[i + 1]`), and is forgotten when a
+ * binding it names gets a new value, and, for a field, when a field of
+ * that local is written or a call names the local. When the place is inside a local value
  * that no closure mentions and whose address is never taken, only a call
  * or a write that names that local can change it, so it is kept across the
  * others, and across a `spawn`.
@@ -45,7 +47,7 @@
  *
  * A client of the flow engine (borrow_flow.h). What it does not follow,
  * and so does not report: an element whose index is computed by anything
- * but that arithmetic, a handle
+ * but that arithmetic over literals, locals and their fields, a handle
  * returned by a call, and a lambda kept by a function value or by a
  * callee without a summary. */
 
@@ -243,13 +245,37 @@ static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
     return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR) ? b : NULL;
 }
 
+/* The local a field read `cfg.at` (or `cfg.pos.at`) is in, when every
+ * step stays inside that local's own storage and the local is a `val` or
+ * a `var` of this function: only code that names it can change the field
+ * (forget_slots). NULL otherwise. */
+static const Iron_Node *index_field_root(const Iron_Node *index) {
+    const Iron_Node *e = index;
+    if (!e || e->kind != IRON_NODE_FIELD_ACCESS) return NULL;
+    while (e && e->kind == IRON_NODE_FIELD_ACCESS) {
+        if (!((const Iron_FieldAccess *)e)->field) return NULL;
+        e = ((const Iron_FieldAccess *)e)->object;
+        const Iron_Type *t = e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+        if (!t || (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE)) return NULL;
+    }
+    if (!e || e->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *d = iron_flow_ident_binding(e).decl;
+    return d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) ? e : NULL;
+}
+
 /* An index this rule can tell from another: an integer literal, a local
- * binding that no closure can change, or arithmetic over those. */
+ * binding that no closure can change, a field of a local value that no
+ * closure mentions and whose address is not taken, or arithmetic over
+ * those. */
 static bool index_known(const Consume *c, const Iron_Node *index) {
     if (!index) return false;
     if (index->kind == IRON_NODE_INT_LIT) return ((const Iron_IntLit *)index)->value != NULL;
     const Iron_BinaryExpr *arith = index_arith(index);
     if (arith) return index_known(c, arith->left) && index_known(c, arith->right);
+    if (index->kind == IRON_NODE_FIELD_ACCESS) {
+        index = index_field_root(index);
+        if (!index) return false;
+    }
     if (index->kind != IRON_NODE_IDENT) return false;
     int idx = iron_flow_binding_index(c->table, iron_flow_ident_binding(index));
     return idx >= 0 && !(c->shared && test(c->shared, idx));
@@ -267,6 +293,11 @@ static bool same_index(const Iron_Node *a, const Iron_Node *b) {
     if (p || q)
         return p && q && p->op == q->op && same_index(p->left, q->left) &&
                same_index(p->right, q->right);
+    if (a->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *p = (const Iron_FieldAccess *)a, *q = (const Iron_FieldAccess *)b;
+        return p->field && q->field && strcmp(p->field, q->field) == 0 &&
+               same_index(p->object, q->object);
+    }
     if (a->kind != IRON_NODE_IDENT) return false;
     Iron_FlowBinding x = iron_flow_ident_binding(a), y = iron_flow_ident_binding(b);
     return x.decl && iron_flow_binding_eq(x, y);
@@ -343,6 +374,17 @@ static bool reads_local_list(const Consume *c, const Iron_Node *by, Iron_FlowBin
     return false;
 }
 
+/* Does `by`, a call or a place written, name a local whose field is part
+ * of `index`? Writing a field, or calling a method on the local or passing
+ * it, may change the field, and with it which element the index names. */
+static bool index_fields_named(const Iron_Node *index, const Iron_Node *by) {
+    if (!index || !by) return false;
+    const Iron_BinaryExpr *arith = index_arith(index);
+    if (arith) return index_fields_named(arith->left, by) || index_fields_named(arith->right, by);
+    const Iron_Node *root = index_field_root(index);
+    return root && mentions(by, iron_flow_ident_binding(root));
+}
+
 /* Other code may have given the slots a new value: `by` is the call that
  * ran or the place that was written (NULL: anything). A slot inside a
  * local of its own changes only through code that names the local, and
@@ -351,7 +393,8 @@ static void forget_slots(Consume *c, void *state, const Iron_Node *by) {
     for (int i = 0; i < (int)arrlen(c->slots); i++) {
         Iron_FlowBinding root = c->slots[i].place.root;
         if (!by || !c->slots[i].local ||
-            (mentions(by, root) && !reads_local_list(c, by, root)))
+            (mentions(by, root) && !reads_local_list(c, by, root)) ||
+            index_fields_named(c->slots[i].index, by))
             forget(c, state, c->locals + i);
     }
 }
@@ -814,6 +857,12 @@ static int index_text(const Iron_Node *index, char *buf, size_t cap) {
             n += snprintf(buf + n, cap - (size_t)n, " %s ",
                           arith->op == IRON_TOK_PLUS ? "+" : arith->op == IRON_TOK_MINUS ? "-" : "*");
         if ((size_t)n < cap) n += index_text(arith->right, buf + n, cap - (size_t)n);
+        return (size_t)n < cap ? n : (int)cap - 1;
+    }
+    if (index && index->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)index;
+        int n = index_text(fa->object, buf, cap);
+        if ((size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, ".%s", fa->field ? fa->field : "?");
         return (size_t)n < cap ? n : (int)cap - 1;
     }
     const char *text = !index ? "?"
