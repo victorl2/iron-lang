@@ -294,8 +294,19 @@ static int small_trip_count(const Iron_Node *n) {
     return -1;
 }
 
-static bool bool_literal(const Iron_Node *expr, bool value) {
-    return expr && expr->kind == IRON_NODE_BOOL_LIT && ((const Iron_BoolLit *)expr)->value == value;
+/* Negation of a known Boolean is still known. Stop at any other operand
+ * so conditions that depend on a call or a binding keep both paths. */
+static bool literal_bool_value(const Iron_Node *expr, bool *value) {
+    bool negate = false;
+    while (expr && expr->kind == IRON_NODE_UNARY) {
+        const Iron_UnaryExpr *unary = (const Iron_UnaryExpr *)expr;
+        if (unary->op != IRON_TOK_NOT) return false;
+        negate = !negate;
+        expr = unary->operand;
+    }
+    if (!expr || expr->kind != IRON_NODE_BOOL_LIT) return false;
+    *value = ((const Iron_BoolLit *)expr)->value != negate;
+    return true;
 }
 
 /* One pass over a repeated body from the state at its head. `out` collects
@@ -306,8 +317,10 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *w = (Iron_WhileStmt *)n;
             flow_expr(f, w->condition, &cur);
-            if (!bool_literal(w->condition, true)) st_join(f, out, &cur);
-            if (bool_literal(w->condition, false)) return;
+            bool value;
+            bool known = literal_bool_value(w->condition, &value);
+            if (!known || !value) st_join(f, out, &cur);
+            if (known && !value) return;
             Loop lp = { (int)arrlen(f->frames), out, back };
             arrput(f->loops, lp);
             flow_node(f, w->body, &cur);
@@ -395,8 +408,8 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
             flow_expr(f, b->left, s);
             if (b->op == IRON_TOK_AND || b->op == IRON_TOK_OR) {
-                if (b->left && b->left->kind == IRON_NODE_BOOL_LIT) {
-                    bool left = ((const Iron_BoolLit *)b->left)->value;
+                bool left;
+                if (literal_bool_value(b->left, &left)) {
                     if (left == (b->op == IRON_TOK_AND)) flow_expr(f, b->right, s);
                     break;
                 }
@@ -566,11 +579,13 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
                 Iron_Node *cond = i == 0 ? is->condition : is->elif_conds[i - 1];
                 Iron_Node *body = i == 0 ? is->body : is->elif_bodies[i - 1];
                 flow_expr(f, cond, s);
-                if (bool_literal(cond, false)) continue;
+                bool value;
+                bool known = literal_bool_value(cond, &value);
+                if (known && !value) continue;
                 St taken = st_dup(f, s);
                 flow_node(f, body, &taken);
                 st_join(f, &out, &taken);
-                if (bool_literal(cond, true)) s->live = false;
+                if (known && value) s->live = false;
             }
             if (is->else_body) flow_node(f, is->else_body, s);
             st_join(f, &out, s);
