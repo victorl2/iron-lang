@@ -776,3 +776,268 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
     arrput(mod->extern_decls, decl);
     mod->extern_decl_count = (int)arrlen(mod->extern_decls);
 }
+
+IronLIR_Operands iron_lir_operands(const IronLIR_Instr *instr) {
+    IronLIR_Operands ops = {0};
+    switch ((int)(instr->kind)) {
+    case IRON_LIR_CONST_INT:
+    case IRON_LIR_CONST_FLOAT:
+    case IRON_LIR_CONST_BOOL:
+    case IRON_LIR_CONST_STRING:
+    case IRON_LIR_CONST_NULL:
+    case IRON_LIR_FUNC_REF:
+        /* No value operands */
+        break;
+
+    case IRON_LIR_ADD:
+    case IRON_LIR_SUB:
+    case IRON_LIR_MUL:
+    case IRON_LIR_DIV:
+    case IRON_LIR_MOD:
+    case IRON_LIR_EQ:
+    case IRON_LIR_NEQ:
+    case IRON_LIR_LT:
+    case IRON_LIR_LTE:
+    case IRON_LIR_GT:
+    case IRON_LIR_GTE:
+    case IRON_LIR_AND:
+    case IRON_LIR_OR:
+    case IRON_LIR_SHL:
+    case IRON_LIR_SHR:
+    case IRON_LIR_BAND:
+    case IRON_LIR_BOR:
+    case IRON_LIR_BXOR:
+        ops.fixed[ops.count++] = instr->binop.left;
+        ops.fixed[ops.count++] = instr->binop.right;
+        break;
+
+    case IRON_LIR_NEG:
+    case IRON_LIR_NOT:
+    case IRON_LIR_BNOT:
+        ops.fixed[ops.count++] = instr->unop.operand;
+        break;
+
+    case IRON_LIR_ALLOCA:
+        /* No value operands */
+        break;
+
+    case IRON_LIR_LOAD:
+        ops.fixed[ops.count++] = instr->load.ptr;
+        break;
+
+    case IRON_LIR_STORE:
+        ops.fixed[ops.count++] = instr->store.ptr;
+        ops.fixed[ops.count++] = instr->store.value;
+        break;
+
+    case IRON_LIR_GET_FIELD:
+        ops.fixed[ops.count++] = instr->field.object;
+        break;
+
+    case IRON_LIR_SET_FIELD:
+        ops.fixed[ops.count++] = instr->field.object;
+        ops.fixed[ops.count++] = instr->field.value;
+        break;
+
+    case IRON_LIR_GET_INDEX:
+        ops.fixed[ops.count++] = instr->index.array;
+        ops.fixed[ops.count++] = instr->index.index;
+        break;
+
+    case IRON_LIR_SET_INDEX:
+        ops.fixed[ops.count++] = instr->index.array;
+        ops.fixed[ops.count++] = instr->index.index;
+        ops.fixed[ops.count++] = instr->index.value;
+        break;
+
+    case IRON_LIR_CALL:
+        if (instr->call.func_decl == NULL) {
+            ops.fixed[ops.count++] = instr->call.func_ptr;
+        }
+        ops.tail = instr->call.args;
+        ops.remaining = instr->call.arg_count;
+        break;
+
+    case IRON_LIR_JUMP:
+        /* No value operands */
+        break;
+
+    case IRON_LIR_BRANCH:
+        ops.fixed[ops.count++] = instr->branch.cond;
+        break;
+
+    case IRON_LIR_SWITCH:
+        ops.fixed[ops.count++] = instr->sw.subject;
+        break;
+
+    case IRON_LIR_RETURN:
+        if (!instr->ret.is_void) {
+            ops.fixed[ops.count++] = instr->ret.value;
+        }
+        break;
+
+    case IRON_LIR_CAST:
+        ops.fixed[ops.count++] = instr->cast.value;
+        break;
+
+    case IRON_LIR_HEAP_ALLOC:
+        ops.fixed[ops.count++] = instr->heap_alloc.inner_val;
+        break;
+
+    case IRON_LIR_RC_ALLOC:
+        ops.fixed[ops.count++] = instr->rc_alloc.inner_val;
+        break;
+
+    /* Phase 28 ARENA-03/04/05 (Plan 28-04): arena opcode verify arms. */
+    case IRON_LIR_ARENA_ALLOC:
+        ops.fixed[ops.count++] = instr->arena_alloc.inner_val;
+        if (instr->arena_alloc.arena_val != IRON_LIR_VALUE_INVALID) {
+            ops.fixed[ops.count++] = instr->arena_alloc.arena_val;
+        }
+        break;
+
+    case IRON_LIR_ARENA_PUSH:
+        ops.fixed[ops.count++] = instr->arena_push.arena_val;
+        break;
+
+    case IRON_LIR_ARENA_POP:
+        /* No operands — pops the TLS active-arena top. */
+        break;
+
+    case IRON_LIR_SCOPE_ENTER:
+    case IRON_LIR_SCOPE_LEAVE:
+        /* No value operands: the scope id is a constant. */
+        break;
+
+    case IRON_LIR_RC_RETAIN:
+        ops.fixed[ops.count++] = instr->rc_retain.target;
+        break;
+
+    case IRON_LIR_RC_RELEASE:
+        ops.fixed[ops.count++] = instr->rc_release.target;
+        break;
+
+    /* Phase 27 POL-08 / POL-09 (Plan 27-02): weak rc opcode verify arms. */
+    case IRON_LIR_WEAK_RC_RETAIN:
+        ops.fixed[ops.count++] = instr->weak_rc_retain.target;
+        break;
+
+    case IRON_LIR_WEAK_RC_RELEASE:
+        ops.fixed[ops.count++] = instr->weak_rc_release.target;
+        break;
+
+    case IRON_LIR_WEAK_RC_DOWNGRADE:
+        ops.fixed[ops.count++] = instr->weak_rc_downgrade.source;
+        break;
+
+    case IRON_LIR_WEAK_RC_UPGRADE:
+        ops.fixed[ops.count++] = instr->weak_rc_upgrade.source;
+        break;
+
+    case IRON_LIR_FREE:
+        ops.fixed[ops.count++] = instr->free_instr.value;
+        break;
+
+    case IRON_LIR_CONSTRUCT:
+        ops.tail = instr->construct.field_vals;
+        ops.remaining = instr->construct.field_count;
+        break;
+
+    case IRON_LIR_ARRAY_LIT:
+        ops.tail = instr->array_lit.elements;
+        ops.remaining = instr->array_lit.element_count;
+        break;
+
+    case IRON_LIR_SLICE:
+        ops.fixed[ops.count++] = instr->slice.array;
+        ops.fixed[ops.count++] = instr->slice.start;
+        ops.fixed[ops.count++] = instr->slice.end;
+        break;
+
+    case IRON_LIR_IS_NULL:
+    case IRON_LIR_IS_NOT_NULL:
+        ops.fixed[ops.count++] = instr->null_check.value;
+        break;
+
+    case IRON_LIR_INTERP_STRING:
+        ops.tail = instr->interp_string.parts;
+        ops.remaining = instr->interp_string.part_count;
+        break;
+
+    case IRON_LIR_MAKE_CLOSURE:
+        ops.tail = instr->make_closure.captures;
+        ops.remaining = instr->make_closure.capture_count;
+        break;
+
+    case IRON_LIR_SPAWN:
+        ops.fixed[ops.count++] = instr->spawn.pool_val;
+        ops.tail = instr->spawn.captures;
+        ops.remaining = instr->spawn.capture_count;
+        break;
+
+    case IRON_LIR_PARALLEL_FOR:
+        ops.fixed[ops.count++] = instr->parallel_for.range_val;
+        ops.fixed[ops.count++] = instr->parallel_for.pool_val;
+        ops.tail = instr->parallel_for.captures;
+        ops.remaining = instr->parallel_for.capture_count;
+        break;
+
+    case IRON_LIR_AWAIT:
+        ops.fixed[ops.count++] = instr->await.handle;
+        break;
+
+    case IRON_LIR_PHI:
+        ops.tail = instr->phi.values;
+        ops.remaining = instr->phi.count;
+        break;
+
+    case IRON_LIR_POISON:
+        /* No operands — poison is a standalone error placeholder */
+        break;
+
+    /* Phase 20 PTR-04/08/09 (Plan 20-02b): pointer ops.
+     * Pitfall 9: explicit cases for the new opcodes so the operand-tracker
+     * sees their sub-values; gen_source is a tag-only field with no
+     * IronLIR_ValueId payload. */
+    case IRON_LIR_ADDR_OF:
+        ops.fixed[ops.count++] = instr->addr_of.target;
+        break;
+
+    case IRON_LIR_PTR_LOAD:
+        ops.fixed[ops.count++] = instr->ptr_load.fp;
+        break;
+
+    case IRON_LIR_PTR_STORE:
+        ops.fixed[ops.count++] = instr->ptr_store.fp;
+        ops.fixed[ops.count++] = instr->ptr_store.value;
+        break;
+
+    /* Phase 25 UNCK-06 (Plan 25-02): pointer arithmetic — collect operands */
+    case IRON_LIR_PTR_OFFSET:
+        ops.fixed[ops.count++] = instr->ptr_offset.ptr;
+        ops.fixed[ops.count++] = instr->ptr_offset.offset;
+        break;
+
+    case IRON_LIR_PTR_DIFF:
+        ops.fixed[ops.count++] = instr->ptr_diff.a;
+        ops.fixed[ops.count++] = instr->ptr_diff.b;
+        break;
+
+    /* Phase 30 OPT-03 (Plan 30-01): gencheck consumes the checked fat-ptr and
+     * its canonicalized root-allocation SSA value; both must read as used so
+     * the verifier's def/use accounting (and any DCE) keeps them live. */
+    case IRON_LIR_GENCHECK:
+        ops.fixed[ops.count++] = instr->gencheck.ptr;
+        ops.fixed[ops.count++] = instr->gencheck.root_alloc;
+        break;
+
+    /* -Wswitch-enum opt-out: the operand iterator enumerates every opcode that
+     * consumes a typed value operand; opcodes whose data lives entirely in
+     * the arena-allocated per-op union (and the IRON_LIR_INSTR_COUNT
+     * sentinel) intentionally produce an empty operand list. */
+    default:
+        break;
+    }
+
+    return ops;
+}

@@ -1070,6 +1070,29 @@ void iron_lir_phi_add_incoming(IronLIR_Instr *phi, IronLIR_ValueId value,
 /* Helpers */
 bool iron_lir_is_terminator(IronLIR_InstrKind kind);
 
+/* Fixed operands followed by the instruction's variable-length operands.
+ * Both the optimizer and verifier must see every use of a value. */
+typedef struct {
+    IronLIR_ValueId fixed[3];
+    int count, index;
+    const IronLIR_ValueId *tail;
+    int remaining;
+} IronLIR_Operands;
+IronLIR_Operands iron_lir_operands(const IronLIR_Instr *instr);
+
+static inline bool iron_lir_next_operand(IronLIR_Operands *ops, IronLIR_ValueId *out) {
+    while (ops->index < ops->count || ops->remaining > 0) {
+        if (ops->index < ops->count) {
+            *out = ops->fixed[ops->index++];
+        } else {
+            *out = *ops->tail++;
+            ops->remaining--;
+        }
+        if (*out != IRON_LIR_VALUE_INVALID) return true;
+    }
+    return false;
+}
+
 /* Module helpers */
 void iron_lir_module_add_type_decl(IronLIR_Module *mod, IronLIR_TypeDeclKind kind,
                                    const char *name, Iron_Type *type);
