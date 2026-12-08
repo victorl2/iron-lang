@@ -1,0 +1,14 @@
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") { return n }
+    return h.take()
+}
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(10))
+    jobs.push(start(20))
+    var i = 0
+    defer println("{await jobs[i]}")
+    i += 1
+    val a = await jobs[i]
+    println("{a}")
+}

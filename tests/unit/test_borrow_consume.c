@@ -208,6 +208,38 @@ void test_await_index_outlives_a_shadow(void) {
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
 }
 
+void test_deferred_await_reads_the_index_on_each_exit(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func early(jobs: [Task[Int]], stop: Bool) -> Int {\n"
+        "    var i = 0\n"
+        "    defer await jobs[i]\n"
+        "    i += 1\n"
+        "    if stop { return await jobs[i] }\n"
+        "    return 0\n"
+        "}\n"
+        "func loop_exit(stop: Bool) {\n"
+        "    while true {\n"
+        "        val h = spawn(\"h\") { return 1 }\n"
+        "        if stop {\n"
+        "            defer await h\n"
+        "            await h\n"
+        "            break\n"
+        "        }\n"
+        "        defer await h\n"
+        "        await h\n"
+        "        continue\n"
+        "    }\n"
+        "}\n");
+    unsigned lines[] = { 3, 12, 16 };
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_AWAIT_TWICE));
+    int at = 0;
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == IRON_ERR_AWAIT_TWICE)
+            TEST_ASSERT_EQUAL_UINT(lines[at++], diags.items[i].span.line);
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_CONSUMED));
+}
+
 /* ── What does not consume ───────────────────────────────────────────────── */
 
 void test_list_take_and_leak_do_not_consume(void) {
@@ -567,6 +599,7 @@ int main(void) {
     RUN_TEST(test_second_await_stays_e0325);
     RUN_TEST(test_user_len_between_awaits);
     RUN_TEST(test_await_index_outlives_a_shadow);
+    RUN_TEST(test_deferred_await_reads_the_index_on_each_exit);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);

@@ -3245,6 +3245,8 @@ The same rule covers the other ways a binding is used up:
   and distinguishes fields and list elements as described there. A binding
   that shadows a list or its index has its own await history. Calling a
   user-defined method, including `len()`, can reorder a caller-owned list.
+  A deferred await uses the index at block exit, including when a return,
+  break or continue exits the block.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the
   `Box` is a local, a global or a field.

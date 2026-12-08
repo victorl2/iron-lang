@@ -43,6 +43,8 @@ typedef struct {
     const char   **aw_call_roots; /* stb_ds: parameters and loop variables with
                                  * an awaited element: the caller's value,
                                  * which any call may reorder */
+    Iron_Node    **aw_defers;   /* registered bodies on the current path */
+    struct AwLoop *aw_loop;     /* nearest loop that a jump can leave */
     int            aw_no_incr;  /* inside a loop that `break` or `continue`
                                  * leaves early: an increment may be skipped */
     Iron_DiagList *diags;
@@ -876,6 +878,11 @@ typedef struct {
     bool         dead;    /* the path has returned */
 } AwaitState;
 
+typedef struct AwLoop {
+    ptrdiff_t defer_base;
+    AwaitState breaks, continues;
+} AwLoop;
+
 typedef struct { Iron_Node *key; bool value; } AwaitReported;
 
 /* Length of the root name of a place. */
@@ -1349,6 +1356,27 @@ static bool aw_loop_jumps(Iron_Node *body) {
     return sc.found;
 }
 
+/* Run just the registered bodies of the scopes being left. A cleanup has
+ * its own nested defers and loops. Other paths still need the registrations. */
+static void aw_run_defers(ConcurrencyCtx *ctx, ptrdiff_t base, AwaitState *s,
+                          AwaitReported **reported) {
+    ptrdiff_t count = arrlen(ctx->aw_defers);
+    if (base == count || s->dead) return;
+    Iron_Node **active = ctx->aw_defers;
+    AwLoop *outer = ctx->aw_loop;
+    ctx->aw_defers = NULL;
+    ctx->aw_loop = NULL;
+    for (ptrdiff_t i = count; i-- > base;) {
+        aw_stmt(ctx, active[i], s, reported);
+        /* A single-statement cleanup can itself register a defer. */
+        aw_run_defers(ctx, 0, s, reported);
+        if (ctx->aw_defers) arrsetlen(ctx->aw_defers, 0);
+    }
+    arrfree(ctx->aw_defers);
+    ctx->aw_defers = active;
+    ctx->aw_loop = outer;
+}
+
 /* Each iteration binds new values, even when a loop variable shadows an
  * already consumed handle. Its state never escapes into the enclosing block.
  * `later` marks the simulated second iteration: an index naming the
@@ -1376,8 +1404,11 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
     switch ((int)n->kind) {
         case IRON_NODE_BLOCK: {
             Iron_Block *b = (Iron_Block *)n;
-            for (int i = 0; i < b->stmt_count; i++)
+            ptrdiff_t base = arrlen(ctx->aw_defers);
+            for (int i = 0; i < b->stmt_count && !s->dead; i++)
                 aw_stmt(ctx, b->stmts[i], s, reported);
+            aw_run_defers(ctx, base, s, reported);
+            if (ctx->aw_defers) arrsetlen(ctx->aw_defers, base);
             break;
         }
         case IRON_NODE_VAL_DECL: {
@@ -1423,6 +1454,7 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
         }
         case IRON_NODE_RETURN:
             aw_expr(ctx, ((Iron_ReturnStmt *)n)->value, s, reported);
+            aw_run_defers(ctx, 0, s, reported);
             s->dead = true;
             break;
         case IRON_NODE_IF: {
@@ -1488,19 +1520,30 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                 if (fs->var_name) aw_index_changed(ctx, s, aw_var_key(ctx, fs->var_name, n), false);
                 if (fs->var_name2) aw_index_changed(ctx, s, aw_var_key(ctx, fs->var_name2, n), false);
             }
+            AwLoop exits = { arrlen(ctx->aw_defers), { NULL, true }, { NULL, true } };
+            AwLoop *outer = ctx->aw_loop;
+            ctx->aw_loop = &exits;
             bool jumps = aw_loop_jumps(body);
             if (jumps) ctx->aw_no_incr++;
             /* Two passes: the second iteration sees handles the first
              * awaited. The loop may also run zero times. */
             AwaitState it = aw_copy(s);
-            it.dead = false;
             aw_loop_body(ctx, n, body, &it, reported, false);
+            aw_join(&it, &exits.continues);
+            arrfree(exits.continues.names);
+            exits.continues = (AwaitState){ NULL, true };
             AwaitState it2 = aw_copy(&it);
-            it2.dead = false;
-            aw_join(&it2, s);
-            aw_loop_body(ctx, n, body, &it2, reported, true);
+            if (!it.dead) {
+                aw_join(&it2, s);
+                aw_loop_body(ctx, n, body, &it2, reported, true);
+            }
             aw_join(s, &it);
             aw_join(s, &it2);
+            aw_join(s, &exits.breaks);
+            aw_join(s, &exits.continues);
+            arrfree(exits.breaks.names);
+            arrfree(exits.continues.names);
+            ctx->aw_loop = outer;
             if (jumps) ctx->aw_no_incr--;
             if (n->kind == IRON_NODE_FOR) {
                 Iron_ForStmt *fs = (Iron_ForStmt *)n;
@@ -1511,8 +1554,17 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             arrfree(it2.names);
             break;
         }
+        case IRON_NODE_BREAK:
+        case IRON_NODE_CONTINUE:
+            if (ctx->aw_loop) {
+                AwLoop *loop = ctx->aw_loop;
+                aw_run_defers(ctx, loop->defer_base, s, reported);
+                aw_join(n->kind == IRON_NODE_BREAK ? &loop->breaks : &loop->continues, s);
+                s->dead = true;
+            }
+            break;
         case IRON_NODE_DEFER:
-            aw_stmt(ctx, ((Iron_DeferStmt *)n)->expr, s, reported);
+            arrput(ctx->aw_defers, ((Iron_DeferStmt *)n)->expr);
             break;
         default:
             /* Expression statements. */
@@ -1582,6 +1634,7 @@ static void check_await_once(ConcurrencyCtx *ctx, Iron_Node *body) {
     ctx->aw_no_incr = 0;
     iron_ast_walk(body, &sc.base);
     aw_stmt(ctx, body, &s, &reported);
+    arrfree(ctx->aw_defers);
     arrfree(ctx->aw_unstable);
     arrfree(ctx->aw_shared);
     arrfree(ctx->aw_call_roots);
