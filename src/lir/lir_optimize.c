@@ -6109,24 +6109,44 @@ static bool func_has_self_call(IronLIR_Func *fn) {
  *   8. Split call_block at CALL site; wire JUMP edges.
  *   9. Propagate load_result_id -> call_id replacement to continuation.
  */
-/* The rc and weak rc operand of `instr`, `from` replaced by `to`.
+/* The rc, weak rc and pointer operands of `instr`, `from` replaced by `to`.
  * apply_replacements() leaves these operands alone (see the note there),
- * but the result of an inlined call must be renamed in them too: the
+ * but the result of an inlined call must be renamed in them too. The
  * release of an `rc T?` temporary (`count(none())`) named the removed
- * call and the C did not compile. */
+ * call, and so did a read through a pointer an inlined function returned
+ * (`val q = pass(&p.x)`, then `"{q}"`): the C did not compile. */
 static void replace_rc_operand(IronLIR_Instr *instr, IronLIR_ValueId from,
                                IronLIR_ValueId to) {
-    IronLIR_ValueId *op = NULL;
+    IronLIR_ValueId *ops[2] = { NULL, NULL };
     switch ((int)instr->kind) {
-    case IRON_LIR_RC_RETAIN:         op = &instr->rc_retain.target; break;
-    case IRON_LIR_RC_RELEASE:        op = &instr->rc_release.target; break;
-    case IRON_LIR_WEAK_RC_RETAIN:    op = &instr->weak_rc_retain.target; break;
-    case IRON_LIR_WEAK_RC_RELEASE:   op = &instr->weak_rc_release.target; break;
-    case IRON_LIR_WEAK_RC_DOWNGRADE: op = &instr->weak_rc_downgrade.source; break;
-    case IRON_LIR_WEAK_RC_UPGRADE:   op = &instr->weak_rc_upgrade.source; break;
+    case IRON_LIR_RC_RETAIN:         ops[0] = &instr->rc_retain.target; break;
+    case IRON_LIR_RC_RELEASE:        ops[0] = &instr->rc_release.target; break;
+    case IRON_LIR_WEAK_RC_RETAIN:    ops[0] = &instr->weak_rc_retain.target; break;
+    case IRON_LIR_WEAK_RC_RELEASE:   ops[0] = &instr->weak_rc_release.target; break;
+    case IRON_LIR_WEAK_RC_DOWNGRADE: ops[0] = &instr->weak_rc_downgrade.source; break;
+    case IRON_LIR_WEAK_RC_UPGRADE:   ops[0] = &instr->weak_rc_upgrade.source; break;
+    case IRON_LIR_ADDR_OF:           ops[0] = &instr->addr_of.target; break;
+    case IRON_LIR_PTR_LOAD:          ops[0] = &instr->ptr_load.fp; break;
+    case IRON_LIR_PTR_STORE:
+        ops[0] = &instr->ptr_store.fp;
+        ops[1] = &instr->ptr_store.value;
+        break;
+    case IRON_LIR_PTR_OFFSET:
+        ops[0] = &instr->ptr_offset.ptr;
+        ops[1] = &instr->ptr_offset.offset;
+        break;
+    case IRON_LIR_PTR_DIFF:
+        ops[0] = &instr->ptr_diff.a;
+        ops[1] = &instr->ptr_diff.b;
+        break;
+    case IRON_LIR_GENCHECK:
+        ops[0] = &instr->gencheck.ptr;
+        ops[1] = &instr->gencheck.root_alloc;
+        break;
     default: break;
     }
-    if (op && *op == from) *op = to;
+    for (int i = 0; i < 2; i++)
+        if (ops[i] && *ops[i] == from) *ops[i] = to;
 }
 
 static void inline_call_site(IronLIR_Func *fn,
