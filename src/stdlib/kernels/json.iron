@@ -937,9 +937,9 @@ val JSON_DOM_STRING: Int = 4
 val JSON_DOM_ARRAY: Int = 5
 val JSON_DOM_OBJECT: Int = 6
 
-// The root owns all borrowed addresses for the duration of this walk.
-// Every value ends with a comma. Closing a nonempty container overwrites
-// that comma, and the caller removes the final root comma.
+// The native caller owns the root and its descendants throughout the walk.
+// Only the writer grows its buffer, and every growing helper supplies the new cursor.
+//iron:noborrow
 pub func json_compact_walk(writer: Int, root: Int, output: Int) -> Int {
     if output == 0 { return 0 }
     var dst = output
