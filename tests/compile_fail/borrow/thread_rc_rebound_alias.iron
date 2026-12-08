@@ -1,0 +1,19 @@
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+//iron:borrow
+func main() {
+    val worker = rc Counter(1)
+    var mine = rc Counter(2)
+    mine = worker
+    val task = spawn("writer") {
+        worker.n = 7
+        return 0
+    }
+    println("{mine.n}")
+    await task
+}

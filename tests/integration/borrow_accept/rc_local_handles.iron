@@ -1,0 +1,148 @@
+object Point {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func maybe_write(change: Bool) {
+        if change {
+            self.x = 4
+        }
+    }
+}
+
+object BoxedPoint {
+    val point: Point
+}
+
+object ViewPoint {
+    val p: *Point
+}
+
+object Saved {
+    val handle: rc BoxedPoint
+}
+
+func keep(a: rc BoxedPoint) -> Saved {
+    return Saved(a)
+}
+
+func stored() -> Int {
+    var a = rc BoxedPoint(Point(11))
+    var b = a
+    val p = ViewPoint(&b.point)
+    val saved = keep(b)
+    a = rc BoxedPoint(Point(22))
+    b = a
+    return saved.handle.point.x + p.p.x
+}
+
+func last_in_outer_scope() -> Int {
+    var outer = rc BoxedPoint(Point(1))
+    var p = ViewPoint(&outer.point)
+    {
+        val inner = rc BoxedPoint(Point(7))
+        outer = inner
+        p = ViewPoint(&inner.point)
+    }
+    return p.p.x
+}
+
+func conditional(choose: Bool) -> Int {
+    var a = rc BoxedPoint(Point(3))
+    var b = a
+    val p = ViewPoint(&b.point)
+    a = rc BoxedPoint(Point(4))
+    if choose {
+        b = a
+    }
+    if choose {
+        return b.point.x
+    }
+    return p.p.x
+}
+
+func task_after_reassignment() -> Int {
+    val worker = rc Point(1)
+    var mine = worker
+    val task = spawn("writer") {
+        worker.x = 7
+        return 0
+    }
+    mine = rc Point(9)
+    val n = mine.x
+    await task
+    return n + worker.x
+}
+
+-- The next allocation at this site is a different object. The outer
+-- handle still owns the first one when the second iteration ends.
+func two_iterations() -> Int {
+    var keep = rc BoxedPoint(Point(0))
+    var view = ViewPoint(&keep.point)
+    for i in range(2) {
+        val current = rc BoxedPoint(Point(i + 10))
+        if i == 0 {
+            keep = current
+            view = ViewPoint(&current.point)
+        }
+    }
+    return view.p.x
+}
+
+func deferred_read() {
+    val worker = rc Point(0)
+    var mine = rc Point(2)
+    mine = worker
+    val task = spawn("writer") {
+        worker.x = 8
+        return 0
+    }
+    defer println("{mine.x}")
+    defer await task
+}
+
+func disjoint_task_paths(write: Bool) -> Int {
+    val worker = rc Point(0)
+    var mine = rc Point(2)
+    mine = worker
+    val task = spawn("conditional") {
+        if write {
+            worker.x = 8
+        }
+        return 0
+    }
+    var result = 0
+    if not write {
+        result = mine.x
+    }
+    await task
+    return result
+}
+
+func conditional_method() -> Int {
+    val worker = rc Point(5)
+    var mine = rc Point(2)
+    mine = worker
+    val task = spawn("method") {
+        worker.maybe_write(false)
+        return 0
+    }
+    val n = mine.x
+    await task
+    return n
+}
+
+func sibling_element() -> Int {
+    val safe = Point(19)
+    var a = rc BoxedPoint(Point(1))
+    var b = a
+    val views = [ViewPoint(&b.point), ViewPoint(&safe)]
+    a = rc BoxedPoint(Point(2))
+    b = a
+    return views[1].p.x
+}
+
+func main() {
+    println("{stored()} {last_in_outer_scope()} {conditional(false)} {conditional(true)} {task_after_reassignment()} {two_iterations()} {disjoint_task_paths(false)} {sibling_element()} {conditional_method()}")
+    deferred_read()
+}

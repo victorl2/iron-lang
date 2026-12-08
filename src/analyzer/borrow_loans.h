@@ -26,8 +26,8 @@
  * of list elements last for one loop or one call: that the list is not
  * changed meanwhile is checked on the tree (borrow_structural.c), and that
  * the pointer is not kept past the call is B1's, with one origin for every
- * element lent. An `rc` object that one local alone holds is an origin
- * too. */
+ * element lent. An `rc` object whose handles are confined to locals has its own
+ * origin. */
 #ifndef IRON_BORROW_LOANS_H
 #define IRON_BORROW_LOANS_H
 
@@ -60,6 +60,14 @@ typedef struct Iron_LoanCallEffect {
     const char      *param_name;/* the callee's name for the argument (`self`: the receiver) */
     Iron_Span        cause;     /* where the callee does it (line 0: not known) */
 } Iron_LoanCallEffect;
+
+/* A direct rc argument keeps its local identity across this call. */
+bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                             const Iron_Node *id);
+
+/* A call from which B7 can receive a handle independently of the
+ * caller's existing handles. It supplies identity only. */
+bool iron_loan_rc_factory(const Iron_BorrowSummaries *table, const Iron_Node *value);
 
 /* The argument index that stands for the receiver of a method call. */
 #define IRON_LOAN_RECEIVER (-1)

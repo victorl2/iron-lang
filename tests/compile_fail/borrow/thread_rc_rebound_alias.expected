@@ -1,0 +1,1 @@
+error[E0379]: task `writer` captures `worker`, which cannot cross threads: it is an `rc` handle to a value both can write (`rc Counter`)

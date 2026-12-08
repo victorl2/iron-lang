@@ -31,9 +31,9 @@
  *   - a captured `var` is reported when one thread writes it and the other
  *     uses it inside the window.
  *
- * "The same binding" includes a second one made from it by name
- * (`val d = c`) when neither is ever assigned again; any other holder of
- * the handle (a field, an element, an argument) is not followed. What the
+ * Strong handles held directly in locals follow the holder sets in
+ * borrow_rc.c. For a handle sent on a channel or carried in an aggregate,
+ * a second binding made by name is followed if neither is reassigned. What the
  * type does not show is left alone: a closure (its captures are not in its
  * type), an interface value (its implementors are not known here) and a
  * generic parameter count as sendable.
@@ -47,6 +47,7 @@
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -601,7 +602,17 @@ typedef struct Window {
     const Iron_Symbol *sym;
     bool writes_only, outstanding, active_on_entry;
     const Iron_Node *found;
+    bool local_handles, measuring;
+    unsigned access;    /* object accesses common to every task exit */
+    Iron_RcLocals *rc;
 } Window;
+
+typedef struct {
+    bool active;
+    unsigned access;
+    int captured;    /* object held at spawn, -1 when uncertain */
+    unsigned char holders[];
+} WindowState;
 
 static bool matches(Window *w, const Iron_Ident *id) {
     if (!w->sym || !id || !id->resolved_sym) return false;
@@ -613,19 +624,33 @@ static bool matches(Window *w, const Iron_Ident *id) {
 
 static void window_init(Iron_Flow *f, void *state) {
     Window *w = iron_flow_ctx(f);
-    *(bool *)state = w->active_on_entry;
+    WindowState *s = state;
+    s->active = w->active_on_entry;
+    s->captured = -1;
+    s->access = 0;
+    iron_rc_init(w->rc, s->holders);
 }
 
 static void window_copy(Iron_Flow *f, void *dst, const void *src) {
-    (void)f;
-    *(bool *)dst = *(const bool *)src;
+    Window *w = iron_flow_ctx(f);
+    memcpy(dst, src, sizeof(WindowState) + iron_rc_bytes(w->rc));
 }
 
 static bool window_join(Iron_Flow *f, void *dst, const void *src) {
-    (void)f;
-    if (*(bool *)dst || !*(const bool *)src) return false;
-    *(bool *)dst = true;
-    return true;
+    Window *w = iron_flow_ctx(f);
+    WindowState *d = dst;
+    const WindowState *s = src;
+    bool changed = iron_rc_join(w->rc, d->holders, s->holders);
+    unsigned access = d->access & s->access;
+    changed |= access != d->access;
+    d->access = access;
+    /* The original window follows any possible overlap. Across bindings
+     * require the same outstanding capture on both incoming paths. */
+    int captured = d->active && s->active && d->captured == s->captured ? d->captured : -1;
+    changed |= (!d->active && s->active) || d->captured != captured;
+    d->active |= s->active;
+    d->captured = captured;
+    return changed;
 }
 
 static Window run_window(Window w, Iron_Node *root);
@@ -646,6 +671,8 @@ static void body_access(Window *w, Iron_Node *body) {
     Window nested = *w;
     nested.active_on_entry = true;
     nested.parent = w;
+    nested.local_handles = false;
+    nested.rc = NULL;
     w->found = run_window(nested, body).found;
 }
 
@@ -663,40 +690,83 @@ static void callback_access(Window *w, Iron_Node *call, const CallArgs *actuals)
     }
 }
 
+enum { RC_READ = 1, RC_WRITE = 2 };
+
+/* A conditional task access and a conditional starter access can exclude
+ * one another. For a second binding, require the task's access on every
+ * way out of its body. A handle copy alone never touches the object. */
+static unsigned task_access(Window *w, Iron_Node *n) {
+    const Iron_Node *place = NULL;
+    unsigned access = RC_READ;
+    if (n->kind == IRON_NODE_FIELD_ACCESS) place = ((Iron_FieldAccess *)n)->object;
+    else if (n->kind == IRON_NODE_INDEX) place = ((Iron_IndexExpr *)n)->object;
+    else if (n->kind == IRON_NODE_ASSIGN) {
+        place = ((Iron_AssignStmt *)n)->target;
+        if (!place || place->kind == IRON_NODE_IDENT) return 0;
+        access = RC_WRITE;
+    }
+    return matches(w, place_root(place)) ? access : 0;
+}
+
 static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Window *w = iron_flow_ctx(f);
-    if (n == w->start) {
-        *(bool *)state = true;
+    WindowState *s = state;
+    if (w->measuring) {
+        s->access |= task_access(w, n);
         return;
     }
-    if (!*(bool *)state) return;
+    iron_rc_use(w->rc, s->holders, n);
+    if (s->captured >= 0 && (n->kind == IRON_NODE_RC || n->kind == IRON_NODE_CALL) &&
+        iron_rc_site(w->rc, n) == s->captured)
+        s->captured = -1;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)n;
+        iron_rc_bind(w->rc, s->holders, iron_flow_ident_binding(a->target).decl, a->value);
+    }
+    if (n == w->start) {
+        s->active = true;
+        if (w->rc) s->captured = iron_rc_identity(w->rc, s->holders, w->sym->decl_node);
+        return;
+    }
+    if (!s->active) return;
     if (n->kind == IRON_NODE_AWAIT && w->start && w->start->kind == IRON_NODE_SPAWN) {
         Iron_FlowBinding b = iron_flow_ident_binding(((Iron_AwaitExpr *)n)->handle);
         if (b.decl == w->start || (b.decl && b.decl->kind == IRON_NODE_VAL_DECL &&
-            ((const Iron_ValDecl *)b.decl)->init == w->start)) *(bool *)state = false;
+            ((const Iron_ValDecl *)b.decl)->init == w->start)) s->active = false;
     }
     if (!iron_flow_final(f) || !w->sym || w->found) return;
-    if (!w->writes_only && n->kind == IRON_NODE_IDENT && matches(w, (Iron_Ident *)n))
+    if (!w->writes_only && n->kind == IRON_NODE_IDENT &&
+        ((matches(w, (Iron_Ident *)n) && !iron_rc_copy(w->rc, n)) ||
+         ((w->access & RC_WRITE) && s->captured >= 0 && iron_rc_access(w->rc, n) &&
+          iron_rc_identity(w->rc, s->holders, iron_flow_ident_binding(n).decl) == s->captured)))
         w->found = n;
     Writes writes = writes_of(w->c->summaries, n);
     const Iron_Node *place;
-    while (!w->found && (place = next_write(&writes)))
-        if (matches(w, place_root(place))) w->found = n;
+    while (!w->found && (place = next_write(&writes))) {
+        const Iron_Ident *id = place_root(place);
+        if (matches(w, id)) w->found = n;
+        else if (w->access && s->captured >= 0 && id && (const Iron_Node *)id != place &&
+                 iron_rc_identity(w->rc, s->holders, iron_flow_ident_binding((const Iron_Node *)id).decl)
+                 == s->captured)
+            w->found = (const Iron_Node *)id;
+    }
     if (!w->found) callback_access(w, n, &writes.call);
 }
 
 static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
     Window *w = iron_flow_ctx(f);
-    (void)init;
+    WindowState *s = state;
+    iron_rc_bind(w->rc, s->holders, b.decl, init ? init : b.decl);
     /* A new cell on the next iteration belongs to another worker. */
-    if (w->start && w->sym && b.decl == w->sym->decl_node) *(bool *)state = false;
+    if (w->start && w->sym && b.decl == w->sym->decl_node) s->active = false;
 }
 
 static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Node *n,
                                               Iron_FlowClosureKind kind) {
     Window *w = iron_flow_ctx(f);
+    if (w->measuring) return IRON_FLOW_CLOSURE_SKIP;
     if (kind == IRON_FLOW_CLOSURE_PARALLEL_FOR) return IRON_FLOW_CLOSURE_INLINE;
-    if (n != w->start && *(bool *)state && w->sym && !w->found && iron_flow_final(f) &&
+    if (n != w->start && ((WindowState *)state)->active && w->sym && !w->found && iron_flow_final(f) &&
         kind == IRON_FLOW_CLOSURE_SPAWN) {
         const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
         for (int i = 0; i < sp->capture_count; i++) {
@@ -711,19 +781,34 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
 
 static void window_exit(Iron_Flow *f, const void *state) {
     Window *w = iron_flow_ctx(f);
-    w->outstanding = *(const bool *)state;
+    w->outstanding = ((const WindowState *)state)->active;
+    if (w->measuring) w->access = ((const WindowState *)state)->access;
+}
+
+static void window_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
+                              const Iron_FlowBinding *locals, int count, Iron_FlowExitKind kind) {
+    Window *w = iron_flow_ctx(f);
+    (void)scope;
+    (void)kind;
+    for (int i = 0; w->rc && i < count; i++)
+        iron_rc_bind(w->rc, ((WindowState *)state)->holders, locals[i].decl, NULL);
 }
 
 static Window run_window(Window w, Iron_Node *root) {
     Ctx *c = w.c;
-    Iron_FlowClient client = { &w, sizeof(bool), window_init, window_copy, window_join,
-        window_declare, window_node, window_node, NULL, window_closure, window_exit };
     if (!root)
         root = arrlen(c->scopes) ? c->scopes[arrlen(c->scopes) - 1] : (Iron_Node *)c->fn->decl;
     w.root = root;
     Iron_Arena scratch = iron_arena_create(8192);
+    if (w.local_handles) w.rc = iron_rc_locals(root, w.start, c->summaries, &scratch);
+    size_t bytes = iron_rc_bytes(w.rc);
+    if (bytes > SIZE_MAX - sizeof(WindowState)) iron_oom_abort("borrow task handle sets");
+    Iron_FlowClient client = { &w, sizeof(WindowState) + bytes, window_init,
+        window_copy, window_join, window_declare, window_node, window_node,
+        w.rc ? window_scope_exit : NULL, window_closure, window_exit };
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
+    w.rc = NULL;
     return w;
 }
 
@@ -878,6 +963,12 @@ static const char *use_label(Ctx *c, const Iron_Node *use, const Iron_Symbol *sy
  * E0208 on every build, so nothing is added for one. */
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
+    if (cap->type && cap->type->kind == IRON_TYPE_RC) {
+        Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true };
+        Window measure = { .c = c, .sym = cap->sym, .measuring = true };
+        w.access = run_window(measure, task).access;
+        return run_window(w, NULL).found;
+    }
     c->also = aliases_of(c, cap->sym);
     const Iron_Node *use = window(c, NULL, task, cap->sym, false).found;
     arrfree(c->also);
