@@ -1,1 +1,1 @@
-E0328
+pass the list as a parameter using copy() or take() when calling the closure

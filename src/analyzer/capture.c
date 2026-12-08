@@ -14,6 +14,7 @@
  */
 
 #include "analyzer/capture.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lexer/lexer.h"
@@ -92,13 +93,18 @@ static bool type_holds_owned_list(const struct Iron_Type *t, int depth) {
 }
 
 
-static void report_list_capture(CaptureCtx *ctx, Iron_Span span, const char *name,
+static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
                                 const char *what, const char *help) {
     char msg[320];
-    snprintf(msg, sizeof(msg), "%s captures list '%s', which it may only borrow",
-             what, name ? name : "?");
+    const Iron_Type *type = entry->type;
+    if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
+    const char *name = entry->name ? entry->name : "?";
+    if (type && type->kind == IRON_TYPE_ARRAY)
+        snprintf(msg, sizeof(msg), "%s captures list '%s', which it may only borrow", what, name);
+    else
+        snprintf(msg, sizeof(msg), "%s captures '%s', which owns a list it may only borrow", what, name);
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                   IRON_ERR_LIST_IMPLICIT_COPY, span, msg, help);
+                   IRON_ERR_LIST_IMPLICIT_COPY, entry->span, msg, help);
 }
 
 /* ── nocopy captures (#512) ──────────────────────────────────────────────
@@ -554,13 +560,11 @@ static void report_nocopy_capture(CaptureCtx *ctx, const Iron_CaptureEntry *c,
     const struct Iron_Type *ct = c->type;
     bool direct = ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl == nc->object.decl;
 
-    char msg[320], label[320], rel[400], help[900];
-    if (kind == NOCOPY_CAPTURE_SPAWN)
-        snprintf(msg, sizeof(msg), "spawn captures the nocopy value `%s`, but the task can outlive it", name);
-    else if (kind == NOCOPY_CAPTURE_PARALLEL_FOR)
-        snprintf(msg, sizeof(msg), "parallel for captures the nocopy value `%s`, which cannot be shared with its workers", name);
-    else
-        snprintf(msg, sizeof(msg), "closure captures the nocopy value `%s`, but the closure can outlive it", name);
+    char label[320], rel[400], help[900];
+    const char *operation = kind == NOCOPY_CAPTURE_SPAWN ? "capture by the spawn"
+                          : kind == NOCOPY_CAPTURE_PARALLEL_FOR ? "capture by the parallel for"
+                          : "capture by the closure";
+    const char *msg = iron_nocopy_message(ctx->arena, name, direct, nc, operation);
 
     const char *un = ctx->lambda_use_name ? ctx->lambda_use_name : "?";
     if (kind == NOCOPY_CAPTURE_SPAWN) {
@@ -1091,13 +1095,14 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
             }
             for (int ci = 0; ci < count; ci++) {
                 if (!type_holds_owned_list(arr[ci].type, 0)) continue;
-                report_list_capture(ctx, le->span, arr[ci].name, "closure",
+                report_list_capture(ctx, &arr[ci], "closure",
                     ctx->lambda_use == LUSE_ARG_KEEPS || ctx->lambda_use == LUSE_FIELD ||
                     ctx->lambda_use == LUSE_LIST
                     ? "the callee keeps the closure (it stores it), so the closure outlives the borrow: "
-                      "share the list as `rc [T]`"
+                      "share the owner through rc, or pass the list as a parameter using copy() or take() when calling the closure"
                     : "a closure bound, returned or stored outlives the borrow: "
-                      "share the list as `rc [T]`, or pass the closure directly as an argument");
+                      "share the owner through rc, pass the closure directly to a borrowing callee, "
+                      "or give it a list parameter and pass a copy() or take() result when calling it");
                 break;
             }
         }
@@ -1189,10 +1194,10 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
             }
             for (int ci = 0; ci < count; ci++) {
                 if (!type_holds_owned_list(arr[ci].type, 0)) continue;
-                report_list_capture(ctx, ss->span, arr[ci].name, "spawn",
+                report_list_capture(ctx, &arr[ci], "spawn",
                     "await the handle in the same block (`val h = spawn(...) {...}` "
                     "then `await h`, with no return, break or continue before it), "
-                    "or share the list as `rc [T]`");
+                    "or capture an rc owner. Create that owner with copy() for independent contents or take() to transfer them");
                 break;
             }
         }

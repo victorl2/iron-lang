@@ -27,6 +27,7 @@
 #include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/generics.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/resolve.h"
 #include "lexer/lexer.h"
 #include "util/strbuf.h"
@@ -284,15 +285,10 @@ static void check_guard_get_nocopy(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    const char *guard, Iron_Type *elem) {
     const Iron_Type *nc = iron_type_nocopy_part(elem);
     if (!nc) return;
-    const char *tn = nc->object.decl->name ? nc->object.decl->name : "T";
-    char msg[256], help[400];
-    snprintf(msg, sizeof(msg),
-             "%s.get() would copy the nocopy value the lock holds (%s)", guard, tn);
-    snprintf(help, sizeof(help),
-             "a lock hands out copies of its value, and a nocopy value has a single owner: "
-             "store a reference counted one instead, `Mutex(rc %s(...))`, and get() hands out "
-             "another reference to it", tn);
-    emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, mc->span, msg, help);
+    iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc, "get()",
+                       strcmp(guard, "MutexGuard") == 0
+                       ? "store an rc reference in the Mutex so get() returns a shared reference"
+                       : "store an rc reference in the RWLock so get() returns a shared reference");
 }
 
 
@@ -3753,8 +3749,8 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
             return result;
         }
         if (m[0] == 'c' && type_is_nocopy_element(arr_type->array.elem))
-            emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, mc->span,
-                       "cannot copy a list of nocopy elements", "use take() to transfer ownership");
+            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, arr_type->array.elem,
+                               "copy()", "use take() on a mutable list to transfer its elements, or store rc references to share them");
         if (m[0] == 't') check_array_mutable(ctx, mc->object, mc->span, "take from");
     }
     /* A fixed-size array [T; N] keeps its length: push, pop, insert, remove
@@ -7880,8 +7876,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             if (mc->method && strcmp(mc->method, "filter") == 0 && mc->object) {
                 Iron_Type *ct = check_expr(ctx, mc->object);
                 if (ct && ct->kind == IRON_TYPE_ARRAY && type_is_nocopy_element(ct->array.elem))
-                    emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, mc->span,
-                               "cannot filter a list of nocopy elements", "filter copies the retained elements");
+                    iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, ct->array.elem,
+                                       "filter()", "test the elements in place, or filter a list of rc references");
             }
 
             /* `x.copy()` on an object: the explicit duplicate (#174). An
@@ -7894,10 +7890,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
                     !object_declares_method(ctx, ct->object.decl->name, "copy")) {
                     if (ct->object.decl->is_nocopy) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg), "'%s' cannot be copied",
-                                 ct->object.decl->name ? ct->object.decl->name : "?");
-                        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, NULL);
+                        iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true, ct,
+                                           "copy()", "borrow the original through a pointer, or create it as rc to share it");
                     }
                     mc->is_builtin_copy = true;
                     result = ct;
@@ -10240,8 +10234,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 !obj_type->array.is_bounded &&
                 obj_type->array.elem->kind != IRON_TYPE_INTERFACE) {
                 if (type_is_nocopy_element(obj_type->array.elem))
-                    emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, se->span,
-                               "cannot slice a list of nocopy elements", "slicing copies its elements");
+                    iron_report_nocopy(ctx->diags, ctx->arena, se->object, se->span, false, obj_type->array.elem,
+                                       "slicing", "read the selected indices in place, or slice a list of rc references");
                 Iron_Type *lt = iron_type_make_array(ctx->arena, obj_type->array.elem, -1, false);
                 if (lt) result = lt;
             } else if (obj_type && obj_type->kind != IRON_TYPE_ERROR) {
@@ -11625,9 +11619,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                              vd->init->kind == IRON_NODE_INDEX ||
                              vd->init->kind == IRON_NODE_FIELD_ACCESS)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->span,
-                           "cannot copy nocopy type — assignment requires a copy operation",
-                           "this type is nocopy: pass a pointer instead of a copy, `*T` to read it or `*var T` to change it");
+                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
+                                   "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
             }
 
             vd->declared_type = decl_type;
@@ -11819,9 +11812,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                              vd->init->kind == IRON_NODE_INDEX ||
                              vd->init->kind == IRON_NODE_FIELD_ACCESS)) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, vd->span,
-                           "cannot copy nocopy type — assignment requires a copy operation",
-                           "this type is nocopy: pass a pointer instead of a copy, `*T` to read it or `*var T` to change it");
+                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
+                                   "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
             }
 
             vd->declared_type = decl_type;
@@ -12565,9 +12557,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 ret_type->object.decl && ret_type->object.decl->is_nocopy &&
                 ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
                 rs->value && rs->value->kind == IRON_NODE_IDENT) {
-                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, rs->span,
-                           "cannot return nocopy type by value — return requires copy",
-                           "this type is nocopy: pass a pointer instead of a copy, `*T` to read it or `*var T` to change it");
+                iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
+                                   "return", "return a fresh value, or return an rc reference to share ownership");
             }
 
             if (ctx->current_return_type && ret_type) {

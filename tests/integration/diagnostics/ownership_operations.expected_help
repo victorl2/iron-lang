@@ -1,0 +1,14 @@
+'t' is a nocopy Token; copy() would copy it
+borrow the original through a pointer, or create it as rc to share it
+'t' is a nocopy Token; storing it in a field would copy it
+'t' is a nocopy Token; storing it in a list would copy it
+'t' is a nocopy Token; storing it in an element would copy it
+'t' is a nocopy Token; storing it in a map would copy it
+'t' is a nocopy Token; sending it on a channel would copy it
+'t' is a nocopy Token; storing it in a lock would copy it
+'t' is a nocopy Token; storing it in an enum payload would copy it
+construct a fresh value for this owner, or store an rc reference to share the original
+list 'grid[0]' cannot be duplicated implicitly
+use grid[0].copy() for an independent copy, grid[0].take() to move its contents out, or share it as rc
+'t' is a nocopy Token; storing it in a set would copy it
+note: a nocopy value has a single owner. A second owner could drop the same value twice

@@ -1,0 +1,6 @@
+nocopy object Token { val id: Int }
+func make() -> Token {
+    val t = Token(1)
+    return t
+}
+func main() { println("{make().id}") }

@@ -1,1 +1,1 @@
-nullable collection 'a' cannot be duplicated implicitly
+check for null, then use a.copy() for an independent copy, a.take() to move its contents out, or share it as rc

@@ -3222,6 +3222,11 @@ func main() {
 2
 ```
 
+Diagnostics for implicit copies identify the source expression. For a
+nocopy value, `E0286` names the type and the operation that needs a second
+owner. For a list, `E0328` explains how to copy it, transfer its contents
+from a mutable place, or share ownership through `rc`.
+
 The same rule covers the other ways a binding is used up:
 
 - A heap value read by a `spawn` body is freed only after that task was

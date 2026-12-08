@@ -1,1 +1,1 @@
-E0286
+error[E0286]: 'h' holds a nocopy Res; capture by the closure would copy it
