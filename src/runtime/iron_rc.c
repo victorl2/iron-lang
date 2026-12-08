@@ -241,7 +241,21 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
  * including cells whose original inline list has moved elsewhere. */
 enum { RC_PAGE_SIZE = 8192, RC_BATCH_PAGE_SIZE = 32768 };
 _Static_assert(RC_BATCH_PAGE_SIZE <= UINT16_MAX, "page capacity must fit its header");
+/* The allocating thread holds one reference and each outstanding batch page holds one.
+ * The counter can outlive the parsing thread when a child moves to another. */
+struct IronRcPageBatch {
+    iron_atomic_u64 references;
+};
+
+void iron_rc_page_batch_release(IronRcPageBatch *batch) {
+    if (batch && IRON_ATOMIC_U64_FETCH_SUB_RELEASE(batch->references, 1) == 1) {
+        IRON_ATOMIC_FENCE_ACQUIRE();
+        free(batch);
+    }
+}
+
 struct IronRcPage {
+    IronRcPageBatch *batch;
     iron_atomic_u64 live;
     iron_atomic_u64 exposed_weak;
     unsigned used;
@@ -265,6 +279,7 @@ static inline void rc_page_expose_weak(void *user_ptr, Iron_RcHeader *rch) {
 static void rc_page_release(IronRcPage *page, uint64_t count) {
     if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(page->live, count) == count) {
         IRON_ATOMIC_FENCE_ACQUIRE();
+        iron_rc_page_batch_release(page->batch);
         free(page);
     }
 }
@@ -340,11 +355,13 @@ void iron_rc_release_page_references(void *page, size_t count) {
     rc_page_release(page, count);
 }
 
-static IronRcPage *rc_page_new(unsigned capacity) {
+static IronRcPage *rc_page_new(unsigned capacity, IronRcPageBatch *batch) {
     IronRcPage *page = malloc(capacity);
     if (!page) iron_oom_abort("packed container page");
     IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
     IRON_ATOMIC_U64_INIT(page->exposed_weak, 0);
+    page->batch = batch;
+    if (batch) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(batch->references, 1);
     page->used = 0;
     page->issued = 0;
     page->capacity = (uint16_t)capacity;
@@ -354,7 +371,20 @@ static IronRcPage *rc_page_new(unsigned capacity) {
 /* Independently owned objects created over many requests can share a
  * larger page when the application keeps most of its cells alive. */
 void iron_rc_page_open_batch(IronRcPage **cursor) {
-    if (!*cursor) *cursor = rc_page_new(RC_BATCH_PAGE_SIZE);
+    if (!*cursor) *cursor = rc_page_new(RC_BATCH_PAGE_SIZE, NULL);
+}
+
+void iron_rc_page_try_batch(IronRcPage **cursor, IronRcPageBatch **slot) {
+    if (*cursor) return;
+    IronRcPageBatch *batch = *slot;
+    if (!batch) {
+        batch = malloc(sizeof *batch);
+        if (!batch) return;
+        IRON_ATOMIC_U64_INIT(batch->references, 1);
+        *slot = batch;
+    }
+    if (IRON_ATOMIC_U64_LOAD_ACQUIRE(batch->references) == 1)
+        *cursor = rc_page_new(RC_BATCH_PAGE_SIZE, batch);
 }
 
 IronPageOccupancy iron_rc_page_occupancy(IronRcPage *page) {
@@ -373,8 +403,9 @@ void *iron_page_alloc(IronRcPage **cursor, size_t size, void **owner) {
     IronRcPage *page = *cursor;
     if (!page || page->used + stride > page->capacity - sizeof(*page)) {
         unsigned capacity = page ? page->capacity : RC_PAGE_SIZE;
+        IronRcPage *next = rc_page_new(capacity, page ? page->batch : NULL);
         iron_rc_page_seal(cursor);
-        *cursor = page = rc_page_new(capacity);
+        *cursor = page = next;
     }
     char *block = (char *)page->storage + page->used;
     page->used += (unsigned)stride;

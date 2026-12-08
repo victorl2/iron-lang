@@ -105,7 +105,7 @@ void Iron_jsonnative_reserve_numeric(Iron_Optional_Iron_JsonBuildContext_ state,
 Iron_Json Iron_jsonnative_pooled_pair(Iron_Optional_Iron_JsonBuildContext_ state, int64_t k1, uint64_t a, int64_t k2, uint64_t b);
 Iron_JsonObject *Iron_jsonnative_pooled_object(Iron_Optional_Iron_JsonBuildContext_ state, Iron_List_Iron_String *keys,
                                               Iron_List_Iron_Json *values, int64_t count, bool more);
-Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input);
+Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input, bool batch_containers);
 Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state);
 int64_t Iron_jsonnative_object_records(Iron_Optional_Iron_JsonBuildContext_ state, Iron_View_uint8_t bytes, int64_t start,
                                        int64_t next, int64_t depth, Iron_JsonObject *object, bool *closed);

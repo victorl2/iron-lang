@@ -330,6 +330,39 @@ void test_payload_window_keeps_a_string_live_after_early_cell_release(void) {
     TEST_ASSERT_EQUAL_INT(1, g_probe_drop_count);
 }
 
+void test_document_batch_waits_for_an_independent_survivor(void) {
+    IronRcPageBatch *batch = NULL;
+    IronRcPage *cursor = NULL;
+    iron_rc_page_try_batch(&cursor, &batch);
+    TEST_ASSERT_NOT_NULL(cursor);
+
+    // Keep the first allocation and roll over to another page. The survivor
+    // must still prevent reuse after the builder seals the final page.
+    void *survivor;
+    char *text = iron_page_alloc(&cursor, 2048, &survivor);
+    TEST_ASSERT_NOT_NULL(text);
+    text[0] = 'x';
+    void *last = survivor;
+    for (unsigned i = 0; i < 32; ++i) {
+        TEST_ASSERT_NOT_NULL(iron_page_alloc(&cursor, 2048, &last));
+        iron_page_release(last);
+    }
+    TEST_ASSERT_TRUE(survivor != last);
+    iron_rc_page_seal(&cursor);
+    iron_rc_page_try_batch(&cursor, &batch);
+    TEST_ASSERT_NULL(cursor);
+    TEST_ASSERT_EQUAL_INT('x', text[0]);
+    iron_page_release(survivor);
+
+    iron_rc_page_try_batch(&cursor, &batch);
+    TEST_ASSERT_NOT_NULL(cursor);
+    TEST_ASSERT_NOT_NULL(iron_page_alloc(&cursor, 1, &survivor));
+    iron_rc_page_seal(&cursor);
+    // A parsing thread may exit before another owner releases its last page.
+    iron_rc_page_batch_release(batch);
+    iron_page_release(survivor);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_iron_rc_header_size_24_bytes);
@@ -347,5 +380,6 @@ int main(void) {
     RUN_TEST(test_partial_window_owns_each_cell_and_reuses_its_unused_bytes);
     RUN_TEST(test_payload_window_keeps_a_string_live_after_early_cell_release);
     RUN_TEST(test_batch_page_samples_independently_live_allocations);
+    RUN_TEST(test_document_batch_waits_for_an_independent_survivor);
     return UNITY_END();
 }

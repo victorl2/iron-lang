@@ -124,7 +124,7 @@ object JsonWriter {
 // object layouts for a single parse. Its finalizer seals the last page.
 object JsonBuildContext { val reserved: Int }
 object JsonNative {}
-func JsonNative.builder(input: String) -> rc JsonBuildContext {}
+func JsonNative.builder(input: String, batch_containers: Bool) -> rc JsonBuildContext {}
 -- Takes the keys and values out of the four arguments, which are left
 -- empty, and returns them as the members of one object.
 //iron:summary k1>result, v1>result, k2>result, v2>result
@@ -2757,9 +2757,22 @@ func Json.parse_with(text: String, limits: JsonLimits) -> JsonResult {
         if depth > 32 { depth = 32 }
         val saved = JsonNative.begin_numbers()
         var reader = JsonTreeReader()
-        if bytes.len() >= 2048 { reader.storage = JsonNative.builder(text) }
         if bytes.len() >= 131072 { reader.next_text_check = 4096 }
         reader.advance(bytes, 0)
+        if bytes.len() >= 2048 {
+            // A flat array of scalars needs little container storage. A large
+            // object or a sequence of containers can fill several backing pages.
+            var batch = false
+            if bytes.len() >= 131072 and reader.pos < bytes.len() {
+                val first = bytes[reader.pos]
+                batch = first == 123
+                if first == 91 {
+                    val item = Json.skip_space(bytes, reader.pos + 1)
+                    batch = item < bytes.len() and (bytes[item] == 123 or bytes[item] == 91)
+                }
+            }
+            reader.storage = JsonNative.builder(text, batch)
+        }
         if bytes.len() >= 128 and bytes.len() < 2048 and reader.pos < bytes.len() and bytes[reader.pos] == 123 {
             JsonNative.prepare_members(reader.keys, reader.members)
         }

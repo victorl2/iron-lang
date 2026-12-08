@@ -274,9 +274,13 @@ static void json_drop_builder(void *ptr) {
     }
 }
 
-Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input) {
+static void json_try_document_batch(IronRcPage **cursor);
+
+Iron_JsonBuildContext *Iron_jsonnative_builder(Iron_String input, bool batch_containers) {
     JsonBuilder *state = iron_rc_alloc(sizeof(*state), json_drop_builder);
     *state = (JsonBuilder){.thread = &json_builder_thread};
+    if (batch_containers)
+        json_try_document_batch(&state->page);
     if ((input.heap.flags & 1u) && input.heap.byte_length >= JSON_TEXT_MIN_INPUT) {
         state->source = input;
         iron_string_retain(&state->source);
@@ -301,7 +305,10 @@ typedef struct {
     unsigned skip, retry, probe;
 } JsonShortClass;
 
-typedef struct { JsonShortClass sizes[JSON_SHORT_CLASSES]; } JsonShortPages;
+typedef struct {
+    JsonShortClass sizes[JSON_SHORT_CLASSES];
+    IronRcPageBatch *document_batch;
+} JsonShortPages;
 static pthread_key_t json_short_key;
 static pthread_once_t json_short_once = PTHREAD_ONCE_INIT;
 static bool json_short_available;
@@ -309,6 +316,7 @@ static bool json_short_available;
 static void json_short_drop(void *ptr) {
     JsonShortPages *pages = ptr;
     for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) iron_rc_page_seal(&pages->sizes[i].page);
+    iron_rc_page_batch_release(pages->document_batch);
     free(pages);
 }
 
@@ -324,7 +332,7 @@ static void json_short_start(void) {
     }
 }
 
-static IronRcPage **json_short_page(unsigned index) {
+static JsonShortPages *json_thread_pages(void) {
     pthread_once(&json_short_once, json_short_start);
     if (!json_short_available) return NULL;
     JsonShortPages *pages = pthread_getspecific(json_short_key);
@@ -338,6 +346,17 @@ static IronRcPage **json_short_page(unsigned index) {
         /* A one-off parse on a new thread needs no backing pages. */
         for (size_t i = 0; i < JSON_SHORT_CLASSES; ++i) pages->sizes[i].skip = 16;
     }
+    return pages;
+}
+
+static void json_try_document_batch(IronRcPage **cursor) {
+    JsonShortPages *pages = json_thread_pages();
+    if (pages) iron_rc_page_try_batch(cursor, &pages->document_batch);
+}
+
+static IronRcPage **json_short_page(unsigned index) {
+    JsonShortPages *pages = json_thread_pages();
+    if (!pages) return NULL;
     JsonShortClass *group = &pages->sizes[index];
     if (group->skip) {
         --group->skip;
@@ -358,6 +377,7 @@ static IronRcPage **json_short_page(unsigned index) {
     return &group->page;
 }
 #else
+static void json_try_document_batch(IronRcPage **cursor) { (void)cursor; }
 static IronRcPage **json_short_page(unsigned index) { (void)index; return NULL; }
 #endif
 

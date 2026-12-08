@@ -4,6 +4,12 @@
 #include "runtime/iron_payload_alloc.h"
 #include <string.h>
 
+/* The single allocating thread owns the batch slot. A new parse uses larger
+ * pages only once every page of its previous batch has been released. */
+typedef struct IronRcPageBatch IronRcPageBatch;
+void iron_rc_page_try_batch(IronRcPage **cursor, IronRcPageBatch **slot);
+void iron_rc_page_batch_release(IronRcPageBatch *batch);
+
 /* A parser with exclusive use of a page cursor may construct ordinary RC
  * cells directly in this window. Finish the window before allocating on the
  * same cursor again. Only the initialized rows acquire page references. */

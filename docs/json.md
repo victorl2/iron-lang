@@ -566,7 +566,10 @@ The parsing and quoting kernels take bounded byte views. Their callers in
 - `Iron_jsonnative_builder` creates the reference-counted build context.
   Its destructor, `json_drop_builder`, seals the allocation page and releases
   retained input, decoded strings and cached object shapes. A container or
-  string retained by the program can outlive the build context.
+  string retained by the program can outlive the build context. On pthread
+  targets a large object or array of containers can use 32 KiB pages. While
+  any page of that batch survives, later documents on that thread use the
+  ordinary 8 KiB pages.
 - `json_compact_walk` visits each live node and controls a stack of up to 32
   frames. The native entry point owns that scratch space and output buffer.
   Deeper trees use the general iterative serializer.
