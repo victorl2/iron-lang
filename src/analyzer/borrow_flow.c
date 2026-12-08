@@ -294,6 +294,10 @@ static int small_trip_count(const Iron_Node *n) {
     return -1;
 }
 
+static bool bool_literal(const Iron_Node *expr, bool value) {
+    return expr && expr->kind == IRON_NODE_BOOL_LIT && ((const Iron_BoolLit *)expr)->value == value;
+}
+
 /* One pass over a repeated body from the state at its head. `out` collects
  * the states that leave the loop, `back` those that reach the head again. */
 static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *back) {
@@ -302,7 +306,8 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *w = (Iron_WhileStmt *)n;
             flow_expr(f, w->condition, &cur);
-            st_join(f, out, &cur);
+            if (!bool_literal(w->condition, true)) st_join(f, out, &cur);
+            if (bool_literal(w->condition, false)) return;
             Loop lp = { (int)arrlen(f->frames), out, back };
             arrput(f->loops, lp);
             flow_node(f, w->body, &cur);
@@ -366,6 +371,12 @@ static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     *s = out;
 }
 
+void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda) {
+    St nested = { true, state };
+    flow_loop(f, lambda, &nested);
+    if (nested.live) f->client->copy(f, state, nested.data);
+}
+
 static Iron_FlowClosureAction ask_closure(Iron_Flow *f, St *s, Iron_Node *n,
                                           Iron_FlowClosureKind kind) {
     if (!f->client->closure || !s->live) return IRON_FLOW_CLOSURE_SKIP;
@@ -384,6 +395,11 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
             flow_expr(f, b->left, s);
             if (b->op == IRON_TOK_AND || b->op == IRON_TOK_OR) {
+                if (b->left && b->left->kind == IRON_NODE_BOOL_LIT) {
+                    bool left = ((const Iron_BoolLit *)b->left)->value;
+                    if (left == (b->op == IRON_TOK_AND)) flow_expr(f, b->right, s);
+                    break;
+                }
                 /* The right side may not run. */
                 St rhs = st_dup(f, s);
                 flow_expr(f, b->right, &rhs);
@@ -544,17 +560,17 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
         }
         case IRON_NODE_IF: {
             Iron_IfStmt *is = (Iron_IfStmt *)n;
-            flow_expr(f, is->condition, s);
             St out = st_new(f);
-            St taken = st_dup(f, s);
-            flow_node(f, is->body, &taken);
-            st_join(f, &out, &taken);
-            /* `s` is now the state in which no condition so far held. */
-            for (int i = 0; i < is->elif_count; i++) {
-                flow_expr(f, is->elif_conds[i], s);
-                taken = st_dup(f, s);
-                flow_node(f, is->elif_bodies[i], &taken);
+            /* s follows the path on which no earlier condition held. */
+            for (int i = 0; s->live && i <= is->elif_count; i++) {
+                Iron_Node *cond = i == 0 ? is->condition : is->elif_conds[i - 1];
+                Iron_Node *body = i == 0 ? is->body : is->elif_bodies[i - 1];
+                flow_expr(f, cond, s);
+                if (bool_literal(cond, false)) continue;
+                St taken = st_dup(f, s);
+                flow_node(f, body, &taken);
                 st_join(f, &out, &taken);
+                if (bool_literal(cond, true)) s->live = false;
             }
             if (is->else_body) flow_node(f, is->else_body, s);
             st_join(f, &out, s);

@@ -104,6 +104,8 @@ typedef struct {
     bool         swapped;   /* REPLACED: an interface value was assigned, not a null */
 } Dangle;
 
+enum { LAMBDA_INLINE = 1, LAMBDA_AT_CALL };
+
 enum { NONUSE_WRITE = 1, NONUSE_PLAIN_READ = 2 };
 
 /* Is a local the only holder of the `rc` object in one of its fields? */
@@ -123,6 +125,9 @@ typedef struct {
     NodeSet            *list_escapes; /* uses that may change which elements it contains */
     int                 cols, col_words;
     size_t              state_bytes;
+    bool                track_call_pointers;
+    uint64_t           *stable_ptrs; /* immutable local pointer bindings */
+    size_t              expired_offset; /* word offset of definitely expired pointer rows */
     int                *col_of;      /* per binding: its column, or -1 */
     int                *col_owner;   /* stb_ds: column -> binding */
     int                *payload_col; /* per binding: the column of a nullable's payload, or -1 (B3) */
@@ -232,6 +237,19 @@ static uint64_t *item_loans(Loans *c, void *state, const Iron_Node *decl) {
     ptrdiff_t at = hmgeti(c->item_sets, decl);
     if (at < 0 || hmgeti(c->list_escapes, decl) >= 0) return NULL;
     return dang_all(c, state) + c->row_words + (size_t)c->item_sets[at].value * c->col_words;
+}
+
+/* These bits follow the list sets and intersect at joins. A bit belongs
+ * to a checked pointer value, or the exact field in which it was stored. */
+static uint64_t *expired_rows(const Loans *c, void *state) {
+    return (uint64_t *)state + c->expired_offset;
+}
+
+/* Aliases can replace a field, but cannot replace a pointer copied into
+ * an immutable binding. A fresh declaration clears its bit in rebind. */
+static void forget_mutable_pointers(const Loans *c, void *state) {
+    uint64_t *bits = expired_rows(c, state);
+    for (int w = 0; w < c->row_words; w++) bits[w] &= c->stable_ptrs[w];
 }
 
 static void ls_init(Iron_Flow *f, void *state) {
@@ -814,6 +832,32 @@ static int narrowed_var(const Loans *c, const Iron_Node *x) {
         return now && now->kind == IRON_TYPE_OBJECT ? idx : -1;
     }
     return dt->kind == IRON_TYPE_NULLABLE && et->kind != IRON_TYPE_NULLABLE ? idx : -1;
+}
+
+/* The code generator lends the payload for this call when a checked
+ * pointer argument addresses a narrowed binding whose storage can change. */
+static int narrowed_address(const Loans *c, const Iron_Node *arg) {
+    if (arg->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)arg)->op == IRON_TOK_AMP)
+        arg = ((const Iron_UnaryExpr *)arg)->operand;
+    else if (arg->kind != IRON_NODE_IDENT || !((const Iron_Ident *)arg)->is_auto_address_target)
+        return -1;
+    return narrowed_var(c, arg);
+}
+
+/* A pointer copied from a local or a particular field of a local. */
+static int expired_pointer(const Loans *c, void *state, const Iron_Node *e) {
+    if (!c->track_call_pointers || !e) return -1;
+    const Iron_Type *type = strip(expr_type(e));
+    if (!type || type->kind != IRON_TYPE_PTR || type->ptr.is_unchecked) return -1;
+    int row = binding_of(c, e);
+    if (e->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+        int owner = binding_of(c, fa->object);
+        if (owner < 0 || owner >= c->n || !c->type[owner] ||
+            c->type[owner]->kind != IRON_TYPE_OBJECT) return -1;
+        row = projected_row(c, e, owner);
+    }
+    return row >= 0 && test(expired_rows(c, state), row) ? row : -1;
 }
 
 /* An argument as the callee's summary sees it. */
@@ -1600,12 +1644,14 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
 }
 
 static void rebind(Loans *c, void *state, int row, const uint64_t *loans) {
+    if (c->track_call_pointers) clear(expired_rows(c, state), row);
     memcpy(row_loans(c, state, row), loans, sizeof(uint64_t) * (size_t)c->col_words);
     clear(dang_some(c, state), row);
     clear(dang_all(c, state), row);
     /* Field origins of the previous value do not survive replacement. */
     if (row < c->n && c->frow_first && c->frow_first[row] >= 0)
         for (int r = c->frow_first[row]; r < c->rows && c->frows[r - c->frow_base].owner == row; r++) {
+            if (c->track_call_pointers) clear(expired_rows(c, state), r);
             memset(row_loans(c, state, r), 0, sizeof(uint64_t) * (size_t)c->col_words);
             clear(dang_some(c, state), r);
             clear(dang_all(c, state), r);
@@ -1731,7 +1777,10 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
                 items[w] = k == 0 ? element[w] : items[w] & element[w];
         }
     }
+    bool expired = c->track_call_pointers && test(c->stable_ptrs, idx) &&
+                   expired_pointer(c, state, init) >= 0;
     rebind(c, state, idx, loans);
+    if (expired) set(expired_rows(c, state), idx);
     c->via[idx] = c->last_via;
     refine_fields(c, state, idx, from);
     if (from) settle_elements(c, state, from->span);
@@ -1912,6 +1961,12 @@ static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Cal
                          const Iron_Node *lambda, const Iron_Node *x, bool receiver,
                          const Iron_Param *param, int slot,
                          const Iron_BorrowParamSummary *fn_param) {
+    /* A scalar value parameter already holds its copy. A later use in the
+     * callee does not read the field from which the caller obtained it. */
+    const Iron_Type *value_type = param ? strip(param->resolved_type) : NULL;
+    if (!receiver && param && !param->is_var && value_type &&
+        (iron_type_is_numeric(value_type) || value_type->kind == IRON_TYPE_BOOL ||
+         value_type->kind == IRON_TYPE_SIMD)) return;
     const Iron_Node *place = x;
     if (place->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_TOK_AMP)
@@ -2009,7 +2064,8 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
         if (fslot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k->s, fslot);
         if (!p->calls) continue;
-        if (lambda != args[i]) apply_lambda_ends(c, state, lambda);
+        if (lambda == args[i]) iron_flow_invoke_lambda(f, state, args[i]);
+        else apply_lambda_ends(c, state, lambda);
         if (!iron_flow_final(f)) continue;
         for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
             const Iron_Node *x = a < 0 ? recv : args[a];
@@ -2170,6 +2226,13 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                     rebind(c, state, row, kept);
                 } else {
                     or_into(c, row_loans(c, state, row), kept);
+                }
+                if (c->track_call_pointers && field && direct && same_object &&
+                    c->kind[row] == KIND_STACK && !test(c->pinned, row) &&
+                    (fr >= 0 || !ambiguous_fields(owner))) {
+                    int src = narrowed_address(c, x);
+                    if (src >= 0 && (test(c->assigned, src) || test(c->pinned, src)))
+                        set(expired_rows(c, state), fr >= 0 ? fr : row);
                 }
                 note_store(c, f, row, kept, e->span);
                 c->via[row] = (Via){ k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM],
@@ -2406,7 +2469,22 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
 
 static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
+    if (c->track_call_pointers && iron_flow_final(f)) {
+        const Iron_Node *ptr = NULL;
+        if (e->kind == IRON_NODE_FIELD_ACCESS && ((Iron_FieldAccess *)e)->is_auto_deref)
+            ptr = ((Iron_FieldAccess *)e)->object;
+        if (e->kind == IRON_NODE_METHOD_CALL && ((Iron_MethodCallExpr *)e)->is_auto_deref)
+            ptr = ((Iron_MethodCallExpr *)e)->object;
+        int row = expired_pointer(c, state, ptr);
+        if (row >= 0 && claim(c, row))
+            emit(c, ptr->span, "this pointer into a narrowed variable expired when the storing call returned",
+                 NULL, (Iron_Span){0}, NULL, "bind the narrowed value to a val and pass that binding");
+    }
     if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL) {
+        /* A call may overwrite a field through another alias. A simple
+         * setter establishes its new field fact in apply_call below. */
+        if (c->track_call_pointers)
+            forget_mutable_pointers(c, state);
         stale_args(c, f, state, e);
         rc_released_by_call(c, f, state, e);
     }
@@ -2476,6 +2554,11 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n);
 
 static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
     Loans *c = (Loans *)iron_flow_ctx(f);
+    if (c->track_call_pointers && n->kind == IRON_NODE_ASSIGN) {
+        const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
+        if (!target || target->kind != IRON_NODE_IDENT)
+            forget_mutable_pointers(c, state);
+    }
     ls_stmt_inner(f, state, n);
     const Iron_Node *value = n->kind == IRON_NODE_ASSIGN   ? ((Iron_AssignStmt *)n)->value
                            : n->kind == IRON_NODE_RETURN ? ((Iron_ReturnStmt *)n)->value
@@ -2717,8 +2800,11 @@ static Iron_FlowClosureAction ls_closure(Iron_Flow *f, void *state, Iron_Node *n
     /* A lambda written as an argument runs during the call. Any other
      * closure runs at a time this pass does not follow: its body is
      * analyzed on its own, knowing nothing of what it captured. */
-    if (kind == IRON_FLOW_CLOSURE_LAMBDA && hmgeti(c->arg_lambdas, (const Iron_Node *)n) >= 0)
-        return IRON_FLOW_CLOSURE_INLINE;
+    if (kind == IRON_FLOW_CLOSURE_LAMBDA) {
+        int action = hmget(c->arg_lambdas, (const Iron_Node *)n);
+        if (action == LAMBDA_INLINE) return IRON_FLOW_CLOSURE_INLINE;
+        if (action == LAMBDA_AT_CALL) return IRON_FLOW_CLOSURE_SKIP;
+    }
     if (hmgeti(c->queued, (const Iron_Node *)n) < 0) {
         hmput(c->queued, (const Iron_Node *)n, 1);
         arrput(c->pending, n);
@@ -2895,6 +2981,19 @@ static void scan_call(Loans *c, Iron_Node *n) {
         int slot = x ? arg_slot(&k, a, &param) : -1;
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
+        if (!c->infer && iron_borrow_direct_store_field(k.decl)) {
+            if (p->to_param && narrowed_address(c, x) >= 0) c->track_call_pointers = true;
+            /* Taking the address of a local to overwrite a field does not
+             * read the previous contents of that field or its siblings. */
+            if (iron_borrow_summary_writes_slot(k.s, slot)) {
+                const Iron_Node *dest = x;
+                if (x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_TOK_AMP)
+                    dest = ((const Iron_UnaryExpr *)x)->operand;
+                const Iron_Type *dt = expr_type(dest);
+                if (dest->kind == IRON_NODE_IDENT && dt && dt->kind == IRON_TYPE_OBJECT)
+                    hmput(c->nonuse, dest, NONUSE_WRITE);
+            }
+        }
         if (c->infer && param && param->is_var && is_global_var(c, root_of(x)))
             own_global(c, root_of(x), true);
         if (c->infer && p->stale) {
@@ -3444,7 +3543,17 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             for (int i = 0; i < arg_count; i++)
                 if (args[i] && args[i]->kind == IRON_NODE_LAMBDA) {
-                    hmput(c->arg_lambdas, (const Iron_Node *)args[i], 1);
+                    /* A known callee invokes its callbacks after argument evaluation.
+                     * Inference and intrinsic calls keep their inline traversal. */
+                    Callee k = callee_of(c, n);
+                    if (c->infer || !k.decl)
+                        hmput(c->arg_lambdas, (const Iron_Node *)args[i], LAMBDA_INLINE);
+                    else {
+                        const Iron_Param *param;
+                        int slot = arg_slot(&k, i, &param);
+                        if (iron_borrow_summary_param(k.s, slot)->calls)
+                            hmput(c->arg_lambdas, (const Iron_Node *)args[i], LAMBDA_AT_CALL);
+                    }
                     hmput(c->lambda_call, (const Iron_Node *)args[i], (const Iron_Node *)n);
                     /* A closure run by a method of an interface `var` may
                      * replace it: the call is looked at even when nothing
@@ -3916,6 +4025,18 @@ static void loans_run(Loans *c) {
     /* The common-element sets of lists follow the matrix, one column set each. */
     c->state_bytes = iron_loan_state_bytes(rows + (size_t)hmlen(c->item_sets), (size_t)c->col_words,
                                            (size_t)c->row_words);
+    if (c->track_call_pointers) {
+        c->stable_ptrs = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
+        for (int i = 0; i < c->n; i++) {
+            const Iron_Type *type = strip(c->type[i]);
+            if (iron_flow_binding_at(c->table, i).decl->kind == IRON_NODE_VAL_DECL &&
+                type && type->kind == IRON_TYPE_PTR) set(c->stable_ptrs, i);
+        }
+        c->expired_offset = c->state_bytes / sizeof(uint64_t);
+        size_t bytes = (size_t)c->row_words * sizeof(uint64_t);
+        if (c->state_bytes > SIZE_MAX - bytes) iron_oom_abort("borrow call pointer rows");
+        c->state_bytes += bytes;
+    }
     for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i, 0);
     if (!c->infer) find_dying_cells(c);
 

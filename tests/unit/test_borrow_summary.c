@@ -1093,6 +1093,15 @@ void test_alias_of_implicit_receiver_carries_its_loans(void) {
     TEST_ASSERT_FALSE(s->incomplete);
 }
 
+void test_literal_short_circuit_callback(void) {
+    Iron_BorrowResult *res = analyze(
+        "func sample(a: func() -> Bool, b: func() -> Bool) {\n"
+        "    val first = false and a()\n    val second = true or a()\n"
+        "    val third = true and b()\n}\n", "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("calls(b)", find(res, "sample")->summary);
+}
+
 void test_high_callback_preserves_uses_of_slot_zero(void) {
     char params[1024], *out = params;
     for (int i = 0; i < 64; i++) out += sprintf(out, "p%d: Int, ", i);
@@ -1139,6 +1148,7 @@ void test_callback_order_includes_scope_exit(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
     RUN_TEST(test_alias_of_implicit_receiver_carries_its_loans);
     RUN_TEST(test_recursive_rotation_reaches_every_result_parameter);

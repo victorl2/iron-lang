@@ -72,7 +72,16 @@ and reading a sibling could falsely transfer that loan. Direct field stores
 now replace the field, and field reads use origins known for that field.
 A nested field read stops at the first dereference. A direct setter can
 replace a known field even when its new value borrows from no local.
-A list extraction uses origins shared by all its possible elements.
+Passing the local to that setter only writes the destination field. A list
+extraction uses origins shared by all its possible elements.
+
+When a direct setter takes the address of a narrowed, changeable variable,
+B1 tracks the expired pointer in the destination field and in a local
+`val` copied from it. A field read or method invocation through that pointer
+is E0376. The fact must hold on every incoming path. Forward flow skips
+branches and loop bodies excluded by a literal Boolean condition. An intervening call or
+indirect assignment can replace the field through an alias. It preserves a
+pointer already copied into an immutable binding.
 
 At merge a helper that saved and restored an arena appeared to reset
 the entire arena. Restore summaries now name the save point. A caller
@@ -146,10 +155,13 @@ beyond the flows are part of the summary's text as well, so they survive a
 library stub: for a
 parameter that holds a function, whether the body may call it and which
 other parameters it may use afterwards (`calls(f: a b)`, read off the body
-by `borrow_callorder.c`, read by B1 at a call that is given a lambda, with
-any callback slot and the first 64 slots available for later uses);
+by `borrow_callorder.c` for any callback slot and the first 64 slots of later
+uses, respecting literal short-circuit conditions). B1 visits a callback
+that a known callee invokes after the arguments finish evaluating. Reading
+a scalar value parameter afterwards uses the copy made before invocation. The other
+two summary facts record
 whether a self-guarding global is reached (`globals(guarded)`, read by the
-`rc` rule: a place a second handle could be put); and whether a pointer to
+`rc` rule: a place a second handle could be put) and whether a pointer to
 a list element was left in a parameter's storage (`stale(a)`, recorded by
 `settle_elements` and `report_long` in inference, applied by `apply_call`
 as a "may" dangle of the argument's row). Two more are per parameter:
@@ -369,8 +381,8 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a call-scoped pointer into a narrowed, changeable `var` left in caller storage and read after the call; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
-| B1, the other way | a store by a call is added to what the destination held unless the callee is shown to replace it (`replaces(a>b)`). A setter that assigns on one path only, that does something after the assignment, that reads the field first, whose object has a second field that can hold a pointer, or that is called through a pointer, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
+| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val` or the `lock()` call itself (`lent_from`); pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a call-scoped pointer into a narrowed variable stored through an unknown setter or alias; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell ends before the function does; a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
+| B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals and local bindings (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | callback invocation through an unknown function value; an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
@@ -390,7 +402,6 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 | A closure read from a field, a parameter or a list and called (B1) | which lambda the function value is | nothing local: the value may be any closure of its type. A whole-program pass could list the lambdas that reach a field, but one unknown writer makes the set open | high unless every writer of the place is seen; an interface instead of a function value gives the checker the implementors | large, and it changes the "one function at a time, callee summaries only" structure (I4) |
 | A lambda that stores its own parameter in a global, passed to a callee (B4) | what the callee passes to the function it is given: a pointer to its own local, to an element, to a parameter | a summary item for function-typed parameters, "calls `f` with a pointer that ends with the call" (`calls(f: &local)`), inferred where the callee calls it; the lambda's own summary already says its parameter escapes | none when both sides are inferred from bodies | medium: lambdas need summaries of their own (today only declarations have one), about 250 lines |
 | An `rc` object with more than one handle (B1, B7) | that every handle is gone | the handles are values that can be anywhere, so only two shapes are decidable: all holders are locals of one function (a counted set of rows instead of one column), and a handle received as a parameter, which can never be shown to be the last. The first is an extension of `rc_candidate`; the second needs the caller to promise uniqueness, which Iron has no way to say. A `unique rc` type, or a `//iron:summary unique(a)`, would be a language decision | low for the set-of-locals form; the parameter form cannot be done without the promise | set of locals: medium, about 200 lines; unique handles: a language change |
-| A pointer into a narrowed, changeable `var` kept after a call (B1) | which argument has a call-scoped generation and where its address was stored | combine the narrowing and reassignment facts with the callee’s storage summary | restrict reports to uses reached after the call | local flow tracking |
 | A pointer to a captured `val` kept by the enclosing function; a captured `var` whose cell ends before the function (B1) | the life of the closure's own copy or cell | the closure value would have to be an origin: one column per lambda that captures, ended where the closure value dies. The flow engine can do this when the closure is held by a local; a closure that escapes has no end to follow | low | medium: about 200 lines, mostly in `scan_visit` and `ls_scope_exit` |
 | A `drop` value reached through an `rc` handle or a pointer (B1) | when the object is destroyed | the same knowledge as "every handle is gone", above | – | follows from the `rc` row |
 | A `drop` value in a generic container (`Box[T]`, `Map[K, V]`) (B1) | that the container drops what it holds, in which order | the instantiated element types, which the type of the binding has (`object.elem`); the order is the container's and is in C | low | small: extend `type_has_drop` to the type arguments, about 30 lines, once it is confirmed against the runtime that every library container drops its elements |
