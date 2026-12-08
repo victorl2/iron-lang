@@ -15,12 +15,11 @@
  *   - is resized (push, pop, insert, remove, clear, take, spare), reassigned,
  *     passed to a `var` parameter or changed by a mutating method, while a
  *     view of it is live. A view is live from its creation to its last use
- *     in the function; a use inside a loop that does not contain the
- *     view's creation keeps it live to the end of that loop. A `for` loop
- *     over a view keeps it live for the whole loop. A use in a `defer`
- *     body keeps it live to the end of the block that runs the body. */
+ *     in execution order, including later iterations and deferred uses. */
 
 #include "analyzer/view_check.h"
+#include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_summary.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -33,14 +32,8 @@ typedef struct {
     Iron_Program  *program;
     Iron_Arena    *arena;
     Iron_DiagList *diags;
+    const _Atomic bool *cancel;
 } ViewCtx;
-
-static uint64_t pos_of(Iron_Span s) { return ((uint64_t)s.line << 32) | s.col; }
-static uint64_t end_of(Iron_Span s) {
-    uint32_t l = s.end_line ? s.end_line : s.line;
-    uint32_t c = s.end_line ? s.end_col : s.col;
-    return ((uint64_t)l << 32) | c;
-}
 
 static void report(ViewCtx *ctx, int code, Iron_Span span, const char *msg, const char *help) {
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, code, span,
@@ -108,20 +101,6 @@ static void check_type_pos(ViewCtx *ctx, const Iron_Type *t, Iron_Span span, con
 /* ── Roots ─────────────────────────────────────────────────────────────── */
 
 typedef enum { ROOT_NONE, ROOT_SYM, ROOT_STATIC, ROOT_TEMP, ROOT_HANDLE } RootKind;
-typedef struct { RootKind kind; Iron_Symbol *sym; } Root;
-
-typedef struct { Iron_Symbol *key; Root value; } ViewRootEntry;
-
-typedef struct {
-    ViewCtx       *ctx;
-    ViewRootEntry *roots;      /* view binding -> its source root */
-    struct { Iron_Symbol *key; uint64_t value; } *last_use;
-    struct Borrow { Iron_Symbol *root; uint64_t start, end; Iron_Span span; } *borrows;
-    Iron_Symbol  **loop_decls; /* scratch */
-} FnCtx;
-
-static Root root_of_view(FnCtx *f, Iron_Node *e);
-
 static bool is_view_producer(int id) {
     switch (id) {
         case IRON_INTR_STRING_BYTES: case IRON_INTR_LIST_VIEW: case IRON_INTR_LIST_VIEW_MUT:
@@ -134,187 +113,82 @@ static bool is_view_producer(int id) {
 }
 
 /* The binding a place (a variable, a field or element path) lives in. */
-static Root place_root(FnCtx *f, Iron_Node *e) {
-    Root r = { ROOT_NONE, NULL };
-    if (!e) return r;
+static RootKind place_root(Iron_Node *e) {
+    if (!e) return ROOT_NONE;
     switch ((int)e->kind) {
-        case IRON_NODE_IDENT: {
-            Iron_Symbol *s = ((Iron_Ident *)e)->resolved_sym;
-            if (!s) return r;
-            if (is_view(s->type) || is_view(((Iron_Ident *)e)->resolved_type)) {
-                ptrdiff_t i = hmgeti(f->roots, s);
-                if (i >= 0) return f->roots[i].value;
-            }
-            r.kind = ROOT_SYM; r.sym = s;
-            return r;
-        }
+        case IRON_NODE_IDENT:
+            return ROOT_SYM;
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)e;
             Iron_Type *ot = expr_type(fa->object);
             if (ot && (ot->kind == IRON_TYPE_RC || ot->kind == IRON_TYPE_PTR ||
                        ot->kind == IRON_TYPE_WEAK_RC)) {
-                r.kind = ROOT_HANDLE;
-                return r;
+                return ROOT_HANDLE;
             }
-            return place_root(f, fa->object);
+            return place_root(fa->object);
         }
         case IRON_NODE_INDEX:
-            return place_root(f, ((Iron_IndexExpr *)e)->object);
+            return place_root(((Iron_IndexExpr *)e)->object);
         case IRON_NODE_STRING_LIT:
-            r.kind = ROOT_STATIC;
-            return r;
+            return ROOT_STATIC;
         default:
-            r.kind = ROOT_TEMP;
-            return r;
+            return ROOT_TEMP;
     }
 }
 
 /* The source a view-typed expression borrows. */
-static Root root_of_view(FnCtx *f, Iron_Node *e) {
-    Root r = { ROOT_NONE, NULL };
-    if (!e) return r;
-    if (e->kind == IRON_NODE_IDENT) return place_root(f, e);
+static Iron_Node *view_source(Iron_Node *e) {
+    if (!e) return NULL;
+    Iron_Node **args;
+    int count;
     if (e->kind == IRON_NODE_METHOD_CALL) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)e;
-        if (is_view_producer(mc->intrinsic)) {
-            if (mc->intrinsic == IRON_INTR_VIEW_SLICE || mc->intrinsic == IRON_INTR_VIEW_AS_READ)
-                return root_of_view(f, mc->object);
-            return place_root(f, mc->object);
-        }
-        return r;
-    }
-    if (e->kind == IRON_NODE_CALL) {
-        /* A function returning a view returns a view of its single view,
-         * String or list argument (the rule its declaration is held to). */
+        if (is_view_producer(mc->intrinsic) || mc->intrinsic == IRON_INTR_VIEW_BLOCKS)
+            return mc->object;
+        args = mc->args;
+        count = mc->arg_count;
+    } else if (e->kind == IRON_NODE_CALL) {
         Iron_CallExpr *ce = (Iron_CallExpr *)e;
-        int n = 0; Iron_Node *src = NULL;
-        for (int i = 0; i < ce->arg_count; i++) {
-            Iron_Type *at = expr_type(ce->args[i]);
-            if (at && (at->kind == IRON_TYPE_VIEW || at->kind == IRON_TYPE_STRING ||
-                       at->kind == IRON_TYPE_ARRAY)) { n++; src = ce->args[i]; }
-        }
-        if (n == 1) {
-            Iron_Type *st = expr_type(src);
-            return is_view(st) ? root_of_view(f, src) : place_root(f, src);
-        }
-        return r;
+        args = ce->args;
+        count = ce->arg_count;
+    } else {
+        return NULL;
     }
-    return r;
-}
-
-/* ── Last uses ─────────────────────────────────────────────────────────── */
-
-static uint64_t subtree_end(Iron_Node *n);
-
-typedef struct { FnCtx *f; uint64_t loop_start, loop_end; int in_loop; } UseWalk;
-
-static void note_use(FnCtx *f, Iron_Symbol *s, uint64_t at) {
-    ptrdiff_t i = hmgeti(f->last_use, s);
-    if (i < 0) hmput(f->last_use, s, at);
-    else if (f->last_use[i].value < at) f->last_use[i].value = at;
-}
-
-/* Max end position of any node below n. */
-typedef struct { uint64_t max; } EndAcc;
-static bool end_visit(Iron_Visitor *v, Iron_Node *n) {
-    EndAcc *a = (EndAcc *)v->ctx;
-    uint64_t e = end_of(n->span);
-    if (e > a->max) a->max = e;
-    return true;
-}
-static uint64_t subtree_end(Iron_Node *n) {
-    EndAcc a = { 0 };
-    if (!n) return 0;
-    Iron_Visitor v = { .ctx = &a, .visit_node = end_visit, .post_visit = NULL };
-    iron_ast_walk(n, &v);
-    return a.max;
-}
-
-/* Every identifier use of a view binding, with the loops enclosing it:
- * a use inside a loop that starts after the binding's declaration keeps
- * the binding live to that loop's end. */
-typedef struct { uint64_t start, end; } LoopSpan;
-/* `blocks`: the end of each enclosing block. `defers`: for each enclosing
- * `defer`, where it is written and the end of the block that runs it: a
- * deferred body runs when that block is left, so a view it mentions is
- * live until then. */
-typedef struct { FnCtx *f; LoopSpan *loops; uint64_t *blocks; LoopSpan *defers; } UsesCtx;
-
-static bool uses_visit(Iron_Visitor *v, Iron_Node *n) {
-    UsesCtx *u = (UsesCtx *)v->ctx;
-    if (n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR) {
-        LoopSpan ls = { pos_of(n->span), subtree_end(n) };
-        arrput(u->loops, ls);
-    }
-    if (n->kind == IRON_NODE_BLOCK) arrput(u->blocks, subtree_end(n));
-    if (n->kind == IRON_NODE_DEFER) {
-        LoopSpan ds = { pos_of(n->span),
-                        arrlen(u->blocks) > 0 ? u->blocks[arrlen(u->blocks) - 1] : 0 };
-        arrput(u->defers, ds);
-    }
-    if (n->kind == IRON_NODE_IDENT) {
-        Iron_Symbol *s = ((Iron_Ident *)n)->resolved_sym;
-        if (s && (is_view(s->type) || is_view(((Iron_Ident *)n)->resolved_type))) {
-            uint64_t at = pos_of(n->span);
-            uint64_t decl = pos_of(s->span);
-            for (ptrdiff_t i = 0; i < arrlen(u->loops); i++)
-                if (u->loops[i].start > decl && u->loops[i].start <= at &&
-                    u->loops[i].end >= at && u->loops[i].end > at)
-                    at = at < u->loops[i].end ? u->loops[i].end : at;
-            for (ptrdiff_t i = 0; i < arrlen(u->defers); i++)
-                if (u->defers[i].start > decl && u->defers[i].end > at) at = u->defers[i].end;
-            note_use(u->f, s, at);
+    /* A view result borrows the one view, list or String argument. */
+    Iron_Node *source = NULL;
+    for (int i = 0; i < count; i++) {
+        Iron_Type *t = expr_type(args[i]);
+        if (t && (is_view(t) || t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_ARRAY)) {
+            if (source) return NULL;
+            source = args[i];
         }
     }
-    return true;
-}
-static void uses_post(Iron_Visitor *v, Iron_Node *n) {
-    UsesCtx *u = (UsesCtx *)v->ctx;
-    if ((n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR) && arrlen(u->loops) > 0)
-        (void)arrpop(u->loops);
-    if (n->kind == IRON_NODE_BLOCK && arrlen(u->blocks) > 0) (void)arrpop(u->blocks);
-    if (n->kind == IRON_NODE_DEFER && arrlen(u->defers) > 0) (void)arrpop(u->defers);
+    return source;
 }
 
-/* ── Borrows and conflicts ─────────────────────────────────────────────── */
-
-static void add_borrow(FnCtx *f, Iron_Symbol *root, uint64_t start, uint64_t end, Iron_Span span) {
-    struct Borrow b = { root, start, end, span };
-    arrput(f->borrows, b);
-}
-
-static void conflict(FnCtx *f, Iron_Node *at, Iron_Symbol *root, const char *what) {
-    uint64_t p = pos_of(at->span);
-    for (ptrdiff_t i = 0; i < arrlen(f->borrows); i++) {
-        struct Borrow *b = &f->borrows[i];
-        if (b->root != root || p <= b->start || p > b->end) continue;
-        char msg[320];
-        snprintf(msg, sizeof(msg),
-                 "cannot %s '%s' while a view of it is in use (view taken at line %u)",
-                 what, root->name ? root->name : "?", b->span.line);
-        report(f->ctx, IRON_ERR_VIEW_SOURCE, at->span, msg,
-               "finish using the view first, or take it again after this change");
-        return;
-    }
+/* For escape and borrowability checks on the declared source. Reassignments
+ * and aliases of a live view are tracked separately by the flow below. */
+static RootKind root_of_view(Iron_Node *e) {
+    if (e && e->kind == IRON_NODE_IDENT) return place_root(e);
+    Iron_Node *src = view_source(e);
+    return is_view(expr_type(src)) ? root_of_view(src) : place_root(src);
 }
 
 /* Is the root of a source not borrowable for a view that outlives the
  * expression? Reports E0370 when so. */
-static bool check_borrowable(FnCtx *f, Iron_Node *producer, Root r) {
-    if (r.kind == ROOT_TEMP) {
-        report(f->ctx, IRON_ERR_VIEW_SOURCE, producer->span,
+static void check_borrowable(ViewCtx *ctx, Iron_Node *producer) {
+    RootKind r = root_of_view(producer);
+    if (r == ROOT_TEMP) {
+        report(ctx, IRON_ERR_VIEW_SOURCE, producer->span,
                "a view cannot borrow a temporary value: it is freed at the end of the statement",
                "bind the value to a variable first (`val s = make()`, then `s.bytes()`)");
-        return false;
     }
-    if (r.kind == ROOT_HANDLE) {
-        report(f->ctx, IRON_ERR_VIEW_SOURCE, producer->span,
+    if (r == ROOT_HANDLE) {
+        report(ctx, IRON_ERR_VIEW_SOURCE, producer->span,
                "a view cannot borrow a list or String reached through an rc, heap or pointer "
                "handle: another owner could change or free it",
                "copy it into a local first (`val s = p.name`, or `p.items.copy()`)");
-        return false;
     }
-    return true;
 }
 
 static Iron_MethodDecl *find_method(ViewCtx *ctx, const char *type_name, const char *name) {
@@ -330,12 +204,84 @@ static Iron_MethodDecl *find_method(ViewCtx *ctx, const char *type_name, const c
     return NULL;
 }
 
-static void check_mutations(FnCtx *f, Iron_Node *n);
+/* Each flow slot holds the possible values of a view binding or expression.
+ * A fact pairs the place borrowed at a producer with a change that reached
+ * this value (NULL for the original value). Keeping the pair together at
+ * joins avoids attributing one branch's change to another branch's borrow.
+ * A change only becomes an error if one of its values is subsequently read. */
+typedef struct {
+    Iron_Node *site;
+    Iron_FlowPlace place;
+    const char *what;
+    bool reported;
+} Change;
 
-typedef struct { FnCtx *f; } MutCtx;
+typedef struct Fact {
+    Iron_Node *origin;
+    Iron_FlowPlace source;
+    Change *change;
+    struct Fact *next;
+} Fact;
 
-static bool mut_visit(Iron_Visitor *v, Iron_Node *n) {
-    FnCtx *f = ((MutCtx *)v->ctx)->f;
+typedef struct {
+    ViewCtx *ctx;
+    struct { const Iron_Node *key; Fact value; } *slots;
+    struct { Iron_Node *key; Change *value; } *changes;
+    Iron_Node **closures;
+    struct { Iron_Node *key; Iron_Node **value; } *invocations;
+    Iron_Param *result_source;
+    bool in_callback;
+    const char *fname;
+    struct { Iron_Node *key; bool value; } *bad_returns;
+} FnCtx;
+
+static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
+                       const char *what) {
+    Change change = { .site = at };
+    if (!iron_flow_place_of(place, &change.place)) return;
+    change.what = iron_arena_strdup(f->ctx->arena, what, strlen(what));
+    Change *changes = hmget(f->changes, event);
+    arrput(changes, change);
+    hmput(f->changes, event, changes);
+}
+
+/* A view cannot be captured, but a called closure can change the source of
+ * an outer view. Its effects belong at the call, after argument evaluation. */
+static Iron_Node *known_lambda(Iron_Node *expr) {
+    const Iron_Node *decl = iron_flow_ident_binding(expr).decl;
+    if (decl && decl->kind == IRON_NODE_VAL_DECL) expr = ((Iron_ValDecl *)decl)->init;
+    return expr && expr->kind == IRON_NODE_LAMBDA ? expr : NULL;
+}
+
+static void collect_invocations(FnCtx *f, Iron_Node *call, Iron_Node *callee,
+                                Iron_Node *decl, Iron_Node **args, int count, int first) {
+    Iron_Node **bodies = NULL;
+    Iron_Node *lambda = known_lambda(callee);
+    if (lambda) arrput(bodies, lambda);
+    Iron_BorrowSummary *summary = NULL;
+    for (int i = 0; decl && i < count; i++) {
+        lambda = known_lambda(args[i]);
+        if (!lambda) continue;
+        if (!summary) {
+            summary = iron_borrow_summary_default(decl, f->ctx->arena);
+            iron_borrow_call_order_infer(decl, summary);
+        }
+        int slot = iron_borrow_summary_slot(summary, decl, first + i);
+        if (iron_borrow_summary_param(summary, slot)->calls) arrput(bodies, lambda);
+    }
+    if (bodies) hmput(f->invocations, call, bodies);
+}
+
+static void var_arguments(FnCtx *f, Iron_Node *call, Iron_Node **params, int param_count,
+                          int first, Iron_Node **args, int count) {
+    for (int i = 0; i < count && first + i < param_count; i++) {
+        Iron_Param *p = (Iron_Param *)params[first + i];
+        if (p && p->kind == IRON_NODE_PARAM && p->is_var)
+            add_change(f, call, args[i], args[i], "pass to a var parameter");
+    }
+}
+
+static void collect_changes(FnCtx *f, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
@@ -345,11 +291,10 @@ static bool mut_visit(Iron_Visitor *v, Iron_Node *n) {
                 Iron_Type *ot = expr_type(((Iron_IndexExpr *)as->target)->object);
                 through_view_mut = ot && ot->kind == IRON_TYPE_VIEW && ot->view.is_mut;
             }
-            if (as->target && !through_view_mut &&
+            if (as->target && !is_view(tt) && !through_view_mut &&
                 (as->target->kind == IRON_NODE_INDEX ||
                  !(tt && (iron_type_is_numeric(tt) || tt->kind == IRON_TYPE_BOOL)))) {
-                Root r = place_root(f, as->target);
-                if (r.kind == ROOT_SYM) conflict(f, n, r.sym, "assign to");
+                add_change(f, n, n, as->target, "assign to");
             }
             break;
         }
@@ -383,14 +328,16 @@ static bool mut_visit(Iron_Visitor *v, Iron_Node *n) {
                        rt->object.decl->name) {
                 Iron_MethodDecl *md = find_method(f->ctx, rt->object.decl->name, m);
                 mutates = md && !md->is_readonly && !md->is_pure;
+                if (md) {
+                    int first = md->is_receiver_form ? 1 : 0;
+                    var_arguments(f, n, md->params, md->param_count, first, mc->args, mc->arg_count);
+                    collect_invocations(f, n, NULL, (Iron_Node *)md, mc->args, mc->arg_count, first);
+                }
             }
             if (mutates) {
-                Root r = place_root(f, mc->object);
-                if (r.kind == ROOT_SYM) {
-                    char what[96];
-                    snprintf(what, sizeof(what), "call %s() on", m);
-                    conflict(f, n, r.sym, what);
-                }
+                char what[96];
+                snprintf(what, sizeof(what), "call %s() on", m);
+                add_change(f, n, n, mc->object, what);
             }
             break;
         }
@@ -402,146 +349,313 @@ static bool mut_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (s && s->decl_node && s->decl_node->kind == IRON_NODE_FUNC_DECL)
                     fd = (Iron_FuncDecl *)s->decl_node;
             }
-            if (!fd) break;
-            for (int i = 0; i < ce->arg_count && i < fd->param_count; i++) {
-                Iron_Param *p = fd->params[i] && fd->params[i]->kind == IRON_NODE_PARAM
-                                    ? (Iron_Param *)fd->params[i] : NULL;
-                if (!p || !p->is_var) continue;
-                Root r = place_root(f, ce->args[i]);
-                if (r.kind == ROOT_SYM) conflict(f, ce->args[i], r.sym, "pass to a var parameter");
-            }
+            collect_invocations(f, n, ce->callee, (Iron_Node *)fd, ce->args, ce->arg_count, 0);
+            if (fd) var_arguments(f, n, fd->params, fd->param_count, 0, ce->args, ce->arg_count);
             break;
         }
         default:
             break;
     }
+}
+
+static bool view_slot(Iron_Node *n) {
+    return is_view(expr_type(n)) ||
+           (n && n->kind == IRON_NODE_METHOD_CALL &&
+            ((Iron_MethodCallExpr *)n)->intrinsic == IRON_INTR_VIEW_BLOCKS);
+}
+
+static Iron_Node *place_parent(Iron_Node *n) {
+    if (n && n->kind == IRON_NODE_INDEX) return ((Iron_IndexExpr *)n)->object;
+    if (n && n->kind == IRON_NODE_FIELD_ACCESS) return ((Iron_FieldAccess *)n)->object;
+    return NULL;
+}
+
+/* A source such as rows[i].items can itself be reached through a view.
+ * Keep the intermediate values so their place can be built from the
+ * source of rows on this path, including when rows has been rebound. */
+static bool collect_projection(FnCtx *f, Iron_Node *n) {
+    if (view_slot(n)) return true;
+    Iron_Node *parent = place_parent(n);
+    if (!parent || !collect_projection(f, parent)) return false;
+    Fact origin = { .origin = n };
+    hmput(f->slots, n, origin);
     return true;
 }
 
-static void check_mutations(FnCtx *f, Iron_Node *body) {
-    MutCtx mc = { f };
-    Iron_Visitor v = { .ctx = &mc, .visit_node = mut_visit, .post_visit = NULL };
-    iron_ast_walk(body, &v);
-}
-
-/* Borrows of view bindings, for-loop views and producers whose result
- * outlives the statement; temporary producers are checked here too. */
-typedef struct { FnCtx *f; } BorrowCtx;
-
-static void borrow_binding(FnCtx *f, Iron_Node *decl, const char *name, Iron_Node *init,
-                           Iron_Type *t) {
-    if (!is_view(t) || !init) return;
-    Root r = root_of_view(f, init);
-    if (r.kind == ROOT_TEMP || r.kind == ROOT_HANDLE) { check_borrowable(f, init, r); return; }
-    /* The symbol of the binding: the first use names it. */
-    Iron_Symbol *vs = NULL;
-    for (ptrdiff_t i = 0; i < hmlen(f->last_use); i++) {
-        Iron_Symbol *s = f->last_use[i].key;
-        if (!s) continue;
-        if (s->decl_node == decl ||
-            (s->span.line == decl->span.line && s->name && name && strcmp(s->name, name) == 0 &&
-             s->sym_kind == IRON_SYM_VARIABLE)) { vs = s; break; }
+static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
+    FnCtx *f = v->ctx;
+    if (view_slot(n)) {
+        Fact origin = { .origin = n };
+        if (n->kind == IRON_NODE_PARAM) {
+            origin.source.root = (Iron_FlowBinding){ n, ((Iron_Param *)n)->name };
+        } else {
+            Iron_Node *source = view_source(n);
+            if (source) collect_projection(f, source);
+            iron_flow_place_of(source, &origin.source);
+        }
+        hmput(f->slots, n, origin);
+        if (n->kind == IRON_NODE_VAL_DECL)
+            check_borrowable(f->ctx, ((Iron_ValDecl *)n)->init);
+        if (n->kind == IRON_NODE_VAR_DECL)
+            check_borrowable(f->ctx, ((Iron_VarDecl *)n)->init);
     }
-    if (vs) hmput(f->roots, vs, r);
-    if (r.kind != ROOT_SYM) return;
-    uint64_t end = vs ? f->last_use[hmgeti(f->last_use, vs)].value : pos_of(decl->span);
-    /* The borrow starts after the initializer has finished. In particular,
-     * spare() changes the source in order to create its returned view; that
-     * operation must not conflict with the borrow it is creating. */
-    add_borrow(f, r.sym, end_of(init->span), end, decl->span);
+    if (n->kind == IRON_NODE_ASSIGN && is_view(expr_type(((Iron_AssignStmt *)n)->target)))
+        check_borrowable(f->ctx, ((Iron_AssignStmt *)n)->value);
+    if (n->kind == IRON_NODE_FOR && view_slot(((Iron_ForStmt *)n)->iterable))
+        check_borrowable(f->ctx, ((Iron_ForStmt *)n)->iterable);
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN)
+        arrput(f->closures, n);
+    return true;
 }
 
-static bool borrow_visit(Iron_Visitor *v, Iron_Node *n) {
-    FnCtx *f = ((BorrowCtx *)v->ctx)->f;
-    switch ((int)n->kind) {
-        case IRON_NODE_VAL_DECL: {
-            Iron_ValDecl *d = (Iron_ValDecl *)n;
-            if (d->binding_count == 0) borrow_binding(f, n, d->name, d->init, d->declared_type);
-            break;
+static bool changes_visit(Iron_Visitor *v, Iron_Node *n) {
+    collect_changes(v->ctx, n);
+    return true;
+}
+
+static Fact **slot(FnCtx *f, Fact **state, const Iron_Node *n) {
+    ptrdiff_t i = hmgeti(f->slots, n);
+    return i < 0 ? NULL : &state[i];
+}
+
+/* Sets are immutable so branch states and copied views can share them. */
+static bool insert_fact(Iron_Flow *flow, Fact **set, const Fact *fact) {
+    for (Fact *p = *set; p; p = p->next)
+        if (p->origin == fact->origin && p->change == fact->change &&
+            p->source.depth == fact->source.depth &&
+            iron_flow_place_is_prefix(&p->source, &fact->source)) return false;
+    Fact *p = ARENA_ALLOC(iron_flow_arena(flow), Fact);
+    if (!p) iron_oom_abort("view flow");
+    *p = *fact;
+    p->next = *set;
+    *set = p;
+    return true;
+}
+
+static size_t slot_count(Iron_Flow *flow) {
+    FnCtx *f = iron_flow_ctx(flow);
+    return hmlenu(f->slots) + 1; /* final slot: returned value during unwind */
+}
+
+static void view_init(Iron_Flow *flow, void *s) {
+    memset(s, 0, slot_count(flow) * sizeof(Fact *));
+}
+
+static void view_copy(Iron_Flow *flow, void *dst, const void *src) {
+    memcpy(dst, src, slot_count(flow) * sizeof(Fact *));
+}
+
+static bool view_join(Iron_Flow *flow, void *dst, const void *src) {
+    Fact **to = dst;
+    Fact *const *from = src;
+    bool changed = false;
+    for (size_t i = 0; i < slot_count(flow); i++) {
+        if (!from[i] || to[i] == from[i]) continue;
+        if (!to[i]) {
+            to[i] = from[i];
+            changed = true;
+        } else {
+            for (Fact *p = from[i]; p; p = p->next)
+                changed |= insert_fact(flow, &to[i], p);
         }
-        case IRON_NODE_VAR_DECL: {
-            Iron_VarDecl *d = (Iron_VarDecl *)n;
-            borrow_binding(f, n, d->name, d->init, d->declared_type);
-            break;
+    }
+    return changed;
+}
+
+static void read_view(Iron_Flow *flow, Fact **value) {
+    if (!value || !iron_flow_final(flow)) return;
+    FnCtx *f = iron_flow_ctx(flow);
+    for (Fact *p = *value; p; p = p->next) {
+        Change *c = p->change;
+        if (!c || c->reported) continue;
+        char msg[320];
+        snprintf(msg, sizeof(msg),
+                 "cannot %s '%s' while a view of it is in use (view taken at line %u)",
+                 c->what, c->place.root.name, p->origin->span.line);
+        report(f->ctx, IRON_ERR_VIEW_SOURCE, c->site->span, msg,
+               "finish using the view first, or take it again after this change");
+        c->reported = true;
+    }
+}
+
+static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Change *changes = hmget(f->changes, n);
+    for (ptrdiff_t j = 0; j < arrlen(changes); j++) {
+        for (size_t i = 0; i < slot_count(flow); i++) {
+            for (Fact *p = state[i]; p; p = p->next) {
+                if (p->change || !iron_flow_place_overlaps(&changes[j].place, &p->source))
+                    continue;
+                Fact marked = *p;
+                marked.change = &changes[j];
+                insert_fact(flow, &state[i], &marked);
+            }
         }
-        case IRON_NODE_ASSIGN: {
-            Iron_AssignStmt *as = (Iron_AssignStmt *)n;
-            if (as->target && as->target->kind == IRON_NODE_IDENT && is_view(expr_type(as->target))) {
-                Iron_Symbol *vs = ((Iron_Ident *)as->target)->resolved_sym;
-                Root r = root_of_view(f, as->value);
-                if (r.kind == ROOT_TEMP || r.kind == ROOT_HANDLE) { check_borrowable(f, as->value, r); break; }
-                if (vs && r.kind == ROOT_SYM) {
-                    ptrdiff_t li = hmgeti(f->last_use, vs);
-                    add_borrow(f, r.sym, end_of(as->value->span),
-                               li >= 0 ? f->last_use[li].value : pos_of(n->span), n->span);
+    }
+}
+
+/* Keep an evaluated receiver or argument until its consumer runs: a later
+ * argument can change its source in between. */
+static void consume(Iron_Flow *flow, Fact **state, Iron_Node *operand) {
+    Fact **value = slot(iron_flow_ctx(flow), state, operand);
+    if (value) {
+        read_view(flow, value);
+        *value = NULL;
+    }
+}
+
+static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Fact **state = s, **out = slot(f, state, n);
+    Fact *result = NULL;
+    if (out) {
+        Iron_Node *parent = place_parent(n);
+        Iron_Node *src = parent ? parent : view_source(n);
+        const Iron_Node *from = n->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(n).decl : src;
+        Fact **value = slot(f, state, from);
+        if (value) {
+            read_view(flow, value);
+            if (parent) {
+                for (Fact *p = *value; p; p = p->next) {
+                    Fact projected = *p;
+                    projected.origin = n;
+                    if (projected.source.depth == IRON_FLOW_PLACE_MAX) projected.source.truncated = true;
+                    else projected.source.path[projected.source.depth++] = n->kind == IRON_NODE_INDEX
+                        ? IRON_FLOW_ELEMENTS : ((Iron_FieldAccess *)n)->field;
+                    insert_fact(flow, &result, &projected);
                 }
+            } else {
+                result = *value;
             }
-            break;
+        } else {
+            result = &f->slots[out - state].value;
         }
-        case IRON_NODE_FOR: {
-            Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            Iron_Node *source = fs->iterable;
-            if (source && source->kind == IRON_NODE_METHOD_CALL &&
-                ((Iron_MethodCallExpr *)source)->intrinsic == IRON_INTR_VIEW_BLOCKS)
-                source = ((Iron_MethodCallExpr *)source)->object;
-            if (is_view(expr_type(source))) {
-                Root r = root_of_view(f, source);
-                if (r.kind == ROOT_TEMP || r.kind == ROOT_HANDLE) { check_borrowable(f, fs->iterable, r); break; }
-                if (r.kind == ROOT_SYM)
-                    add_borrow(f, r.sym, end_of(source->span), subtree_end(n),
-                               fs->iterable->span);
+    }
+    Iron_Node **bodies = hmget(f->invocations, n);
+    for (ptrdiff_t i = 0; i < arrlen(bodies); i++) {
+        bool nested = f->in_callback;
+        f->in_callback = true;
+        iron_flow_invoke_lambda(flow, state, bodies[i]);
+        f->in_callback = nested;
+    }
+    change_source(flow, state, n);
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *m = (Iron_MethodCallExpr *)n;
+        consume(flow, state, m->object);
+        for (int i = 0; i < m->arg_count; i++) consume(flow, state, m->args[i]);
+    } else if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *c = (Iron_CallExpr *)n;
+        for (int i = 0; i < c->arg_count; i++) consume(flow, state, c->args[i]);
+    } else if (place_parent(n)) {
+        consume(flow, state, place_parent(n));
+    }
+    if (out) *out = result;
+}
+
+static void bind_view(Iron_Flow *flow, Fact **state, const Iron_Node *decl, const Iron_Node *init) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Fact **dst = slot(f, state, decl);
+    if (!dst) return;
+    Fact **value = slot(f, state, init);
+    *dst = value ? *value : NULL;
+    if (value) *value = NULL;
+}
+
+static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iron_Node *init) {
+    if (b.decl->kind == IRON_NODE_FOR) {
+        /* The iterator holds the original value even if the named view is
+         * assigned again in the body. Each iteration reads that value. */
+        read_view(flow, slot(iron_flow_ctx(flow), s, ((Iron_ForStmt *)b.decl)->iterable));
+    } else if (b.decl->kind == IRON_NODE_PARAM) {
+        FnCtx *f = iron_flow_ctx(flow);
+        ptrdiff_t i = hmgeti(f->slots, b.decl);
+        if (i >= 0) ((Fact **)s)[i] = &f->slots[i].value;
+    } else {
+        bind_view(flow, s, b.decl, init);
+    }
+}
+
+static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
+    if (n->kind == IRON_NODE_RETURN) {
+        FnCtx *f = iron_flow_ctx(flow);
+        if (f->in_callback) return;
+        Iron_Node *expr = ((Iron_ReturnStmt *)n)->value;
+        Fact **value = slot(f, s, expr);
+        ((Fact **)s)[hmlenu(f->slots)] = value ? *value : NULL;
+        if (f->result_source && value && iron_flow_final(flow)) {
+            for (Fact *p = *value; p; p = p->next) {
+                if (p->source.root.decl == (Iron_Node *)f->result_source ||
+                    root_of_view(p->origin) == ROOT_STATIC) continue;
+                if (hmget(f->bad_returns, n)) break;
+                char msg[320];
+                snprintf(msg, sizeof(msg),
+                         "'%s' returns a view that does not come from its parameter '%s'",
+                         f->fname, f->result_source->name);
+                report(f->ctx, IRON_ERR_VIEW_ESCAPE, expr->span, msg,
+                       "a returned view must be (a slice of) a view of the one view, String or list "
+                       "parameter; return positions or a copy (to_list(), to_string()) otherwise");
+                hmput(f->bad_returns, n, true);
+                break;
             }
-            break;
         }
-        case IRON_NODE_RETURN:
-            break;
-        default:
-            break;
+        return;
     }
-    return true;
+    if (n->kind != IRON_NODE_ASSIGN) return;
+    Iron_AssignStmt *a = (Iron_AssignStmt *)n;
+    change_source(flow, s, n);
+    if (a->target && a->target->kind == IRON_NODE_IDENT && is_view(expr_type(a->target)))
+        bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
+    if (a->target && a->target->kind == IRON_NODE_INDEX)
+        consume(flow, s, ((Iron_IndexExpr *)a->target)->object);
 }
 
-/* ── Returned views ────────────────────────────────────────────────────── */
-
-typedef struct { FnCtx *f; Iron_Symbol *src; bool ok_param; const char *fname; } RetCtx;
-
-static bool ret_visit(Iron_Visitor *v, Iron_Node *n) {
-    RetCtx *rc = (RetCtx *)v->ctx;
-    if (n->kind == IRON_NODE_LAMBDA) return false;   /* its own returns */
-    if (n->kind != IRON_NODE_RETURN) return true;
-    Iron_ReturnStmt *rs = (Iron_ReturnStmt *)n;
-    if (!rs->value || !rc->ok_param) return true;
-    Root r = root_of_view(rc->f, rs->value);
-    if (r.kind == ROOT_STATIC) return true;
-    if (r.kind == ROOT_SYM && r.sym == rc->src) return true;
-    if (r.kind == ROOT_SYM && rc->src && r.sym && r.sym->name && rc->src->name &&
-        strcmp(r.sym->name, rc->src->name) == 0 && r.sym->sym_kind == IRON_SYM_PARAM)
-        return true;
-    char msg[320];
-    snprintf(msg, sizeof(msg),
-             "'%s' returns a view that does not come from its parameter '%s'",
-             rc->fname ? rc->fname : "?", rc->src && rc->src->name ? rc->src->name : "?");
-    report(rc->f->ctx, IRON_ERR_VIEW_ESCAPE, rs->value->span, msg,
-           "a returned view must be (a slice of) a view of the one view, String or list "
-           "parameter; return positions or a copy (to_list(), to_string()) otherwise");
-    return true;
+static Iron_FlowClosureAction view_closure(Iron_Flow *flow, void *s, Iron_Node *n,
+                                           Iron_FlowClosureKind kind) {
+    (void)flow; (void)s; (void)n;
+    return kind == IRON_FLOW_CLOSURE_PARALLEL_FOR ? IRON_FLOW_CLOSURE_INLINE : IRON_FLOW_CLOSURE_SKIP;
 }
 
-/* Find the parameter symbol: the first identifier use naming it. */
-typedef struct { const char *name; Iron_Node *param; Iron_Symbol *sym; } ParamFind;
-static bool param_find_visit(Iron_Visitor *v, Iron_Node *n) {
-    ParamFind *p = (ParamFind *)v->ctx;
-    if (p->sym) return false;
-    if (n->kind == IRON_NODE_IDENT) {
-        Iron_Ident *id = (Iron_Ident *)n;
-        if (id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_PARAM &&
-            id->name && p->name && strcmp(id->name, p->name) == 0)
-            p->sym = id->resolved_sym;
+static void view_exit(Iron_Flow *flow, const void *s) {
+    Fact *result = ((Fact *const *)s)[slot_count(flow) - 1];
+    read_view(flow, &result);
+}
+
+static void check_flow(FnCtx *f, Iron_Node *root) {
+    Iron_Visitor views = { f, collect_views, NULL };
+    iron_ast_walk(root, &views);
+    if (hmlen(f->slots)) {
+        Iron_Visitor mutations = { f, changes_visit, NULL };
+        iron_ast_walk(root, &mutations);
     }
-    return true;
+    if (hmlen(f->changes) || f->result_source) {
+        Iron_Arena scratch = iron_arena_create(4096);
+        Iron_FlowClient client = {
+            .ctx = f, .state_size = (hmlenu(f->slots) + 1) * sizeof(Fact *),
+            .init = view_init, .copy = view_copy, .join = view_join, .declare = view_declare,
+            .expr = view_expr, .stmt = view_stmt, .closure = view_closure, .func_exit = view_exit
+        };
+        /* Each join only adds (producer, change) pairs to slots. A chain of
+         * loop-carried copies can need more passes than an optional rule. */
+        for (ptrdiff_t i = -1; i < arrlen(f->closures); i++) {
+            Iron_Node *fn = i < 0 ? root : f->closures[i];
+            if (i >= 0) f->result_source = NULL;
+            if (!iron_flow_run_bounded(&client, fn, &scratch, f->ctx->cancel, SIZE_MAX)) {
+                if (!f->ctx->cancel || !atomic_load(f->ctx->cancel)) iron_oom_abort("view flow");
+                break;
+            }
+        }
+        iron_arena_free(&scratch);
+    }
+    for (ptrdiff_t i = 0; i < hmlen(f->changes); i++) arrfree(f->changes[i].value);
+    for (ptrdiff_t i = 0; i < hmlen(f->invocations); i++) arrfree(f->invocations[i].value);
+    hmfree(f->invocations);
+    hmfree(f->bad_returns);
+    hmfree(f->changes);
+    hmfree(f->slots);
+    arrfree(f->closures);
 }
 
-static void check_function(ViewCtx *ctx, const char *fname, Iron_Node **params, int pcount,
+static void check_function(ViewCtx *ctx, Iron_Node *root, const char *fname, Iron_Node **params, int pcount,
                            int first_param, Iron_Type *ret_t, Iron_Node *ret_ann,
                            Iron_Node *body, Iron_Span span) {
     for (int i = 0; i < pcount; i++) {
@@ -554,17 +668,7 @@ static void check_function(ViewCtx *ctx, const char *fname, Iron_Node **params, 
 
     FnCtx f = { 0 };
     f.ctx = ctx;
-    UsesCtx u = { &f, NULL, NULL, NULL };
-    Iron_Visitor uv = { .ctx = &u, .visit_node = uses_visit, .post_visit = uses_post };
-    iron_ast_walk(body, &uv);
-    arrfree(u.loops);
-    arrfree(u.blocks);
-    arrfree(u.defers);
-
-    BorrowCtx bc = { &f };
-    Iron_Visitor bv = { .ctx = &bc, .visit_node = borrow_visit, .post_visit = NULL };
-    iron_ast_walk(body, &bv);
-    check_mutations(&f, body);
+    f.fname = fname;
 
     if (is_view(ret_t)) {
         int n = 0; Iron_Param *src = NULL;
@@ -575,7 +679,6 @@ static void check_function(ViewCtx *ctx, const char *fname, Iron_Node **params, 
             if (pt && (pt->kind == IRON_TYPE_VIEW || pt->kind == IRON_TYPE_STRING ||
                        pt->kind == IRON_TYPE_ARRAY)) { n++; src = p; }
         }
-        RetCtx rc = { &f, NULL, n == 1, fname };
         if (n != 1) {
             char msg[320];
             snprintf(msg, sizeof(msg),
@@ -585,18 +688,10 @@ static void check_function(ViewCtx *ctx, const char *fname, Iron_Node **params, 
                    "the result can only borrow from a single source; return positions "
                    "or a copy instead");
         } else {
-            ParamFind pf = { src->name, (Iron_Node *)src, NULL };
-            Iron_Visitor pv = { .ctx = &pf, .visit_node = param_find_visit, .post_visit = NULL };
-            iron_ast_walk(body, &pv);
-            rc.src = pf.sym;
-            Iron_Visitor rv = { .ctx = &rc, .visit_node = ret_visit, .post_visit = NULL };
-            iron_ast_walk(body, &rv);
+            f.result_source = src;
         }
     }
-
-    hmfree(f.roots);
-    hmfree(f.last_use);
-    arrfree(f.borrows);
+    check_flow(&f, root);
 }
 
 /* Expression and local types: a view inside a list literal, a tuple, a
@@ -622,7 +717,7 @@ static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
 void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
                      const _Atomic bool *cancel_flag) {
     if (!program) return;
-    ViewCtx ctx = { program, arena, diags };
+    ViewCtx ctx = { program, arena, diags, cancel_flag };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
         Iron_Node *d = program->decls[i];
@@ -658,7 +753,7 @@ void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
                 if (fd->generic_param_count > 0) break;   /* checked per instance */
-                check_function(&ctx, fd->name, fd->params, fd->param_count, 0,
+                check_function(&ctx, d, fd->name, fd->params, fd->param_count, 0,
                                fd->resolved_return_type, fd->return_type, fd->body, fd->span);
                 if (fd->body) {
                     TypePosCtx tp = { &ctx };
@@ -671,7 +766,7 @@ void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
                 Iron_MethodDecl *md = (Iron_MethodDecl *)d;
                 if (md->generic_param_count > 0) break;
                 int first = md->is_receiver_form ? 1 : 0;
-                check_function(&ctx, md->method_name, md->params, md->param_count, first,
+                check_function(&ctx, d, md->method_name, md->params, md->param_count, first,
                                md->resolved_return_type, md->return_type, md->body, md->span);
                 if (md->body) {
                     TypePosCtx tp = { &ctx };

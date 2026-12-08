@@ -646,6 +646,34 @@ void test_a_join_that_never_settles_is_an_error_not_a_hang(void) {
     TEST_ASSERT_FALSE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
 }
 
+static void increment_until_300(Iron_Flow *f, void *state, Iron_Node *n) {
+    (void)f;
+    if (n->kind == IRON_NODE_CALL && *(int *)state < 300) ++*(int *)state;
+}
+
+static void count_copy(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    *(int *)dst = *(const int *)src;
+}
+
+static bool count_join(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    if (*(int *)dst >= *(const int *)src) return false;
+    *(int *)dst = *(const int *)src;
+    return true;
+}
+
+void test_a_finite_loop_can_need_more_than_the_default_pass_limit(void) {
+    Iron_Program *p = parse(PRELUDE "func t(c: Bool) { while c { note(1) } }\n");
+    Iron_FlowClient client = {
+        .state_size = sizeof(int), .init = tr_init, .copy = count_copy,
+        .join = count_join, .expr = increment_until_300
+    };
+    Iron_Node *fn = func_named(p, "t");
+    TEST_ASSERT_FALSE(iron_flow_run(&client, fn, &arena, NULL));
+    TEST_ASSERT_TRUE(iron_flow_run_bounded(&client, fn, &arena, NULL, 301));
+}
+
 void test_deeply_nested_loops_terminate(void) {
     char src[8192] = PRELUDE "func t(c: Bool) {\n    var x: Int\n";
     for (int i = 0; i < 12; i++) strcat(src, "    while c {\n");
@@ -833,6 +861,7 @@ int main(void) {
     RUN_TEST(test_match_arms_bind_join_and_may_diverge);
     RUN_TEST(test_places);
     RUN_TEST(test_a_join_that_never_settles_is_an_error_not_a_hang);
+    RUN_TEST(test_a_finite_loop_can_need_more_than_the_default_pass_limit);
     RUN_TEST(test_deeply_nested_loops_terminate);
     RUN_TEST(test_cancel_flag_stops_the_engine);
     RUN_TEST(test_liveness_straight_line);

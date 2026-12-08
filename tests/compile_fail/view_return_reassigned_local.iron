@@ -1,0 +1,8 @@
+func bad(input: View[Int]) -> View[Int] {
+    val local = [7]
+    var v = input
+    v = local.view()
+    return v
+}
+
+func main() {}

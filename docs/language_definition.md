@@ -719,9 +719,12 @@ closure or detached task (`E0369`). A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter. While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
-writes go through `ViewMut`. Liveness ends at the view's last lexical use;
-a view used in a `defer` body is live until the end of the block that runs
-the deferred statement.
+writes go through `ViewMut`. A view borrows its source until its last use
+in execution order. A change is allowed on a branch that never reaches a
+use of the old view, including a path that returns or takes a fresh view
+before the next read. A copy of the old view still borrows its source if
+it is used later. A later use can occur on the next loop iteration or in
+a deferred statement when its block exits.
 A temporary and a list or String reached through a heap, rc or pointer
 handle cannot be borrowed.
 
@@ -3586,6 +3589,9 @@ an element passed to a `*T` or `var` parameter, a method called on an
 element; section 6.8). `push`, `pop`, `insert`, `remove`, `clear` and
 `take` change a list in this sense, and so does assigning to it or to the
 object that owns it. Writing an element (`xs[i] = v`) does not.
+
+A view of a list also borrows its source until its last use in execution
+order. This is checked on every build (`E0370`, section 2.3.1).
 
 A direct change in a loop over a list named by a plain binding is `E0346`
 on every build. The checker adds the cases that error does not see: a list

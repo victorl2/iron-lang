@@ -128,6 +128,11 @@ more specific one does, and the other stays silent:
 | a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
 | a list given a second owner, a `nocopy` value captured | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh` |
 
+The always-on view check also uses the forward flow engine. It reports
+`E0370` at a source change when a subsequent read can still reach the
+changed view, including through an alias, a loop back-edge or a deferred
+body. Rebinding a view replaces only that binding’s value.
+
 The loan rule does not follow a channel as the holder of a pointer or a
 view sent on it when the thread rule reports that send
 (`iron_borrow_send_crosses_threads`). So a channel that is itself a global
@@ -393,7 +398,7 @@ The gaps, by rule; each is covered by a run-time check.
 
 | Rule | Not followed |
 |---|---|
-| Forward flow (B1, B2, B7) | A condition read from a binding or returned by a call can lead to either branch. The pass resolves Boolean literals and chains of `not` applied to them in branches, loops and short-circuit expressions. |
+| Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch. The pass resolves Boolean literals and chains of `not` applied to them in branches, loops and short-circuit expressions. |
 | B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a `var` that only ever holds guards of one lock, or the `lock()` call itself (`lent_from`, `var_lock`); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `rc` objects, unless one local provably holds the only handle, as the handle itself or in its one handle field (`rc_candidate`, `rc_note_use` in `borrow_loans.c`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or when the callee hands it on before it is called; a call-scoped pointer into a narrowed variable stored through an unknown setter or alias; a pointer to a captured `val` taken inside the lambda and kept in a local of the function around it; a captured `var` whose cell a closure keeps past the `var`'s block but not past the function (a cell no closure keeps past the function ends with its block: `find_dying_cells`, `ls_scope_exit`); a `drop` value reached through an `rc` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
 | B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, an `rc` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
 | B2 | a handle in an element whose index is anything but `+`, `-`, `*` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |

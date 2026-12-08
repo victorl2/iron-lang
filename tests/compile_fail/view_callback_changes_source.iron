@@ -1,0 +1,8 @@
+func invoke(action: func()) { action() }
+
+func main() {
+    var xs = [10]
+    val v = xs.view()
+    invoke(func() { xs.push(20) })
+    println("{v[0]}")
+}

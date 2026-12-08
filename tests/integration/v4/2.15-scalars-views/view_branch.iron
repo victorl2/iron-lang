@@ -1,0 +1,15 @@
+func branch(change: Bool) {
+    var xs = [10]
+    val v = xs.view()
+    if change {
+        xs.push(20)
+        println("{xs.len()}")
+    } else {
+        println("{v[0]}")
+    }
+}
+
+func main() {
+    branch(true)
+    branch(false)
+}

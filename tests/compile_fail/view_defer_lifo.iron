@@ -1,0 +1,6 @@
+func main() {
+    var xs = [10]
+    val v = xs.view()
+    defer println("{v[0]}")
+    defer xs.clear()
+}

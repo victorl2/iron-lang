@@ -1,0 +1,12 @@
+object App {
+    val n: Int
+    readonly func wipe(var items: [Int]) { items.clear() }
+}
+
+func main() {
+    var xs = [1]
+    val v = xs.view()
+    val app = App(0)
+    app.wipe(xs)
+    println("{v[0]}")
+}

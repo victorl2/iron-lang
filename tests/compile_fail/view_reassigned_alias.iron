@@ -1,0 +1,10 @@
+func main() {
+    val xs = [10]
+    var ys = [20]
+    var v = xs.view()
+    v = ys.view()
+    val slice_of_ys = v.slice(0, 1)
+    v = xs.view()
+    ys.clear()
+    println("{slice_of_ys[0]}")
+}

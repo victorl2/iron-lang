@@ -1,0 +1,9 @@
+object Row { val values: [Int] }
+
+func main() {
+    var xs = [Row([1])]
+    val rows = xs.view()
+    val values = rows[0].values.view()
+    xs.clear()
+    println("{values[0]}")
+}
