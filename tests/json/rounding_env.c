@@ -4,6 +4,9 @@
 #include <locale.h>
 #include <stdbool.h>
 #include <stdint.h>
+#if defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
 
 static const int modes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
 
@@ -19,4 +22,14 @@ bool JsonTestEnvironment(int64_t mode) {
 
 bool JsonTestDecimalComma(void) {
     return setlocale(LC_NUMERIC, "de_DE.UTF-8") || setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+}
+
+void JsonTestFlushSubnormals(void) {
+#if defined(__x86_64__)
+    _mm_setcsr(_mm_getcsr() | (1u << 6)); /* DAZ */
+#elif defined(__aarch64__)
+    uint64_t control;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(control));
+    __asm__ volatile("msr fpcr, %0" : : "r"(control | (UINT64_C(1) << 24)) : "memory");
+#endif
 }
