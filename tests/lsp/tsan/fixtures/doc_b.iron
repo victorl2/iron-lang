@@ -9,7 +9,8 @@ val DOC_B_TAG: String = "doc_b"
 
 func helper_b(n: Int) -> Int {
   var acc: Int = 0
-  acc = acc + n
+  val read_n = func() -> Int { return n }
+  acc = acc + read_n()
   acc = acc * DOC_B_ID
   acc = acc + n
   return acc
