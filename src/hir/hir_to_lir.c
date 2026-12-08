@@ -844,6 +844,10 @@ static bool hir_expr_is_place(IronHIR_Expr *e) {
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
             e->field_access.object->type && e->field_access.object->type->kind == IRON_TYPE_PTR)
             return true;
+        /* A view borrows its elements even when the descriptor is temporary. */
+        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array &&
+            e->index.array->type && e->index.array->type->kind == IRON_TYPE_VIEW)
+            return true;
         e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
           : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
                                                    : e->cast.value;
