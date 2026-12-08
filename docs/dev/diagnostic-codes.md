@@ -141,7 +141,7 @@ the invalid internal state being reported.
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
 | E0323 | `IRON_ERR_MATCH_SUBJECT_UNSUPPORTED` | Match subject type is unsupported. | Match on `String`. | emitted |
 | E0324 | `IRON_ERR_LAMBDA_PARAM_TYPE` | Lambda parameter type cannot be inferred here. | Store `func(x) {}` without an expected function type. | emitted |
-| E0325 | `IRON_ERR_AWAIT_TWICE` | Spawn handle is awaited more than once. | `await task` twice. | emitted |
+| E0325 | `IRON_ERR_AWAIT_TWICE` | Spawn handle was already awaited or moved. The related location shows a prior use. | `await task` twice. | emitted |
 | E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Worker pool argument has the wrong type. | `spawn("x", 1) {}` | emitted |
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |
 | E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | A collection or a value holding one would acquire a second owner, or a capture or call would alias its storage. | Bind an existing list or a row of a nested list to another name. | emitted |

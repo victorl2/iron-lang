@@ -1,0 +1,6 @@
+func read(flag: Bool) -> Int {
+    val h = spawn("job") { return 1 }
+    if flag { val moved = h.take() } else { val n = await h }
+    return await h
+}
+func main() { println("{read(true)}") }
