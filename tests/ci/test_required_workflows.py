@@ -261,11 +261,18 @@ class RequiredWorkflowTests(unittest.TestCase):
                 self.assertIn(package, install)
 
     def test_superseded_pr_commits_share_a_cancellable_group(self):
-        for name in ("parity", "v4-acceptance", "build-time", "slos", "soak", "tsan"):
+        for name in ("build-time", "soak"):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
                 self.assertIn("github.ref", concurrency["group"])
                 self.assertIn("github.event_name == 'pull_request'", concurrency["cancel-in-progress"])
+        # These run on every push as well; a newer commit on the same ref,
+        # main included, replaces the older run.
+        for name in ("parity", "v4-acceptance", "slos", "tsan"):
+            with self.subTest(workflow=name):
+                concurrency = read_workflow(name + ".yml")["concurrency"]
+                self.assertEqual("${{ github.workflow }}-${{ github.ref }}", concurrency["group"])
+                self.assertIs(True, concurrency["cancel-in-progress"])
         self.assertIn("github.event_name == 'push' && 'main'",
                       read_workflow("build-time.yml")["concurrency"]["group"])
 
