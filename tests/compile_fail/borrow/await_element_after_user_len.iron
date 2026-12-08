@@ -1,0 +1,34 @@
+-- @expected-error: E0325
+-- A list parameter is the caller's list, which a call may reorder.
+func start(i: Int) -> Task[Int] {
+    val h = spawn("job") { return i * 10 }
+    return h.take()
+}
+
+var waiting: [Task[Int]] = []
+
+func rotate() {
+    val h = waiting.pop()
+    waiting.insert(0, h.take())
+}
+
+object Counter {
+    val n: Int
+    readonly func len() -> Int {
+        rotate()
+        return self.n
+    }
+}
+
+func collect(jobs: [Task[Int]]) -> Int {
+    val c = Counter(1)
+    val a = await jobs[0]
+    val n = c.len()
+    val b = await jobs[1]
+    return a + b + n
+}
+
+func main() {
+    for k in range(2) { waiting.push(start(k)) }
+    println("{collect(waiting)}")
+}

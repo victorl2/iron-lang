@@ -175,6 +175,26 @@ void test_second_await_stays_e0325(void) {
     TEST_ASSERT_EQUAL_INT(0, find(res, "moved")->violations);
 }
 
+void test_user_len_between_awaits(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "object Size { val n: Int\n"
+        "    readonly func len() -> Int { return self.n }\n"
+        "}\n"
+        "func collect(jobs: [Task[Int]], s: Size) -> Int {\n"
+        "    val a = await jobs[0]\n"
+        "    val n = s.len()\n"
+        "    return a + n + await jobs[1]\n"
+        "}\n"
+        "func collect_builtin(jobs: [Task[Int]]) -> Int {\n"
+        "    val a = await jobs[0]\n"
+        "    val n = jobs.len()\n"
+        "    return a + n + await jobs[1]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_AWAIT_TWICE));
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+}
+
 /* ── What does not consume ───────────────────────────────────────────────── */
 
 void test_list_take_and_leak_do_not_consume(void) {
@@ -532,6 +552,7 @@ int main(void) {
     RUN_TEST(test_handle_uses_that_are_fine);
     RUN_TEST(test_handle_diagnostic_points_at_the_await);
     RUN_TEST(test_second_await_stays_e0325);
+    RUN_TEST(test_user_len_between_awaits);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);

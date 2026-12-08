@@ -3728,6 +3728,7 @@ static bool type_is_nocopy_element(const Iron_Type *t) {
 static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                            Iron_Type *arr_type) {
     const char *m = mc->method ? mc->method : "";
+    mc->is_builtin_len = strcmp(m, "len") == 0;
     Iron_Type *result = resolve_array_builtin_method(m, arr_type);
     if (!result) {
         char msg[256];
@@ -5466,6 +5467,7 @@ static Iron_Type *check_hash_construct(TypeCtx *ctx, const char *type_name,
 static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     Iron_Type *recv, char kind) {
     const char *m = mc->method;
+    mc->is_builtin_len = strcmp(m, "len") == 0;
     Iron_Type *K = recv->object.elem;
     Iron_Type *V = recv->object.elem2;
     Iron_Type *want[2] = { NULL, NULL };

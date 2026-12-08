@@ -12,6 +12,7 @@
 
 #include "analyzer/concurrency.h"
 #include "analyzer/borrow_config.h"
+#include "analyzer/intrinsics.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 #include "lexer/lexer.h"
@@ -1269,8 +1270,14 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             if (mc->is_task_take) aw_consume(ctx, mc->object, n, s, reported);
             for (int i = 0; i < mc->arg_count; i++) aw_expr(ctx, mc->args[i], s, reported);
             for (int i = 0; i < mc->arg_count; i++) aw_arg_may_change(ctx, mc->args[i], s);
-            if (!mc->is_task_take && !(mc->method && (strcmp(mc->method, "len") == 0 ||
-                                                      strcmp(mc->method, "is_empty") == 0))) {
+            /* A user method may rearrange caller-owned lists even when its
+             * receiver is read-only and its name is len or is_empty. */
+            Iron_Type *recv = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            bool builtin_len = mc->is_builtin_len || mc->intrinsic == IRON_INTR_VIEW_LEN ||
+                               mc->intrinsic == IRON_INTR_SB_LEN ||
+                               (recv && recv->kind == IRON_TYPE_STRING && mc->method &&
+                                strcmp(mc->method, "len") == 0);
+            if (!mc->is_task_take && !builtin_len) {
                 aw_arg_may_change(ctx, mc->object, s);
                 aw_foreign_code_ran(ctx, s);
             }
