@@ -9,10 +9,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && /opt/runner-dist/bin/installdependencies.sh \
     && rm -rf /var/lib/apt/lists/*
 ENV RUNNER_ALLOW_RUNASROOT=1 \
-    ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup \
+    ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup.sh \
     ImageOS=ubuntu24 \
     AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
     RUNNER_TOOL_CACHE=/opt/hostedtoolcache
-COPY runner-entrypoint runner-job-cleanup /usr/local/bin/
+COPY runner-entrypoint runner-job-cleanup.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
 CMD ["run"]

@@ -21,7 +21,7 @@ pinned toolchain image) and the GitHub Actions runner, plus the packages the
 workflows install and a MySQL server, which the `build-and-test` job starts
 when there is no `docker`. The runner runs as root inside the container;
 `sudo` is present for the workflows' install steps. After every job
-`runner-job-cleanup` empties the work directory and `/tmp`.
+`runner-job-cleanup.sh` empties the work directory and `/tmp`.
 
 ```sh
 podman build -t localhost/iron-runner:latest scripts/ci/self-hosted
