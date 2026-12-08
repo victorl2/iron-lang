@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Borrow-check corpora (#954):
-#   borrow_accept/  programs every rule accepts under --borrow-check=strict
+#   borrow_accept/  programs every rule accepts under --borrow-check=strict and that run cleanly
 #   borrow_stdlib/  programs that import the standard library; no function of
 #                   the library may be stamped unverified
 #   every fixture the older checks reject (E0369, E0328, E0286) draws no
@@ -25,6 +25,8 @@ for f in "${TESTS}"/integration/borrow_accept/*.iron; do
     count=$((count + 1))
 done
 [ "${count}" -gt 0 ] || fail "no accepting fixtures found"
+python3 "${TESTS}/integration/run_iron_fixtures.py" "${IRONC}" "${TESTS}/integration/borrow_accept" ||
+    fail "accepting program failed at run time"
 
 for f in "${TESTS}"/integration/borrow_stdlib/*.iron; do
     out="$("${IRONC}" check "${f}" --report-borrow=json 2>/dev/null)" || fail "check failed: ${f}"

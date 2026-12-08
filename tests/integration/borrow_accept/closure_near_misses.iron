@@ -164,15 +164,16 @@ func copy_address_stays_inside() -> Int {
     return total
 }
 
--- The callee does not keep the pointer, and the one that is kept is not
--- used after the variable is set to null.
+-- A call borrows the payload of a changeable optional for that call.
+-- A pointer the other call keeps refers to a stable binding.
 func narrowed_and_not_kept() -> Int {
     var hub = HB()
     var o: B? = B("some text")
     var n = 0
     if o != null {
         n = look(&hub, o)
-        keep(&hub, o)
+        val stable = o
+        keep(&hub, stable)
         val q = hub.p
         if q != null {
             n += q.s.len()
