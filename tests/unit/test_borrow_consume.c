@@ -195,6 +195,19 @@ void test_user_len_between_awaits(void) {
     TEST_ASSERT_EQUAL_INT(1, diags.error_count);
 }
 
+void test_await_index_outlives_a_shadow(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func collect(jobs: [Task[Int]], flag: Bool) -> Int {\n"
+        "    var i = 0\n"
+        "    val a = await jobs[i]\n"
+        "    if flag { val i = 0 }\n"
+        "    i += 1\n"
+        "    return a + await jobs[i]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+}
+
 /* ── What does not consume ───────────────────────────────────────────────── */
 
 void test_list_take_and_leak_do_not_consume(void) {
@@ -553,6 +566,7 @@ int main(void) {
     RUN_TEST(test_handle_diagnostic_points_at_the_await);
     RUN_TEST(test_second_await_stays_e0325);
     RUN_TEST(test_user_len_between_awaits);
+    RUN_TEST(test_await_index_outlives_a_shadow);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);

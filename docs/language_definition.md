@@ -3242,7 +3242,8 @@ The same rule covers the other ways a binding is used up:
   of a local that a closure mentions or whose address is taken is not
   followed. A second `await` or
   `take()` stays `E0325`, which is an error on every build (section 7.1)
-  and distinguishes fields and list elements as described there. Calling a
+  and distinguishes fields and list elements as described there. A binding
+  that shadows a list or its index has its own await history. Calling a
   user-defined method, including `len()`, can reorder a caller-owned list.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the

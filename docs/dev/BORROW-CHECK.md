@@ -66,6 +66,8 @@ At merge B2 revisited singleton loops, forgot awaited list elements after
 a read-only method, and skipped consumptions inside a spawned body. Flow
 now distinguishes zero, one, and potentially repeated iterations. A worker
 gets its own flow state, and observing a local list preserves its slots.
+E0325 tracks a task place by its declaration and full field names.
+Shadowing the list preserves changes to its index in the inner block.
 
 At merge, overwriting a pointer field left the old loan in the owner,
 and reading a sibling could falsely transfer that loan. Direct field stores

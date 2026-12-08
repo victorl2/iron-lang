@@ -1,0 +1,20 @@
+-- The inner jobs hides the list while its index is reset.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") { return n }
+    return h.take()
+}
+func main() {
+    var jobs: [Task[Int]] = []
+    jobs.push(start(10))
+    jobs.push(start(20))
+    var i = 0
+    val a = await jobs[i]
+    i += 1
+    if a == 10 {
+        val jobs = 7
+        i = 0
+        println("{jobs}")
+    }
+    val b = await jobs[i]
+    println("{a} {b}")
+}
