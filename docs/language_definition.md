@@ -2400,6 +2400,10 @@ any handle, including a `val` one. Handles
 are not nullable (`?rc T` is rejected, `E0297`) and cannot be `leak`ed
 (`E0214`). The type `rc T` may be used for fields, parameters and results.
 
+An `rc` allocation copies an object read from an existing binding, field
+or list element. To share a `nocopy` object, construct it directly in the
+allocation with `rc T(args)`. Copying an existing one is `E0286`.
+
 `weak rc T` is a handle that does not keep the object alive. It is obtained
 with `handle.downgrade()` on an `rc` value or written as the constant
 `weak rc null`, and turned back into a usable handle with `w.upgrade()`,
@@ -2975,6 +2979,9 @@ It changes nothing about how a program runs. No syntax is added, there are
 no lifetime annotations, and the run-time checks of sections 6.2 to 6.8
 stay in every build. A program that is accepted with the checker on
 behaves the same with it off.
+
+The ownership rules of section 6.7 apply in every mode, including
+`E0286` when an `rc` allocation would duplicate a `nocopy` object.
 
 The check is per function. Every function of a program is analyzed on
 every build, and the result is recorded as its *stamp* (6.9.2). Turning the
