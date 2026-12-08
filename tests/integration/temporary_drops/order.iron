@@ -1,8 +1,5 @@
 nocopy object Token {
     val id: Int
-    func seen() -> Bool {
-        return true
-    }
     drop {
         println("drop {self.id}")
     }
@@ -13,10 +10,10 @@ func pair(a: Bool, b: Bool) {
 }
 
 func main() {
-    pair(Token(1).seen(), Token(2).seen())
+    pair(Box(Token(1)).is_null(), Box(Token(2)).is_null())
     var i = 0
     while i < 2 {
-        pair(true, i == 0 and Token(3).seen())
+        pair(true, i == 0 and not Box(Token(3)).is_null())
         i += 1
     }
     Box(Token(4)).is_null()

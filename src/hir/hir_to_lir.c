@@ -384,6 +384,7 @@ typedef struct {
     IronLIR_ValueId value;
     Iron_Type      *type;
     bool            is_slot;
+    bool            statement_lifetime;
 } TempOwned;
 
 typedef struct {
@@ -1068,15 +1069,22 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     if (ae->kind == IRON_HIR_EXPR_STRING_LIT) return av;
     if (type_is_rc_like(at)) {
         if (rc_expr_transfers_ownership(ae)) {
-            TempOwned to = { av, at, false };
+            TempOwned to = { av, at, false, false };
             arrput(*temps, to);
         }
     } else if (!hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
-        TempOwned to = { ts, at, true };
+        /* Runtime resource helpers can lend storage beyond a nested call
+         * (the guard of a lock, a box pointer, a builder's bytes). Other
+         * objects keep their ordinary end-of-use destructor timing. */
+        const Iron_Type *elem = NULL;
+        bool statement_lifetime = is_nocopy_object(at) &&
+            (resource_destroy_helper(ctx, at, &elem) ||
+             (at->object.decl->name && strcmp(at->object.decl->name, "StringBuilder") == 0));
+        TempOwned to = { ts, at, true, statement_lifetime };
         arrput(*temps, to);
-        if (is_nocopy_object(at))
+        if (statement_lifetime)
             return register_statement_temp(ctx, at, ts, span);
     }
     return av;
@@ -1270,9 +1278,7 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
 static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
                                 Iron_Span span) {
     for (int ti = 0; ti < (int)arrlen(*temps); ti++) {
-        Iron_Type *t = (*temps)[ti].type;
-        if (is_nocopy_object(t))
-            continue;  /* owned by the enclosing full expression */
+        if ((*temps)[ti].statement_lifetime) continue;
         if ((*temps)[ti].is_slot)
             emit_drop_glue_call(ctx, (*temps)[ti].value, span);
         else
@@ -3261,7 +3267,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 iron_lir_store(ctx->current_func, ctx->current_block, ts, func_ptr, span);
                 emit_lifecycle_glue_call(ctx, "$copy", ts, span);
                 func_ptr = iron_lir_load(ctx->current_func, ctx->current_block, ts, ct, span)->id;
-                TempOwned to = { ts, ct, true };
+                TempOwned to = { ts, ct, true, false };
                 arrput(temps, to);
             }
         } else {
