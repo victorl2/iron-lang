@@ -451,8 +451,18 @@ typedef struct {
     int               depth;
     int               nested;   /* lambdas and spawns entered */
     int              *loops;    /* the parameter each enclosing `for` iterates, or -1 */
+    const Iron_Node **self_loops; /* the iterable of each enclosing `for` over `self.f`, or NULL */
     uint64_t          mask;
+    const Iron_Node  *self_field; /* `self.f` iterated around a call of `fparam` */
 } IterDuring;
+
+/* `self.f`, a field of the method's own receiver. */
+static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
+    if (decl->kind != IRON_NODE_METHOD_DECL || !e || e->kind != IRON_NODE_FIELD_ACCESS) return false;
+    const Iron_Node *o = ((const Iron_FieldAccess *)e)->object;
+    return o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->name &&
+           strcmp(((const Iron_Ident *)o)->name, "self") == 0;
+}
 
 static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fparam, int depth);
 
@@ -469,10 +479,12 @@ static int param_index(const Iron_Node *decl, const Iron_Node *ident) {
     return -1;
 }
 
-static uint64_t active_loops(const IterDuring *x) {
+static uint64_t active_loops(IterDuring *x) {
     uint64_t m = 0;
     for (int i = 0; i < (int)arrlen(x->loops); i++)
         if (x->loops[i] >= 0) m |= (uint64_t)1 << x->loops[i];
+    for (int i = 0; !x->self_field && i < (int)arrlen(x->self_loops); i++)
+        if (x->self_loops[i]) x->self_field = x->self_loops[i];
     return m;
 }
 
@@ -482,9 +494,12 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
     if (x->nested > 0) return true;
     if (n->kind == IRON_NODE_FOR) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
-        int at = !fs->is_parallel && !fs->is_comptime && is_growable_list(expr_type(fs->iterable))
-                     ? param_index(x->decl, fs->iterable) : -1;
+        bool list = !fs->is_parallel && !fs->is_comptime && is_growable_list(expr_type(fs->iterable));
+        int at = list ? param_index(x->decl, fs->iterable) : -1;
         arrput(x->loops, at);
+        const Iron_Node *own = list && x->depth == 0 && is_self_field(x->decl, fs->iterable)
+                                   ? fs->iterable : NULL;
+        arrput(x->self_loops, own);
         return true;
     }
     if (n->kind != IRON_NODE_CALL) return true;
@@ -514,8 +529,10 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
 static void iter_during_leave(Iron_Visitor *v, Iron_Node *n) {
     IterDuring *x = (IterDuring *)v->ctx;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
-    else if (n->kind == IRON_NODE_FOR && x->nested == 0 && arrlen(x->loops) > 0)
+    else if (n->kind == IRON_NODE_FOR && x->nested == 0 && arrlen(x->loops) > 0) {
         (void)arrpop(x->loops);
+        (void)arrpop(x->self_loops);
+    }
 }
 
 static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fparam, int depth) {
@@ -523,11 +540,25 @@ static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fpara
                     : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
                                                           : NULL;
     if (!body || !fparam) return 0;
-    IterDuring x = { decl, fparam, depth, 0, NULL, 0 };
+    IterDuring x = { decl, fparam, depth, 0, NULL, NULL, 0, NULL };
     Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
     iron_ast_walk(body, &v);
     arrfree(x.loops);
+    arrfree(x.self_loops);
     return x.mask;
+}
+
+/* `self.f` when the method runs a `for` loop over that field of its own
+ * receiver and calls `fparam` in the loop's body; NULL otherwise. */
+static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
+    if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->body)
+        return NULL;
+    IterDuring x = { decl, fparam, 0, 0, NULL, NULL, 0, NULL };
+    Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
+    iron_ast_walk(((const Iron_MethodDecl *)decl)->body, &v);
+    arrfree(x.loops);
+    arrfree(x.self_loops);
+    return x.self_field;
 }
 
 /* Bit j: the function runs a `for` loop over its list parameter params[j]
@@ -536,6 +567,12 @@ static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fpara
  * runs while that list is iterated. */
 uint64_t iron_borrow_param_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
     return decl ? iterated_during_at(decl, fparam, 0) : 0;
+}
+
+static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam);
+
+bool iron_borrow_param_self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
+    return self_iterated_during(decl, fparam) != NULL;
 }
 
 /* ── What a callee changes ───────────────────────────────────────────────── */
@@ -1498,6 +1535,20 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.iterator = decl;
             it.span = args[j]->span;
             it.elem = reached(t)->array.elem;
+            it.lambda_depth = c->lambda_depth;
+            arrput(given, it);
+        }
+        /* A list field of the receiver the method iterates meanwhile. */
+        const Iron_Node *own = receiver ? self_iterated_during(decl, params[i]) : NULL;
+        Hold it;
+        memset(&it, 0, sizeof(it));
+        if (own && place_of(receiver, &it.place) && it.place.depth < PLACE_MAX &&
+            !is_handle(expr_type(receiver)) && body && root_is_stable(&it.place, body)) {
+            it.place.path[it.place.depth++] = ((const Iron_FieldAccess *)own)->field;
+            it.kind = HOLD_FOR;
+            it.iterator = decl;
+            it.span = receiver->span;
+            it.elem = reached(expr_type(own))->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }

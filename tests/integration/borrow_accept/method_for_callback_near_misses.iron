@@ -1,0 +1,30 @@
+-- B3: a method that iterates a list of its receiver while it runs the
+-- closure it is given; the closure changes another list of the receiver,
+-- or the list of another object.
+object Cell {
+    val v: Int
+}
+
+object Bag {
+    var xs: [Cell]
+    var ys: [Cell]
+    init() {
+        self.xs = [Cell(1), Cell(2), Cell(3)]
+        self.ys = []
+    }
+    func each(f: func(Int)) {
+        for x in self.xs {
+            f(x.v)
+        }
+    }
+}
+
+func main() {
+    var o = Bag()
+    var p = Bag()
+    o.each(func(n: Int) {
+        o.ys.push(Cell(n))
+        p.xs.clear()
+    })
+    println("{o.xs.len()} {o.ys.len()} {p.xs.len()}")
+}
