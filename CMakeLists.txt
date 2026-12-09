@@ -610,6 +610,7 @@ add_subdirectory(bench/http)
 add_executable(ironc
     src/cli/main.c
     src/cli/build.c
+    src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
     src/cli/fmt.c

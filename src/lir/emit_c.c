@@ -35,8 +35,8 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
-/* --debug (#312): the current function's boxed `var` slots (a var a closure
- * captures) -> the Iron name their `_ref_<name>` alias carries. */
+/* Slots backed by a caller's or closure's storage, named for the debugger
+ * through a typed `_ref_<name>` pointer. */
 static EmitValueName *g_debug_ref_names;
 static bool debug_c_ident(const char *n);
 #include <assert.h>
@@ -4838,6 +4838,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (instr->alloca.reference_param) {
             Iron_Type *type = instr->alloca.alloc_type;
             const char *row = column_object(ctx, type);
+            ptrdiff_t ri = g_debug_ref_names ? hmgeti(g_debug_ref_names, instr->id) : -1;
+            if (ri >= 0) {
+                const char *arg = emit_vname(instr->alloca.reference_param);
+                const char *name = g_debug_ref_names[ri].value;
+                const char *value_type = type && type->kind == IRON_TYPE_PTR &&
+                                         !type->ptr.is_unchecked && type->ptr.pointee
+                    ? emit_debug_fatptr(ctx, emit_type_to_c(type->ptr.pointee, ctx))
+                    : emit_type_to_c(type, ctx);
+                iron_strbuf_appendf(sb, "#ifdef IRON_VAR_LOCATION\n"
+                                    "%s *IRON_VAR_LOCATION(%s) = %s;\n"
+                                    "#else\n%s *_ref_%s = %s;\n#endif\n",
+                                    value_type, name, arg, value_type, name, arg);
+            }
             if (row)
                 iron_strbuf_appendf(sb, "#define %s Iron_List_%s_read_ref(%s)\n", emit_vname(instr->id),
                                     row, emit_vname(instr->alloca.reference_param));
@@ -11589,25 +11602,18 @@ static EmitValueName *debug_value_names(EmitCtx *ctx, IronLIR_Func *fn, Iron_Are
         /* The other synthetic parameters keep `_vN`: a C name starting
          * with `_` is never an Iron binding (lib/debug hides it). */
         if (pn && pn[0] == '_') continue;
-        /* Parameters cannot be marked nodebug, so a parameter copied into
-         * a slot of its own name must not show next to it:
-         *  - a list parameter passed as a C array (pointer + `_len`): when
-         *    the copy is the slot's only store (the parameter is never
-         *    rebound, the slot always equals it) the parameter takes the
-         *    Iron name and the slot stays a hidden temporary, so debuggers
-         *    list `xs` and `xs_len` once, which iron dap folds into the
-         *    list; otherwise the slot, which holds the current value,
-         *    takes the name and the parameter keeps `_vN`;
-         *  - a `var` parameter, a pointer to the caller's binding that the
-         *    body copies in and out of the slot: the slot is the binding
-         *    (it showed twice, as the pointer `n` and the value `n_2`),
-         *    the pointer keeps `_vN`. */
+        /* The body uses the caller's storage for a var parameter. Its
+         * reference slot supplies the debug name below. */
+        if (fn->param_is_var && fn->param_is_var[i]) continue;
+        /* A list passed as a C array has both a pointer and a length.
+         * If the slot is never rebound, name the parameter so DAP can
+         * fold `xs` and `xs_len` into one list. Otherwise name the slot
+         * that holds the current value. */
         IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
-        bool by_ref = fn->param_is_var && fn->param_is_var[i];
-        bool c_array = !by_ref && fn->params[i].type &&
+        bool c_array = fn->params[i].type &&
                        fn->params[i].type->kind == IRON_TYPE_ARRAY &&
                        emit_get_array_param_mode(ctx, fn->name, i) != ARRAY_PARAM_LIST;
-        for (int bi = 0; (c_array || by_ref) && bi < fn->block_count && !slot; bi++) {
+        for (int bi = 0; c_array && bi < fn->block_count && !slot; bi++) {
             IronLIR_Block *b = fn->blocks[bi];
             for (int ii = 0; ii < b->instr_count; ii++) {
                 IronLIR_Instr *in = b->instrs[ii];
@@ -11619,7 +11625,6 @@ static EmitValueName *debug_value_names(EmitCtx *ctx, IronLIR_Func *fn, Iron_Are
                 }
             }
         }
-        if (slot && by_ref) continue;
         if (slot) {
             int stores = 0;
             bool from_param = false;
@@ -11641,7 +11646,7 @@ static EmitValueName *debug_value_names(EmitCtx *ctx, IronLIR_Func *fn, Iron_Are
         IronLIR_Block *b = fn->blocks[bi];
         for (int ii = 0; ii < b->instr_count; ii++) {
             IronLIR_Instr *in = b->instrs[ii];
-            if (in->kind != IRON_LIR_ALLOCA || in->alloca.global_name || in->alloca.reference_param) continue;
+            if (in->kind != IRON_LIR_ALLOCA || in->alloca.global_name) continue;
             if (hmgeti(param_slots, in->id) >= 0) continue;
             const char *h = in->alloca.name_hint;
             if (!h || h[0] == '_') continue;
@@ -11650,7 +11655,7 @@ static EmitValueName *debug_value_names(EmitCtx *ctx, IronLIR_Func *fn, Iron_Are
              * binding would also rewrite struct fields of that name. It
              * keeps `_vN`, and a `_ref_<name>` pointer to the cell names it
              * for the debugger. */
-            if (in->alloca.is_boxed) {
+            if (in->alloca.is_boxed || in->alloca.reference_param) {
                 debug_name_value(ref_names, &taken, in->id, h, arena);
                 continue;
             }
