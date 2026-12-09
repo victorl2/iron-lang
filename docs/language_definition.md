@@ -4564,6 +4564,10 @@ func main() {
 row_id;name;
 ```
 
+Field metadata can be passed to an object or enum constructor, including
+inside `heap` and `rc` allocations. If a reflected field holds a task
+handle, `await value.(f)` waits for that field's task.
+
 `value.(f)` becomes a direct access to that field. It may appear on either
 side of assignment when the field and value are writable. A default method
 in an interface may read private fields after an object opts in with `impl`.

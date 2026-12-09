@@ -775,6 +775,28 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             ((Iron_ComptimeExpr *)node)->inner =
                 expand_expr(ctx, ((Iron_ComptimeExpr *)node)->inner);
             return node;
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            Iron_EnumConstruct *variant = (Iron_EnumConstruct *)node;
+            for (int i = 0; i < variant->arg_count; i++)
+                variant->args[i] = expand_expr(ctx, variant->args[i]);
+            return node;
+        }
+        case IRON_NODE_AWAIT: {
+            Iron_AwaitExpr *await_expr = (Iron_AwaitExpr *)node;
+            await_expr->handle = expand_expr(ctx, await_expr->handle);
+            return node;
+        }
+        case IRON_NODE_HEAP: {
+            Iron_HeapExpr *heap = (Iron_HeapExpr *)node;
+            heap->arena_expr = expand_expr(ctx, heap->arena_expr);
+            heap->inner = expand_expr(ctx, heap->inner);
+            return node;
+        }
+        case IRON_NODE_RC: {
+            Iron_RcExpr *rc = (Iron_RcExpr *)node;
+            rc->inner = expand_expr(ctx, rc->inner);
+            return node;
+        }
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *spawn = (Iron_SpawnStmt *)node;
             spawn->pool_expr = expand_expr(ctx, spawn->pool_expr);

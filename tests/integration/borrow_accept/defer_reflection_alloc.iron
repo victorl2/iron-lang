@@ -1,0 +1,17 @@
+object Pair {
+    val left: Int
+    val right: Int
+}
+object Label { val text: String }
+object Position { val index: Int }
+
+func print_rc(label: rc Label) { println("rc {label.text}") }
+
+func main() {
+    val arena = Arena(4096)
+    defer comptime for f in fields(Pair) {
+        print_rc(rc Label(f.name))
+        val position = heap(in: arena) Position(f.index)
+        println("heap {position.index}")
+    }
+}
