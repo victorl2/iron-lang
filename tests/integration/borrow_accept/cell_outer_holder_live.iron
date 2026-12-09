@@ -1,0 +1,17 @@
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+func main() {
+    var q: ?*P = null
+    {
+        var f = func() {}
+        {
+            var x = P(7)
+            f = func() { x = P(8) }
+            q = ptr(x)
+        }
+        f()
+        val live = q
+        if live != null { println("{live.hp}") }
+    }
+    q = null
+}

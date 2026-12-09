@@ -771,8 +771,9 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix(h, (s->has_self ? 1u : 0u) | (s->has_result ? 2u : 0u) | (s->reads_globals ? 4u : 0u) |
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
-                   (s->main_thread ? 128u : 0u));
+                   (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u));
     /* The label is in the text of the report. */
+    h = mix_str(h, s->calls_field);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -786,6 +787,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
             h = mix_str(h, p->task.filename);
         }
         h = mix(h, p->to_param);
+        h = mix(h, p->short_args);
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
     }

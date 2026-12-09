@@ -1,0 +1,11 @@
+-- @expect-panic: dangling stack pointer
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+func main() {
+    val x = P(5)
+    var q: ?*P = null
+    val f = func() { q = ptr(x) }
+    f()
+    val p = q
+    if p != null { println("{p.hp}") }
+}

@@ -221,13 +221,83 @@ static void place_text(const Place *p, char *buf, size_t size) {
         at += (size_t)snprintf(buf + at, size - at, ".%s", p->path[i]);
 }
 
+/* The pointee of a local holder's immutable pointer field. A direct
+ * initializer identifies the actual argument stored in the field. A
+ * parameter-to-self may-flow alone would confuse sibling fields. */
+static const Iron_Node *field_pointee(Structural *c, const Iron_FieldAccess *fa) {
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT || !fa->field) return NULL;
+    const Iron_Ident *id = (const Iron_Ident *)fa->object;
+    const Iron_Node *decl = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    const Iron_Type *owner = id->resolved_type;
+    if (!decl || decl->kind != IRON_NODE_VAL_DECL || !owner || owner->kind != IRON_TYPE_OBJECT)
+        return NULL;
+    const Iron_ValDecl *holder = (const Iron_ValDecl *)decl;
+    if (holder->binding_count || holder->is_global || !holder->init) return NULL;
+    const Iron_Node *ctor = iron_borrow_call_target(c->summaries, holder->init);
+    if (!ctor || ctor->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)ctor)->is_init)
+        return NULL;
+    const char *stored = iron_borrow_direct_store_field(ctor);
+    if (!stored || strcmp(stored, fa->field) != 0) return NULL;
+    const Iron_ObjectDecl *od = owner->object.decl;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *field = (const Iron_Field *)od->fields[i];
+        if (!field->name || strcmp(field->name, stored) != 0) continue;
+        if (field->is_var || !field->resolved_type || field->resolved_type->kind != IRON_TYPE_PTR)
+            return NULL;
+        const Iron_Node *init = holder->init, *arg = NULL;
+        if (init->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)init)->arg_count == 1)
+            arg = ((const Iron_CallExpr *)init)->args[0];
+        else if (init->kind == IRON_NODE_CONSTRUCT && ((const Iron_ConstructExpr *)init)->arg_count == 1)
+            arg = ((const Iron_ConstructExpr *)init)->args[0];
+        if (!arg || arg->kind != IRON_NODE_UNARY || ((const Iron_UnaryExpr *)arg)->op != IRON_OP_IMPLICIT_ADDRESS)
+            return NULL;
+        arg = ((const Iron_UnaryExpr *)arg)->operand;
+        if (!arg || arg->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)arg)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        /* A heap binding can be repointed while the field still holds
+         * the old address. Follow only an object constructed in place. */
+        const Iron_Node *value = !d ? NULL : d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                                    : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+        if (!value) return NULL;
+        if (value->kind == IRON_NODE_CONSTRUCT) return arg;
+        if (value->kind == IRON_NODE_CALL) {
+            const Iron_Node *name = ((const Iron_CallExpr *)value)->callee;
+            const Iron_Symbol *type = name && name->kind == IRON_NODE_IDENT ?
+                                      ((const Iron_Ident *)name)->resolved_sym : NULL;
+            if (type && type->sym_kind == IRON_SYM_TYPE) return arg;
+        }
+    }
+    return NULL;
+}
+
+/* Canonicalize a single immutable pointer step for local B3 checks.
+ * Stop at another indirection, where a field path no longer proves identity. */
+static bool local_place(Structural *c, const Iron_Node *e, Place *out) {
+    const char *suffix[PLACE_MAX];
+    int count = 0;
+    for (const Iron_Node *n = e; n && n->kind == IRON_NODE_FIELD_ACCESS;) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
+        if (is_handle(expr_type(n))) {
+            const Iron_Node *pointee = field_pointee(c, fa);
+            if (!pointee || !place_of(pointee, out)) break;
+            for (int i = count; i > 0; i--) out->path[out->depth++] = suffix[i - 1];
+            return true;
+        }
+        if (count == PLACE_MAX || !fa->field) return false;
+        suffix[count++] = fa->field;
+        n = fa->object;
+    }
+    return place_of(e, out);
+}
+
 /* The growable list an element expression is read out of: `xs` for
  * `xs[i]`, `xs[i].field`, `xs[i].fixed[0]`. */
-static bool element_list(const Iron_Node *e, Place *out, const Iron_Type **elem) {
+static bool element_list(Structural *c, const Iron_Node *e, Place *out, const Iron_Type **elem) {
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
         if (e->kind == IRON_NODE_INDEX) {
             const Iron_Node *obj = ((const Iron_IndexExpr *)e)->object;
-            if (obj && is_growable_list(expr_type(obj)) && place_of(obj, out)) {
+            if (obj && is_growable_list(expr_type(obj)) && local_place(c, obj, out)) {
                 *elem = reached(expr_type(obj))->array.elem;
                 return out->depth == 0 || !is_handle(expr_type(obj));
             }
@@ -999,7 +1069,7 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     if (!table && !is_growable_list(t)) return;
     Hold h;
     memset(&h, 0, sizeof(h));
-    if (!place_of(fs->iterable, &h.place)) return;
+    if (!local_place(c, fs->iterable, &h.place)) return;
     /* An `rc` list in a field: the field may be given another list. */
     if (h.place.depth > 0 && is_handle(t)) return;
     if (!root_is_stable(&h.place, fs->body)) return;
@@ -1128,6 +1198,52 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
 
 /* The elements a call borrows, and the holds it gives to the lambdas
  * written as its arguments: every `for` hold in force and those elements. */
+static void direct_change(Structural *c, Iron_Node *n);
+
+/* A captured value has its own copy of the field path. Only a shared
+ * capture (or a global, absent from captures) can change the held list. */
+static bool shares_hold(const Iron_LambdaExpr *lambda, const Hold *hold) {
+    for (int i = 0; i < lambda->capture_count; i++) {
+        const Iron_CaptureEntry *capture = &lambda->captures[i];
+        if (capture->sym == hold->place.root || capture->sym == hold->place.written)
+            return capture->is_mutable || capture->is_borrowed;
+    }
+    return true;
+}
+
+static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSummary *s,
+                            Hold *elements) {
+    int count = (int)arrlen(c->holds);
+    if ((count == c->barrier && !arrlen(elements)) || !s || !s->calls_field) return;
+    Iron_LambdaExpr *lambda = (Iron_LambdaExpr *)iron_borrow_kept_lambda(
+        (Iron_Node *)c->fn->decl, call, c->summaries, s);
+    if (!lambda || !lambda->body) return;
+    int barrier = c->barrier;
+    for (int i = barrier; i < count; i++) {
+        Hold h = c->holds[i];
+        if (shares_hold(lambda, &h) && root_is_stable(&h.place, lambda->body)) arrput(c->holds, h);
+    }
+    for (int i = 0; i < (int)arrlen(elements); i++) {
+        Hold h = elements[i];
+        if (shares_hold(lambda, &h) && root_is_stable(&h.place, lambda->body)) arrput(c->holds, h);
+    }
+    c->barrier = count;
+    c->lambda_depth++;
+    /* Only replay straight-line statements. A conditional store or a
+     * change in another closure need not run on this invocation. */
+    const Iron_Block *body = (const Iron_Block *)lambda->body;
+    for (int i = 0; body->kind == IRON_NODE_BLOCK && i < body->stmt_count; i++) {
+        Iron_Node *st = body->stmts[i];
+        if (st->kind == IRON_NODE_CALL || st->kind == IRON_NODE_METHOD_CALL)
+            call_restructures(c, st, NULL, 0);
+        else if (st->kind != IRON_NODE_ASSIGN) break;
+        direct_change(c, st);
+    }
+    c->lambda_depth--;
+    c->barrier = barrier;
+    arrsetlen(c->holds, count);
+}
+
 static void start_call(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
@@ -1146,7 +1262,7 @@ static void start_call(Structural *c, Iron_Node *call) {
     memset(&h, 0, sizeof(h));
     h.kind = HOLD_ELEMENT;
     h.lambda_depth = c->lambda_depth;
-    if (decl && receiver && element_list(receiver, &h.place, &h.elem)) {
+    if (decl && receiver && element_list(c, receiver, &h.place, &h.elem)) {
         h.span = receiver->span;
         arrput(elements, h);
     }
@@ -1164,12 +1280,13 @@ static void start_call(Structural *c, Iron_Node *call) {
             if (p && (p->is_var || iron_type_lent_part(pt)))
                 place = a;
         }
-        if (place && element_list(place, &h.place, &h.elem)) {
+        if (place && element_list(c, place, &h.place, &h.elem)) {
             h.span = a->span;
             arrput(elements, h);
         }
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
+    check_kept_body(c, call, iron_borrow_summary_of(c->summaries, decl), elements);
 
     for (int i = 0; decl && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
@@ -1197,6 +1314,36 @@ static bool is_change(const char *m, bool table) {
     /* `put` and `add` on a key that is present change no entry. */
     if (table) return false;
     return strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0;
+}
+
+static void direct_change(Structural *c, Iron_Node *n) {
+    switch ((int)n->kind) {
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
+            const Iron_Type *t = expr_type(mc->object);
+            bool table = is_table(t);
+            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
+            Place place;
+            if (!local_place(c, mc->object, &place)) break;
+            changed(c, n, &place, false, table,
+                    strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
+                        ? "add to" : "remove from");
+            break;
+        }
+        case IRON_NODE_ASSIGN: {
+            const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+            if (!as->target || as->op != IRON_TOK_ASSIGN || (int)arrlen(c->holds) <= c->barrier)
+                break;
+            Place place;
+            if (!local_place(c, as->target, &place)) break;
+            /* Pointing a handle elsewhere replaces no list. */
+            if (is_handle(expr_type(as->target))) break;
+            changed(c, n, &place, true, false, "replace");
+            break;
+        }
+        default: break;
+    }
 }
 
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -1234,31 +1381,13 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_CALL:
             start_call(c, n);
             break;
-        case IRON_NODE_METHOD_CALL: {
+        case IRON_NODE_METHOD_CALL:
             start_call(c, n);
-            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-            if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
-            const Iron_Type *t = expr_type(mc->object);
-            bool table = is_table(t);
-            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
-            Place place;
-            if (!place_of(mc->object, &place)) break;
-            changed(c, n, &place, false, table,
-                    strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
-                        ? "add to" : "remove from");
+            direct_change(c, n);
             break;
-        }
-        case IRON_NODE_ASSIGN: {
-            const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
-            if (!as->target || as->op != IRON_TOK_ASSIGN || (int)arrlen(c->holds) <= c->barrier)
-                break;
-            Place place;
-            if (!place_of(as->target, &place)) break;
-            /* Pointing a handle elsewhere replaces no list. */
-            if (is_handle(expr_type(as->target))) break;
-            changed(c, n, &place, true, false, "replace");
+        case IRON_NODE_ASSIGN:
+            direct_change(c, n);
             break;
-        }
         default:
             break;
     }

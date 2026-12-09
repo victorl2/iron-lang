@@ -552,9 +552,8 @@ void test_handle_in_an_element_with_a_computed_index(void) {
     expect_verified(res, "field_method_between");
     expect_verified(res, "other_field");
     expect_verified(res, "field_address_taken");
-    /* Division and a call are not followed. */
-    expect_verified(res, "division");
-    expect_verified(res, "call_index");
+    expect_reason(res, "division", 44, "`jobs[i / 2]` is used after it was awaited");
+    expect_reason(res, "call_index", 49, "`jobs[one()]` is used after it was awaited");
 }
 
 static const char *KEPT_SRC =

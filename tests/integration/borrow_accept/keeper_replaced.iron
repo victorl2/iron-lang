@@ -1,0 +1,25 @@
+object Hub {
+    var cb: func()
+    init() { self.cb = func() {} }
+    func install(f: func()) { self.cb = f }
+    func run() { self.cb() }
+}
+object P { val hp: Int }
+func clear(var hub: Hub) { hub.install(func() {}) }
+
+func main() {
+    val arena = Arena(4096)
+    val x = heap(in: arena) P(7)
+    var h = Hub()
+    h.install(func() { arena.reset() })
+    h.install(func() {})
+    h.run()
+    var other = Hub()
+    other.install(func() { arena.reset() })
+    clear(other)
+    other.run()
+    var group = [Hub()]
+    group[0].install(func() {})
+    group[0].run()
+    println("{x.hp}")
+}

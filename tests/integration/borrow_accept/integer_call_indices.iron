@@ -1,0 +1,30 @@
+var counter = 0
+func next() -> Int {
+    val old = counter
+    counter += 1
+    return old
+}
+func pick(n: Int) -> Int { return n / 2 }
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") {
+        return n
+    }
+    return h.take()
+}
+
+func finish(var task: Task[Int]) -> Int {
+    val t = task.take()
+    return await t
+}
+
+func main() {
+    var jobs = [start(7), start(9)]
+    val a = await jobs[next()]
+    val b = finish(jobs[next()])
+    var more = [start(3), start(5)]
+    var i = 0
+    val c = await more[pick(i)]
+    i = 2
+    val d = finish(more[pick(i)])
+    println("{a} {b} {c} {d}")
+}

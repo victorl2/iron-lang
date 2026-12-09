@@ -32,7 +32,7 @@
  * E0325 here too. An element is followed when its
  * index is an integer literal, a local binding, a field of a local value
  * that no closure mentions and whose address is not taken (`cfg.at`), or
- * `+`, `-`, `*` over those (`jobs[i + 1]`), and is forgotten when a
+ * integer arithmetic and proven integer function calls over those (`jobs[i + 1]`), and is forgotten when a
  * binding it names gets a new value, and, for a field, when a field of
  * that local is written or a call names the local. When the place is inside a local value
  * that no closure mentions and whose address is never taken, only a call
@@ -47,7 +47,7 @@
  *
  * A client of the flow engine (borrow_flow.h). What it does not follow,
  * and so does not report: an element whose index is computed by anything
- * but that arithmetic over literals, locals and their fields, a handle
+ * but those expressions over literals, locals and their fields, a handle
  * returned by a call, and a lambda kept by a function value or by a
  * callee without a summary. */
 
@@ -240,13 +240,48 @@ static const Iron_Node *index_step(const Iron_Node *x, bool *many) {
     return found;
 }
 
-/* `a + b`, `a - b`, `a * b`: arithmetic that has one value for the same
+/* Integer arithmetic that has one value for the same
  * operands. */
 static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
     if (index->kind != IRON_NODE_BINARY) return NULL;
     const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)index;
     if (b->is_string_concat || !b->left || !b->right) return NULL;
-    return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR) ? b : NULL;
+    return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR ||
+            b->op == IRON_TOK_SLASH) ? b : NULL;
+}
+
+static bool integer_formula(const Iron_FuncDecl *fn, const Iron_Node *expr) {
+    if (!expr || !iron_type_is_integer(((const Iron_ExprNode *)expr)->resolved_type)) return false;
+    if (expr->kind == IRON_NODE_INT_LIT) return true;
+    if (expr->kind == IRON_NODE_IDENT) {
+        const Iron_Node *binding = iron_flow_ident_binding(expr).decl;
+        for (int i = 0; i < fn->param_count; i++)
+            if (fn->params[i] == binding) return true;
+        return false;
+    }
+    const Iron_BinaryExpr *b = index_arith(expr);
+    return b && integer_formula(fn, b->left) && integer_formula(fn, b->right);
+}
+
+bool iron_borrow_integer_function(const Iron_Node *decl) {
+    if (decl->kind != IRON_NODE_FUNC_DECL) return false;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    if (!fn->body || fn->body->kind != IRON_NODE_BLOCK || fn->generic_param_count ||
+        !iron_type_is_integer(fn->resolved_return_type)) return false;
+    for (int i = 0; i < fn->param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)fn->params[i];
+        if (!p || p->is_var || !iron_type_is_integer(p->resolved_type)) return false;
+    }
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    return body->stmt_count == 1 && body->stmts[0]->kind == IRON_NODE_RETURN &&
+           integer_formula(fn, ((const Iron_ReturnStmt *)body->stmts[0])->value);
+}
+
+static bool integer_call(const Consume *c, const Iron_Node *expr) {
+    if (expr->kind != IRON_NODE_CALL) return false;
+    const Iron_Node *decl = iron_borrow_callee_of(c->summaries, expr);
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
+    return s && s->integer_function && ((const Iron_CallExpr *)expr)->arg_count == s->param_count;
 }
 
 /* The local a field read `cfg.at` (or `cfg.pos.at`) is in, when every
@@ -276,6 +311,12 @@ static bool index_known(const Consume *c, const Iron_Node *index) {
     if (index->kind == IRON_NODE_INT_LIT) return ((const Iron_IntLit *)index)->value != NULL;
     const Iron_BinaryExpr *arith = index_arith(index);
     if (arith) return index_known(c, arith->left) && index_known(c, arith->right);
+    if (integer_call(c, index)) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)index;
+        for (int i = 0; i < call->arg_count; i++)
+            if (!index_known(c, call->args[i])) return false;
+        return true;
+    }
     if (index->kind == IRON_NODE_FIELD_ACCESS) {
         index = index_field_root(index);
         if (!index) return false;
@@ -297,6 +338,16 @@ static bool same_index(const Iron_Node *a, const Iron_Node *b) {
     if (p || q)
         return p && q && p->op == q->op && same_index(p->left, q->left) &&
                same_index(p->right, q->right);
+    if (a->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *x = (const Iron_CallExpr *)a, *y = (const Iron_CallExpr *)b;
+        if (x->arg_count != y->arg_count || !x->callee || !y->callee ||
+            x->callee->kind != IRON_NODE_IDENT || y->callee->kind != IRON_NODE_IDENT ||
+            ((const Iron_Ident *)x->callee)->resolved_sym != ((const Iron_Ident *)y->callee)->resolved_sym)
+            return false;
+        for (int i = 0; i < x->arg_count; i++)
+            if (!same_index(x->args[i], y->args[i])) return false;
+        return true;
+    }
     if (a->kind == IRON_NODE_FIELD_ACCESS) {
         const Iron_FieldAccess *p = (const Iron_FieldAccess *)a, *q = (const Iron_FieldAccess *)b;
         return p->field && q->field && strcmp(p->field, q->field) == 0 &&
@@ -385,6 +436,11 @@ static bool index_fields_named(const Iron_Node *index, const Iron_Node *by) {
     if (!index || !by) return false;
     const Iron_BinaryExpr *arith = index_arith(index);
     if (arith) return index_fields_named(arith->left, by) || index_fields_named(arith->right, by);
+    if (index->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)index;
+        for (int i = 0; i < call->arg_count; i++)
+            if (index_fields_named(call->args[i], by)) return true;
+    }
     const Iron_Node *root = index_field_root(index);
     return root && mentions(by, iron_flow_ident_binding(root));
 }
@@ -725,7 +781,7 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
                 if (args[i] && iron_type_lent_part(((Iron_ExprNode *)args[i])->resolved_type))
                     use_resource_parts(f, state, args[i]);
         }
-        forget_slots(c, state, e);   /* the callee may have replaced them */
+        if (!integer_call(c, e)) forget_slots(c, state, e);
     }
 }
 
@@ -974,7 +1030,7 @@ static int index_text(const Iron_Node *index, char *buf, size_t cap) {
         int n = index_text(arith->left, buf, cap);
         if ((size_t)n < cap)
             n += snprintf(buf + n, cap - (size_t)n, " %s ",
-                          arith->op == IRON_TOK_PLUS ? "+" : arith->op == IRON_TOK_MINUS ? "-" : "*");
+                          iron_token_spelling(arith->op));
         if ((size_t)n < cap) n += index_text(arith->right, buf + n, cap - (size_t)n);
         return (size_t)n < cap ? n : (int)cap - 1;
     }
@@ -982,6 +1038,17 @@ static int index_text(const Iron_Node *index, char *buf, size_t cap) {
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)index;
         int n = index_text(fa->object, buf, cap);
         if ((size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, ".%s", fa->field ? fa->field : "?");
+        return (size_t)n < cap ? n : (int)cap - 1;
+    }
+    if (index && index->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)index;
+        int n = index_text(call->callee, buf, cap);
+        if ((size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, "(");
+        for (int i = 0; i < call->arg_count && (size_t)n < cap; i++) {
+            if (i) n += snprintf(buf + n, cap - (size_t)n, ", ");
+            if ((size_t)n < cap) n += index_text(call->args[i], buf + n, cap - (size_t)n);
+        }
+        if ((size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, ")");
         return (size_t)n < cap ? n : (int)cap - 1;
     }
     const char *text = !index ? "?"
