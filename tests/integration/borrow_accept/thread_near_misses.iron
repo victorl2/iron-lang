@@ -90,7 +90,7 @@ func atomics() {
 -- A read-only pointer, and a task that is over before the function goes on.
 func pointer_awaited() {
     val x = P(9)
-    val p = &x
+    val p: *P = x
     val t = spawn("reader") {
         return p.hp
     }
@@ -157,7 +157,7 @@ func send_handed_over() {
 func local_channel() {
     var p = P(4)
     val ptrs = Channel[*P](1)
-    ptrs.send(&p)
+    ptrs.send(p)
     val back: *P = ptrs.recv()
     println("{back.hp}")
 }

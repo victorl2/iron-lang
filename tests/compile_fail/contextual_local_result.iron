@@ -1,0 +1,6 @@
+object Node { val n: Int }
+func escape() -> *Node {
+    val local = Node(1)
+    return local
+}
+func main() { println("{escape().n}") }

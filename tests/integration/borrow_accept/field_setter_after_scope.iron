@@ -9,15 +9,15 @@ object Pair {
     }
 }
 
-func set_a(pair: *var Pair, p: *P) { pair.a = p }
+func set_a(var pair: Pair, p: *P) { pair.a = p }
 
 func main() {
     val stable = P(2)
-    var pair = Pair(&stable, &stable)
+    var pair = Pair(stable, stable)
     {
         val inner = P(1)
-        set_a(&pair, &inner)
+        set_a(pair, inner)
     }
-    set_a(&pair, &stable)
+    set_a(pair, stable)
     println("{pair.a.hp} {pair.b.hp}")
 }

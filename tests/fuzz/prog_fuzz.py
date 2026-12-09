@@ -20,7 +20,7 @@ Areas:
               shifts, compound assignments, float text; widths mixed (errors)
     generic   generic objects, enums and functions, constraints, Map and Set
               with generic keys, instances of instances, rc type arguments
-    ptr       checked pointers, `*var`, `?*T`, heap with defer free, Box and
+    ptr       checked pointers, mutable parameters, `?*T`, heap with defer free, Box and
               unchecked pointers; stale reads (panics) and rejected forms
     comptime  functions evaluated with comptime and called at run time; the
               constructs comptime leaves out (E0231)

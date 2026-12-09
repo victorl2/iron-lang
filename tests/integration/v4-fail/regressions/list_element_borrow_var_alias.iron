@@ -6,5 +6,5 @@ func grow(pointer: *Int, var values: [Int]) {
 
 func main() {
     var values = [1, 2]
-    grow(&values[0], values)
+    grow(values[0], values)
 }

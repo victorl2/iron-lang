@@ -1,14 +1,4 @@
-/* Phase 20 Wave 0 (Plan 20-02a): TDD scaffold for PTR-07 — auto-address
- * insertion at call sites for `*T` / `*var T` parameters, with PARM-03
- * IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT=267 reuse for val→var-slot mismatch
- * and IRON_ERR_PTR_AMP_ON_RVALUE=270 for rvalue arguments.
- *
- * Authored RED first; flips GREEN once Plan 20-02a Task 2 lands the
- * is_auto_address_target flags + IRON_NODE_CALL/IRON_NODE_METHOD_CALL
- * arg-loop extension in src/analyzer/typecheck.c.
- *
- * Pattern: lex → parse → analyze pipeline; AST walk to inspect flags.
- */
+/* Contextual pointer arguments and mutable parameter places. */
 #include "unity.h"
 #include "analyzer/analyzer.h"
 #include "diagnostics/diagnostics.h"
@@ -87,19 +77,13 @@ static Iron_CallExpr *find_call(Iron_Program *prog, const char *name) {
     return ctx.out;
 }
 
-/* Helper: read is_auto_address_target from any of the lvalue AST kinds. */
 static bool arg_auto_addr_target(Iron_Node *arg) {
-    if (!arg) return false;
-    switch ((int)arg->kind) {
-        case IRON_NODE_IDENT:        return ((Iron_Ident *)arg)->is_auto_address_target;
-        case IRON_NODE_FIELD_ACCESS: return ((Iron_FieldAccess *)arg)->is_auto_address_target;
-        case IRON_NODE_INDEX:        return ((Iron_IndexExpr *)arg)->is_auto_address_target;
-        default:                     return false;
-    }
+    return arg && arg->kind == IRON_NODE_UNARY &&
+           ((Iron_UnaryExpr *)arg)->op == IRON_OP_IMPLICIT_ADDRESS;
 }
 
 /* Case 1: PTR-07 — `g(pt)` to `g(p: *Point)` typechecks; arg has
- * is_auto_address_target=true. */
+ * the analyzer records the implicit address. */
 void test_auto_address_ident_to_ptr(void) {
     Iron_AnalyzeResult r = analyze_src(
         "object Point {\n"
@@ -119,7 +103,7 @@ void test_auto_address_ident_to_ptr(void) {
                              "arg should be auto-address target");
 }
 
-/* Case 2: PTR-07 + PARM-03 — `g(pt)` where pt is val and g expects *var Point
+/* Case 2: PTR-07 + PARM-03 — `g(pt)` where pt is val and g expects *Point
  * emits IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT=267. */
 void test_auto_address_val_to_var_ptr_rejected(void) {
     analyze_src(
@@ -127,7 +111,7 @@ void test_auto_address_val_to_var_ptr_rejected(void) {
         "    var x: Int\n"
         "    init() { self.x = 0 }\n"
         "}\n"
-        "func mutator(p: *var Point) {}\n"
+        "func mutator(var p: Point) {}\n"
         "func main() {\n"
         "    val pt = Point()\n"
         "    mutator(pt)\n"
@@ -137,14 +121,14 @@ void test_auto_address_val_to_var_ptr_rejected(void) {
 }
 
 /* Case 3: PTR-07 mutable source accepted — `g(pt)` where pt is var and g
- * expects *var Point typechecks; is_auto_address_target=true. */
+ * expects *Point typechecks; the analyzer records the implicit address. */
 void test_auto_address_var_to_var_ptr_accepted(void) {
     Iron_AnalyzeResult r = analyze_src(
         "object Point {\n"
         "    var x: Int\n"
         "    init() { self.x = 0 }\n"
         "}\n"
-        "func mutator(p: *var Point) {}\n"
+        "func mutator(var p: Point) {}\n"
         "func main() {\n"
         "    var pt = Point()\n"
         "    mutator(pt)\n"
@@ -153,11 +137,11 @@ void test_auto_address_var_to_var_ptr_accepted(void) {
         count_with_code(IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT));
     Iron_CallExpr *ce = find_call(r.program, "mutator");
     TEST_ASSERT_NOT_NULL(ce);
-    TEST_ASSERT_TRUE(arg_auto_addr_target(ce->args[0]));
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_IDENT, ce->args[0]->kind);
 }
 
 /* Case 4: PTR-07 rvalue rejection — `g(Point())` where g expects *Point
- * emits IRON_ERR_PTR_AMP_ON_RVALUE=270 (function-call result is rvalue). */
+ * emits IRON_ERR_PTR_ADDRESS_OF_TEMPORARY=270 (function-call result is rvalue). */
 void test_auto_address_rvalue_rejected(void) {
     analyze_src(
         "object Point {\n"
@@ -170,13 +154,11 @@ void test_auto_address_rvalue_rejected(void) {
         "    sink(make())\n"
         "}\n");
     TEST_ASSERT_GREATER_THAN_INT(0,
-        count_with_code(IRON_ERR_PTR_AMP_ON_RVALUE));
+        count_with_code(IRON_ERR_PTR_ADDRESS_OF_TEMPORARY));
 }
 
-/* Case 5: Explicit & still works — `g(&pt)` where g expects *Point;
- * the unary AMP path is taken (not auto-address), so is_auto_address_target
- * remains false on the IRON_NODE_IDENT operand. */
-void test_explicit_amp_no_double_address(void) {
+/* A pointer argument passes through directly. */
+void test_existing_pointer_passes_through(void) {
     Iron_AnalyzeResult r = analyze_src(
         "object Point {\n"
         "    var x: Int\n"
@@ -185,19 +167,18 @@ void test_explicit_amp_no_double_address(void) {
         "func sink(p: *Point) {}\n"
         "func main() {\n"
         "    val pt = Point()\n"
-        "    sink(&pt)\n"
+        "    val p: *Point = pt\n"
+        "    sink(p)\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
     Iron_CallExpr *ce = find_call(r.program, "sink");
     TEST_ASSERT_NOT_NULL(ce);
-    /* arg is an Iron_UnaryExpr (not an IDENT), so the auto-address flag
-     * predicate returns false. */
-    TEST_ASSERT_EQUAL_INT(IRON_NODE_UNARY, ce->args[0]->kind);
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_IDENT, ce->args[0]->kind);
     TEST_ASSERT_FALSE(arg_auto_addr_target(ce->args[0]));
 }
 
 /* Case 6: Element auto-address — `g(arr[0])` where g expects *Int and
- * arr is mutable. is_auto_address_target=true on the IRON_NODE_INDEX node.
+ * arr is mutable. the analyzer records the implicit address.
  *
  * Uses unsized `[Int]` array form because array literals produce a
  * dynamic-size array (size=-1), and the typechecker requires the val
@@ -214,7 +195,6 @@ void test_auto_address_index_to_ptr(void) {
     Iron_CallExpr *ce = find_call(r.program, "sink");
     TEST_ASSERT_NOT_NULL(ce);
     TEST_ASSERT_EQUAL_INT(1, ce->arg_count);
-    TEST_ASSERT_EQUAL_INT(IRON_NODE_INDEX, ce->args[0]->kind);
     TEST_ASSERT_TRUE_MESSAGE(arg_auto_addr_target(ce->args[0]),
                              "INDEX arg should be auto-address target");
 }
@@ -237,7 +217,7 @@ int main(void) {
     RUN_TEST(test_auto_address_val_to_var_ptr_rejected);
     RUN_TEST(test_auto_address_var_to_var_ptr_accepted);
     RUN_TEST(test_auto_address_rvalue_rejected);
-    RUN_TEST(test_explicit_amp_no_double_address);
+    RUN_TEST(test_existing_pointer_passes_through);
     RUN_TEST(test_auto_address_index_to_ptr);
     RUN_TEST(test_nullable_pointer_argument_uses_field_storage);
     return UNITY_END();

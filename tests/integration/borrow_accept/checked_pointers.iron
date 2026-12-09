@@ -6,7 +6,7 @@ object Player {
     }
 }
 
-func heal(p: *var Player) {
+func heal(var p: Player) {
     p.hp += 10
 }
 
@@ -16,7 +16,7 @@ func observe(p: *Player) -> Int {
 
 func main() {
     var player = Player(80)
-    heal(&player)
-    val view: *Player = &player
+    heal(player)
+    val view: *Player = player
     println("{observe(player)} {view.hp}")
 }

@@ -6,8 +6,8 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
@@ -18,7 +18,7 @@ object Hub {
     }
 }
 
-func f(p: *var Counter, hub: *var Hub) {
+func f(var p: Counter, var hub: Hub) {
     hub.q = p.handle()
 }
 
@@ -26,7 +26,7 @@ func main() {
     var hub = Hub()
     {
         var c = Counter(1)
-        f(&c, &hub)
+        f(c, hub)
     }
     var d = Counter(7)
     val q = hub.q

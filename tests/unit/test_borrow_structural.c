@@ -221,7 +221,7 @@ void test_loop_near_misses(void) {
  * then on: nothing is claimed about it. */
 void test_handle_pointed_elsewhere_is_not_followed(void) {
     expect_verified(
-        "func f(first: *var Bag, second: *var Bag) {\n"
+        "func f(first: shared Bag, second: shared Bag) {\n"
         "    var p = first\n"
         "    for x in p.xs {\n"
         "        p = second\n"
@@ -236,7 +236,7 @@ void test_element_pointer_and_a_lambda_that_grows_the_list(void) {
     expect_b3(
         "func f() -> Int {\n"
         "    var xs = [P(1), P(2)]\n"
-        "    return read(&xs[0], func() {\n"
+        "    return read(xs[0], func() {\n"
         "        xs.push(P(4))\n"
         "    })\n"
         "}\n",
@@ -289,7 +289,7 @@ void test_element_near_misses(void) {
         "        xs.push(5)\n"              /* the element was copied, not borrowed */
         "    })\n"
         "    var ps = [P(1), P(2)]\n"
-        "    return n + read(&ps[0], func() {\n"
+        "    return n + read(ps[0], func() {\n"
         "        ps[1] = P(9)\n"            /* an element write */
         "    })\n"
         "}\n");
@@ -302,7 +302,7 @@ void test_pointer_into_a_nullable_set_to_null(void) {
         "func f() {\n"
         "    var opt: P? = P(1)\n"
         "    if opt != null {\n"
-        "        val p = &opt.hp\n"
+        "        val p: *Int = opt.hp\n"
         "        opt = null\n"
         "        show(p)\n"
         "    }\n"
@@ -316,17 +316,17 @@ void test_nullable_near_misses(void) {
         "func f() {\n"
         "    var opt: P? = P(1)\n"
         "    if opt != null {\n"
-        "        val p = &opt.hp\n"
+        "        val p: *Int = opt.hp\n"
         "        opt = P(2)\n"              /* still a value to point into */
         "        show(p)\n"
         "    }\n"
         "    if opt != null {\n"
-        "        val q = &opt.hp\n"
+        "        val q: *Int = opt.hp\n"
         "        show(q)\n"
         "        opt = null\n"              /* q is not used again */
         "    }\n"
         "    var plain = P(3)\n"
-        "    val r = &plain.hp\n"
+        "    val r: *Int = plain.hp\n"
         "    plain = P(4)\n"                /* not a nullable */
         "    show(r)\n"
         "}\n");
@@ -363,7 +363,7 @@ void test_nullable_near_misses(void) {
     "func total(xs: [Int]) -> Int {\n"                                       \
     "    return xs.len()\n"                                                  \
     "}\n"                                                                    \
-    "func empty(s: *var Sack) {\n"                                           \
+    "func empty(var s: Sack) {\n"                                           \
     "    s.wipe()\n"                                                         \
     "}\n"                                                                    \
     "func ping(n: Int) {\n"                                                  \
@@ -433,7 +433,7 @@ void test_callee_reaches_the_list_through_a_pointer(void) {
         "func f() {\n"
         "    var s = Sack()\n"
         "    for x in s.xs {\n"
-        "        empty(&s)\n"
+        "        empty(s)\n"
         "    }\n"
         "}\n",
         "cannot call `empty`, which changes list `s.xs`, while a `for` loop over it is running");
@@ -467,12 +467,12 @@ void test_element_held_while_the_callee_grows_the_list(void) {
     /* The list itself in the same call is E0330's. */
     expect_b3(
         SACK
-        "func both(p: *Int, s: *var Sack) {\n"
+        "func both(p: *Int, s: shared Sack) {\n"
         "    s.wipe()\n"
         "}\n"
         "func f() {\n"
-        "    var s = Sack()\n"
-        "    both(&s.xs[0], &s)\n"
+        "    val s = shared Sack()\n"
+        "    both(s.xs[0], s)\n"
         "}\n",
         "cannot call `both`, which changes list `s.xs`, while a pointer to one of its elements "
         "is in use");
@@ -486,7 +486,7 @@ void test_same_call_growing_the_list_is_left_to_e0330(void) {
         "}\n"
         "func f() {\n"
         "    var xs = [1, 2, 3]\n"
-        "    both(&xs[0], xs)\n"
+        "    both(xs[0], xs)\n"
         "}\n",
         "object Sack2 {\n"
         "    var items: [Int]\n"
@@ -499,7 +499,7 @@ void test_same_call_growing_the_list_is_left_to_e0330(void) {
         "}\n"
         "func f() {\n"
         "    var s = Sack2()\n"
-        "    s.grow(&s.items[0])\n"
+        "    s.grow(s.items[0])\n"
         "}\n",
     };
     for (int b = 0; b < 2; b++) {
@@ -531,7 +531,7 @@ void test_call_near_misses(void) {
         "        t.wipe()\n"                /* the same list of another object */
         "        val n = total(s.xs)\n"     /* passed by value: the callee has a copy */
         "        grow(s.ys)\n"
-        "        empty(&t)\n"
+        "        empty(t)\n"
         "    }\n"
         "    s.wipe()\n"                    /* after the loop */
         "    var xs = [1, 2, 3]\n"

@@ -16,7 +16,7 @@ object V {
 func mk() -> V {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    return V(&h)
+    return V(h)
 }
 
 func main() {

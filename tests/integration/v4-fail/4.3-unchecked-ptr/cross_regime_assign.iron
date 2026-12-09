@@ -9,6 +9,6 @@ object Point {
 }
 func main() {
     var p: Point = Point()
-    val checked_ptr: *Point = &p
+    val checked_ptr: *Point = p
     val raw_ptr: *unchecked Point = checked_ptr
 }

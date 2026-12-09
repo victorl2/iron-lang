@@ -28,24 +28,24 @@ object Slot {
 
 func slot_set_again() -> Int {
     val outer = P(1)
-    var s = Slot(&outer)
+    var s = Slot(outer)
     if true {
         val inner = P(2)
-        s.set(&inner)
+        s.set(inner)
         println("{s.p.hp}")
-        s.set(&outer)
+        s.set(outer)
     }
     return s.p.hp
 }
 
 func slot_swapped_back() -> Int {
     val outer = P(3)
-    var s = Slot(&outer)
+    var s = Slot(outer)
     if true {
         val inner = P(4)
-        val n = s.swap(&inner)
+        val n = s.swap(inner)
         println("{s.p.hp} {n}")
-        val m = s.swap(&outer)
+        val m = s.swap(outer)
         println("{m}")
     }
     return s.p.hp
@@ -53,24 +53,24 @@ func slot_swapped_back() -> Int {
 
 func slot_set_after_end() -> Int {
     val outer = P(5)
-    var s = Slot(&outer)
+    var s = Slot(outer)
     if true {
         val inner = P(6)
-        s.set(&inner)
+        s.set(inner)
     }
-    s.set(&outer)
+    s.set(outer)
     return s.p.hp
 }
 
 func guard_set_again() -> Int {
     val outer = P(7)
-    val m = Mutex[*P](&outer)
+    val m = Mutex[*P](outer)
     if true {
         val inner = P(8)
         val g = m.lock()
-        g.set(&inner)
+        g.set(inner)
         println("{g.get().hp}")
-        g.set(&outer)
+        g.set(outer)
     }
     val g2 = m.lock()
     return g2.get().hp
@@ -78,11 +78,11 @@ func guard_set_again() -> Int {
 
 func lock_call_set_again() -> Int {
     val outer = P(9)
-    val m = Mutex[*P](&outer)
+    val m = Mutex[*P](outer)
     if true {
         val inner = P(10)
-        m.lock().set(&inner)
-        m.lock().set(&outer)
+        m.lock().set(inner)
+        m.lock().set(outer)
     }
     return m.lock().get().hp
 }

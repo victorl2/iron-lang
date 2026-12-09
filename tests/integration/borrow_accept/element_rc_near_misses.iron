@@ -5,8 +5,8 @@ object P {
     init(x: Int) {
         self.x = x
     }
-    func me() -> *var P {
-        return &self
+    func me() -> *P {
+        return self
     }
     func twice() -> Int {
         return self.x * 2
@@ -36,7 +36,7 @@ object Outer {
         self.inner = inner
     }
     func view() -> V {
-        return V(&self.inner)
+        return V(self.inner)
     }
 }
 
@@ -62,11 +62,11 @@ object Small impl Act {
     }
 }
 
-func keep(h: *var Hub, q: *P) {
+func keep(var h: Hub, q: *P) {
     h.q = q
 }
 
-func count(h: *var Hub, q: *P) {
+func count(var h: Hub, q: *P) {
     h.uses += q.x
 }
 
@@ -74,11 +74,11 @@ func read(q: *P) -> Int {
     return q.x
 }
 
-func peek(q: *P, h: *var H) -> Int {
+func peek(q: *P, var h: H) -> Int {
     return q.x + h.r.inner.x
 }
 
-func swap(h: *var H) {
+func swap(var h: H) {
     h.r = shared Outer(P(9))
 }
 
@@ -94,13 +94,13 @@ object Team {
 -- Reviewed by hand: it leaves a pointer to an element in `t`, which is
 -- stale when it returns, and every caller below replaces it before a read.
 //iron:noborrow
-func choose(t: *var Team) {
+func choose(var t: Team) {
     t.best = t.members[0].me()
 }
 
 -- Keeps the handle in a `val` of its own while it replaces the field: the
 -- object lives until this function returns.
-func swap_keeping(q: *var P, h: *var H) -> Int {
+func swap_keeping(var q: P, var h: H) -> Int {
     val keep = h.r
     h.r = shared Outer(P(9))
     q.x += 1
@@ -111,8 +111,8 @@ func swap_keeping(q: *var P, h: *var H) -> Int {
 func elements_lent() -> Int {
     var ps: [P] = [P(7), P(8)]
     var hub = Hub()
-    count(&hub, &ps[0])
-    val a = read(&ps[1])
+    count(hub, ps[0])
+    val a = read(ps[1])
     val b = read(ps[0])
     val c = ps[1].twice()
     return hub.uses + a + b + c
@@ -123,8 +123,8 @@ func element_forgotten() -> Int {
     var ps: [P] = [P(7), P(8)]
     var hub = Hub()
     val own = P(5)
-    keep(&hub, &ps[0])
-    hub.q = &own
+    keep(hub, ps[0])
+    hub.q = own
     val q = hub.q
     if q != null {
         return q.x
@@ -135,7 +135,7 @@ func element_forgotten() -> Int {
 -- The pointer is read while the handle still holds the object.
 func rc_read_before_replace() -> Int {
     var h = H(shared Outer(P(3)))
-    val v = V(&h.r.inner)
+    val v = V(h.r.inner)
     val n = v.p.x
     h.r = shared Outer(P(9))
     return n + h.r.inner.x
@@ -145,7 +145,7 @@ func rc_read_before_replace() -> Int {
 func rc_second_handle() -> Int {
     var h = H(shared Outer(P(3)))
     val other = h.r
-    val v = V(&h.r.inner)
+    val v = V(h.r.inner)
     h.r = shared Outer(P(9))
     return v.p.x + other.inner.x
 }
@@ -154,30 +154,30 @@ func rc_second_handle() -> Int {
 func rc_callee_reads() -> Int {
     var h = H(shared Outer(P(3)))
     val v = h.r.view()
-    val n = peek(&h.r.inner, &h)
+    val n = peek(h.r.inner, h)
     return n + v.p.x
 }
 
 -- The pointer is taken after the callee replaced the handle.
 func rc_taken_after() -> Int {
     var h = H(shared Outer(P(3)))
-    swap(&h)
-    val v = V(&h.r.inner)
+    swap(h)
+    val v = V(h.r.inner)
     return v.p.x
 }
 
 -- The callee holds a handle of its own while it replaces the only other one.
 func rc_callee_keeps() -> Int {
     var h = H(shared Outer(P(3)))
-    return swap_keeping(&h.r.inner, &h)
+    return swap_keeping(h.r.inner, h)
 }
 
 -- The stale pointer a callee left is replaced before it is read.
 func stale_replaced() -> Int {
     var t = Team()
     val own = P(5)
-    choose(&t)
-    t.best = &own
+    choose(t)
+    t.best = own
     val q = t.best
     if q != null {
         return q.x
@@ -188,7 +188,7 @@ func stale_replaced() -> Int {
 -- A field that cannot hold the stale pointer is still read.
 func stale_not_read() -> Int {
     var t = Team()
-    choose(&t)
+    choose(t)
     return t.members.len()
 }
 

@@ -16,7 +16,7 @@ Milestone v3.0 is a ground-up rework of Iron's memory model. The compiler, runti
 
 - **Binding tiers** — `val` (immutable; default) vs `var` (mutable) at every binding site.
 - **Parameter modifiers** — caller-visible mutation tier on function/method parameters.
-- **Pointer types** — `*T` (read-only), `*var T` (mutating), `*unchecked T` (FFI escape hatch); all generation-checked except unchecked.
+- **Pointer types** — `*T` (read-only), `*unchecked T` (FFI escape hatch); all generation-checked except unchecked.
 - **Allocation policies** — `heap` (explicit `free`), `shared` (atomic refcount), `weak` (non-owning observer), `Box[T]` (single-owner box), `arena` (scoped bump allocator).
 - **Resource discipline** — `drop` (destructor block), `copy` (deep-copy block), `nocopy` (forbids implicit duplication) on object declarations.
 - **Purity** — `readonly` (structural transitive read-only) and `pure` (strict subset of `readonly`) on methods.
@@ -38,7 +38,7 @@ The §12 memory-model overhaul defined a 19-step canonical implementation order.
 | 12.1    | 17    | val/var binding tier discipline                                      |
 | 12.2    | 18    | Parameter modifiers                                                  |
 | 12.3    | 19    | Generational pointer infrastructure (high risk, load-bearing)        |
-| 12.4    | 20    | Checked pointer types `*T` / `*var T`                                |
+| 12.4    | 20    | Checked pointer types `*T`                                |
 | 12.5    | 21    | `heap` allocation policy + `free`                                    |
 | 12.6    | 22    | `readonly` purity tightening                                         |
 | 12.7    | 23    | Bounded vector `[T; <=N]`                                            |
@@ -70,7 +70,7 @@ Per-family breakdown (sourced from `.planning/REQUIREMENTS.md` milestone-v3.0 se
 | `VAL-NN`   |      6 | val/var binding discipline                               |
 | `PARM-NN`  |      4 | Parameter modifiers                                      |
 | `POL-NN`   |     11 | Closed-set lifecycle policies                            |
-| `PTR-NN`   |     15 | Checked pointer system (`*T`, `*var T`, `&`, etc.)       |
+| `PTR-NN`   |     15 | Checked pointer system (`*T`, `?*T`)       |
 | `SAFE-NN`  |      6 | Generation tracking + runtime safety                     |
 | `UNCK-NN`  |      6 | `*unchecked T` + `Box[T]`                                |
 | `READ-NN`  |      9 | `readonly` purity tightening                             |

@@ -8,14 +8,14 @@ object Keep {
     }
 }
 
-func keep(p: *Int, k: *var Keep) {
+func keep(p: *Int, var k: Keep) {
     k.p = p
 }
 
 func main() {
     var xs = [1, 2, 3]
     var k = Keep()
-    keep(&xs[0], &k)
+    keep(xs[0], k)
     val q = k.p
     if q != null {
         println("{q}")

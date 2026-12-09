@@ -9,6 +9,6 @@ func same(pair: *Pair) -> *Pair { return pair }
 
 func main() {
     val pair = Pair(Element(2))
-    val boxed = shared (same(&pair).item)
+    val boxed = shared (same(pair).item)
     println("{pair.item.n} {boxed.n}")
 }

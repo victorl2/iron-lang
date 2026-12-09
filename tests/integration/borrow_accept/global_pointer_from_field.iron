@@ -7,7 +7,7 @@ val permanent = Item(11)
 var saved: ?*Item = null
 func choose() {
     val short = Item(2)
-    val p = Pair(&permanent, &short)
+    val p = Pair(permanent, short)
     val other = p
     saved = other.a
 }

@@ -18,7 +18,7 @@ func main() {
     var v = V()
     {
         val x = P(5)
-        v.p = &x
+        v.p = x
     }
     val q = v.p
     if q != null {

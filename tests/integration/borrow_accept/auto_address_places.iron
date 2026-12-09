@@ -11,12 +11,12 @@ object Snapshot {
     init(p: *Node) { self.n = p.n }
 }
 func read(p: *Node) -> Int { return p.n }
-func write(p: *var Node) { p.n += 10 }
+func write(var p: Node) { p.n += 10 }
 func nullable(p: ?*Node) -> Int {
     if p != null { return p.n }
     return 0
 }
-func through(p: *var Branch) { write(p.child) }
+func through(var p: Branch) { write(p.child) }
 func main() {
     var b = Branch(Node(1))
     write(b.child)
@@ -24,6 +24,6 @@ func main() {
     var arr: [Node; 2] = [Node(3), Node(4)]
     write(arr[1])
     val snap = Snapshot(b.child)
-    val p = &b.child
+    val p: *Node = b.child
     println("{b.child.via_self()} {nullable(b.child)} {read(p)} {arr[1].n} {snap.n}")
 }

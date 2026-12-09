@@ -27,7 +27,7 @@ func f(k: Int) -> Int {
         return 0
     }
     var c = Cnt(k)
-    g.c = &c
+    g.c = c
     if k == 1 {
         return 1
     }

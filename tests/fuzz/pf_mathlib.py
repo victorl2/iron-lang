@@ -307,11 +307,11 @@ class MathGen(StdGen):
         s = 'boxed string long enough to live on the heap ' * r.randint(1, 3)
         k = r.choice(['str', 'int', 'free', 'null', 'list'])
         if k == 'str':
-            code += [f'val {b} = Box("{s}")', f'val p{b}: *var unchecked String = {b}.unwrap()']
+            code += [f'val {b} = Box("{s}")', f'val p{b}: *unchecked String = {b}.unwrap()']
             self.raw(code, out, [f'{b}.is_null()', f'p{b}.byte_len()'], ['false', len(s)])
         elif k == 'int':
             v = r.choice(INTS)
-            code += [f'val {b} = Box({iexpr(v)})', f'val p{b}: *var unchecked Int = {b}.unwrap()']
+            code += [f'val {b} = Box({iexpr(v)})', f'val p{b}: *unchecked Int = {b}.unwrap()']
             self.raw(code, out, [f'{b}.is_null()', f'p{b}'], ['false', v])
         elif k == 'free':
             code += [f'val {b} = Box("{s}")', f'{b}.free()']

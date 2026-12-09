@@ -10,7 +10,7 @@ object Player {
 
 func main() {
     val player = Player(100, 15)
-    val ptr: *Player = &player
+    val ptr: *Player = player
     println("hp: {ptr.hp}")
     println("attack: {ptr.attack}")
 }

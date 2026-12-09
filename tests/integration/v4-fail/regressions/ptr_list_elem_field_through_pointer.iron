@@ -10,7 +10,7 @@ object W {
 }
 func main() {
     var w = W()
-    val wp = &w
-    val p = &wp.ps[0].x
+    val wp: *W = w
+    val p: *Int = wp.ps[0].x
     println("{p}")
 }

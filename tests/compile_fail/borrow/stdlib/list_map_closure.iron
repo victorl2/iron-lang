@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func picks() -> [*P] {
     val a = P(1)
-    val pa = &a
+    val pa: *P = a
     val ns = [1, 2]
     return ns.map(func(n: Int) -> *P { return pa })
 }

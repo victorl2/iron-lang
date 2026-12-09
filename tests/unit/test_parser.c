@@ -1867,7 +1867,7 @@ void test_type_arg_rc_weak_ptr(void) {
         "val s = Set[*Foo]()",
         "val n = Channel[?*Foo](1)",
         "val u = Channel[shared Foo?](1)",
-        "val p = id[*var Foo](q)",
+        "val p = id[*Foo](q)",
     };
     for (size_t i = 0; i < sizeof(srcs) / sizeof(srcs[0]); i++) {
         Iron_IndexExpr *ix = call_type_args(srcs[i]);

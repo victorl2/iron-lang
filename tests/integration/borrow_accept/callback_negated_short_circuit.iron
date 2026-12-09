@@ -6,7 +6,7 @@ func sample(p: *Item, reset: func() -> Bool) -> Int {
 func main() {
     val arena = Arena(4096)
     val item = heap(in: arena) Item(9)
-    val answer = sample(&item, func() -> Bool {
+    val answer = sample(item, func() -> Bool {
         arena.reset()
         return true
     })

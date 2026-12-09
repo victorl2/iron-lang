@@ -96,9 +96,9 @@ void test_call_order_guarded_and_stale_are_read_and_printed(void) {
 void test_replaces_is_read_printed_and_inferred(void) {
     Iron_BorrowResult *res = analyze(
         "//iron:summary a>b, replaces(a>b)\n"
-        "extern func c_put(a: *Int, b: *var Int)\n"
+        "extern func c_put(a: *Int, var b: Int)\n"
         "//iron:summary replaces(a)\n"
-        "extern func c_bad(a: *Int, b: *var Int)\n"
+        "extern func c_bad(a: *Int, var b: Int)\n"
         "func main() {}\n",
         "src/main.iron");
     TEST_ASSERT_EQUAL_INT(1, diags.error_count);
@@ -258,8 +258,8 @@ void test_a_stale_element_left_in_caller_storage_is_inferred(void) {
         "    init(x: Int) {\n"
         "        self.x = x\n"
         "    }\n"
-        "    func handle() -> *var Int {\n"
-        "        return &self.x\n"
+        "    func handle() -> *Int {\n"
+        "        return self.x\n"
         "    }\n"
         "}\n"
         "object Team {\n"
@@ -276,13 +276,13 @@ void test_a_stale_element_left_in_caller_storage_is_inferred(void) {
         "        return self.members.len()\n"
         "    }\n"
         "}\n"
-        "func pick(t: *var Team) {\n"
+        "func pick(var t: Team) {\n"
         "    t.best = t.members[0].handle()\n"
         "}\n"
-        "func relay(t: *var Team) {\n"
+        "func relay(var t: Team) {\n"
         "    pick(t)\n"
         "}\n"
-        "func look(t: *var Team) -> Int {\n"
+        "func look(var t: Team) -> Int {\n"
         "    return t.members[0].x\n"
         "}\n"
         "func main() {}\n",
@@ -659,8 +659,8 @@ void test_interface_signatures_have_an_entry(void) {
     "        self.n = n\n"                                                   \
     "        self.uses = 0\n"                                                \
     "    }\n"                                                                \
-    "    func handle() -> *var Int {\n"                                      \
-    "        return &self.n\n"                                               \
+    "    func handle() -> *Int {\n"                                      \
+    "        return self.n\n"                                               \
     "    }\n"                                                                \
     "    func count() -> Int {\n"                                            \
     "        return self.uses\n"                                             \
@@ -755,7 +755,7 @@ void test_the_receiver_and_what_it_keeps(void) {
 
 void test_stores_through_parameters(void) {
     Iron_BorrowResult *res = infer(
-        "func put(s: *var Slot, x: *Int) {\n"
+        "func put(var s: Slot, x: *Int) {\n"
         "    s.p = x\n"
         "}\n"
         "func swap_in(var dst: ?*Int, src: *Int) {\n"
@@ -797,7 +797,7 @@ void test_summaries_follow_calls(void) {
         "func odd(x: *Int, n: Int) -> *Int {\n"
         "    return even(x, n - 1)\n"
         "}\n"
-        "func store(s: *var Slot, x: *Int) {\n"
+        "func store(var s: Slot, x: *Int) {\n"
         "    s.set(x)\n"
         "}\n"
         "func grow(var xs: [Int]) {\n"
@@ -911,14 +911,14 @@ void test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on(void) 
         "    }\n"
         "}\n"
         "var tally = Tally(0)\n"
-        "func poke(t: *var Tally) {\n"
+        "func poke(var t: Tally) {\n"
         "    t.n = 0\n"
         "}\n"
         "func through_method() {\n"
         "    tally.twice()\n"
         "}\n"
         "func through_pointer() {\n"
-        "    poke(&tally)\n"
+        "    poke(tally)\n"
         "}\n"
         "func reader() -> Int {\n"
         "    return tally.read()\n"
@@ -1027,16 +1027,16 @@ void test_interface_call_joins_the_implementors(void) {
         "object Own impl Source {\n"
         "    val cell: Int\n"
         "    func give(x: *Int) -> *Int {\n"
-        "        return &self.cell\n"
+        "        return self.cell\n"
         "    }\n"
         "}\n"
-        "func through(s: *var Source, x: *Int) -> *Int {\n"
+        "func through(var s: Source, x: *Int) -> *Int {\n"
         "    return s.give(x)\n"
         "}\n"
         "func main() {}\n");
     expect_summary(res, "Same.give", "x>result");
     expect_summary(res, "Own.give", "&self>result");
-    expect_summary(res, "through", "s>result, x>result");
+    expect_summary(res, "through", "&s>result, x>result");
 }
 
 void test_a_declared_summary_is_not_inferred_over(void) {
@@ -1128,9 +1128,9 @@ void test_restore_summary_names_its_point(void) {
         " readonly func save() -> ArenaSave { return ArenaSave(0) }\n"
         " readonly func restore(point: ArenaSave) {}\n}\n"
         "//iron:summary resets(point)\n"
-        "extern func restore_to(a: *var Arena, point: ArenaSave)\n"
-        "func checkpoint(a: *var Arena) { val m = a.save()\n a.restore(m) }\n"
-        "func rewind(a: *var Arena, point: ArenaSave) { restore_to(a, point) }\n",
+        "extern func restore_to(var a: Arena, point: ArenaSave)\n"
+        "func checkpoint(var a: Arena) { val m = a.save()\n a.restore(m) }\n"
+        "func rewind(var a: Arena, point: ArenaSave) { restore_to(a, point) }\n",
         "src/main.iron");
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     TEST_ASSERT_FALSE(summary(res, "checkpoint")->params[0].resets);

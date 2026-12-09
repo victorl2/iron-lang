@@ -1,23 +1,21 @@
 -- @expect-panic: a value was freed while one of its methods is running
--- A method called through a pointer to a shared object's field releases the
--- last handle to that object and goes on using self: the receiver's
--- generation is pinned for the call and ending it panics (#650).
-object Inner {
+-- A readonly method borrows its nocopy receiver. Releasing the last shared
+-- handle to the enclosing object during the method must trip the generation pin.
+nocopy object Inner {
     var n: Int
     init(n: Int) {
         self.n = n
     }
-    func poke(h: *var Holder) {
-        h.r = shared Outer(Inner(9))
-        self.n += 1
-        println("{self.n}")
+    readonly func observe(var h: Holder) -> Int {
+        replace(h)
+        return self.n
     }
 }
 
 object Outer {
     var inner: Inner
-    init(inner: Inner) {
-        self.inner = inner
+    init(n: Int) {
+        self.inner = Inner(n)
     }
 }
 
@@ -28,11 +26,13 @@ object Holder {
     }
 }
 
-func reach(p: *var Inner, h: *var Holder) {
-    p.poke(h)
+func replace(var h: Holder) { h.r = shared Outer(9) }
+func reach(p: *Inner, var h: Holder) {
+    val n = p.observe(h)
+    println("{n}")
 }
 
 func main() {
-    var h = Holder(shared Outer(Inner(1)))
-    reach(&h.r.inner, &h)
+    var h = Holder(shared Outer(1))
+    reach(h.r.inner, h)
 }

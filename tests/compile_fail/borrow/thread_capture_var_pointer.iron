@@ -1,4 +1,4 @@
--- B7: a pointer the task can write through, even when the task is awaited.
+-- B7: an unjoined task cannot keep a pointer into its caller.
 object P {
     var hp: Int
     init(hp: Int) {
@@ -6,18 +6,14 @@ object P {
     }
 }
 
-func bump(p: *var P) {
-    p.hp = p.hp + 1
-}
-
 //iron:borrow
 func main() {
     var x = P(9)
-    val p: *var P = &x
+    val p: *P = x
     val t = spawn("writer") {
-        bump(p)
+        println("{p.hp}")
         return 0
     }
-    await t
+    -- The task can outlive x.
     println("{x.hp}")
 }

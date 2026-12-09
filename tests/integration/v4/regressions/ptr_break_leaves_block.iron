@@ -21,7 +21,7 @@ func main() {
     while i < 5 {
         i += 1
         val x = P(i)
-        v.p = &x
+        v.p = x
         if i == 2 {
             continue
         }

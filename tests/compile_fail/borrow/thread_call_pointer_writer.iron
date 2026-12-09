@@ -9,12 +9,12 @@ object Counter {
 
 var counter = Counter()
 
-func bump(c: *var Counter) {
+func bump(var c: Counter) {
     c.n = c.n + 1
 }
 
 func tick() {
-    bump(&counter)
+    bump(counter)
 }
 
 //iron:borrow

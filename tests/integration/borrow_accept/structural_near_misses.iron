@@ -76,7 +76,7 @@ func main() {
     })
     xs.pop()
     var ps = [P(1), P(2)]
-    val r = read(&ps[0], func() {
+    val r = read(ps[0], func() {
         others.clear()
         ps[1] = P(3)
     })
@@ -96,12 +96,12 @@ func main() {
     -- pointer that is not used again may be stale.
     var opt: P? = P(1)
     if opt != null {
-        val p = &opt.hp
+        val p: *Int = opt.hp
         opt = P(2)
         show(p)
     }
     if opt != null {
-        val q = &opt.hp
+        val q: *Int = opt.hp
         show(q)
         opt = null
     }

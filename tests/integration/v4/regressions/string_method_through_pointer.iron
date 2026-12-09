@@ -3,13 +3,13 @@
 -- Void and their result could not be used. (#575)
 func main() {
     val b = Box("hello")
-    val p: *var unchecked String = b.unwrap()
+    val p: *unchecked String = b.unwrap()
     println("{p.byte_len()}")
     var s = "abc"
-    val q = &s
+    val q: *String = s
     println("{q.len()} {q.upper()}")
     val n = 41
-    val r = &n
+    val r: *Int = n
     println("{r.to_string()}")
     b.free()
 }

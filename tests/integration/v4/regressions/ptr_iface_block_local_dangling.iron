@@ -20,7 +20,7 @@ func main() {
     var g: G? = null
     {
         val x = P(6)
-        g = H(&x)
+        g = H(x)
         val gg = g
         if gg != null {
             println("inside {gg.get()}")

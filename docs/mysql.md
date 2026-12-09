@@ -32,7 +32,7 @@ A connection is a `MysqlConn`. It owns a socket, so it is `nocopy` and is
 closed (with `COM_QUIT`) when its binding goes out of scope; `close()` closes
 it earlier. Bind it with `var`: the methods that talk to the server change
 the connection's state. A function that uses a caller's connection takes
-`conn: *var MysqlConn`, and the call passes the binding as is.
+`var conn: MysqlConn`, and the call passes the binding as is.
 
 `Mysql.connect(config)` takes a `MysqlConfig`. Construct one with the host,
 port, user, password and database, then adjust the rest:
@@ -237,7 +237,7 @@ column name in backticks.
 `in_transaction()` reports the server's view.
 
 ```iron
-func transfer(conn: *var MysqlConn, from: Int, to: Int, amount: Int) -> MysqlError {
+func transfer(var conn: MysqlConn, from: Int, to: Int, amount: Int) -> MysqlError {
     val started = conn.begin()
     if started.failed() {
         return started

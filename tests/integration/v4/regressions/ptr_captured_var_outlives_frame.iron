@@ -25,9 +25,9 @@ func clobber() -> Int {
 object FB {
     val f: func()
 }
-func mk(h: *var Hub) -> FB {
+func mk(var h: Hub) -> FB {
     var x = P(5)
-    h.p = &x
+    h.p = x
     val f = func() {
         x.hp += 1
     }
@@ -35,7 +35,7 @@ func mk(h: *var Hub) -> FB {
 }
 func main() {
     var hub = Hub()
-    val b = mk(&hub)
+    val b = mk(hub)
     b.f()
     val q = hub.p
     if q != null {

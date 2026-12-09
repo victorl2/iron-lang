@@ -14,7 +14,7 @@ object Buffer {
 
 func main() {
     val buf = heap Buffer(256)
-    val ptr: *Buffer = &buf
+    val ptr: *Buffer = buf
     println("live: {ptr.cap}")
     if ptr.cap > 0 {
         -- the deferred free runs at the block's exit, out of explicit flow order

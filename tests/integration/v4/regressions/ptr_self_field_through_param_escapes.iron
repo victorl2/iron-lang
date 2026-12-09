@@ -1,5 +1,5 @@
 -- @expect-panic: dangling stack pointer to frame
--- A method that returns `&self.n`, called through a pointer parameter: the
+-- A method that returns `self.n`, called through a pointer parameter: the
 -- result carries the generation of the pointer's target. The escape
 -- analysis did not see that the receiver's generation leaves through the
 -- method, so the frame that owns the target got no scope.
@@ -8,8 +8,8 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
@@ -20,13 +20,13 @@ object Hub {
     }
 }
 
-func f(p: *var Counter, hub: *var Hub) {
+func f(var p: Counter, var hub: Hub) {
     hub.q = p.handle()
 }
 
-func g(hub: *var Hub) {
+func g(var hub: Hub) {
     var c = Counter(1)
-    f(&c, hub)
+    f(c, hub)
 }
 
 func clobber() -> Int {
@@ -37,7 +37,7 @@ func clobber() -> Int {
 
 func main() {
     var hub = Hub()
-    g(&hub)
+    g(hub)
     println("{clobber()}")
     val q = hub.q
     if q != null {

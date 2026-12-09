@@ -44,13 +44,13 @@ nocopy object ParticleSystem {
     }
 
     func add(p: Particle) {
-        val particles: *var unchecked ParticleArray = self.storage.unwrap()
+        val particles: *unchecked ParticleArray = self.storage.unwrap()
         particles.items.push(p)
         self.count += 1
     }
 
     func step(dt: Float) {
-        val particles: *var unchecked ParticleArray = self.storage.unwrap()
+        val particles: *unchecked ParticleArray = self.storage.unwrap()
         -- tight inner loop, raw pointer access, no per-deref checks
         for i in range(self.count) {
             particles.items[i].pos.x += particles.items[i].vel.x * dt

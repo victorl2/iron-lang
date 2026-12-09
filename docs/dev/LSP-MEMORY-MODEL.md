@@ -292,7 +292,6 @@ grows to 16 entries:
 | Code | Symbol                            | Handler                                  | LSP-XX |
 | ---- | --------------------------------- | ---------------------------------------- | ------ |
 | 176  | `IRON_ERR_MISSING_VAL_VAR`        | `ilsp_quickfix_missing_val_var`          | LSP-06 |
-| 296  | `IRON_ERR_PTR_AMP_ON_RC`          | `ilsp_quickfix_amp_on_rc`                | LSP-09 |
 | 606  | `IRON_WARN_FORGOTTEN_FREE`        | `ilsp_quickfix_forgotten_free`           | LSP-07 |
 | 613  | `IRON_WARN_UNUSED_VAR`            | `ilsp_quickfix_unused_var_alloc`         | LSP-08 |
 | 820  | `IRON_ERR_READONLY_MEMORY`        | `ilsp_quickfix_readonly_memory`          | LSP-10 |
@@ -362,7 +361,6 @@ test_hover_memory_model                      PASS  (Plan 34-02; 7 fixtures insid
 test_quickfix_lsp_06_missing_val_var         PASS
 test_quickfix_lsp_07_forgotten_free          PASS
 test_quickfix_lsp_08_unused_var_alloc        PASS
-test_quickfix_lsp_09_amp_rc                  PASS
 test_quickfix_lsp_10_readonly_memory         PASS
 test_complete_v4_keywords                    PASS  (10 RUN_TEST entries inside)
 test_complete_defer_free_snippet             PASS  (7 RUN_TEST entries inside)
@@ -501,7 +499,6 @@ affect the on-disk surface that those phases consume.
 - `src/lsp/facade/edit/complete/defer_free.{h,c}` — backward-scan module (new)
 - `src/lsp/facade/edit/complete/complete.c` — `emit_defer_free_snippets` orchestrator hook
 - `src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c` — LSP-06 (new)
-- `src/lsp/facade/edit/codeaction/quickfix_amp_rc.c` — LSP-09 (new)
 - `src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c` — LSP-07 (new)
 - `src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c` — LSP-08 (new)
 - `src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c` — LSP-10 (new)

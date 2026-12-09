@@ -7,7 +7,7 @@ object Node {
     init(v: Int) {
         self.v = v
     }
-    func m(h: *var Holder) -> Int {
+    func m(var h: Holder) -> Int {
         h.r = shared Node(2)
         val big: [Int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         return self.v + big[0]
@@ -26,6 +26,6 @@ object Holder {
 
 func main() {
     var holder = Holder(shared Node(41))
-    println("{holder.r.m(&holder)}")
+    println("{holder.r.m(holder)}")
     println("{holder.r.v}")
 }

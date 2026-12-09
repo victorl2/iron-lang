@@ -15,7 +15,7 @@ func sample(p: *P, a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int
 func main() {
     val a = Arena(4096)
     val h = heap(in: a) P(8)
-    val result = sample(&h, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    val result = sample(h, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

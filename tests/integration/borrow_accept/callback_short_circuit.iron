@@ -10,6 +10,6 @@ func main() {
     val answer = call(func() -> Bool {
         a.reset()
         return true
-    }, &h)
+    }, h)
     println("{answer}")
 }

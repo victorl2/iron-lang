@@ -14,7 +14,7 @@ object Slot {
     }
 }
 
-func store(slot: *var Slot, x: *P) {
+func store(var slot: Slot, x: *P) {
     slot.set(x)
 }
 
@@ -23,7 +23,7 @@ func main() {
     var slot = Slot()
     {
         val inner = P(8)
-        store(&slot, &inner)
+        store(slot, inner)
     }
     val q = slot.p
     if q != null {

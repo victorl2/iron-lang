@@ -11,7 +11,7 @@ func main() {
     var f: func() -> Int = func() -> Int { return 0 }
     {
         val x = P(5)
-        val px = &x
+        val px: *P = x
         f = func() -> Int { return px.hp }
         println("inside {f()}")
     }

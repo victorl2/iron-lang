@@ -1,0 +1,44 @@
+interface Score {
+    func set(n: Int)
+    func increment(var other: Int)
+}
+object Point impl Score {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func set(n: Int) { self.n = n }
+    func increment(var other: Int) { other += self.n }
+}
+
+func concrete(var p: Score, observed: *Point) {
+    p.set(4)
+    println("{observed.n}")
+    p = Point(7)
+    println("{observed.n}")
+}
+
+func row(var p: Point, observed: *Point, field: *Int) {
+    p.n = 11
+    println("{observed.n} {field}")
+    p.set(14)
+    println("{observed.n} {field}")
+    p = Point(19)
+    println("{observed.n} {field}")
+}
+
+func pick(var out: *Point, replacement: *Point) { out = replacement }
+
+func forward(var score: Score, var total: Int) { score.increment(total) }
+
+func main() {
+    var p = Point(1)
+    concrete(p, p)
+    var ps: [Point, layout: soa] = [Point(2)]
+    row(ps[0], ps[0], ps[0].n)
+    println("{ps[0].n}")
+    var total = 1
+    forward(p, total)
+    val other = Point(22)
+    var chosen: *Point = p
+    pick(chosen, other)
+    println("{total} {chosen.n}")
+}

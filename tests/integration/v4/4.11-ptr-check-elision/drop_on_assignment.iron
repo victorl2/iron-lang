@@ -11,7 +11,7 @@ object Resource {
 
 func main() {
     var current = heap Resource(1)
-    val ptr: *Resource = &current
+    val ptr: *Resource = current
     println("first: {ptr.id}")
     -- release the first resource and put a new one in the same binding
     free current

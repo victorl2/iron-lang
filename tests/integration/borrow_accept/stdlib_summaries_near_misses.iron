@@ -8,10 +8,10 @@ object P {
 -- borrow from the mutex, so it may outlive it.
 func through_a_mutex() {
     val base = P(1)
-    var hold: *P = &base
+    var hold: *P = base
     {
         val other = P(2)
-        val m = Mutex(&base)
+        val m = Mutex[*P](base)
         val g = m.lock()
         hold = g.get()
         println("{other.hp}")
@@ -21,9 +21,9 @@ func through_a_mutex() {
 
 func through_a_rwlock() {
     val base = P(3)
-    var hold: *P = &base
+    var hold: *P = base
     {
-        val l = RWLock(&base)
+        val l = RWLock[*P](base)
         val g = l.read()
         hold = g.get()
     }
@@ -34,10 +34,10 @@ func through_a_rwlock() {
 func set_through_a_guard() {
     val first = P(4)
     val second = P(5)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val g = m.lock()
-        g.set(&second)
+        g.set(second)
     }
     val g = m.lock()
     val back: *P = g.get()
@@ -47,10 +47,10 @@ func set_through_a_guard() {
 -- A channel that carries pointers to values that outlive it.
 func through_a_channel() {
     val a = P(6)
-    var back: *P = &a
+    var back: *P = a
     {
         val ch = Channel[*P](1)
-        ch.send(&a)
+        ch.send(a)
         back = ch.recv()
     }
     println("{back.hp}")
@@ -76,24 +76,24 @@ func strongest(ps: [*P], start: *P) -> *P {
 
 func hps(ps: [*P]) -> [Int] {
     val bonus = P(100)
-    val b = &bonus
+    val b: *P = bonus
     return ps.map(func(p: *P) -> Int { return p.hp + b.hp })
 }
 
 func combinators() {
     val a = P(7)
     val b = P(8)
-    val ps: [*P] = [&a, &b]
+    val ps: [*P] = [a, b]
     val all = mapped(ps)
     val some = kept(ps)
-    val best = strongest(ps, &a)
+    val best = strongest(ps, a)
     val ns = hps(ps)
     println("{all.len()} {some.len()} {best.hp} {ns[0]}")
 }
 
 func boxed() {
     val a = P(9)
-    val b = Box(&a)
+    val b = Box[*P](a)
     println("{b.is_null()}")
 }
 

@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func alive() -> [*P] {
     val a = P(1)
-    val ps: [*P] = [&a]
+    val ps: [*P] = [a]
     return ps.filter(func(p: *P) -> Bool { return p.hp > 0 })
 }
 

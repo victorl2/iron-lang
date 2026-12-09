@@ -12,7 +12,7 @@ object Gain {
 //iron:borrow
 func install() {
     var gain = Gain()
-    val g = &gain
+    val g: *Gain = gain
     Audio.attach_mixed_processor(func(buffer: Int, frames: UInt32) {
         println("{g.level}")
     })

@@ -9,6 +9,6 @@ object P { val inner: Inner
 }
 func main() {
  var ps: [P, layout: soa] = []
- val addr = &ps[0]
+ val addr: *P = ps[0]
  println("{addr}")
 }

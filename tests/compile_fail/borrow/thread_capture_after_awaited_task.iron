@@ -15,8 +15,8 @@ object W {
 //iron:borrow
 func main() {
     val x = P(9)
-    val a = W(&x)
-    val b = W(&x)
+    val a = W(x)
+    val b = W(x)
     val t = spawn("waited") {
         println("{a.p.hp}")
         return 0

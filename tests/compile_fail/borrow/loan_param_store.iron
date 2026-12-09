@@ -15,12 +15,12 @@ object Hub {
 }
 
 //iron:borrow
-func fill_hub(h: *var Hub) {
+func fill_hub(var h: Hub) {
     val x = P(1)
-    h.p = &x
+    h.p = x
 }
 
 func main() {
     var hub = Hub()
-    fill_hub(&hub)
+    fill_hub(hub)
 }

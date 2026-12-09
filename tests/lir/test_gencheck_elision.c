@@ -156,7 +156,7 @@ void test_unchecked_load_no_gencheck(void) {
     Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
     /* *unchecked Int — bare C pointer, no gen check, no GENCHECK. */
     Iron_Type *unck_ptr =
-        iron_type_make_ptr(&g_arena, int_type, /*is_var=*/false, /*is_unchecked=*/true);
+        iron_type_make_ptr(&g_arena, int_type, /*is_unchecked=*/true);
 
     IronLIR_Func *fn = iron_lir_func_create(mod, "Iron_unchecked", NULL, 0, int_type);
     IronLIR_Block *entry = iron_lir_block_create(fn, "entry");

@@ -11,8 +11,8 @@ object P {
         f()
         self.x += 1
     }
-    func handle() -> *var Int {
-        return &self.x
+    func handle() -> *Int {
+        return self.x
     }
 }
 object Hub {
@@ -23,13 +23,13 @@ object Hub {
         self.q = null
     }
 }
-func keep(h: *var Hub, p: *P) {
+func keep(var h: Hub, p: *P) {
     h.p = p
 }
-func keepf(h: *var Hub, q: *Int) {
+func keepf(var h: Hub, q: *Int) {
     h.q = q
 }
-func touch(p: *var P, f: func()) {
+func touch(var p: P, f: func()) {
     p.x += 100
     f()
     p.y += 1
@@ -43,6 +43,6 @@ func nop() {
 }
 func main() {
     var ps: [P] = [P(7), P(8)]
-    val p = &ps[0]
+    val p: *P = ps[0]
     println("{p.x}")
 }

@@ -6,8 +6,7 @@
 -- unpacked into a union temporary in every build mode, and the mutation was
 -- never stored back into the element's typed sub-array.
 --
--- The receiver address is now taken on the element itself, and interface
--- elements are written back after a mutating call.
+-- Mutating the receiver must update the element in both collection layouts.
 interface Hit {
     func hit()
     readonly func hp() -> Int

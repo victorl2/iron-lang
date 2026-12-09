@@ -25,7 +25,7 @@ func main() {
     var hub = Hub()
     var o: P? = P(4)
     if o != null {
-        hub.p = &o
+        hub.p = o
     }
     o = null
     val q = hub.p

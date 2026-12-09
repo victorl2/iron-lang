@@ -4,6 +4,6 @@
 -- checked and unchecked pointer regimes are isolated; no implicit conversion
 func main() {
     val player: Player = Player.new()
-    val checked: *Player = &player
+    val checked: *Player = player
     val unchecked_ptr: *unchecked Player = checked
 }

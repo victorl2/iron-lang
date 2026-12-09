@@ -1,5 +1,5 @@
 /* Phase 20 Wave 0 (Plan 20-01): TDD scaffold for PTR-13/14/15 — parser
- * recognition of `*T` / `*var T` / `?*T` / `?*var T` type annotations.
+ * recognition of `*T` and `?*T` type annotations.
  *
  * Authored RED first; flips GREEN once Plan 20-01 lands the
  * Iron_TypeAnnotation extension (is_pointer / is_var_pointer /
@@ -65,22 +65,11 @@ void test_ptr_simple_pointer(void) {
     Iron_TypeAnnotation *ann = first_param_type_ann(prog);
     TEST_ASSERT_NOT_NULL(ann);
     TEST_ASSERT_TRUE(ann->is_pointer);
-    TEST_ASSERT_FALSE(ann->is_var_pointer);
     TEST_ASSERT_FALSE(ann->is_nullable);
     TEST_ASSERT_NOT_NULL(ann->pointer_pointee);
     Iron_TypeAnnotation *inner = (Iron_TypeAnnotation *)ann->pointer_pointee;
     TEST_ASSERT_NOT_NULL(inner->name);
     TEST_ASSERT_EQUAL_STRING("Point", inner->name);
-}
-
-/* PTR-14: `func f(p: *var Point) {}` — mutable pointer. */
-void test_ptr_var_pointer(void) {
-    Iron_Program *prog = parse_src("func f(p: *var Point) {}\n");
-    Iron_TypeAnnotation *ann = first_param_type_ann(prog);
-    TEST_ASSERT_NOT_NULL(ann);
-    TEST_ASSERT_TRUE(ann->is_pointer);
-    TEST_ASSERT_TRUE(ann->is_var_pointer);
-    TEST_ASSERT_FALSE(ann->is_nullable);
 }
 
 /* PTR-13: `func f(p: ?*Point) {}` — leading `?` flags pointer as nullable. */
@@ -89,17 +78,6 @@ void test_ptr_nullable_pointer(void) {
     Iron_TypeAnnotation *ann = first_param_type_ann(prog);
     TEST_ASSERT_NOT_NULL(ann);
     TEST_ASSERT_TRUE(ann->is_pointer);
-    TEST_ASSERT_FALSE(ann->is_var_pointer);
-    TEST_ASSERT_TRUE(ann->is_nullable);
-}
-
-/* PTR-13/14 combined: `func f(p: ?*var Point) {}` — nullable mutable ptr. */
-void test_ptr_nullable_var_pointer(void) {
-    Iron_Program *prog = parse_src("func f(p: ?*var Point) {}\n");
-    Iron_TypeAnnotation *ann = first_param_type_ann(prog);
-    TEST_ASSERT_NOT_NULL(ann);
-    TEST_ASSERT_TRUE(ann->is_pointer);
-    TEST_ASSERT_TRUE(ann->is_var_pointer);
     TEST_ASSERT_TRUE(ann->is_nullable);
 }
 
@@ -152,12 +130,16 @@ void test_ptr_star_at_expr_position_is_error(void) {
     TEST_ASSERT_GREATER_THAN_INT(0, err);
 }
 
+static void test_mutable_pointer_spelling_rejected(void) {
+    (void)parse_src("func f(p: ?*var Point) {}\n");
+    TEST_ASSERT_GREATER_THAN_INT(0, arrlen(diags.items));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_mutable_pointer_spelling_rejected);
     RUN_TEST(test_ptr_simple_pointer);
-    RUN_TEST(test_ptr_var_pointer);
     RUN_TEST(test_ptr_nullable_pointer);
-    RUN_TEST(test_ptr_nullable_var_pointer);
     RUN_TEST(test_ptr_double_pointer);
     RUN_TEST(test_ptr_trailing_nullable_non_pointer);
     RUN_TEST(test_ptr_trailing_nullable_local);

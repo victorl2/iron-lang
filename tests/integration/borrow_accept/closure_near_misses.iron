@@ -70,11 +70,11 @@ object HB {
     }
 }
 
-func look(h: *var HB, p: *B) -> Int {
+func look(var h: HB, p: *B) -> Int {
     return p.s.len()
 }
 
-func keep(h: *var HB, p: *B) {
+func keep(var h: HB, p: *B) {
     h.p = p
 }
 
@@ -108,12 +108,12 @@ func seen(task: *Task[Int]) -> Int {
 func callee_is_done_with_the_pointer() -> Int {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    val first = read_then_run(&h, func() {
+    val first = read_then_run(h, func() {
         a.reset()
     })
     val b = Arena(4096)
     val k = heap(in: b) P(3)
-    return first + run_or_read(&k, func() {
+    return first + run_or_read(k, func() {
         b.reset()
     })
 }
@@ -127,7 +127,7 @@ func closure_resets_another_arena() -> Int {
         b.reset()
     }
     wipe()
-    return h.hp + read_then_run(&h, wipe)
+    return h.hp + read_then_run(h, wipe)
 }
 
 -- The method never runs the closure, and another variable is assigned.
@@ -143,9 +143,9 @@ func interface_is_left_alone() {
 }
 
 -- The closure is returned, so the cell of `x` outlives the function.
-func cell_outlives_the_frame(h: *var Hub) -> FB {
+func cell_outlives_the_frame(var h: Hub) -> FB {
     var x = P(5)
-    h.p = &x
+    h.p = x
     val f = func() {
         x.hp += 1
     }
@@ -157,7 +157,7 @@ func copy_address_stays_inside() -> Int {
     val x = P(5)
     var total = 0
     val f = func() {
-        val p = &x
+        val p: *P = x
         total += p.hp
     }
     f()
@@ -171,9 +171,9 @@ func narrowed_and_not_kept() -> Int {
     var o: B? = B("some text")
     var n = 0
     if o != null {
-        n = look(&hub, o)
+        n = look(hub, o)
         val stable = o
-        keep(&hub, stable)
+        keep(hub, stable)
         val q = hub.p
         if q != null {
             n += q.s.len()
@@ -198,7 +198,7 @@ func each_arena_its_own_save_point() -> Int {
 -- The parameter holds the address of a local for a while, not at the end.
 func var_param_reassigned(var out: ?*P, from: *P) -> Int {
     var x = P(1)
-    out = &x
+    out = x
     val n = x.hp
     out = from
     return n
@@ -242,13 +242,13 @@ func closure_kept_while_needed() -> Int {
 
 func main() {
     var hub = Hub()
-    val b = cell_outlives_the_frame(&hub)
+    val b = cell_outlives_the_frame(hub)
     b.f()
     var slot: ?*P = null
     var y = P(2)
     println("{callee_is_done_with_the_pointer()} {closure_resets_another_arena()}")
     interface_is_left_alone()
     println("{copy_address_stays_inside()} {narrowed_and_not_kept()}")
-    println("{each_arena_its_own_save_point()} {var_param_reassigned(slot, &y)}")
+    println("{each_arena_its_own_save_point()} {var_param_reassigned(slot, y)}")
     println("{handles_in_places()} {closure_kept_while_needed()} {computed_indices()}")
 }

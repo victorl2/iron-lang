@@ -26,5 +26,5 @@ func main() {
     var shared_: shared [P, layout: soa] = shared [P(3)]
     var grid: [[P, layout: soa]] = [[P(4)]]
     var arr: [P; 2] = [P(5), P(6)]
-    val a = &ps[0].nums
+    val a: *[Int] = ps[0].nums
 }

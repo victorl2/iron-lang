@@ -4,7 +4,7 @@
 -- `p.field = v`; there is no scalar deref-assignment form
 func main() {
     var x = 10
-    val mut_ptr: *var Int = &x
+    val mut_ptr: *Int = x
     mut_ptr := 42
     println("x: {x}")
 }

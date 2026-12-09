@@ -106,7 +106,7 @@ At merge B7 treated a deferred read as a read at registration, missed a
 read to the left of an await in the same interpolation, and treated a
 worker’s private channel as shared. B7 now follows expression evaluation
 and scope exits and resolves the thread that owns a local channel. It also
-counts writeback through a `var` argument as a write to the caller’s global.
+counts mutation through a `var` argument as a write to the caller’s global.
 
 For strong handles held directly in locals, B1 checks the set of holders
 when a binding is replaced or its block ends. B7 takes the object identity
@@ -195,7 +195,7 @@ as a "may" dangle of the argument's row). Two more are per parameter:
 `writes(a)`, a field of what the parameter is rooted at may be assigned
 (recorded at an assignment and handed up through calls by `own_writes`;
 `iron_borrow_summary_writes_slot` reads it, so a method called on a global,
-or a function given `&global`, writes the global for B7), and `result>a`,
+or a function given `global`, writes the global for B7), and `result>a`,
 the result stands for the parameter (declared only: a lock guard and its
 lock; `lent_from` in `borrow_loans.c` makes a store into the guard a store
 into the lock, or into a global lock as B4). A `var` guard stands for a
@@ -433,7 +433,7 @@ The gaps, by rule; each is covered by a run-time check.
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but `+`, `-`, `*` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle returned by a call; a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but a closure that the method runs; lists reached through a pointer stored in an object or through a function value whose body is not known |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(&global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names; state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); closures, interface values and generic values count as safe to share |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take

@@ -52,5 +52,5 @@ func run(g: Greeter, ptr: *Friendly) {
 func main() {
     val f = Friendly(9)
     println("before: {f.level}")
-    run(f, &f)
+    run(f, f)
 }

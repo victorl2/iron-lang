@@ -4,6 +4,6 @@
 -- adding an integer offset to a pointer is not allowed in the checked regime
 func main() {
     val player: Player = Player.new()
-    val p: *Player = &player
+    val p: *Player = player
     val q = p + 1
 }

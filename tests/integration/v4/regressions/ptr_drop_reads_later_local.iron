@@ -25,5 +25,5 @@ object A {
 func main() {
     var a = A()
     val b = B("a long heap string that is definitely not inline 0123456789")
-    a.p = &b
+    a.p = b
 }

@@ -14,10 +14,10 @@ func stronger(a: *P, b: *P) -> *P {
 //iron:borrow
 func main() {
     val base = P(1)
-    var best: *P = &base
+    var best: *P = base
     {
         val challenger = P(9)
-        best = stronger(&base, &challenger)
+        best = stronger(base, challenger)
     }
     println("{best.hp}")
 }

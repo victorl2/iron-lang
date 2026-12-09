@@ -12,7 +12,7 @@ import mysql
 import os
 import time
 
-func point_selects(conn: *var MysqlConn, start: Int, ops: Int, rows: Int) -> Int {
+func point_selects(var conn: MysqlConn, start: Int, ops: Int, rows: Int) -> Int {
     var found = 0
     var i = 0
     while i < ops {
@@ -29,7 +29,7 @@ func point_selects(conn: *var MysqlConn, start: Int, ops: Int, rows: Int) -> Int
     return found
 }
 
-func inserts(conn: *var MysqlConn, start: Int, ops: Int) -> Int {
+func inserts(var conn: MysqlConn, start: Int, ops: Int) -> Int {
     var done = 0
     var i = 0
     while i < ops {

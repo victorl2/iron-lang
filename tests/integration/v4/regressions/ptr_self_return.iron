@@ -7,12 +7,12 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
-func mk() -> *var Int {
+func mk() -> *Int {
     var c = Counter(1)
     return c.handle()
 }

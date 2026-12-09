@@ -29,7 +29,7 @@ func attach(h: shared Hub, p: *P) {
 func each(var ps: [P], f: func(*P)) {
     var i = 0
     while i < ps.len() {
-        f(&ps[i])
+        f(ps[i])
         i += 1
     }
 }
@@ -48,14 +48,14 @@ func apply(f: func()) {
 
 func main() {
     -- A pointer to a global may be kept anywhere.
-    saved = &origin
-    all.push(&origin)
-    keep(&origin)
+    saved = origin
+    all.push(origin)
+    keep(origin)
     val h = shared Hub()
-    h.p = &origin
-    attach(h, &origin)
-    val r = shared Ref(&origin)
-    val g = &origin
+    h.p = origin
+    attach(h, origin)
+    val r = shared Ref(origin)
+    val g: *P = origin
     hooks.push(func() -> Int {
         return g.hp
     })
@@ -72,16 +72,16 @@ func main() {
     each(ps, func(p: *P) {
         sum += p.hp
     })
-    println("{sum} {total(&x, func(p: *P) -> Int { return p.hp })}")
+    println("{sum} {total(x, func(p: *P) -> Int { return p.hp })}")
     -- A closure that holds a pointer to a local, given to a callee that
     -- only calls it.
-    val px = &x
+    val px: *P = x
     apply(func() {
         sum += px.hp
     })
     -- A local object may hold a pointer to another local.
     var hub = Hub()
-    hub.p = &x
+    hub.p = x
     val q = hub.p
     if q != null {
         println("{q.hp} {all.len()} {hooks.len()}")

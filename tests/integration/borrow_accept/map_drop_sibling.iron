@@ -21,6 +21,6 @@ object Holder {
 func main() {
     var holder = Holder()
     val target = Target(42)
-    holder.spare = &target
+    holder.spare = target
     println("done")
 }

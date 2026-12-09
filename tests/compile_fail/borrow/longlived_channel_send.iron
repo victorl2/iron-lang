@@ -17,6 +17,6 @@ func main() {
         val p: *P = inbox.recv()
         return p.hp
     }
-    inbox.send(&x)
+    inbox.send(x)
     println("{await reader}")
 }

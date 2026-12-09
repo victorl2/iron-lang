@@ -475,7 +475,7 @@ void test_global_initializers_are_always_analyzed(void) {
     "    var slot = Slot()\n" \
     "    {\n" \
     "        val inner = P(8)\n" \
-    "        slot.set(&inner)\n" \
+    "        slot.set(inner)\n" \
     "    }\n" \
     "    val q = slot.p\n" \
     "    if q != null {\n" \

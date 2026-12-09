@@ -3,18 +3,18 @@
 -- interface value) it carries the receiver's lifetime. The dispatcher's
 -- return type did not compile (#656, #575, #542).
 interface Grip {
-    func handle() -> *var Int
+    func handle() -> *Int
 }
 object Counter impl Grip {
     var n: Int
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
-func via(h: *var Grip) -> *var Int {
+func via(var h: Grip) -> *Int {
     return h.handle()
 }
 func main() {
@@ -22,6 +22,6 @@ func main() {
     val p = c.handle()
     println("{p}")
     var d: Grip = Counter(6)
-    val q = via(&d)
+    val q = via(d)
     println("{q}")
 }

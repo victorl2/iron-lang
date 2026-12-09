@@ -18,5 +18,5 @@ func main() {
     val wipe = func() {
         a.reset()
     }
-    println("{rd(&h, wipe)}")
+    println("{rd(h, wipe)}")
 }

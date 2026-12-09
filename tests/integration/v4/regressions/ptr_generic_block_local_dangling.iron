@@ -12,14 +12,14 @@ object Cell[T] {
         self.p = null
     }
 }
-func put[T](c: *var Cell[T], v: *T) {
+func put[T](var c: Cell[T], v: *T) {
     c.p = v
 }
 func main() {
     var c = Cell[P]()
     {
         val x = P(7)
-        put[P](&c, &x)
+        put[P](c, x)
         val q = c.p
         if q != null {
             println("inside {q.hp}")

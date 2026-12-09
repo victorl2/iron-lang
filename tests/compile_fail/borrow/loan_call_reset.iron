@@ -3,11 +3,11 @@ object DrawCmd {
     val id: Int
 }
 
-func end_frame(frame: *var Arena) {
+func end_frame(var frame: Arena) {
     frame.reset()
 }
 
-func finish(frame: *var Arena) {
+func finish(var frame: Arena) {
     end_frame(frame)
 }
 
@@ -15,7 +15,7 @@ func finish(frame: *var Arena) {
 func main() {
     var arena = Arena(4096)
     val cmd = heap(in: arena) DrawCmd(42)
-    val ptr: *DrawCmd = &cmd
-    finish(&arena)
+    val ptr: *DrawCmd = cmd
+    finish(arena)
     println("id: {ptr.id}")
 }

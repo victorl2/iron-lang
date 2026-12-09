@@ -23,7 +23,7 @@ object Guard {
 }
 func early(k: Int) -> Int {
     var c = Cnt(k)
-    val g = Guard(&c, "g")
+    val g = Guard(c, "g")
     if k == 5 {
         println("ret 5")
         return 1
@@ -33,14 +33,14 @@ func early(k: Int) -> Int {
 }
 func main() {
     var top = Cnt(1000)
-    val gt = Guard(&top, "g")
+    val gt = Guard(top, "g")
     {
         var c = Cnt(1)
-        val g1 = Guard(&c, "g1")
+        val g1 = Guard(c, "g1")
     }
     for i in range(5) {
         var c = Cnt(10 + i)
-        val g = Guard(&c, "g")
+        val g = Guard(c, "g")
         if i == 2 {
             println("brk")
             break
@@ -54,10 +54,10 @@ func main() {
     early(6)
     {
         var a = Cnt(3)
-        val ga = Guard(&a, "g")
+        val ga = Guard(a, "g")
         {
             var b = Cnt(7)
-            val gb = Guard(&b, "g")
+            val gb = Guard(b, "g")
             println("nested in")
         }
         println("nested out")

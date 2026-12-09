@@ -9,7 +9,7 @@ object Resource {
 
 func main() {
     val current = heap Resource(1)
-    val ptr: *Resource = &current
+    val ptr: *Resource = current
     println("first: {ptr.id}")
     free current
     val other = heap Resource(2)

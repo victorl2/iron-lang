@@ -23,8 +23,8 @@ func main() {
     println("{h.id}")
     var n = 5
     var m = 6
-    var ps: [*Int] = [&n]
-    ps.push(&m)
+    var ps: [*Int] = [n]
+    ps.push(m)
     println("{ps[0]} {ps[1]} {ps.len()}")
     val bx = Box(7)
     val us: [*unchecked Int] = [bx.unwrap()]

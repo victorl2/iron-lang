@@ -9,7 +9,7 @@ object P {
 //iron:borrow
 func show(early: Bool) {
     var h = heap P(7)
-    val hp = &h.hp
+    val hp: *Int = h.hp
     if early {
         free h
     } else {

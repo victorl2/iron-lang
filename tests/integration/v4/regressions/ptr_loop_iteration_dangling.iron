@@ -23,7 +23,7 @@ func main() {
         if q != null {
             println("prev {q.hp}")
         }
-        v.p = &x
+        v.p = x
         println("set {i}")
     }
 }

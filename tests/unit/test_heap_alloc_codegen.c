@@ -190,7 +190,7 @@ void test_heap_addr_of_uses_direct_gen_field(void) {
         "}\n"
         "func main() {\n"
         "    val p = heap Point(1, 2)\n"
-        "    val ptr: *Point = &p\n"
+        "    val ptr: *Point = p\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;

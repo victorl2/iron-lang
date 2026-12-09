@@ -14,16 +14,16 @@ object Hub {
 }
 
 //iron:borrow
-func mk(h: *var Hub) {
+func mk(var h: Hub) {
     var x = P(5)
     val f = func() {
         x.hp += 1
     }
     f()
-    h.p = &x
+    h.p = x
 }
 
 func main() {
     var hub = Hub()
-    mk(&hub)
+    mk(hub)
 }

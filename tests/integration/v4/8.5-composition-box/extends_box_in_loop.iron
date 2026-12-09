@@ -18,7 +18,7 @@ nocopy object CounterBox {
     }
 
     func accumulate(n: Int) -> Int {
-        val p: *var unchecked Counter = self.data.unwrap()
+        val p: *unchecked Counter = self.data.unwrap()
         var sum = 0
         for i in range(n) {
             p.value += 1

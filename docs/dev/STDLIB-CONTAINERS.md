@@ -253,12 +253,8 @@ remains intact for user `&` expressions).
 Because `RawPtr` is `IRON_TYPE_PTR is_unchecked=true`, every existing
 guard automatically applies:
 
-- **Auto-address does NOT apply.** `auto_address_applies` in `typecheck.c`
-  has the Phase 25 UNCK-05 guard `!param_type->ptr.is_unchecked` —
-  unchanged.
-- **`&` cannot produce a RawPtr.** Phase 25 PTR-05/UNCK-04 emits E0294
-  when the declared type is `*unchecked T` AND the RHS is a `&expr`.
-  `val rp: RawPtr = &x` therefore fires E0294 verbatim.
+- An implicit address produces a checked pointer. An unchecked pointer or
+  `RawPtr` comes from an interop operation such as `Box.unwrap()`.
 - **Checked/unchecked regimes are disjoint.** Phase 25 PTR-02/03 emits
   E0289 when the two regimes appear on either side of an assignment.
 

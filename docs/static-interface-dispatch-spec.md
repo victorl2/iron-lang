@@ -740,12 +740,10 @@ The HIR→LIR SSA pass never promotes such a slot (its loads stay real), and
 copy propagation / store-to-load forwarding treat the slot as clobbered by
 the call. This is the same rule concrete pointer-receiver methods use.
 
-**`var <Interface>` parameters.** Copy-in / write-back, like every other
-`var` parameter. A concrete `var` source is wrapped into the union at the
-call site, passed by address, and its payload copied back afterwards; the
-write-back is tag-guarded and panics if the callee rebound the parameter to
-another implementor. An interface-typed source is passed by address
-directly.
+**Interface parameters passed by reference.** A concrete mutable binding passed
+to `var p: Interface` retains its concrete type. Dispatch and assignment operate
+on that binding immediately. Assigning a different implementor panics at the
+assignment. An interface-typed binding can hold any implementor.
 
 **Default bodies.** A signature with a body is monomorphised into each
 implementor that lacks the method, keeping the signature's tier. The

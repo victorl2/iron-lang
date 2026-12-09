@@ -5,8 +5,8 @@ object P {
     init(x: Int) {
         self.x = x
     }
-    func handle() -> *var Int {
-        return &self.x
+    func handle() -> *Int {
+        return self.x
     }
 }
 
@@ -17,7 +17,7 @@ object Hub {
     }
 }
 
-func keep(h: *var Hub, q: *Int) {
+func keep(var h: Hub, q: *Int) {
     h.q = q
 }
 
@@ -32,5 +32,5 @@ func show(q: *Int) {
 //iron:borrow
 func main() {
     var ps: [P] = [P(7), P(8)]
-    show(pass(&ps[1].x))
+    show(pass(ps[1].x))
 }

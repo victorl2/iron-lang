@@ -7,10 +7,10 @@ object P {
 }
 
 //iron:borrow
-func leak_field() -> *var Int {
+func leak_field() -> *Int {
     var h = heap P(7)
     defer free h
-    val field = &h.hp
+    val field: *Int = h.hp
     return field
 }
 

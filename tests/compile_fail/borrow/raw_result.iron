@@ -1,12 +1,12 @@
 // B5: a result that holds an unchecked pointer.
 //iron:noborrow
-func open() -> *var unchecked Int {
+func open() -> *unchecked Int {
     val b = Box(1)
     return b.unwrap()
 }
 
 //iron:borrow
-func pass() -> *var unchecked Int {
+func pass() -> *unchecked Int {
     return open()
 }
 

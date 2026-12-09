@@ -11,13 +11,13 @@ object Bag {
         }
     }
 }
-func touch(var x: Int, b: *var Bag) {
+func touch(var x: Int, var b: Bag) {
     b.grow()
     x += 1
     println("{x}")
 }
 func main() {
     var b = Bag()
-    touch(b.xs[0], &b)
+    touch(b.xs[0], b)
     println("{b.xs[0]}")
 }

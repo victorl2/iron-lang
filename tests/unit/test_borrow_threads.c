@@ -119,7 +119,7 @@ static void expect_verified(const char *body) {
 void test_pointer_captured_by_a_task_that_is_not_awaited(void) {
     expect_b7("func f() {\n"
               "    val x = P(9)\n"
-              "    val p = &x\n"
+              "    val p: *P = x\n"
               "    spawn(\"t\") {\n"
               "        return p.hp\n"
               "    }\n"
@@ -132,7 +132,7 @@ void test_pointer_captured_by_a_task_that_is_not_awaited(void) {
 void test_read_only_pointer_is_fine_when_the_task_is_awaited(void) {
     expect_verified("func f() -> Int {\n"
                     "    val x = P(9)\n"
-                    "    val p = &x\n"
+                    "    val p: *P = x\n"
                     "    val t = spawn(\"t\") {\n"
                     "        return p.hp\n"
                     "    }\n"
@@ -143,7 +143,7 @@ void test_read_only_pointer_is_fine_when_the_task_is_awaited(void) {
 void test_await_in_a_branch_is_not_a_sure_await(void) {
     expect_b7("func f(wait: Bool) -> Int {\n"
               "    val x = P(9)\n"
-              "    val p = &x\n"
+              "    val p: *P = x\n"
               "    val t = spawn(\"t\") {\n"
               "        return p.hp\n"
               "    }\n"
@@ -160,7 +160,7 @@ void test_await_in_a_branch_is_not_a_sure_await(void) {
 void test_pointer_inside_a_captured_object(void) {
     expect_b7("func f() {\n"
               "    val x = P(9)\n"
-              "    val h = Holder(&x)\n"
+              "    val h = Holder(x)\n"
               "    spawn(\"t\") {\n"
               "        return h.p.hp\n"
               "    }\n"
@@ -660,7 +660,7 @@ void test_worker_owns_its_local_channel(void) {
         "nocopy object Channel[T] {}\n"
         "func f() -> Int {\n    val t = spawn(\"worker\") {\n"
         "        val c = Channel[*P](1)\n        val x = P(4)\n"
-        "        c.send(&x)\n        return x.hp\n    }\n    return await t\n}\n");
+        "        c.send(x)\n        return x.hp\n    }\n    return await t\n}\n");
 }
 
 void test_defer_in_inner_block_reads_before_join(void) {

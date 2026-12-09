@@ -30,8 +30,9 @@ func whole(p: *P) -> *P {
     return p
 }
 
-func writable(p: *var P) -> *var P {
-    return p
+func write(var p: P) {
+    p.x = 70
+    p.y += 1
 }
 
 func pick(a: *Int, b: *Int, first: Bool) -> *Int {
@@ -44,9 +45,9 @@ func pick(a: *Int, b: *Int, first: Bool) -> *Int {
 func print_nested() {
     -- a nested field of a local, read in a loop
     var holder = Q(4)
-    val n = pass(&holder.p.x)
+    val n = pass(holder.p.x)
     for i in range(2) {
-        val again = second(i, &holder.p.y)
+        val again = second(i, holder.p.y)
         println("{n} {again}")
     }
 }
@@ -58,10 +59,8 @@ func print_whole(p: *P) {
     }
 }
 
-func write_fields(p: *var P) {
-    val m = writable(p)
-    m.x = 70
-    m.y += 1
+func write_fields(var p: P) {
+    write(p)
     println("{p.x} {p.y}")
 }
 
@@ -72,11 +71,11 @@ func print_pick(a: *Int, b: *Int, first: Bool) {
 
 func main() {
     var p = P(7)
-    val q = pass(&p.x)
+    val q = pass(p.x)
     println("{q}")
     print_nested()
-    print_whole(&p)
-    write_fields(&p)
-    print_pick(&p.x, &p.y, true)
-    print_pick(&p.x, &p.y, false)
+    print_whole(p)
+    write_fields(p)
+    print_pick(p.x, p.y, true)
+    print_pick(p.x, p.y, false)
 }

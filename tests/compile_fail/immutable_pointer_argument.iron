@@ -1,0 +1,7 @@
+object Node { val n: Int }
+func redirect(var out: *Node, other: *Node) { out = other }
+func main() {
+    val n = Node(1)
+    val p: *Node = n
+    redirect(p, n)
+}

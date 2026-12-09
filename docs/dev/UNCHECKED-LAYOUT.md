@@ -10,7 +10,7 @@ unchecked pointer regime and the `Box[T]` stdlib type.
 
 ## Section 1 — Unchecked Pointer ABI (`*unchecked T`)
 
-`*unchecked T` and `*var unchecked T` are **bare C `T*` pointers (8 bytes
+`*unchecked T` and `*unchecked T` are **bare C `T*` pointers (8 bytes
 on 64-bit targets)**. They carry NO generation field, perform NO runtime
 check on dereference, and have NO `Iron_FatPtr` wrapping.
 
@@ -20,7 +20,7 @@ check on dereference, and have NO `Iron_FatPtr` wrapping.
 | Generation field    | Yes (`.gen`, 8B)              | No                                |
 | Deref runtime check | Yes (`iron_check_pointer_gen`) | No (bare `*p`)                   |
 | ABI size (64-bit)   | 16 bytes                      | 8 bytes                           |
-| Source              | `&expr` / `heap T(...)` / ... | `Box.unwrap()` ONLY (Phase 25)    |
+| Source              | an implicit address / `heap T(...)` / ... | `Box.unwrap()` ONLY (Phase 25)    |
 | Phase 33 extension  | —                             | `RawPtr` + `Ptr.cast` between regimes |
 
 **Codegen:** `emit_c.c` branches at `IRON_LIR_PTR_LOAD` and `IRON_LIR_PTR_STORE`
@@ -29,7 +29,7 @@ on `is_unchecked`:
 - Unchecked path: direct `*p` — no check, no `.addr` field access
 
 **Function signatures:** parameters typed `*unchecked T` are emitted as `T*` in
-generated C function signatures. Auto-address (`&`-coercion) is suppressed for
+generated C function signatures. Implicit addressing is suppressed for
 these parameters (UNCK-05); the programmer must provide an `*unchecked T` value
 explicitly.
 
@@ -155,12 +155,12 @@ Iron type system level. No implicit conversion exists in either direction.
 | Rule | Error code | Diagnostic |
 |------|------------|------------|
 | Cross-regime assignment (`*T` → `*unchecked T` or reverse) | E0289 `IRON_ERR_PTR_REGIME_MISMATCH` | "pointer regime mismatch" |
-| `&expr` producing `*unchecked T` | E0294 `IRON_ERR_PTR_AMP_NOT_UNCHECKED` | "& cannot produce unchecked pointer" |
+| an implicit address producing `*unchecked T` | E0294 `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | "taking an address cannot produce an unchecked pointer" |
 | `Ptr.offset`/`Ptr.diff` on checked pointer | E0295 `IRON_ERR_PTR_ARITH_CHECKED` | "pointer arithmetic requires unchecked regime" |
 
 **UNCK-05 auto-address suppression:** At call sites, the auto-address pass
-(`auto_address_applies`) checks `!ptr.is_unchecked` before coercing a value `T`
-to `*T`. Parameters typed `*unchecked T` are exempt: no implicit `&` is inserted.
+(`check_expected`) checks `!ptr.is_unchecked` before coercing a value `T`
+to `*T`. Parameters typed `*unchecked T` are exempt: the caller must supply an unchecked pointer.
 The programmer must explicitly pass a `*unchecked T` value (e.g., from `Box.unwrap()`).
 
 **Only escape (Phase 25):** `Box.unwrap()` is the sole path from the checked world

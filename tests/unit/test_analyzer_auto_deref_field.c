@@ -142,24 +142,21 @@ void test_auto_deref_field_on_ptr_typechecks(void) {
     TEST_ASSERT_EQUAL_INT(IRON_TYPE_INT, fa->resolved_type->kind);
 }
 
-/* Case 2: PTR-06 + OQ-A write side — `func f(p: *var Point) { p.x = 42 }`
- * typechecks with is_auto_deref=true on the field-access LHS. The codegen
- * lowering lands in Plan 20-02b; this plan only flags the AST. */
-void test_auto_deref_field_assign_on_var_ptr(void) {
+/* A var parameter is an object place even though its ABI is by reference. */
+void test_field_assign_on_var_parameter(void) {
     Iron_AnalyzeResult r = analyze_src(
         "object Point {\n"
         "    var x: Int\n"
         "    init() { self.x = 0 }\n"
         "}\n"
-        "func set_x(p: *var Point) {\n"
+        "func set_x(var p: Point) {\n"
         "    p.x = 42\n"
         "}\n"
         "func main() {}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
     Iron_FieldAccess *fa = find_field_access_on(r.program, "x", "p");
     TEST_ASSERT_NOT_NULL_MESSAGE(fa, "expected to find p.x field-access");
-    TEST_ASSERT_TRUE_MESSAGE(fa->is_auto_deref,
-                             "is_auto_deref must be true for *var T LHS");
+    TEST_ASSERT_FALSE(fa->is_auto_deref);
 }
 
 /* Case 3: Multi-level rejection — `func f(pp: **Point) -> Int { return pp.x }`
@@ -216,49 +213,33 @@ void test_no_auto_deref_on_unnarrowed_nullable_ptr(void) {
     TEST_ASSERT_GREATER_THAN_INT(0, total_errors());
 }
 
-/* Case 6: Method auto-deref AST flag set — verifies the typechecker sets
- * is_auto_deref on Iron_MethodCallExpr when the receiver is a `*T` /
- * `*var T` pointer and the analyzer dispatches the call against the
- * pointee's ObjectDecl. We test the FLAG-SETTING step only (analyzer
- * surface). The full mutability-vs-method semantics interaction is the
- * domain of Phase 22 (readonly/pure tier on methods); this Phase 20
- * test isolates the auto-deref signal.
- *
- * Pattern: a *var Point receiver paired with a non-(self) method whose
- * mutability check passes (parameter is `*var T`, so the binding is
- * mutable through the pointer per OQ-A). The receiver expression is
- * IDENT(p) -> resolved_type=*var Point. mc->is_auto_deref must be true
- * regardless of whether the dispatch produces a non-Void return type. */
-void test_method_auto_deref_on_var_ptr(void) {
+/* A checked pointer can call a readonly method through automatic dereference. */
+void test_method_auto_deref_on_checked_pointer(void) {
     Iron_AnalyzeResult r = analyze_src(
         "object Point {\n"
         "    var x: Int\n"
         "    init() { self.x = 0 }\n"
-        "    func bump() { self.x = self.x + 1 }\n"
+        "    readonly func read() -> Int { return self.x }\n"
         "}\n"
-        "func mutate(p: *var Point) {\n"
-        "    p.bump()\n"
+        "func observe(p: *Point) {\n"
+        "    p.read()\n"
         "}\n"
         "func main() {}\n");
-    /* The dispatch may surface its own Void/return-type diagnostics for
-     * non-receiver-form methods invoked through a *var T receiver — that's
-     * a separate v3 method-mutability issue tracked outside this plan.
-     * We assert ONLY the analyzer surface signal (is_auto_deref flag on
-     * the AST node), not the absence of dispatch-path errors. */
-    Iron_MethodCallExpr *mc = find_method_call(r.program, "bump");
-    TEST_ASSERT_NOT_NULL_MESSAGE(mc, "expected to find p.bump()");
+    TEST_ASSERT_EQUAL_INT(0, total_errors());
+    Iron_MethodCallExpr *mc = find_method_call(r.program, "read");
+    TEST_ASSERT_NOT_NULL_MESSAGE(mc, "expected to find p.read()");
     TEST_ASSERT_TRUE_MESSAGE(mc->is_auto_deref,
-                             "method receiver of *var T should auto-deref");
+                             "method receiver of *T should auto-deref");
     (void)r;
 }
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_auto_deref_field_on_ptr_typechecks);
-    RUN_TEST(test_auto_deref_field_assign_on_var_ptr);
+    RUN_TEST(test_field_assign_on_var_parameter);
     RUN_TEST(test_auto_deref_multi_level_rejected);
     RUN_TEST(test_auto_deref_via_nullable_ptr_narrowing);
     RUN_TEST(test_no_auto_deref_on_unnarrowed_nullable_ptr);
-    RUN_TEST(test_method_auto_deref_on_var_ptr);
+    RUN_TEST(test_method_auto_deref_on_checked_pointer);
     return UNITY_END();
 }

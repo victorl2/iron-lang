@@ -38,15 +38,10 @@ type: mutating methods write through, no matter how the value arrived.
    a field chain rooted at any of those (`&(_v1->ball)`). Copy propagation and
    store-to-load forwarding treat the root slot of such a receiver as mutated
    by the call.
-4. **Parameter boundary: wrap on entry, unwrap on exit.** When a concrete
-   `var` binding is passed to a `var <Interface>` parameter the call site
-   builds a temporary union, passes its address, and after the call copies
-   the payload back into the source binding. This is the contract Iron `var`
-   parameters already have (copy-in at entry, write-back at return), so
-   aliasing behavior is identical to every other `var` param. The write-back
-   checks the tag; a callee that rebound the parameter to another implementor
-   panics rather than reading garbage. A `var <Interface>` source is passed by
-   address directly.
+4. **Parameters refer to the caller’s storage.** A concrete binding passed to
+   `var p: Interface` uses a descriptor containing its tag and address.
+   Assignments and method calls update the source immediately. Assigning a
+   different implementor to a concrete binding panics.
 5. **Default bodies are monomorphised.** An interface method with a body is
    cloned into every implementor that does not define it, before typecheck,
    keeping the interface's tier. Downstream passes see an ordinary method.

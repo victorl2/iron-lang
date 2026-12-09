@@ -11,7 +11,7 @@ var hooks: [func() -> Int] = []
 //iron:borrow
 func install() {
     val x = P(1)
-    val p = &x
+    val p: *P = x
     hooks.push(func() -> Int {
         return p.hp
     })

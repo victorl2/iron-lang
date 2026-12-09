@@ -2,7 +2,7 @@
 UNCK-06 (E0295) diagnostics surface through publishDiagnostics.
 
 NOT a Wave 0 RED gate — by the time this fixture runs, Plans 25-01/02 have
-already committed IRON_ERR_PTR_REGIME_MISMATCH=289, IRON_ERR_PTR_AMP_NOT_UNCHECKED=294,
+already committed IRON_ERR_PTR_REGIME_MISMATCH=289, IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294,
 and IRON_ERR_PTR_ARITH_CHECKED=295. This smoke test is a regression anchor
 verifying the CORE-22 facade still flows the new PTR + UNCK codes through
 publishDiagnostics, locking in the "zero LSP code change required for new
@@ -13,7 +13,7 @@ Three scenarios:
   triggering IRON_ERR_PTR_REGIME_MISMATCH=289. Confirms code 289 surfaces via
   publishDiagnostics with the spec-locked message substring "regime" or "unchecked".
 - PTR-05 amp to unchecked: uses `&local_point` assigned to a `*unchecked Point`
-  slot, triggering IRON_ERR_PTR_AMP_NOT_UNCHECKED=294. Confirms code 294 surfaces
+  slot, triggering IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294. Confirms code 294 surfaces
   with substring "unchecked" or "Box.unwrap".
 - UNCK-06 pointer arithmetic on checked pointer: calls `Ptr.offset(p, 1)` where
   p is `*Point` (checked regime), triggering IRON_ERR_PTR_ARITH_CHECKED=295.
@@ -46,14 +46,14 @@ _CROSS_REGIME_ASSIGN_SOURCE = (
     "}\n"
     "func main() {\n"
     "    var p: Point = Point()\n"
-    "    val checked_ptr: *Point = &p\n"
+    "    val checked_ptr: *Point = p\n"
     "    val raw_ptr: *unchecked Point = checked_ptr\n"
     "}\n"
 )
 
 # PTR-05 trigger: `&` cannot produce *unchecked T.
 # Tries to assign &local_point to a *unchecked Point slot.
-# Triggers IRON_ERR_PTR_AMP_NOT_UNCHECKED=294 from src/analyzer/typecheck.c
+# Triggers IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294 from src/analyzer/typecheck.c
 # val/var-decl arm when RHS is & expression and LHS type has is_unchecked=true.
 # §4.3: only Box.unwrap() can produce *unchecked T; `&` is not a valid source.
 _AMP_PRODUCES_UNCHECKED_SOURCE = (
@@ -63,7 +63,7 @@ _AMP_PRODUCES_UNCHECKED_SOURCE = (
     "}\n"
     "func main() {\n"
     "    var local_point: Point = Point()\n"
-    "    val raw_ptr: *unchecked Point = &local_point\n"
+    "    val raw_ptr: *unchecked Point = local_point\n"
     "}\n"
 )
 
@@ -80,7 +80,7 @@ _PTR_ARITH_CHECKED_SOURCE = (
     "}\n"
     "func main() {\n"
     "    var p: Point = Point()\n"
-    "    val checked: *Point = &p\n"
+    "    val checked: *Point = p\n"
     "    val offset_ptr = Ptr.offset(checked, 1)\n"
     "}\n"
 )
@@ -153,7 +153,7 @@ async def test_cross_regime_assign_publishes(client, tmp_path):
 async def test_amp_produces_unchecked_publishes(client, tmp_path):
     """End-to-end PTR-05 -> publishDiagnostics regression-anchor smoke.
 
-    Verifies IRON_ERR_PTR_AMP_NOT_UNCHECKED=294 surfaces through the CORE-22
+    Verifies IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294 surfaces through the CORE-22
     facade. Locks the & rejection at val/var-decl when LHS type is *unchecked T
     (§4.3: only Box.unwrap() or RawPtr (Phase 33) can produce *unchecked T;
     `&` is forbidden as a source of unchecked pointers).
@@ -180,7 +180,7 @@ async def test_amp_produces_unchecked_publishes(client, tmp_path):
     )
     matching = [d for d in diags if _matches_code(d.code, "294")]
     assert matching, (
-        f"expected diagnostic code 294 (IRON_ERR_PTR_AMP_NOT_UNCHECKED), "
+        f"expected diagnostic code 294 (IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED), "
         f"got {[d.code for d in diags]!r}"
     )
     messages = [d.message for d in matching]

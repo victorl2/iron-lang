@@ -722,10 +722,8 @@ language_definition.md:587-590 mutable-reference contract.
    because the inliner absorbed it.
 3. **var-param mutable-reference ABI implemented per spec** (the fixture's
    pass-by-value pin was the defunct design): `param_is_var` arrays on
-   HIR/LIR funcs; callee copy-in alloca + IDENT reads via LOAD + write-back
-   before every RETURN (after defers) + SET_FIELD/INDEX in place; caller
-   passes `&alloca` (new `args_by_addr`); optimizer guards (no store-fwd
-   through copy-in, inliner skips var-param callees). Also fixed the read
+   HIR/LIR functions record which arguments refer to caller storage. Reads and
+   writes use that storage for the duration of the call. Also fixed the read
    bug (params interpolated empty — INTERP arm used a raw value_table lookup).
    boundary_param_var re-pinned to spec (`inside: 11 / outside: 11`).
    Regression caught+fixed in verification: test_composite game loop

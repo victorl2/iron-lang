@@ -24,7 +24,7 @@ func show_plain(xs: [P]) {
     println("")
 }
 func observe(p: *P) -> Int { return p.x }
-func edit(p: *var P) { p.x += 10 }
+func edit(var p: P) { p.x += 10 }
 func observe_i(p: *Int) -> String { return "{p}" }
 func byval(p: P) -> Int { return p.x }
 func byvar(var p: P) { p.x += 3 }
@@ -47,9 +47,9 @@ func count[T](xs: [T]) -> Int { var n = 0
     return n }
 func main() {
     var ps = make(4)
-    println("{observe(&ps[1])} {byval(ps[2])}")
-    edit(&ps[1])
-    println("{observe_i(&ps[2].x)}")
+    println("{observe(ps[1])} {byval(ps[2])}")
+    edit(ps[1])
+    println("{observe_i(ps[2].x)}")
     ps[0].bump(5)
     show(ps)
     grow(ps, 50)
@@ -80,13 +80,13 @@ func main() {
     var still: [P] = [P(7), P(8)]
     still[0].bump(1)
     still[1].x += 2
-    edit(&still[1])
-    println("{still[0].x} {still[1].x} {observe(&still[1])} {still[0].total()}")
+    edit(still[1])
+    println("{still[0].x} {still[1].x} {observe(still[1])} {still[0].total()}")
     var cols: [P, layout: soa] = [P(7), P(8)]
     cols[0].bump(1)
     cols[1].x += 2
-    edit(&cols[1])
-    println("{cols[0].x} {cols[1].x} {observe(&cols[1])} {cols[0].total()}")
+    edit(cols[1])
+    println("{cols[0].x} {cols[1].x} {observe(cols[1])} {cols[0].total()}")
     val frozen: [P, layout: soa] = [P(1), P(2), P(3)]
-    println("{frozen[2].x} {frozen[1].total()} {observe(&frozen[0])} {frozen[0..2].len()}")
+    println("{frozen[2].x} {frozen[1].total()} {observe(frozen[0])} {frozen[0..2].len()}")
 }

@@ -9,5 +9,5 @@ func f(p: *Int, r: shared [Int]) -> String {
 
 func main() {
     val r: shared [Int] = shared [1, 2, 3]
-    println("{f(&r[0], r)}")
+    println("{f(r[0], r)}")
 }

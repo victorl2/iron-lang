@@ -13,7 +13,7 @@ val inbox = Channel[*P](4)
 //iron:borrow
 func feed() {
     val x = P(3)
-    inbox.send(&x)
+    inbox.send(x)
 }
 
 func main() {

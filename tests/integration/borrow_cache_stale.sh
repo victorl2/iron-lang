@@ -31,7 +31,7 @@ interface Src {
 object Fresh impl Src {
     val own: P
     func get(p: *P) -> *P {
-        return &self.own
+        return self.own
     }
 }
 
@@ -44,10 +44,10 @@ object Keep $1{
 
 func use(var s: Src) -> Int {
     val base = P(1)
-    var q: *P = &base
+    var q: *P = base
     if base.hp > 0 {
         val t = P(5)
-        q = s.get(&t)
+        q = s.get(t)
     }
     return q.hp
 }

@@ -15,7 +15,7 @@ object V {
 func main() {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    val v = V(&h)
+    val v = V(h)
     println("live {v.p.hp}")
     a.reset()
     println("{v.p.hp}")

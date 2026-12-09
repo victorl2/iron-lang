@@ -1,0 +1,9 @@
+object Cell { val n: Int }
+//iron:noborrow
+func cell(box: Box[Cell]) -> *unchecked Cell { return box.unwrap() }
+//iron:borrow
+func read(box: Box[Cell]) -> Int {
+    val p = cell(box)
+    return p.n
+}
+func main() {}

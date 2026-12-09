@@ -22,7 +22,7 @@ object H {
 
 func main() {
     var h = H(shared P(3))
-    val v = V(&h.r.hp)
+    val v = V(h.r.hp)
     println("live {v.p}")
     h.r = shared P(9)
     println("{v.p}")

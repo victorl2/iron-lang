@@ -1,5 +1,5 @@
 """Pointer edge cases (manual 6.2, 6.4, 6.5): checked pointers as object
-fields (`*T`, `*var T`, `?*T`, #469) written and read through, passed in
+fields (`*T`, `*T`, `?*T`, #469) written and read through, passed in
 objects to functions and returned in them; pointers handed down chains of
 calls whose frames take addresses of their own locals, recursion with a
 pointer parameter, closures capturing a pointer and called inside its
@@ -25,10 +25,14 @@ object View {
     val p: *P
 }
 
+object MutablePoint { var point: P
+    init(point: P) { self.point = point }
+}
+
 object Editor {
-    val p: *var P
+    val owner: shared MutablePoint
     func hit(n: Int) {
-        self.p.hp -= n
+        self.owner.point.hp -= n
     }
 }
 
@@ -43,7 +47,7 @@ func read_view(v: View) -> Int {
     return v.p.hp
 }
 
-func heal(p: *var P, n: Int) {
+func heal(var p: P, n: Int) {
     p.hp += n
 }
 
@@ -59,20 +63,20 @@ func wrap(p: *P) -> View {
     return View(p)
 }
 
-func own_frame(p: *var P, n: Int) -> Int {
+func own_frame(var p: P, n: Int) -> Int {
     var mine = P(n)
-    val q = &mine
-    heal(q, 1)
+    val q: *P = mine
+    heal(mine, 1)
     p.hp += q.hp
     return q.hp
 }
 
-func depth(p: *var P, k: Int) -> Int {
+func depth(var p: P, k: Int) -> Int {
     if k == 0 {
         return p.hp
     }
     var local = P(k)
-    val q = &local
+    val q: *P = local
     p.hp += 1
     return depth(p, k - 1) + q.hp
 }
@@ -85,14 +89,13 @@ var G = P(100)
 
 func global_view() -> View {
     var tmp = P(1)
-    val t = &tmp
-    heal(t, 1)
-    return View(&G)
+    heal(tmp, 1)
+    return View(G)
 }'''
 
 ESCAPES = '''func esc_closure() -> func() -> Int {
     val local = P(41)
-    val p = &local
+    val p: *P = local
     return func() -> Int {
         return p.hp
     }
@@ -100,12 +103,12 @@ ESCAPES = '''func esc_closure() -> func() -> Int {
 
 func esc_view() -> View {
     val local = P(42)
-    return wrap(&local)
+    return wrap(local)
 }
 
-func esc_editor() -> Editor {
+func esc_method_view() -> View {
     var local = P(43)
-    return Editor(&local)
+    return View(local)
 }'''
 
 
@@ -120,10 +123,12 @@ class PtrEdgeGen(ProbeGen):
         r = self.r
         code, out = [], []
         a, b = r.randint(0, 50), r.randint(0, 50)
-        pa, pb = self.fresh('a'), self.fresh('b')
-        code += [f'var {pa} = P({a})', f'var {pb} = P({b})']
+        pa = self.fresh('a')
+        owner = self.fresh('owner')
+        pb = f'{owner}.point'
+        code += [f'var {pa} = P({a})', f'val {owner} = shared MutablePoint(P({b}))']
         v, e, m = self.fresh('v'), self.fresh('e'), self.fresh('m')
-        code += [f'val {v} = View(&{pa})', f'var {e} = Editor(&{pb})']
+        code += [f'val {v} = View({pa})', f'var {e} = Editor({owner})']
         tag = self.fresh('f')
         for _ in range(r.randint(1, 5)):
             k = r.choice(['hit', 'write', 'heal', 'read', 'passview', 'maybe', 'wrap'])
@@ -137,20 +142,20 @@ class PtrEdgeGen(ProbeGen):
                 a = n
             elif k == 'heal':
                 n = r.randint(1, 9)
-                code.append(f'heal(&{pa}, {n})' if r.random() < 0.5 else f'heal({pa}, {n})')
+                code.append(f'heal({pa}, {n})')
                 a += n
             elif k == 'read':
-                code.append(f'println("{tag} {{{v}.p.hp}} {{{e}.p.hp}} {{peek({pb})}}")')
+                code.append(f'println("{tag} {{{v}.p.hp}} {{{e}.owner.point.hp}} {{peek({pb})}}")')
                 out.append(f'{tag} {a} {b} {b}')
             elif k == 'passview':
-                code.append(f'println("{tag}v {{read_view({v})}} {{read_view(View(&{pb}))}}")')
+                code.append(f'println("{tag}v {{read_view({v})}} {{read_view(View({pb}))}}")')
                 out.append(f'{tag}v {a} {b}')
             elif k == 'wrap':
                 w = self.fresh('w')
-                code += [f'val {w} = wrap(&{pb})', f'println("{tag}w {{{w}.p.hp}}")']
+                code += [f'val {w} = wrap({pb})', f'println("{tag}w {{{w}.p.hp}}")']
                 out.append(f'{tag}w {b}')
             else:
-                code += [f'var {m} = Maybe()', f'println("{tag}m {{{m}.p == null}}")', f'{m}.p = &{pa}',
+                code += [f'var {m} = Maybe()', f'println("{tag}m {{{m}.p == null}}")', f'{m}.p = {pa}',
                          f'val {m}q = {m}.p', f'if {m}q != null {{', f'    println("{tag}m {{{m}q.hp}}")', '}']
                 out += [f'{tag}m true', f'{tag}m {a}']
                 m = self.fresh('m')
@@ -166,18 +171,18 @@ class PtrEdgeGen(ProbeGen):
         pa = self.fresh('a')
         code.append(f'var {pa} = P({a})')
         q = self.fresh('q')
-        code.append(f'val {q} = &{pa}')
+        code.append(f'val {q}: *P = {pa}')
         tag = self.fresh('d')
         for _ in range(r.randint(1, 4)):
             k = r.choice(['own', 'depth', 'peek', 'closure', 'callee'])
             if k == 'own':
                 n = r.randint(0, 9)
-                code.append(f'println("{tag}o {{own_frame(&{pa}, {n})}} {{{q}.hp}}")')
+                code.append(f'println("{tag}o {{own_frame({pa}, {n})}} {{{q}.hp}}")')
                 a += n + 1
                 out.append(f'{tag}o {n + 1} {a}')
             elif k == 'depth':
                 kk = r.randint(0, 6)
-                code.append(f'val {tag}r = depth(&{pa}, {kk})')
+                code.append(f'val {tag}r = depth({pa}, {kk})')
                 code.append(f'println("{tag}r {{{tag}r}} {{{q}.hp}}")')
                 a += kk
                 out.append(f'{tag}r {a + kk * (kk + 1) // 2} {a}')
@@ -201,10 +206,10 @@ class PtrEdgeGen(ProbeGen):
         v = r.randint(0, 50)
         tag = self.fresh('hp')
         code = [f'var {h} = heap P({v})', f'defer free {h}',
-                f'println("{tag} {{peek_int(&{h}.hp)}} {{peek(&{h})}}")']
+                f'println("{tag} {{peek_int({h}.hp)}} {{peek({h})}}")']
         out = [f'{tag} {v} {v}']
         n = r.randint(1, 9)
-        code += [f'heal(&{h}, {n})', f'println("{tag}b {{peek_int(&{h}.hp)}}")']
+        code += [f'heal({h}, {n})', f'println("{tag}b {{peek_int({h}.hp)}}")']
         out.append(f'{tag}b {v + n}')
         return Probe(code, out)
 
@@ -212,8 +217,8 @@ class PtrEdgeGen(ProbeGen):
         tag = self.fresh('g')
         n = self.r.randint(1, 9)
         w = self.fresh('gv')
-        code = [f'val {w} = global_view()', f'heal(&G, {n})', f'println("{tag} {{{w}.p.hp}}")',
-                f'heal(&G, 0 - {n})']
+        code = [f'val {w} = global_view()', f'heal(G, {n})', f'println("{tag} {{{w}.p.hp}}")',
+                f'heal(G, 0 - {n})']
         return Probe(code, [f'{tag} {100 + n}'])
 
     def p_raw(self):
@@ -242,7 +247,7 @@ class PtrEdgeGen(ProbeGen):
             b = self.fresh('bx')
             v = r.randint(0, 50)
             off = r.randint(-5, 9)
-            code += [f'val {b} = Box(P({v}))', f'val {b}u: *var unchecked P = {b}.unwrap()',
+            code += [f'val {b} = Box(P({v}))', f'val {b}u: *unchecked P = {b}.unwrap()',
                      f'{b}u.hp += 1', f'val {b}o = Ptr.offset({b}u, {off})' if off >= 0 else
                      f'val {b}o = Ptr.offset({b}u, 0 - {-off})',
                      f'println("{tag} {{Ptr.diff({b}o, {b}u)}} {{Ptr.diff({b}u, {b}o)}} {{{b}u.hp}}")',
@@ -254,20 +259,20 @@ class PtrEdgeGen(ProbeGen):
     def p_dangling(self):
         self.need('escapes', ESCAPES)
         tag = self.fresh('x')
-        k = self.r.choice(['closure', 'view', 'editor'])
+        k = self.r.choice(['closure', 'view', 'method'])
         code = [f'println("{tag} before")']
         if k == 'closure':
             code += [f'val {tag}f = esc_closure()', f'println("{{{tag}f()}}")']
         elif k == 'view':
             code += [f'val {tag}v = esc_view()', f'println("{{{tag}v.p.hp}}")']
         else:
-            code += [f'var {tag}e = esc_editor()', f'{tag}e.hit(1)', f'println("done")']
+            code += [f'val {tag}e = esc_method_view()', f'println("{{read_view({tag}e)}}")']
         return Probe(code, [f'{tag} before'], panic='dangling stack pointer to frame')
 
     def p_stale_heap(self):
         tag = self.fresh('s')
         h = self.fresh('h')
-        return Probe([f'val {h} = heap P(5)', f'val {h}p: *P = &{h}', f'println("{tag} {{{h}p.hp}}")',
+        return Probe([f'val {h} = heap P(5)', f'val {h}p: *P = {h}', f'println("{tag} {{{h}p.hp}}")',
                       f'free {h}', f'println("{{{h}p.hp}}")'], [f'{tag} 5'],
                      panic='stale pointer dereference')
 

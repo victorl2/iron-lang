@@ -11,7 +11,7 @@ object P {
 
 func main() {
     var h = heap P(7)
-    val p = &h.hp
+    val p: *Int = h.hp
     println("live {p}")
     free h
     println("{p}")

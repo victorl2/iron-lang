@@ -2,7 +2,7 @@
 -- @req: PARM-02, IFACE-MUT
 -- extends-spec: a `var <Interface>` parameter behaves like any other `var` parameter: the
 -- callee's mutating calls write through to the caller's binding, whether the caller passed
--- a concrete `var` binding (wrapped at the boundary, payload written back on return) or a
+-- a concrete `var` binding (accessed through an interface descriptor) or a
 -- `var` binding of the interface type (passed by address directly).
 
 interface Game {

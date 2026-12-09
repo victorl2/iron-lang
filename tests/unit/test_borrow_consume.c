@@ -522,9 +522,9 @@ static const char *INDEX_SRC =
     "func field_address_taken() -> Bool {\n"         /* 88 */
     "    val jobs = [start(), start()]\n"
     "    var pos = Pos(0)\n"
-    "    val p = &pos\n"
+    "    val p: *Pos = pos\n"
     "    val a = await jobs[pos.at]\n"
-    "    p.at = 1\n"
+    "    pos.at = p.at + 1\n"
     "    return peek(jobs[pos.at])\n"
     "}\n"
     "func field_plus_literal() -> Bool {\n"          /* 96 */

@@ -11,20 +11,20 @@ func clear_slot() {
     var slot = Slot()
     {
         val x = 1
-        slot.p = &x
+        slot.p = x
         slot.p = null
     }
     println("{slot.p == null}")
 }
 
-func set_pointer(slot: *var Slot, p: *Int) { slot.p = p }
+func set_pointer(var slot: Slot, p: *Int) { slot.p = p }
 val forever = 4
 func replace_through_helper() {
     var slot = Slot()
     {
         val x = 1
-        set_pointer(&slot, &x)
-        set_pointer(&slot, &forever)
+        set_pointer(slot, x)
+        set_pointer(slot, forever)
     }
     println("{slot.p != null}")
 }
@@ -54,10 +54,10 @@ object Envelope {
 }
 
 func read_nested_sibling() {
-    var envelope = Envelope(Pair(&permanent, &permanent))
+    var envelope = Envelope(Pair(permanent, permanent))
     {
         val local = Item(3)
-        envelope.pair = Pair(&local, &permanent)
+        envelope.pair = Pair(local, permanent)
     }
     println("{envelope.pair.stable.n}")
 }
@@ -66,14 +66,14 @@ func main() {
     replace_through_helper()
     read_nested_sibling()
     val x = Item(2)
-    val pair = Pair(&x, &permanent)
+    val pair = Pair(x, permanent)
     clear_slot()
     saved = pair.stable
     val other = pair
     saved = other.stable
-    val explicit = Explicit(&x, &permanent)
+    val explicit = Explicit(x, permanent)
     saved = explicit.stable
-    var mixed: [*Item] = [&x, &permanent]
+    var mixed: [*Item] = [x, permanent]
     saved = mixed.pop()
     val last = saved
     if last != null { println("{last.n}") }

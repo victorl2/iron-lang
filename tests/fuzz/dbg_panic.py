@@ -15,7 +15,7 @@ HEADER = '''object P {
 
 func esc_closure() -> func() -> Int {
     val local = P(41)
-    val p = &local
+    val p: *P = local
     return func() -> Int {
         return p.hp
     }
@@ -85,7 +85,7 @@ class PanicProgram:
             return l, "shift by a negative count", None
         if kind == "stale":
             e(ind + "val h = heap P(5)")
-            e(ind + "val hp: *P = &h")
+            e(ind + "val hp: *P = h")
             e(ind + "free h")
             return e(ind + "val z = hp.hp"), "stale pointer dereference", None
         if kind == "dangling":

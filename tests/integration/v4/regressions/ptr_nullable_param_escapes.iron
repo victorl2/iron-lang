@@ -16,13 +16,13 @@ object Hub {
     }
 }
 
-func keep(h: *var Hub, p: ?*P) {
+func keep(var h: Hub, p: ?*P) {
     h.p = p
 }
 
-func g(h: *var Hub) {
+func g(var h: Hub) {
     val x = P(5)
-    keep(h, &x)
+    keep(h, x)
 }
 
 func clobber() -> Int {
@@ -33,7 +33,7 @@ func clobber() -> Int {
 
 func main() {
     var hub = Hub()
-    g(&hub)
+    g(hub)
     println("{clobber()}")
     val q = hub.p
     if q != null {

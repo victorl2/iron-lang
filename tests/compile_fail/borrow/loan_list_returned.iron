@@ -10,7 +10,7 @@ object P {
 func mk() -> [*P] {
     val x = P(5)
     var out: [*P] = []
-    out.push(&x)
+    out.push(x)
     return out
 }
 

@@ -29,7 +29,7 @@ object Guard {
 }
 func f(g: Guard) {
     var c = Cnt(4)
-    g.s.c = &c
+    g.s.c = c
 }
 func main() {
     f(Guard(shared Slot()))

@@ -1,0 +1,27 @@
+interface Value {
+    func inc()
+    readonly func get() -> Int
+}
+object A impl Value {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func inc() { self.n += 1 }
+    readonly func get() -> Int { return self.n }
+}
+object B impl Value {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func inc() { self.n += 2 }
+    readonly func get() -> Int { return self.n }
+}
+func bump(var a: Value, second: *Value) {
+    a.inc()
+    println("{second.get()}")
+    a = B(12)
+    println("{second.get()}")
+}
+func main() {
+    var xs: [Value] = [A(2), B(3)]
+    bump(xs[0], xs[0])
+    println("{xs[0].get()}")
+}

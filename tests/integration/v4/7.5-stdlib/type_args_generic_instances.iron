@@ -28,7 +28,7 @@ func main() {
     val r = relay(n)
     val w = relay(n.weak())
     var p = Node(5)
-    val q = relay(&p)
+    val q = relay(p)
     println("{r.id} {q.id}")
-    println("{store("a", twice)} {store("b", n)} {store("c", n.weak())} {store("d", &p)}")
+    println("{store("a", twice)} {store("b", n)} {store("c", n.weak())} {store("d", p)}")
 }

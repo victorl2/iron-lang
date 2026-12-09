@@ -4,8 +4,8 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
@@ -60,7 +60,7 @@ func manual() {
     val outer = 7
     {
         val inner = 8
-        slot.p = &outer
+        slot.p = outer
         println("inner {inner}")
     }
     val q = slot.p
@@ -75,13 +75,13 @@ func retargeted() -> Int {
     var cur: ?*P = null
     for i in range(3) {
         val item = P(i)
-        cur = &item
+        cur = item
         if cur != null {
             total += cur.hp
         }
     }
     val last = P(9)
-    cur = &last
+    cur = last
     if cur != null {
         total += cur.hp
     }
@@ -93,7 +93,7 @@ func refilled() -> Int {
     var slot = Slot()
     for i in range(3) {
         val n = i
-        slot.p = &n
+        slot.p = n
         slot.uses += 1
     }
     slot.p = null
@@ -105,7 +105,7 @@ func forgotten() -> Int {
     var slot = Slot()
     {
         val n = 3
-        slot.p = &n
+        slot.p = n
         slot.uses += 1
     }
     return slot.uses
@@ -113,7 +113,7 @@ func forgotten() -> Int {
 
 func freed_after_last_use() -> Int {
     var h = heap P(7)
-    val v = Holder(&h)
+    val v = Holder(h)
     val hp = v.p.hp
     free h
     return hp
@@ -122,7 +122,7 @@ func freed_after_last_use() -> Int {
 func deferred_free() -> Int {
     var h = heap P(7)
     defer free h
-    val p = &h
+    val p: *P = h
     return p.hp
 }
 
@@ -145,7 +145,7 @@ func arena_per_frame() -> Int {
     for i in range(3) {
         in frame {
             val p = heap Pt(i, i)
-            val ptr = &p
+            val ptr: *Pt = p
             total += ptr.x
         }
         frame.reset()
@@ -157,14 +157,14 @@ func arena_per_frame() -> Int {
 func guarded() {
     val target = P(4)
     var g = Guard()
-    g.p = &target
+    g.p = target
 }
 
 func closure_in_block() -> Int {
     var total = 0
     {
         val x = P(5)
-        val p = &x
+        val p: *P = x
         val read = func() -> Int { return p.hp }
         total = read()
     }
@@ -177,7 +177,7 @@ func of_param(p: *P) -> *P {
 }
 
 func of_global() -> *P {
-    val g = &shared_
+    val g: *P = shared_
     return g
 }
 

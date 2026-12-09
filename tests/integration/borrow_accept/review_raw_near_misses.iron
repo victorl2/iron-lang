@@ -6,5 +6,5 @@ object Wrapper { val packet: Packet }
 func read(w: Wrapper) -> Int { return w.packet.data.n }
 func main() {
     val n = Item(7)
-    println("{read(Wrapper(Packet(&n)))}")
+    println("{read(Wrapper(Packet(n)))}")
 }

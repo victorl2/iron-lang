@@ -18,25 +18,6 @@ func f(p: *Int) { }
     body: (block)))
 
 ==========
-pointer type mutable var
-==========
-
-func f(p: *var Int) { }
-
----
-
-(source_file
-  (func_declaration
-    name: (identifier)
-    parameters: (parameter_list
-      (parameter
-        name: (identifier)
-        type: (pointer_type
-          (type_identifier
-            (identifier)))))
-    body: (block)))
-
-==========
 pointer type unchecked
 ==========
 
@@ -56,10 +37,10 @@ func f(p: *unchecked Int) { }
     body: (block)))
 
 ==========
-pointer type nullable var unchecked full stack
+pointer type nullable unchecked
 ==========
 
-func f(p: ?*var unchecked Int) { }
+func f(p: ?*unchecked Int) { }
 
 ---
 

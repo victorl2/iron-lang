@@ -17,7 +17,7 @@ func inside_block() -> Int {
             x = P(6)
         }
         f()
-        val q = &x
+        val q: *P = x
         n = q.hp
     }
     return n
@@ -32,7 +32,7 @@ func kept_past_block() -> Int {
             x = P(8)
         }
         keep = Keep(f)
-        q = &x
+        q = x
     }
     keep.run()
     if q != null {
@@ -43,15 +43,15 @@ func kept_past_block() -> Int {
 
 func replaced_before_use() -> Int {
     val outer = P(9)
-    var q: *P = &outer
+    var q: *P = outer
     {
         var x = P(1)
         val f = func() {
             x = P(2)
         }
         f()
-        q = &x
-        q = &outer
+        q = x
+        q = outer
     }
     return q.hp
 }

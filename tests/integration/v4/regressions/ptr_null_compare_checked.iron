@@ -27,5 +27,5 @@ func chk(p: *P, q: ?*P) -> Int {
 
 func main() {
     val x = P(1)
-    println("{chk(&x, &x)} {chk(&x, null)}")
+    println("{chk(x, x)} {chk(x, null)}")
 }

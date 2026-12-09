@@ -10,5 +10,5 @@ object Values {
 
 func main() {
     var values = Values()
-    values.grow(&values.items[0])
+    values.grow(values.items[0])
 }

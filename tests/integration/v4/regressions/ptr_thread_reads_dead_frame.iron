@@ -14,7 +14,7 @@ object V {
 }
 func start() {
     val x = P(10)
-    val v = V(&x)
+    val v = V(x)
     spawn("t") {
         Time.sleep(100)
         println("{v.p.hp}")

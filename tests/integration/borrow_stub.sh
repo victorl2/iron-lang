@@ -180,22 +180,22 @@ cat > good.iron <<'IRON'
 func main() {
     val base = P(1)
     val other = P(9)
-    val best = stronger(&base, &other)
+    val best = stronger(base, other)
     var slot = Slot()
-    slot.set(&base)
+    slot.set(base)
     var xs: [Int] = [1]
     grow(xs, 2)
-    println("{best.hp} {slot.hp()} {trusted(total(&base, &other))} {xs.len()}")
+    println("{best.hp} {slot.hp()} {trusted(total(base, other))} {xs.len()}")
 }
 IRON
 cat > result.iron <<'IRON'
 //iron:borrow
 func main() {
     val base = P(1)
-    var best: *P = &base
+    var best: *P = base
     {
         val challenger = P(9)
-        best = stronger(&base, &challenger)
+        best = stronger(base, challenger)
     }
     println("{best.hp}")
 }
@@ -206,7 +206,7 @@ func main() {
     var slot = Slot()
     {
         val inner = P(8)
-        slot.set(&inner)
+        slot.set(inner)
     }
     println("{slot.hp()}")
 }
@@ -265,7 +265,7 @@ cat > closure.iron <<'IRON'
 func main() {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    println("{each(&h, func() { a.reset() })}")
+    println("{each(h, func() { a.reset() })}")
 }
 IRON
 pack lib/target/shapes.iron-stub closure.iron
@@ -306,7 +306,7 @@ cat > strict_ok.iron <<'IRON'
 func main() {
     val base = P(1)
     val other = P(9)
-    println("{stronger(&base, &other).hp} {trusted(total(&base, &other))}")
+    println("{stronger(base, other).hp} {trusted(total(base, other))}")
 }
 IRON
 cat > strict_unverified.iron <<'IRON'
@@ -517,7 +517,7 @@ object Holder {
 //iron:borrow
 func main() {
     var h = $1(shared Wrap(Q(3)))
-    val v = Holder(&h.r.inner)
+    val v = Holder(h.r.inner)
     h.r = shared Wrap(Q(9))
     println("{v.p.hp} {kept()}")
 }

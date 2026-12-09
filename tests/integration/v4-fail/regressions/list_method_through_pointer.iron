@@ -10,6 +10,6 @@ object Bag {
 
 func main() {
     var b = Bag()
-    val q = &b.xs
+    val q: *[Int] = b.xs
     println("{q.len()}")
 }

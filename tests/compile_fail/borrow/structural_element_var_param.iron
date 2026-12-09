@@ -1,5 +1,4 @@
--- B3: an element passed to a `var` parameter is written back when the call
--- returns, so it is borrowed for the call.
+-- B3: an element passed by reference is borrowed for the entire call.
 func touch(var x: Int, f: func()) {
     f()
     x += 1

@@ -9,7 +9,7 @@ func main() {
     val arena = Arena(4096)
     val mark = arena.save()
     val item = heap(in: arena) Item(7)
-    val p: *Item = &item
+    val p: *Item = item
     arena.restore(mark)
     println("{p.id}")
 }

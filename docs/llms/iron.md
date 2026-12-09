@@ -413,22 +413,21 @@ func main() {
 
 ### Pointers
 
-`&x` gives a checked pointer (`*T`, or `*var T` for a `var`); `?*T` may be
-`null`. Read and write fields through it with `p.field`, call methods with
-`p.m()`; there is no `*p`. Passing a binding to a `*T` parameter takes its
-address automatically. A pointer is valid while what it points at lives:
+A place supplies its address whenever a checked pointer `*T` or `?*T` is
+expected. Read fields through `p.field` and call readonly methods with
+`p.m()`. For mutation during a call use `var p: T`. A stored mutable
+reference requires `shared T`. A pointer is valid while what it points at lives:
 a local until the end of its block (a loop body is a new block every
 iteration), a `heap` value until `free`, an arena value until the arena is
 reset or restored past it, a `shared` object while a handle exists, a list
-element only during the call it is passed to (`f(&xs[i])`; `val p =
-&xs[i]` is E0330, and changing the list during that call aborts). Every
+element only during the call it is passed to (`f(xs[i])`; `val p: *Int = xs[i]` is E0330, and changing the list during that call aborts). Every
 dereference is checked at run time; a dead pointer aborts the program
 ("dangling stack pointer to frame", "stale pointer dereference"). Keep
 pointers short-lived: pass them down to calls, or store a value or an
 `shared` handle instead of a pointer to a local. Locals die in reverse order
 of declaration, so a `drop` block may read a pointer to a local declared
 before its value, not after. A list or `Map` cannot be used through a
-pointer to it (E0220): go through a field (`p.items.push(x)`). A `for`
+pointer to it (E0220): go through a field (`p.items.len()`). A `for`
 loop body must not add to or remove from the list it iterates (E0346).
 
 ```iron
@@ -439,7 +438,7 @@ object Player {
     }
 }
 
-func heal(p: *var Player, n: Int) {
+func heal(var p: Player, n: Int) {
     p.hp += n
 }
 
@@ -449,9 +448,9 @@ func total(p: *Int, q: *Int) -> String {
 
 func main() {
     var hero = Player(10)
-    heal(&hero, 5)
+    heal(hero, 5)
     var scores = [3, 4]
-    println(total(&scores[0], &scores[1]))
+    println(total(scores[0], scores[1]))
     println("hp={hero.hp}")
 }
 ```
@@ -600,7 +599,7 @@ func main() {
 `import mysql` talks to MySQL and MariaDB. Connections, statements and
 results are `nocopy` and released when their binding ends; bind them with
 `var` to call the methods that talk to the server, and pass a connection to
-a function as `*var MysqlConn`. Use `exec` with `?` placeholders and
+a function as `*MysqlConn`. Use `exec` with `?` placeholders and
 `MysqlValue` parameters for anything from outside the program. Every
 operation returns a `MysqlError` (in the `error` field of a connection or
 result), so a failure is a value to check:
