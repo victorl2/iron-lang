@@ -1,0 +1,43 @@
+-- @expect-panic: stale pointer dereference
+-- Manual 6.4, 6.9.5: a callee that assigns its `var` parameter releases the
+-- `shared` object the caller's handle held, and a pointer into that object
+-- kept by the caller is stale. The run-time check catches the read; the
+-- borrow checker does not follow a handle released by a callee through a
+-- `var` parameter (docs/dev/BORROW-CHECK.md, "Not followed", B1), so `main`
+-- is stamped verified. Found by the borrow area of prog_fuzz.py.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object Hub {
+    var p: ?*Cell
+    init() {
+        self.p = null
+    }
+    func set(q: *Cell) {
+        self.p = q
+    }
+    func get() -> Int {
+        val q = self.p
+        if q != null {
+            return q.v
+        }
+        return -1
+    }
+}
+
+func release(var s: shared Pair) {
+    s = shared Pair(Cell(0))
+}
+
+func main() {
+    var h = Hub()
+    var s = shared Pair(Cell(42))
+    h.set(s.c)
+    release(s)
+    println("{h.get()}")
+}

@@ -1,0 +1,36 @@
+-- B3: a named function handed to a callee during a loop over a global list
+-- changes another global list, or is handed to a callee that never calls
+-- it; and the iterated list is changed by it once the loop is over.
+object Cell {
+    val v: Int
+}
+
+var cells: [Cell] = [Cell(1), Cell(2), Cell(3)]
+var log: [Cell] = []
+
+func apply(f: func()) {
+    f()
+}
+
+func ignore(f: func()) {
+    println("ignored")
+}
+
+func note() {
+    log.push(Cell(log.len()))
+}
+
+func wipe() {
+    cells.clear()
+}
+
+func main() {
+    for x in cells {
+        apply(note)
+        if x.v == 2 {
+            ignore(wipe)
+        }
+    }
+    apply(wipe)
+    println("{cells.len()} {log.len()}")
+}

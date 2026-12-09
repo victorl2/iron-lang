@@ -1226,10 +1226,52 @@ static void aw_foreign_code_ran(ConcurrencyCtx *ctx, AwaitState *s) {
         aw_root_disturbed(ctx, s, ctx->aw_call_roots[k]);
 }
 
+/* The awaits and takes written in a lambda. */
+typedef struct {
+    Iron_Visitor base;
+    Iron_Node  **found;   /* the AWAIT and take() nodes (stb_ds) */
+    Iron_Node  **decls;   /* the bindings declared in it (stb_ds) */
+} AwLambdaScan;
+
+static bool aw_lambda_visit(Iron_Visitor *v, Iron_Node *node) {
+    AwLambdaScan *sc = (AwLambdaScan *)v;
+    if (node->kind == IRON_NODE_SPAWN) return false;   /* a task of its own */
+    if (node->kind == IRON_NODE_VAL_DECL || node->kind == IRON_NODE_VAR_DECL ||
+        node->kind == IRON_NODE_PARAM)
+        arrput(sc->decls, node);
+    if (node->kind == IRON_NODE_AWAIT ||
+        (node->kind == IRON_NODE_METHOD_CALL && ((Iron_MethodCallExpr *)node)->is_task_take))
+        arrput(sc->found, node);
+    return true;
+}
+
 static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                     AwaitReported **reported) {
     if (!n || s->dead) return;
     switch ((int)n->kind) {
+        case IRON_NODE_LAMBDA: {
+            /* The lambda may run at any time from here on, once or more:
+             * a handle it awaits or takes may be gone from now on, and one
+             * gone already is gone when it runs. */
+            AwLambdaScan sc;
+            memset(&sc, 0, sizeof(sc));
+            sc.base.visit_node = aw_lambda_visit;
+            iron_ast_walk(n, &sc.base);
+            for (ptrdiff_t i = 0; i < arrlen(sc.found); i++) {
+                Iron_Node *x = sc.found[i];
+                Iron_Node *h = x->kind == IRON_NODE_AWAIT ? ((Iron_AwaitExpr *)x)->handle
+                                                          : ((Iron_MethodCallExpr *)x)->object;
+                /* A handle of the lambda's own is its own to follow. */
+                Iron_Ident *root = expr_root_ident(h);
+                const Iron_Node *d = root && root->resolved_sym ? root->resolved_sym->decl_node : NULL;
+                bool own = !d;
+                for (ptrdiff_t j = 0; !own && j < arrlen(sc.decls); j++) own = sc.decls[j] == d;
+                if (!own) aw_consume(ctx, h, x, s, reported);
+            }
+            arrfree(sc.found);
+            arrfree(sc.decls);
+            break;
+        }
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)n;
             aw_expr(ctx, ae->handle, s, reported);

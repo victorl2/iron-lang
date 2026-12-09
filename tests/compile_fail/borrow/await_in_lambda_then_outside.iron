@@ -1,0 +1,18 @@
+-- E0325: a lambda given to a callee awaits the task; the function awaits
+-- it again afterwards, on a path where the lambda may have run.
+func maybe(n: Int, f: func()) {
+    if n > 2 {
+        f()
+    }
+}
+
+func main() {
+    val t = spawn("t") {
+        return 7
+    }
+    maybe(4, func() {
+        println("{await t}")
+    })
+    val v = await t
+    println("{v}")
+}

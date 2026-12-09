@@ -1,0 +1,25 @@
+-- B3: the loop body hands a named function to a callee that calls it; the
+-- function empties the global list the loop iterates.
+object Cell {
+    val v: Int
+}
+
+var cells: [Cell] = [Cell(1), Cell(2), Cell(3)]
+
+func apply(f: func()) {
+    f()
+}
+
+func wipe() {
+    cells.clear()
+}
+
+//iron:borrow
+func main() {
+    for x in cells {
+        if x.v == 2 {
+            apply(wipe)
+        }
+    }
+    println("{cells.len()}")
+}

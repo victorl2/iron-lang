@@ -203,8 +203,16 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * on them (borrow_cache.c).
  *
  * B3: does `decl` do nothing with its parameter `param` but call it, in
- * its own body (borrow_structural.c)? */
-bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param);
+ * its own body or through a function or method (`table`, may be NULL for
+ * functions only) it hands it to that does the same (borrow_structural.c)? */
+bool iron_borrow_param_only_called(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                   const Iron_Node *param);
+/* Bit j: the function runs a `for` loop over its list parameter params[j]
+ * and calls the function parameter `fparam` in it (borrow_structural.c). */
+uint64_t iron_borrow_param_iterated_during(const Iron_Node *decl, const Iron_Node *fparam);
+/* The method runs a `for` loop over a list field of its receiver and calls
+ * `fparam` in it. */
+bool iron_borrow_param_self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam);
 /* B3 reads the bodies of the functions a call can reach for the lists they
  * change. Starts the table of what was read for one check of a program;
  * call it before the keys are built and before the rule runs. */

@@ -1,0 +1,26 @@
+-- B3: a lambda handed on through two functions during a loop changes a
+-- list the loop does not iterate.
+object Cell {
+    val v: Int
+}
+
+func apply(f: func()) {
+    f()
+}
+
+func apply2(f: func()) {
+    apply(f)
+}
+
+func main() {
+    val xs: [Cell] = [Cell(1), Cell(2), Cell(3)]
+    var ys: [Cell] = [Cell(1)]
+    for x in xs {
+        if x.v == 2 {
+            apply2(func() {
+                ys.clear()
+            })
+        }
+    }
+    println("{xs.len()} {ys.len()}")
+}

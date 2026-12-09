@@ -20,6 +20,8 @@ enum { ABSENT = 1, PRESENT = 2 }; /* at a join a row can contain both bits */
 struct Iron_RcLocals {
     Index *row, *site, *use, *captured, *copied;
     const Iron_Node **owners;
+    /* `h2 = h` between two local handles: the pairs, in order. */
+    const Iron_Node **copies;
     int stride; /* one byte per holder, plus one for an escaped handle */
 };
 
@@ -50,6 +52,13 @@ typedef struct {
     const Iron_Node **closures;
     struct { const Iron_Node *key, *value; } *home;
 } Scan;
+
+/* `h.weak()` on the handle `h`. */
+static bool takes_weak(const Iron_Node *call, const Iron_Node *h) {
+    if (!call || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    return mc->object == h && mc->arg_count == 0 && mc->method && strcmp(mc->method, "weak") == 0;
+}
 
 static const Iron_Node *destination(const Iron_Node *n, const Iron_Node *value) {
     if (!n) return NULL;
@@ -118,12 +127,23 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                              ((const Iron_FieldAccess *)parent)->object == n) ||
                             (parent->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)parent)->object == n)))
             use = ACCESS;
+        else if (takes_weak(parent, n))
+            /* A weak handle keeps nothing alive. A strong handle made from
+             * it later is not counted as a holder: the object may then be
+             * reported released while that handle still keeps it, a
+             * rejection on the safe side. */
+            use = ARGUMENT;
         else if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL) &&
                  iron_loan_rc_local_call(s->summaries, parent, n))
             /* A non-keeping call preserves the handle. Its summary says
              * what it may do, so it cannot establish a payload access. */
             use = ARGUMENT;
-        if (!use || owner) hmput(rc->copied, d, 1);
+        if (owner && local && use == COPY && owner != d) {
+            arrput(rc->copies, d);
+            arrput(rc->copies, owner);
+        } else if (!use || owner) {
+            hmput(rc->copied, d, 1);
+        }
         if (use) hmput(rc->use, (const Iron_Node *)n, use);
         /* A closure can read a cell after a later assignment, even when it
          * held another object at capture. The task under examination may
@@ -151,6 +171,7 @@ static void dispose(void *data) {
     hmfree(rc->site);
     hmfree(rc->captured);
     hmfree(rc->copied);
+    arrfree(rc->copies);
     hmfree(rc->use);
     arrfree(rc->owners);
 }
@@ -200,8 +221,23 @@ static int index_of(Index *map, const Iron_Node *key) {
 }
 
 bool iron_rc_single(Iron_RcLocals *rc, int site) {
-    const Iron_Node *owner = iron_rc_owner(rc, site);
-    return index_of(rc->copied, owner) < 0 && index_of(rc->captured, owner) < 0;
+    /* Every local the handle is copied into, the owner's copies included,
+     * keeps it to itself: the object dies with them. */
+    const Iron_Node **seen = NULL;
+    arrput(seen, iron_rc_owner(rc, site));
+    bool single = true;
+    for (ptrdiff_t i = 0; single && i < arrlen(seen); i++) {
+        const Iron_Node *d = seen[i];
+        if (index_of(rc->copied, d) >= 0 || index_of(rc->captured, d) >= 0) single = false;
+        for (ptrdiff_t e = 0; single && e + 1 < arrlen(rc->copies); e += 2) {
+            if (rc->copies[e] != d) continue;
+            bool known = false;
+            for (ptrdiff_t j = 0; j < arrlen(seen); j++) known |= seen[j] == rc->copies[e + 1];
+            if (!known) arrput(seen, rc->copies[e + 1]);
+        }
+    }
+    arrfree(seen);
+    return single;
 }
 int iron_rc_site(Iron_RcLocals *rc, const Iron_Node *value) {
     return rc ? index_of(rc->site, value) : -1;

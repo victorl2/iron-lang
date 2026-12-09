@@ -1,0 +1,26 @@
+-- B3: the loop body hands a lambda to a function that hands it on to one
+-- that calls it; the lambda empties the list the loop iterates.
+object Cell {
+    val v: Int
+}
+
+func apply(f: func()) {
+    f()
+}
+
+func apply2(f: func()) {
+    apply(f)
+}
+
+//iron:borrow
+func main() {
+    var xs: [Cell] = [Cell(1), Cell(2), Cell(3)]
+    for x in xs {
+        if x.v == 2 {
+            apply2(func() {
+                xs.clear()
+            })
+        }
+    }
+    println("{xs.len()}")
+}

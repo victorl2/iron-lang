@@ -2997,11 +2997,35 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
     }
 }
 
+typedef struct {
+    Iron_Flow       *f;
+    void            *state;
+    const Iron_Node *task;
+} TaskReads;
+
+static bool task_reads_visit(Iron_Visitor *v, Iron_Node *n) {
+    TaskReads *x = (TaskReads *)v->ctx;
+    if (n->kind != IRON_NODE_IDENT) return true;
+    Loans *c = (Loans *)iron_flow_ctx(x->f);
+    int idx = binding_of(c, n);
+    if (idx < 0) return true;
+    const Iron_Node *decl = iron_flow_binding_at(c->table, idx).decl;
+    if (decl && span_within(decl->span, x->task->span)) return true;
+    use(x->f, x->state, idx, n);
+    return true;
+}
+
 static Iron_FlowClosureAction ls_closure(Iron_Flow *f, void *state, Iron_Node *n,
                                          Iron_FlowClosureKind kind) {
     Loans *c = (Loans *)iron_flow_ctx(f);
-    (void)state;
     if (kind == IRON_FLOW_CLOSURE_PARALLEL_FOR) return IRON_FLOW_CLOSURE_INLINE;
+    /* A task may start at once: what its body reads of the function's
+     * locals is read here already, as far as their loans go. */
+    if (kind == IRON_FLOW_CLOSURE_SPAWN && !c->infer && iron_flow_final(f)) {
+        TaskReads x = { f, state, n };
+        Iron_Visitor v = { &x, task_reads_visit, NULL };
+        iron_ast_walk(((Iron_SpawnStmt *)n)->body, &v);
+    }
     /* A lambda written as an argument runs during the call. Any other
      * closure runs at a time this pass does not follow: its body is
      * analyzed on its own, knowing nothing of what it captured. */
@@ -4309,6 +4333,8 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
     t = strip(t);
     if (!t || depth >= 6) return true;
     if (t->kind == IRON_TYPE_PTR || !can_carry(t, depth)) return false;
+    /* A closure is read as a whole: when it runs, by what it captured. */
+    if (t->kind == IRON_TYPE_FUNC) return false;
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem || t->object.elem2)
         return true;
     const Iron_Type *slot = NULL;

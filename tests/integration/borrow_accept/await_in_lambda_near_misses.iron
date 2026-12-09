@@ -1,0 +1,28 @@
+-- E0325: a lambda that awaits one task while the function awaits another;
+-- a lambda that awaits a task of its own, twice run.
+func maybe(n: Int, f: func()) {
+    if n > 2 {
+        f()
+    }
+}
+
+func main() {
+    val t = spawn("t") {
+        return 7
+    }
+    val u = spawn("u") {
+        return 8
+    }
+    maybe(4, func() {
+        println("{await t}")
+    })
+    println("{await u}")
+    for i in range(2) {
+        maybe(4, func() {
+            val w = spawn("w") {
+                return 9
+            }
+            println("{await w}")
+        })
+    }
+}

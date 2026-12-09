@@ -1,0 +1,28 @@
+-- B3: a method runs the closure it is given inside a `for` loop over a list
+-- of its own receiver, and the closure empties that list.
+object Cell {
+    val v: Int
+}
+
+object Bag {
+    var xs: [Cell]
+    init() {
+        self.xs = [Cell(1), Cell(2), Cell(3)]
+    }
+    func each(f: func(Int)) {
+        for x in self.xs {
+            f(x.v)
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    var o = Bag()
+    o.each(func(n: Int) {
+        if n == 2 {
+            o.xs.clear()
+        }
+    })
+    println("{o.xs.len()}")
+}

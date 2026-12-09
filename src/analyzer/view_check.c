@@ -264,7 +264,7 @@ static void collect_invocations(FnCtx *f, Iron_Node *call, Iron_Node *callee,
         if (!lambda) continue;
         if (!summary) {
             summary = iron_borrow_summary_default(decl, f->ctx->arena);
-            iron_borrow_call_order_infer(decl, summary);
+            iron_borrow_call_order_infer(decl, summary, NULL);
         }
         int slot = iron_borrow_summary_slot(summary, decl, first + i);
         if (iron_borrow_summary_param(summary, slot)->calls) arrput(bodies, lambda);

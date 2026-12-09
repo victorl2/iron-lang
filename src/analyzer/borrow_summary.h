@@ -282,7 +282,8 @@ bool iron_borrow_integer_function(const Iron_Node *decl);
 
 /* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
  * (a function or a method with a body) in its summary `s`. */
-void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s);
+bool iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                  const Iron_BorrowSummaries *table);
 
 /* Fills `replaces` of the parameters of the method `decl` in its summary
  * `s`: a setter whose receiver has one field that can hold a borrow

@@ -1,0 +1,30 @@
+-- B3: the loop body hands a lambda to a function that hands it on to a
+-- method that calls it; the lambda empties the list the loop iterates.
+object Cell {
+    val v: Int
+}
+
+object Runner {
+    val n: Int
+    func run(f: func()) {
+        f()
+    }
+}
+
+func via(var r: Runner, f: func()) {
+    r.run(f)
+}
+
+//iron:borrow
+func main() {
+    var r = Runner(1)
+    var xs: [Cell] = [Cell(1), Cell(2), Cell(3)]
+    for x in xs {
+        if x.v == 2 {
+            via(r, func() {
+                xs.clear()
+            })
+        }
+    }
+    println("{xs.len()}")
+}

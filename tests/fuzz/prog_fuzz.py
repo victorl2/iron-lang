@@ -43,6 +43,12 @@ Areas:
               reference cycles
     nocopy    closures and spawns borrowing nocopy values (each dropped once)
               and the captures rejected with E0286 (#512)
+    borrow    the borrow checker against the run-time pointer checks: no
+              model of the output; a run that stops at a pointer check while
+              every function is stamped `verified` fails (pf_borrow.py,
+              docs/dev/BORROW-CHECK.md). PF_BORROW_COUNT and PF_BORROW_SEED
+              replace COUNT and SEED (the long mode); --reduce shrinks a
+              disagreement
 
     prog_fuzz.py AREA IRONC OUTDIR SEED [COUNT] [--valgrind | --helgrind [RTDIR] |
                  --drd [RTDIR] | --asan RTDIR | --tsan RTDIR | --opts] [--runs N]
@@ -100,7 +106,8 @@ from pf_lang import Bail, Expected  # noqa: E402
 
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
          'numedge', 'genedge', 'ptredge', 'ctedge', 'strcoll', 'dropord',
-         'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife')
+         'sync', 'arenax', 'jsonp', 'crypto', 'http', 'reflect', 'nocopy', 'soa', 'fusible', 'ptrlife',
+         'borrow')
 
 
 def generator(area):
@@ -662,6 +669,128 @@ def run(ironc, outdir, area, seeds, mode='plain', rtlib=None, quiet=False, jobs=
     return bad
 
 
+def _borrow_job(a):
+    import pf_borrow
+    ironc, outdir, seed, rtlib = a
+    name = f'borrow_{seed}'
+    d = os.path.join(outdir, name)
+    try:
+        g = make_gen('borrow', seed)
+        src = g.render()
+    except RuntimeError as e:
+        return seed, {'status': 'nogen', 'detail': str(e)}
+    build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \
+        if rtlib else None
+    res = pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build)
+    res.pop('stamps', None)
+    res['tags'] = [g.family] + g.tags
+    if res['status'] == 'disagree' and pf_borrow.known_gap(g.tags):
+        res['status'] = 'known_gap'
+    return seed, res
+
+
+def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
+    """The borrow area: no expected output; pf_borrow.classify compares the
+    stamps with the run. Prints a line per failure and the totals, appends
+    every result to OUTDIR/borrow_results.jsonl and keeps failing,
+    rejected-but-clean (false_reject) and site_verified programs under
+    OUTDIR/fail/, OUTDIR/false_reject/ and OUTDIR/site_verified/."""
+    import pf_borrow
+    os.makedirs(outdir, exist_ok=True)
+    work = [(ironc, outdir, s, rtlib) for s in seeds]
+    if jobs > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        results = ProcessPoolExecutor(jobs).map(_borrow_job, work, chunksize=1)
+    else:
+        results = map(_borrow_job, work)
+    counts, bad = {}, 0
+    tot = {'generated': 0, 'compiled': 0, 'all_verified': 0, 'executed': 0,
+           'functions': 0, 'verified_functions': 0}
+    log = open(os.path.join(outdir, 'borrow_results.jsonl'), 'a', encoding='utf-8')
+    for seed, res in results:
+        st = res['status']
+        counts[st] = counts.get(st, 0) + 1
+        tot['generated'] += 1
+        if 'stamps' in res or 'functions' in res:
+            tot['compiled'] += 1
+            tot['functions'] += res.get('functions', 0)
+            tot['verified_functions'] += res.get('verified', 0)
+            tot['all_verified'] += bool(res.get('all_verified'))
+        tot['executed'] += bool(res.get('executed'))
+        log.write(json.dumps({'seed': seed, **res}) + '\n')
+        log.flush()
+        k = f'borrow_{seed}'
+        keep = {'false_reject': 'false_reject', 'site_verified': 'site_verified'}.get(st)
+        if st in pf_borrow.FAILING:
+            bad += 1
+            keep = 'fail'
+            print(f'borrow seed {seed}: {st.upper()} {os.path.join(outdir, keep, k + ".iron")}\n'
+                  + '\n'.join('    ' + l for l in str(res.get('detail', '')).splitlines()[:12]),
+                  flush=True)
+        if keep:
+            kd = os.path.join(outdir, keep)
+            os.makedirs(kd, exist_ok=True)
+            p = os.path.join(outdir, k, k + '.iron')
+            if os.path.exists(p):
+                shutil.copy(p, os.path.join(kd, k + '.iron'))
+        shutil.rmtree(os.path.join(outdir, k), ignore_errors=True)
+    log.close()
+    print('borrow: ' + ', '.join(f'{k} {v}' for k, v in tot.items()), flush=True)
+    print('borrow: ' + ', '.join(f'{k} {v}' for k, v in sorted(counts.items())), flush=True)
+    return bad
+
+
+def reduce_borrow(ironc, outdir, seed, path=None, rtlib=None):
+    """Shrink a disagreement: delete lines and brace-balanced blocks while
+    the program still stops at the same pointer check with every function
+    stamped verified. Writes OUTDIR/reduced_borrow_SEED.iron."""
+    import pf_borrow
+    src = open(path).read() if path else make_gen('borrow', seed).render()
+    d = os.path.join(outdir, f'reduce_borrow_{seed}')
+    build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \
+        if rtlib else None
+    first = pf_borrow.classify(ironc, d, 'r', src, build=build)
+    if first['status'] != 'disagree':
+        print(f'not a disagreement: {first["status"]} {first.get("detail", "")}')
+        return 1
+    want = first['panic']
+
+    def same(text):
+        r = pf_borrow.classify(ironc, d, 'r', text, build=build)
+        return r['status'] == 'disagree' and r['panic'] == want
+
+    lines = src.split('\n')
+    changed = True
+    while changed:
+        changed = False
+        i = 0
+        while i < len(lines):
+            # a line, or a line that opens a block together with its block
+            ends = [i + 1]
+            if lines[i].rstrip().endswith('{'):
+                depth, j = 0, i
+                while j < len(lines):
+                    depth += lines[j].count('{') - lines[j].count('}')
+                    j += 1
+                    if depth <= 0:
+                        break
+                ends.insert(0, j)
+            for e in ends:
+                cand = lines[:i] + lines[e:]
+                if cand != lines and same('\n'.join(cand)):
+                    lines, changed = cand, True
+                    break
+            else:
+                i += 1
+    out = os.path.join(outdir, f'reduced_borrow_{seed}.iron')
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines))
+    print('\n'.join(lines))
+    print(f'-- {want}; written to {out}')
+    shutil.rmtree(d, ignore_errors=True)
+    return 0
+
+
 # The fixed seeds ctest runs (prog_fuzz): each area's programs found bugs
 # when they were added, so they guard the fixes.
 SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure': range(1, 9),
@@ -744,6 +873,12 @@ def main(argv):
         i += 1
     area, ironc, outdir, seed = args[0], os.path.abspath(args[1]), args[2], int(args[3])
     count = int(args[4]) if len(args) > 4 else 1
+    if area == 'borrow':
+        if reduce:
+            return reduce_borrow(ironc, outdir, seed, args[4] if len(args) > 4 else None, rtlib)
+        seed = int(os.environ.get('PF_BORROW_SEED', seed))
+        count = int(os.environ.get('PF_BORROW_COUNT', count))
+        return 1 if run_borrow(ironc, outdir, range(seed, seed + count), jobs, rtlib) else 0
     if reduce:
         return reduce_program(ironc, outdir, area, seed, mode, rtlib, jobs=max(jobs, 8))
     bad = run(ironc, outdir, area, range(seed, seed + count), mode, rtlib,
