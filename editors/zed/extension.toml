@@ -33,7 +33,7 @@ ironls = ">= 5.0.0, < 6.0.0"
 # Bump it whenever grammar.js changes.
 [grammars.iron]
 repository = "https://github.com/victorl2/iron-lang"
-commit = "d431c6c2ebeaa3aaa22ec734072fad2a5786dd37"
+commit = "f85f03b231f6d45ca020946b9e743b99bf1177ad"
 path = "grammars/tree-sitter/iron"
 
 # The ironls download: zed::download_file only reaches declared hosts and
