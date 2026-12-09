@@ -147,7 +147,7 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
         case IRON_TYPE_PTR:
             /* An unchecked pointer is the raw memory rule's (E0374). */
             if (t->ptr.is_unchecked) return false;
-            if (c->allow_ro_ptr && !t->ptr.is_var) return false;
+            if (c->allow_ro_ptr) return false;   /* every checked *T is read-only */
             return part_leaf(out, IRON_THREAD_PART_POINTER, t);
         case IRON_TYPE_VIEW:     return part_leaf(out, IRON_THREAD_PART_VIEW, t);
         case IRON_TYPE_RC:

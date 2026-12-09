@@ -625,7 +625,7 @@ func main() {
     val item = holder.get()
     val r = start(func() -> Int { return n })
     val data = Data(1)
-    val p = &data
+    val p: *Data = data
     val s = use_type[*Data](func() -> *Data { return p })
     println("{r} {s}")
 }

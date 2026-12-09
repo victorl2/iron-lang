@@ -132,7 +132,7 @@ out of a `Mutex[*T]` was reported as dangling once the mutex went out of
 scope (`tests/integration/borrow_accept/stdlib_summaries_near_misses.iron`
 holds that program).
 
-What is stored through a guard (`g.set(&x)`) is followed in that guard,
+What is stored through a guard (`g.set(x)` with a pointer element) is followed in that guard,
 not back into the lock: a later `lock().get()` does not carry it. The
 run-time dangling pointer check covers that case.
 
