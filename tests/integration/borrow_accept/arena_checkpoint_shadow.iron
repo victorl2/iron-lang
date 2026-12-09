@@ -1,0 +1,24 @@
+object Item { val n: Int }
+val permanent = Item(9)
+var kept: ?*Item = null
+
+func remember(p: *Item) { kept = p }
+func read(p: *Item) -> Int { return p.n }
+func choose(arena: Arena) -> Int {
+    val item = heap(in: arena) Item(4)
+    val mark = arena.save()
+    {
+        val item = heap(in: arena) Item(2)
+        println("{read(item)}")
+    }
+    arena.restore(mark)
+    remember(permanent)
+    return read(item)
+}
+func main() {
+    val a = Arena(4096)
+    println("{choose(a)}")
+    a.reset()
+    val p = kept
+    if p != null { println("{p.n}") }
+}

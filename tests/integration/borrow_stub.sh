@@ -164,9 +164,9 @@ cmp -s "${STUB}" ../first.stub || fail "the stub is not deterministic"
 cd "${WORK}"
 
 # ── Reading ──────────────────────────────────────────────────────────────
-pack() {   # $1: stub file, $2: app file; writes package.iron
+pack() {   # $1: stub file, $2: app file, optional $3: logical stub filename
     {
-        printf '%s\n' "-- @file: \"shapes.iron-stub\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
+        printf '%s\n' "-- @file: \"${3:-shapes.iron-stub}\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
         cat "$1"
         printf '%s\n' '-- @file: "app.iron" @line: 1'
         cat "$2"
@@ -215,6 +215,45 @@ IRON
 pack lib/target/shapes.iron-stub good.iron
 out="$(check)" || { echo "${out}"; fail "a correct consumer is rejected"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "borrow diagnostic in a correct consumer"; }
+
+# Execute the same consumer that was checked against the serialized summary.
+# Both arguments live through the last read of the returned pointer.
+mkdir -p picklib/src
+cat > picklib/iron.toml <<'TOML'
+[package]
+name = "scores"
+version = "0.1.0"
+type = "lib"
+TOML
+cat > picklib/src/lib.iron <<'IRON'
+pub object Score { pub val points: Int }
+pub func best(a: *Score, b: *Score) -> *Score {
+    if a.points > b.points { return a }
+    return b
+}
+IRON
+(cd picklib && iron build) || fail "pick: building the library"
+grep -qxF '//iron:summary a>result, b>result' picklib/target/scores.iron-stub ||
+    fail "pick: missing result origins in the stub"
+cat > pick.iron <<'IRON'
+func main() {
+    val low = Score(2)
+    val high = Score(7)
+    val left = best(low, high)
+    val right = best(high, low)
+    println("{left.points} {right.points}")
+}
+IRON
+pack picklib/target/scores.iron-stub pick.iron scores.iron-stub
+for pass in cold warm; do
+    check --borrow-check=strict --borrow-cache-dir="${WORK}/pick-cache" --report-borrow=json > "pick-${pass}.json" ||
+        { cat "pick-${pass}.json"; fail "pick: ${pass} check"; }
+    grep -qF '"name": "main", "stamp": "verified"' "pick-${pass}.json" || fail "pick: ${pass} stamp"
+done
+"${IRONC}" build --borrow-check=strict --packed-source package.iron -Lpicklib/target -lscores -o pick ||
+    fail "pick: linking the checked consumer to its library"
+out="$(./pick)" || fail "pick: running the checked consumer"
+[ "${out}" = "7 7" ] || fail "pick: expected 7 7, got ${out}"
 
 pack lib/target/shapes.iron-stub result.iron
 out="$(check)" && { echo "${out}"; fail "a result that outlives its source is accepted"; }

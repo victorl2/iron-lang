@@ -4217,11 +4217,10 @@ body. It is not a proof about the program, for these reasons:
     used where `lock()` is written is followed. Taking a guard reads
     nothing the lock holds, and neither does dropping a lock or a guard:
     only a later use of the guard does.
-  - A resource of a C library that the program holds as a plain value
-    and ends with a call, used after that call: a raylib `Image` after
-    `unload()`. Files, sockets, database connections and the other handles
-    of the standard library do not have this gap: a closed one makes the
-    next call fail with an error, and its memory is freed by a `drop`.
+  - A helper that releases its caller's resource through a `var`
+    parameter. B2 reads `consumes(self)` on a direct raylib `unload()`
+    call (6.9.4). The inferred summary of an Iron helper does not yet
+    describe whether the parameter still holds a live resource on return.
   - State a C library keeps for all its callers without a lock, when it is
     not tied to the main thread: for example, raylib's random number generator
     and its process-wide settings.

@@ -1,0 +1,15 @@
+func main() {
+    val a: shared [Int] = shared [3, 4]
+    val b: shared [Int] = shared [0]
+    val (left, right) = (a, b)
+    for x in left {
+        right.push(x)
+    }
+    var xs = [2, 4]
+    {
+        val slice = xs.view()
+        defer xs.push(8)
+        defer println("{slice[0] + slice[1]}")
+    }
+    println("{left.len()} {right.len()} {xs.len()}")
+}
