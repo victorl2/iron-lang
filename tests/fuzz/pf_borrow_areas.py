@@ -25,6 +25,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            nested loop holds it; the change comes from a lambda, a named
            function, a `var` parameter, a generic, a method, an interface
            method or a chain of calls.
+  conc     what a task shares (B7): captured `var`s, globals through call
+           chains, `shared` objects through two handles, pointers captured
+           or sent on channels, `task(a)` helpers, `threadsafe` types and
+           bounds, locks.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -718,6 +722,229 @@ def route_stmt(g, route, mut, target, kind, sp, i):
     raise ValueError(route)
 
 
+# ------------------------------------------------------------------ tasks (B7)
+
+CONC_DECLS = {
+    'Counter': 'object Counter {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+               '    func bump() {\n        self.n = self.n + 1\n    }\n}',
+    'Frozen': 'threadsafe object Frozen {\n    val n: Int\n}',
+    'run_ts': 'func run_ts[T: ThreadSafe](x: T, f: func(T) -> Int) -> Int {\n    val t = spawn("ts") {\n'
+              '        return f(x)\n    }\n    val r = await t\n    return r\n}',
+    'Job': 'threadsafe interface Job {\n    readonly func run() -> Int\n}\n\n'
+           'threadsafe object Count impl Job {\n    val n: Int\n    readonly func run() -> Int {\n'
+           '        return self.n\n    }\n}',
+    'invoke': 'func invoke(job: threadsafe func() -> Int) -> Int {\n    val t = spawn("inv") {\n'
+              '        return job()\n    }\n    val r = await t\n    return r\n}',
+}
+
+
+def conc_decl(g, *names):
+    for n in names:
+        top(g, CONC_DECLS[n])
+
+
+def area_conc(g):
+    """What a task shares (B7): a captured `var`, a global written or read
+    through a chain of calls, a `shared` object written through one handle
+    and used through another, a checked pointer captured or sent on a
+    channel, a task started by a helper given the handle (`task(a)`),
+    `threadsafe` types, `T: ThreadSafe` and `threadsafe func` arguments,
+    locks. Each program either races on every run (`g.must`: no run-time
+    check sees a race) or is safe by construction (`g.safe`); a task that
+    reads a pointer to a local of a block that ended aborts at run time."""
+    g.family = 'conc'
+    kind = g.pick('capvar', 'capvar', 'global', 'global', 'sharedw', 'sharedw', 'pointer',
+                  'channel', 'helper', 'tsafe', 'locked')
+    b = Body()
+    g.tag(kind)
+    racy = g.chance(0.55)
+    safe = not racy
+    if kind == 'capvar':
+        # the task writes a captured `var` the code around it reads, or the
+        # other way round
+        b.line(f'var n = {g.rng.randrange(9)}')
+        task_writes = g.chance(0.5)
+        body = 'n = 7\n    return 1' if task_writes else 'return n + 1'
+        b.line(f'val t = spawn("w") {{\n    {body}\n}}')
+        if racy:
+            b.line('println("{n}")' if task_writes else 'n = 3')
+        b.line('println("{await t}")')
+        if not racy:
+            b.line('println("{n}")' if task_writes else 'n = 3')
+        g.tag('task_writes' if task_writes else 'task_reads')
+    elif kind == 'global':
+        top(g, 'var gcount = 0')
+        top(g, 'func bump() {\n    gcount = gcount + 1\n}')
+        top(g, 'func peek() -> Int {\n    return gcount\n}')
+        depth = g.pick(0, 1, 2)
+        prev = 'bump'
+        for d in range(1, depth + 1):
+            top(g, f'func bump_{d}() {{\n    {prev}()\n}}')
+            prev = f'bump_{d}'
+        if racy:
+            task_body = g.pick(f'{prev}()', 'val x = peek()\n    println("{x}")')
+            b.line(f'val t = spawn("w") {{\n    {ind(task_body)}\n    return 0\n}}')
+            b.line(f'{prev}()')
+            b.line('await t')
+        else:
+            # only the initializer writes it: free to read; or a lock guards it
+            top(g, 'val glock = Mutex(0)')
+            how = g.pick('read_only', 'locked')
+            if how == 'read_only':
+                top(g, 'val gconst = 41')
+                b.line('val t = spawn("w") {\n    return gconst + 1\n}')
+            else:
+                b.line('val t = spawn("w") {\n    val gg = glock.lock()\n    gg.set(gg.get() + 1)\n'
+                       '    return 0\n}')
+                # the guard is released before the await: held across it,
+                # the task could never take the lock
+                b.open('if true')
+                b.line('val gm = glock.lock()')
+                b.line('gm.set(gm.get() + 2)')
+                b.close()
+            b.line('println("{await t}")')
+            g.tag(how)
+    elif kind == 'sharedw':
+        conc_decl(g, 'Counter')
+        b.line('val c = shared Counter()')
+        alias = g.chance(0.5)
+        if alias:
+            b.line('val mine = c')
+        other = 'mine' if alias else 'c'
+        how = g.pick('field', 'method')
+        write = 'c.n = c.n + 1' if how == 'field' else 'c.bump()'
+        b.line(f'val t = spawn("w") {{\n    {write}\n    return 0\n}}')
+        if racy:
+            race = g.pick('write', 'call', 'read')
+            g.tag('race_' + race)
+            b.line({'write': f'{other}.n = 5', 'call': f'{other}.bump()',
+                    'read': f'println("{{{other}.n}}")'}[race])
+        b.line('await t')
+        if not racy:
+            b.line(f'{other}.n = 5')
+        b.line(f'println("{{{other}.n}}")')
+        g.tag('alias' if alias else 'same', how)
+    elif kind == 'pointer':
+        # a read-only pointer captured by a task: allowed when the task is
+        # surely awaited in its own block
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        b.line('val p: *Cell = c')
+        if racy:
+            how = g.pick('unawaited', 'cond_await', 'returned')
+            g.tag(how)
+            if how == 'unawaited':
+                b.line('spawn("w") {\n    println("{p.v}")\n}')
+            elif how == 'cond_await':
+                b.line('val t = spawn("w") {\n    return p.v\n}')
+                b.open(f'if cond({g.k()})')
+                b.line('println("{await t}")')
+                b.close()
+            else:
+                top(g, 'func start(q: *Cell) -> Task[Int] {\n    val t = spawn("w") {\n'
+                       '        return q.v\n    }\n    return t.take()\n}')
+                b.line('val t = start(p)')
+                b.line('println("{await t}")')
+            safe = False
+        else:
+            b.line('val t = spawn("w") {\n    return p.v\n}')
+            b.line('println("{await t}")')
+    elif kind == 'channel':
+        what = g.pick('pointer', 'frozen', 'shared_reused', 'shared_moved')
+        g.tag('ch_' + what)
+        if what == 'pointer':
+            b.line(f'val item = Cell({g.rng.randrange(1, 99)})')
+            b.line('val ch = Channel[*Cell](1)')
+            b.line('val t = spawn("r") {\n    val p: *Cell = ch.recv()\n    return p.v + 1\n}')
+            b.line('ch.send(item)')
+            b.line('println("{await t}")')
+            racy = True
+        elif what == 'frozen':
+            conc_decl(g, 'Frozen')
+            b.line('val ch = Channel[Frozen](1)')
+            b.line('val t = spawn("r") {\n    val x: Frozen = ch.recv()\n    return x.n\n}')
+            b.line('ch.send(Frozen(3))')
+            b.line('println("{await t}")')
+            racy = False
+        else:
+            conc_decl(g, 'Counter')
+            b.line('val ch = Channel[shared Counter](1)')
+            b.line('val t = spawn("r") {\n    val x: shared Counter = ch.recv()\n    x.bump()\n'
+                   '    return x.n\n}')
+            b.line('val c = shared Counter()')
+            b.line('ch.send(c)')
+            racy = what == 'shared_reused'
+            if racy:
+                b.line('c.bump()')
+            b.line('println("{await t}")')
+        safe = not racy
+    elif kind == 'helper':
+        # a function given a handle starts the task: `task(a)`
+        conc_decl(g, 'Counter')
+        top(g, 'func start(c: shared Counter) -> Task[Int] {\n    val t = spawn("w") {\n'
+               '        c.bump()\n        return c.n\n    }\n    return t.take()\n}')
+        if g.chance(0.4):
+            top(g, 'func start2(c: shared Counter) -> Task[Int] {\n    val t = start(c)\n'
+                   '    return t.take()\n}')
+            fn = 'start2'
+        else:
+            fn = 'start'
+        b.line('val c = shared Counter()')
+        b.line(f'val t = {fn}(c)')
+        if racy:
+            b.line(g.pick('c.bump()', 'c.n = 4'))
+        b.line('println("{await t}")')
+        b.line('println("{c.n}")')
+        # `task(a)` on a handle to an object both threads can write: E0379
+        # by the rule even when the caller waits before touching it
+        safe = False
+    elif kind == 'tsafe':
+        how = g.pick('generic', 'iface', 'func', 'generic_bad')
+        g.tag(how)
+        if how == 'generic':
+            conc_decl(g, 'Frozen', 'run_ts')
+            b.line('val r = run_ts(Frozen(4), func(x: Frozen) -> Int {\n    return x.n + 1\n})')
+            racy = False
+        elif how == 'iface':
+            conc_decl(g, 'Job')
+            b.line('val j: Job = Count(5)')
+            b.line('val t = spawn("j") {\n    return j.run()\n}')
+            b.line('val r = await t')
+            racy = False
+        elif how == 'func':
+            conc_decl(g, 'invoke')
+            b.line('val k = 6')
+            b.line('val r = invoke(func() -> Int {\n    return k * 2\n})')
+            racy = False
+        else:
+            # a writable shared object through a generic task: `task(T)`
+            conc_decl(g, 'Counter')
+            top(g, 'func run_any[T](x: T, f: func(T) -> Int) -> Int {\n    val t = spawn("ts") {\n'
+                   '        return f(x)\n    }\n    return 0 + await t\n}')
+            b.line('val c = shared Counter()')
+            b.line('val r = run_any(c, func(x: shared Counter) -> Int {\n    x.bump()\n'
+                   '    return x.n\n})')
+            racy = False
+        b.line('println("{r}")')
+        # `task(T)` with T a writable `shared` object is E0379 by the rule
+        safe = how != 'generic_bad'
+    elif kind == 'locked':
+        # a lock guards what both threads change
+        b.line('val m = Mutex(0)')
+        b.line('val t = spawn("w") {\n    for i in range(10) {\n        val gg = m.lock()\n'
+               '        gg.set(gg.get() + 1)\n    }\n    return 0\n}')
+        b.open('for i in range(10)')
+        b.line('val gg = m.lock()')
+        b.line('gg.set(gg.get() + 1)')
+        b.close()
+        b.line('await t')
+        b.line('println("{m.lock().get()}")')
+        racy = False
+        safe = True
+    g.safe = safe and not racy
+    g.must = racy
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -772,10 +999,10 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang, 'iter2': area_iter}
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6, 'iter2': 4}
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 
