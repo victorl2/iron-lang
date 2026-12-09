@@ -289,6 +289,13 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     }
     arrfree(work);
 
+    /* Definite effects belong to a concrete callee. A different interface
+     * implementation can leave its parameter live. */
+    for (int k = 0; k < (int)arrlen(order); k++) {
+        InferNode *n = &x.nodes[order[k]];
+        if (n->body && !n->symbolic)
+            iron_borrow_resource_exit(n->decl, iron_borrow_summary_mut(table, n->decl), table, cancel_flag);
+    }
     arrfree(order);
     arrfree(queue);
     for (int i = 0; i < (int)arrlen(x.nodes); i++) {

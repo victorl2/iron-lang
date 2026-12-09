@@ -43,7 +43,7 @@ typedef struct Iron_BorrowParamSummary {
     Iron_Span   task;  /* line of the task, or its foreign declaration */
     bool        restructures;
     bool        resets;
-    bool        consumes;      /* declared: this call ends the resource in this slot */
+    bool        consumes;      /* this call ends the resource in this slot */
     /* When the call returns, storage reached from it may hold a pointer to
      * an element of a growable list that was lent only to a call the
      * function made: `stale(a)`. The pointer is stale already (manual 6.4). */
@@ -277,6 +277,9 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s, cons
 const char *iron_borrow_forwarded_field(const Iron_Node *decl, const Iron_BorrowSummaries *table);
 Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
                                    const Iron_BorrowSummary *runner);
+
+void iron_borrow_resource_exit(const Iron_Node *decl, Iron_BorrowSummary *s,
+                               const Iron_BorrowSummaries *table, const _Atomic bool *cancel);
 
 bool iron_borrow_integer_function(const Iron_Node *decl);
 

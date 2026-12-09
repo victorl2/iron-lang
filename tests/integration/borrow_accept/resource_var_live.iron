@@ -1,0 +1,32 @@
+import raylib
+
+func maybe_finish(var img: Image, release: Bool) {
+    if release { img.unload() }
+}
+
+func repair(var img: Image) {
+    defer { img = Image.color(Int32(3), Int32(1), WHITE) }
+    img.unload()
+}
+
+func finish(var img: Image) { img.unload() }
+func fresh(var img: Image) { img = Image.color(Int32(4), Int32(1), WHITE) }
+func branch(var img: Image, release: Bool) {
+    if release { finish(img) }
+    if not release { println("{img.width}") }
+}
+
+func main() {
+    var image = Image.color(Int32(2), Int32(1), WHITE)
+    maybe_finish(image, false)
+    repair(image)
+    println("{image.width}")
+    branch(image, true)
+    fresh(image)
+    println("{image.width}")
+    // A consumed value given to a callee that assigns it first.
+    finish(image)
+    fresh(image)
+    println("{image.width}")
+    image.unload()
+}

@@ -1,0 +1,14 @@
+import raylib
+
+func finish(var img: Image) { img.unload() }
+func relay(var img: Image, early: Bool) {
+    defer finish(img)
+    if early { return }
+}
+
+//iron:borrow
+func main() {
+    var image = Image.color(Int32(2), Int32(1), WHITE)
+    relay(image, true)
+    println("{image.width}")
+}

@@ -309,7 +309,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
-        if (p->consumes && !d->consumes) { d->consumes = true; changed = true; }
+        /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
         if (p->to_param & ~d->to_param) {
