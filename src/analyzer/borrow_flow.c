@@ -402,6 +402,12 @@ static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
     *s = out;
 }
 
+void iron_flow_call_lambda_once(Iron_Flow *f, void *state, Iron_Node *lambda) {
+    St nested = { true, state };
+    flow_closure_body(f, lambda, &nested);
+    if (nested.live) f->client->copy(f, state, nested.data);
+}
+
 void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda) {
     St nested = { true, state };
     flow_loop(f, lambda, &nested);

@@ -191,6 +191,9 @@ typedef struct {
     int                 drop_count;
     bool                drops_known;
     /* Closures and the locals they capture. */
+    NodeIndex          *copy_frame; /* lambda -> lifetime of its invocation's by-value copies */
+    NodeIndex          *copy_use;   /* addressed ident -> frame column */
+    bool                inside_known_lambda;
     NodeSet            *copy_addr;   /* `&x` in a lambda that captured `x` by value */
     NodeNode           *lambda_call; /* a lambda written as an argument -> the call */
     NodeIndex          *held_by;     /* a lambda -> the `val` it initializes, or the `var` that
@@ -841,6 +844,10 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
     if (idx < 0) return;
     /* A place inside a nullable binding also borrows its payload (B3). */
     if (!through && c->payload_col[idx] >= 0 && (e != place || narrowed_var(c, e) >= 0)) set(out, c->payload_col[idx]);
+    if (!through && c->kind[idx] == KIND_STACK && c->copy_use) {
+        ptrdiff_t copy = hmgeti(c->copy_use, e);
+        if (copy >= 0) set(out, c->copy_use[copy].value);
+    }
     if (through) {
         loans_of(c, state, through, out, 0);
     } else if (c->kind[idx] == KIND_ARENA_VALUE) {
@@ -1287,6 +1294,12 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             snprintf(hint, sizeof(hint),
                      "a pointer to an element of a growable list is valid during the call it is "
                      "passed to and stale afterwards: keep the index, or a copy of the value");
+            break;
+        case IRON_LOAN_END_CAPTURE:
+            snprintf(msg, sizeof(msg), "`%s` %s after the closure that held the captured copy returned",
+                     name, verb);
+            snprintf(label, sizeof(label), "the copy's invocation ends here");
+            snprintf(hint, sizeof(hint), "keep the value instead of a pointer to the closure's local copy");
             break;
         case IRON_LOAN_END_SCOPE:
         default:
@@ -2145,8 +2158,11 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
         const Iron_Node *fv = e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->callee : NULL;
         const Iron_Node *lambda = kept ? kept : fv && is_fn_value_call(e) ? held_lambda(c, fv) : NULL;
         if (!lambda) return;
-        if (kept) iron_flow_invoke_lambda(f, state, (Iron_Node *)kept);
-        else apply_lambda_ends(c, state, lambda);
+        if (!c->inside_known_lambda && (kept || hmgeti(c->copy_frame, lambda) >= 0)) {
+            c->inside_known_lambda = true;
+            iron_flow_call_lambda_once(f, state, (Iron_Node *)lambda);
+            c->inside_known_lambda = false;
+        } else apply_lambda_ends(c, state, lambda);
         /* B4: what the lambda does with its own parameters. */
         const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
         for (int i = 0; i < argc && i < le->param_count && iron_flow_final(f); i++) {
@@ -2829,6 +2845,7 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
             clear(dang_all(c, state), idx);
         }
     } else if (n->kind == IRON_NODE_RETURN) {
+        if (c->inside_known_lambda) return;  /* the invocation has its own return value */
         const Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
         uint64_t *loans = scratch(c);
         if (!loans) return;
@@ -2943,6 +2960,12 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
         if (test(c->pinned, idx) && !(c->cell_dies && test(c->cell_dies, idx))) continue;
         end_origin(c, state, col, end_of(scope), IRON_LOAN_END_SCOPE);
         if (returned) report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
+    }
+    if (scope->kind == IRON_NODE_LAMBDA && c->copy_frame) {
+        ptrdiff_t copy = hmgeti(c->copy_frame, scope);
+        if (copy >= 0)
+            end_named_origin(c, state, c->copy_frame[copy].value, end_of(scope),
+                             IRON_LOAN_END_CAPTURE, NULL);
     }
     /* A borrow still stored in the caller's place survives this return. */
     if (final && !c->infer && scope == c->root && c->var_params) {
@@ -3735,6 +3758,16 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     struct CellUse cu = { idx, outer };
                     arrput(c->cell_uses, cu);
                 }
+                const Iron_Node *top = arrlast(c->closures);
+                const Iron_Node *parent = arrlen(c->parents) ? arrlast(c->parents) : NULL;
+                bool addressed = parent && parent->kind == IRON_NODE_UNARY &&
+                    ((const Iron_UnaryExpr *)parent)->op == IRON_OP_IMPLICIT_ADDRESS;
+                if (!c->infer && addressed && capture_how(top, b) == CAPTURE_COPY) {
+                    ptrdiff_t at = hmgeti(c->copy_frame, top);
+                    int col = at >= 0 ? c->copy_frame[at].value : param_column(c, -1, -1, false);
+                    if (at < 0) hmput(c->copy_frame, top, col);
+                    hmput(c->copy_use, (const Iron_Node *)n, col);
+                }
                 if (capture_how(outer, b) != CAPTURE_COPY) set(c->pinned, idx);
             }
             {
@@ -4013,6 +4046,8 @@ static void loans_free(Loans *c) {
     hmfree(c->field_of);
     arrfree(c->frows);
     hmfree(c->copy_addr);
+    hmfree(c->copy_frame);
+    hmfree(c->copy_use);
     hmfree(c->lambda_call);
     hmfree(c->held_by);
     hmfree(c->callee_ids);

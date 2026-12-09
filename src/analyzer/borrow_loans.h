@@ -86,6 +86,7 @@ size_t iron_loan_state_bytes(size_t rows, size_t col_words, size_t row_words);
 
 /* Why a borrow ended. */
 typedef enum {
+    IRON_LOAN_END_CAPTURE,  /* a lambda invocation returned */
     IRON_LOAN_END_SCOPE,    /* the origin's block ended */
     IRON_LOAN_END_FREE,     /* `free` */
     IRON_LOAN_END_RESET,    /* `arena.reset()` */

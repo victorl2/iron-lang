@@ -151,6 +151,9 @@ Iron_Arena *iron_flow_arena(const Iron_Flow *f);
  * visited at each exit of its block. */
 bool iron_flow_final(const Iron_Flow *f);
 
+/* Execute a known direct call from the current state. */
+void iron_flow_call_lambda_once(Iron_Flow *f, void *state, Iron_Node *lambda);
+
 /* Analyze zero or more invocations after the caller evaluated its arguments. */
 void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda);
 
