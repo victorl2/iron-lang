@@ -73,10 +73,10 @@ func snapshot(flag: Bool) -> Int {
 """)
     calls += ['println("{snapshot(true)}")', 'println("{snapshot(false)}")']
     expected += ["441", "941"]
-    # RawPtr.of materializes address-observable scalar storage. Widening
+    # Ptr.of materializes address-observable scalar storage. Widening
     # reads must not turn that storage into a cast rvalue or narrow its ABI.
     calls += ["var address_value: Int = 7",
-              "val raw: RawPtr = RawPtr.of(address_value)",
+              "val raw: *unchecked Void = Ptr.cast[Void](Ptr.of(address_value))",
               "val pointer: *unchecked Int = Ptr.cast[Int](raw)",
               'println("{pointer}")']
     expected += ["7"]

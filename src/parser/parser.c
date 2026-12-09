@@ -2764,9 +2764,10 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
                                   ((Iron_Ident *)left)->name &&
                                   ((Iron_Ident *)left)->name[0] >= 'A' &&
                                   ((Iron_Ident *)left)->name[0] <= 'Z';
-            /* (`Ptr.cast[T](p)` and other `Type.f[...]` forms keep their
-             * index-then-call shape: the builtins read it that way.) */
-            if (!type_namespace &&
+            /* The cast target is a type annotation, including compound types. */
+            bool ptr_cast = type_namespace && !strcmp(((Iron_Ident *)left)->name, "Ptr") &&
+                            !strcmp(name, "cast");
+            if ((!type_namespace || ptr_cast) &&
                 iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
                 Iron_Token *first = &p->tokens[p->pos + 1];
                 bool typeish = first->kind == IRON_TOK_LBRACKET ||
@@ -2785,7 +2786,7 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
                     else if (p->tokens[j].kind == IRON_TOK_NEWLINE ||
                              p->tokens[j].kind == IRON_TOK_EOF) break;
                 }
-                if (typeish && j + 1 < p->token_count &&
+                if ((typeish || ptr_cast) && j + 1 < p->token_count &&
                     p->tokens[j].kind == IRON_TOK_RBRACKET &&
                     p->tokens[j + 1].kind == IRON_TOK_LPAREN) {
                     iron_advance(p);  /* '[' */
@@ -4972,7 +4973,7 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
          * lines in the migrated stdlib files); the carve-out is a defensive
          * belt-and-suspenders so that stdlib files that legitimately still
          * use the standalone form (box.iron, channel.iron, filehandle.iron,
-         * rawptr.iron — generic patch targets are locked-rejected) never
+         * ptr.iron — generic patch targets are locked-rejected) never
          * error, while the user-code path always does. */
         bool markers_active =
             p->token_count > 0 && p->tokens[0].from_stdlib_prepend;

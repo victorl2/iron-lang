@@ -803,9 +803,12 @@ static bool addressable_place(const Iron_Node *place) {
                       : ((const Iron_IndexExpr *)place)->object;
         const Iron_Type *t = place ? ((const Iron_ExprNode *)place)->resolved_type : NULL;
         if (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC)) return true;
-        if (!field && t && t->kind == IRON_TYPE_SIMD) return false;
+        if (!field && t && (t->kind == IRON_TYPE_SIMD || t->kind == IRON_TYPE_STRING)) return false;
     }
-    return place && place->kind == IRON_NODE_IDENT;
+    if (!place || place->kind != IRON_NODE_IDENT) return false;
+    Iron_Symbol *sym = ((const Iron_Ident *)place)->resolved_sym;
+    return !sym || sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM ||
+           sym->sym_kind == IRON_SYM_FIELD;
 }
 
 /* Phase 20 PTR-10 (Plan 20-02a): walk a chain of FIELD_ACCESS / INDEX
@@ -833,72 +836,6 @@ Iron_Symbol *iron_walk_to_root_binding(Iron_Node *expr) {
         }
     }
     return NULL;
-}
-
-/* Phase 20 OQ-D (Plan 20-02a): pointee-size estimate for Ptr.cast[T]
- * compile-time check. Returns a coarse byte estimate sufficient to
- * distinguish "same-size" from "different-size" pointee types. Mirrors
- * the existing emit_estimate_type_size logic in src/lir/emit_structs.c
- * (8B fixed-width primitives, 16B String/Closure, 24B array, sum of
- * field sizes for objects). Returns -1 for IRON_TYPE_ERROR / NULL so
- * the caller can short-circuit. */
-static int iron_type_pointee_size(const Iron_Type *t) {
-    if (!t) return -1;
-    switch ((int)t->kind) {
-        case IRON_TYPE_INT8:
-        case IRON_TYPE_UINT8:
-        case IRON_TYPE_BOOL:
-            return 1;
-        case IRON_TYPE_INT16:
-        case IRON_TYPE_UINT16:
-            return 2;
-        case IRON_TYPE_INT32:
-        case IRON_TYPE_UINT32:
-        case IRON_TYPE_FLOAT32:
-            return 4;
-        case IRON_TYPE_INT:
-        case IRON_TYPE_INT64:
-        case IRON_TYPE_UINT:
-        case IRON_TYPE_UINT64:
-        case IRON_TYPE_FLOAT:
-        case IRON_TYPE_FLOAT64:
-            return 8;
-        case IRON_TYPE_STRING:
-            return 16;
-        case IRON_TYPE_FUNC:
-            return 16;
-        case IRON_TYPE_PTR:
-            return 16;
-        case IRON_TYPE_ARRAY:
-            return 24;
-        case IRON_TYPE_OBJECT: {
-            if (!t->object.decl) return 8;
-            Iron_ObjectDecl *od = t->object.decl;
-            int total = 0;
-            for (int i = 0; i < od->field_count; i++) {
-                if (!od->fields[i] ||
-                    od->fields[i]->kind != IRON_NODE_FIELD) continue;
-                Iron_Field *f = (Iron_Field *)od->fields[i];
-                if (!f->type_ann ||
-                    f->type_ann->kind != IRON_NODE_TYPE_ANNOTATION) {
-                    total += 8;
-                    continue;
-                }
-                Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)f->type_ann;
-                if (ta->is_pointer)     total += 16;
-                else if (ta->is_array)  total += 24;
-                else if (ta->is_func)   total += 16;
-                else if (ta->name && strcmp(ta->name, "String") == 0)
-                                        total += 16;
-                else                    total += 8;
-            }
-            return total > 0 ? total : 8;
-        }
-        case IRON_TYPE_NULLABLE:
-            return iron_type_pointee_size(t->nullable.inner);
-        default:
-            return 8;
-    }
 }
 
 /* Phase 20 PTR-10: returns true when `sym` represents a stack-local
@@ -1375,6 +1312,14 @@ static bool is_compound_assign_op(Iron_OpKind op) {
            op == IRON_TOK_CARET_ASSIGN;
 }
 
+/* Opaque pointers carry addresses. A pointee access needs a concrete type. */
+static bool reject_opaque_access(TypeCtx *ctx, const Iron_Type *type, Iron_Span span) {
+    if (!iron_type_is_void_pointer(type)) return false;
+    emit_error(ctx, IRON_ERR_OPAQUE_POINTER, span, "cannot access storage through *unchecked Void",
+               "cast to a pointer to the concrete type with Ptr.cast[T](p)");
+    return true;
+}
+
 static bool is_stringifiable(TypeCtx *ctx, const Iron_Type *t) {
     if (!t) return false;
     if (iron_type_is_numeric(t)) return true;
@@ -1388,7 +1333,7 @@ static bool is_stringifiable(TypeCtx *ctx, const Iron_Type *t) {
             in->kind == IRON_TYPE_ENUM)
             return true;
     }
-    /* Phase 33 STDLIB-10 (Plan 33-06): *unchecked T (and the RawPtr alias)
+    /* Phase 33 STDLIB-10 (Plan 33-06): *unchecked T
      * with a primitive pointee is stringifiable — emit_c interpolates as the
      * dereferenced value. Matches the new interp-string formatter arm in
      * emit_c.c IRON_LIR_INTERP_STRING. Structured pointees still trigger
@@ -2631,6 +2576,11 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             ? resolve_type_annotation(ctx, ann->pointer_pointee)
             : iron_type_make_primitive(IRON_TYPE_ERROR);
         if (!pointee_t) pointee_t = iron_type_make_primitive(IRON_TYPE_ERROR);
+        if (!ann->is_unchecked && pointee_t->kind == IRON_TYPE_VOID) {
+            emit_error(ctx, IRON_ERR_OPAQUE_POINTER, ann->span,
+                       "a pointer to Void must be unchecked", "use *unchecked Void");
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
         Iron_Type *pt = iron_type_make_ptr(ctx->arena, pointee_t,
                                             ann->is_unchecked); /* Phase 25 PTR-02 */
         if (!pt) pt = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -2819,20 +2769,6 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                                    : resolve_type_annotation(ctx, ann->generic_args[0]);
         if (!elem || elem->kind == IRON_TYPE_ERROR) return iron_type_make_primitive(IRON_TYPE_ERROR);
         base = iron_type_make_view(ctx->arena, elem, strcmp(name, "ViewMut") == 0);
-        if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
-    }
-    /* Phase 33 STDLIB-10 (Plan 33-06): RawPtr is the type-erased member of the
-     * *unchecked T regime. Internally represented as IRON_TYPE_PTR with
-     * is_unchecked=true and pointee=Int (a stand-in for the 8-byte erased
-     * payload). The type-erasure semantics are enforced in the Ptr.cast
-     * dispatch (skips size-equality when source is *unchecked) and in
-     * RawPtr.of (compiler-builtin address-producer that bypasses the E0294
-     * `&`-cannot-produce-unchecked guard). Auto-address still does NOT apply
-     * because is_unchecked=true (UNCK-05 guard unchanged). */
-    else if (strcmp(name, "RawPtr")  == 0) {
-        Iron_Type *pointee = iron_type_make_primitive(IRON_TYPE_INT);
-        base = iron_type_make_ptr(ctx->arena, pointee,
-                                  /*is_unchecked=*/true);
         if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
     }
     else {
@@ -6161,6 +6097,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             for (int i = 0; i < n->part_count; i++) {
                 reject_type_as_value(ctx, n->parts[i]);
                 Iron_Type *part_type = check_expr(ctx, n->parts[i]);
+                if (reject_opaque_access(ctx, part_type, n->parts[i]->span)) continue;
                 /* Skip string literals -- they are always stringifiable */
                 if (n->parts[i]->kind == IRON_NODE_STRING_LIT || !part_type ||
                     part_type->kind == IRON_TYPE_ERROR)
@@ -6829,138 +6766,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     ce->resolved_type = result;
                     break;
-                }
-            }
-
-            /* Phase 20 OQ-D (Plan 20-02a): `Ptr.cast[T](p)` compiler
-             * builtin. Parses as CALL(callee=INDEX(object=FIELD_ACCESS(
-             * Ptr.cast), index=Ident(T)), args=[p]). Compile-time
-             * pointee-size check: sizeof(T) must equal sizeof(*S) where
-             * S is the pointee of arg p (an IRON_TYPE_PTR).
-             *   - Mismatch → IRON_ERR_PTR_CAST_SIZE_MISMATCH (E0269)
-             *   - Success → return *T preserving is_var from the source
-             *
-             * Per CONTEXT.md OQ-D lock: Ptr.cast is a compiler builtin in
-             * typecheck.c, NOT a stdlib function. Phase 25 ships the rest
-             * of the Ptr namespace as stdlib functions; the dedicated
-             * builtin path here owns the size check. */
-            if (ce->callee && ce->callee->kind == IRON_NODE_INDEX) {
-                Iron_IndexExpr *idx_callee = (Iron_IndexExpr *)ce->callee;
-                if (idx_callee->object &&
-                    idx_callee->object->kind == IRON_NODE_FIELD_ACCESS) {
-                    Iron_FieldAccess *fa_inner =
-                        (Iron_FieldAccess *)idx_callee->object;
-                    bool is_ptr_cast =
-                        fa_inner->object &&
-                        fa_inner->object->kind == IRON_NODE_IDENT &&
-                        ((Iron_Ident *)fa_inner->object)->name &&
-                        strcmp(((Iron_Ident *)fa_inner->object)->name,
-                               "Ptr") == 0 &&
-                        fa_inner->field &&
-                        strcmp(fa_inner->field, "cast") == 0;
-                    if (is_ptr_cast) {
-                        /* Resolve target type T from the index expression.
-                         * The parser produced an Iron_Ident or other
-                         * type-name expression; resolve it via scope
-                         * lookup against IRON_SYM_TYPE. */
-                        Iron_Type *target_t = NULL;
-                        if (idx_callee->index &&
-                            idx_callee->index->kind == IRON_NODE_IDENT) {
-                            Iron_Ident *tid = (Iron_Ident *)idx_callee->index;
-                            Iron_Symbol *tsym = tid->name
-                                ? iron_scope_lookup(ctx->global_scope, tid->name)
-                                : NULL;
-                            if (tsym && tsym->sym_kind == IRON_SYM_TYPE) {
-                                target_t = tsym->type;
-                            } else {
-                                target_t = iron_type_make_primitive(IRON_TYPE_INT);
-                                if (tsym == NULL) {
-                                    /* Try built-in primitives by name. */
-                                    if (strcmp(tid->name, "Int")  == 0) target_t = iron_type_make_primitive(IRON_TYPE_INT);
-                                    else if (strcmp(tid->name, "Bool")  == 0) target_t = iron_type_make_primitive(IRON_TYPE_BOOL);
-                                    else if (strcmp(tid->name, "Float") == 0) target_t = iron_type_make_primitive(IRON_TYPE_FLOAT);
-                                    else if (strcmp(tid->name, "String")== 0) target_t = iron_type_make_primitive(IRON_TYPE_STRING);
-                                }
-                            }
-                        }
-                        /* Validate exactly one positional arg of type *S. */
-                        if (ce->arg_count != 1) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg),
-                                     "Ptr.cast[T] expects 1 argument, got %d",
-                                     ce->arg_count);
-                            emit_error(ctx, IRON_ERR_ARG_COUNT,
-                                       ce->span, msg, NULL);
-                            for (int i = 0; i < ce->arg_count; i++)
-                                check_expr(ctx, ce->args[i]);
-                            result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                            ce->resolved_type = result;
-                            break;
-                        }
-                        Iron_Type *src_arg_t = check_expr(ctx, ce->args[0]);
-                        if (!src_arg_t || src_arg_t->kind != IRON_TYPE_PTR ||
-                            !src_arg_t->ptr.pointee) {
-                            emit_error(ctx, IRON_ERR_TYPE_MISMATCH,
-                                       ce->args[0]->span,
-                                       "Ptr.cast[T] expects a pointer "
-                                       "argument",
-                                       NULL);
-                            result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                            ce->resolved_type = result;
-                            break;
-                        }
-                        if (target_t) {
-                            /* Phase 33 STDLIB-10 (Plan 33-06): when the source
-                             * pointer is in the unchecked regime (RawPtr or any
-                             * *unchecked T), Ptr.cast is type-erased — skip the
-                             * size-equality check and stay in the unchecked
-                             * regime on output. The checked-regime cast path
-                             * keeps its UNCK-04 size-equality contract. */
-                            bool src_is_unchecked = src_arg_t->ptr.is_unchecked;
-                            int sz_target = iron_type_pointee_size(target_t);
-                            int sz_source = iron_type_pointee_size(
-                                src_arg_t->ptr.pointee);
-                            if (!src_is_unchecked &&
-                                sz_target > 0 && sz_source > 0 &&
-                                sz_target != sz_source) {
-                                char msg[320];
-                                snprintf(msg, sizeof(msg),
-                                         "Ptr.cast pointee size mismatch: "
-                                         "cannot cast '*%s' (size %d) to "
-                                         "'*%s' (size %d); cast requires "
-                                         "sizeof(target) == sizeof(source)",
-                                         iron_type_to_string(
-                                             src_arg_t->ptr.pointee, ctx->arena),
-                                         sz_source,
-                                         iron_type_to_string(target_t, ctx->arena),
-                                         sz_target);
-                                emit_error(ctx,
-                                           IRON_ERR_PTR_CAST_SIZE_MISMATCH,
-                                           ce->span, msg,
-                                           "use *unchecked T (Phase 25) "
-                                           "for arbitrary pointer casts");
-                                result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                                ce->resolved_type = result;
-                                break;
-                            }
-                            /* Success: return *T preserving is_var. The
-                             * regime is inherited from the source pointer
-                             * (Phase 25 UNCK-04 for checked; Phase 33 STDLIB-10
-                             * for unchecked/RawPtr — type-erased cast stays
-                             * in the unchecked regime). */
-                            Iron_Type *out_t = iron_type_make_ptr(
-                                ctx->arena, target_t,
-                                src_is_unchecked);
-                            result = out_t
-                                ? out_t
-                                : iron_type_make_primitive(IRON_TYPE_ERROR);
-                            ce->resolved_type = result;
-                            break;
-                        }
-                        /* target_t couldn't be resolved — fall through to
-                         * the standard CALL path which will emit a more
-                         * generic diagnostic for the unknown callee. */
-                    }
                 }
             }
 
@@ -7799,6 +7604,34 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 bool is_ptr_offset = is_ptr_ns && strcmp(mc->method, "offset") == 0;
                 bool is_ptr_diff   = is_ptr_ns && strcmp(mc->method, "diff")   == 0;
 
+                if (is_ptr_ns && (!strcmp(mc->method, "of") || !strcmp(mc->method, "cast"))) {
+                    bool cast = !strcmp(mc->method, "cast");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    if (mc->arg_count != 1 || mc->generic_arg_count != (cast ? 1 : 0)) {
+                        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span,
+                                   cast ? "expected Ptr.cast[U](p)" : "expected Ptr.of(place)", NULL);
+                        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    } else {
+                        Iron_Type *arg = check_expr(ctx, mc->args[0]);
+                        if (cast) {
+                            Iron_Type *target = resolve_type_annotation(ctx, mc->generic_args[0]);
+                            if (!arg || arg->kind != IRON_TYPE_PTR || !arg->ptr.is_unchecked)
+                                emit_error(ctx, IRON_ERR_PTR_REGIME_MISMATCH, mc->span,
+                                           "Ptr.cast requires an unchecked pointer", NULL);
+                            else
+                                result = iron_type_make_ptr(ctx->arena, target, true);
+                        } else if (!addressable_place(mc->args[0]) || !arg ||
+                                   arg->kind == IRON_TYPE_VOID) {
+                            emit_error(ctx, IRON_ERR_PTR_ADDRESS_OF_TEMPORARY, mc->span,
+                                       "Ptr.of requires an addressable place", NULL);
+                        } else {
+                            result = iron_type_make_ptr(ctx->arena, arg, true);
+                        }
+                    }
+                    mc->resolved_type = result;
+                    break;
+                }
+
                 if (is_ptr_offset) {
                     /* Ptr.offset(p: *unchecked T, n: Int) -> *unchecked T */
                     if (mc->arg_count != 2) {
@@ -7814,13 +7647,19 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     Iron_Type *arg0_t = check_expr(ctx, mc->args[0]);
                     Iron_Type *arg1_t = check_expr(ctx, mc->args[1]);
+                    if (iron_type_is_void_pointer(arg0_t)) {
+                        emit_error(ctx, IRON_ERR_OPAQUE_POINTER, mc->span,
+                                   "pointer arithmetic requires a sized pointee", "cast the pointer first");
+                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
                     if (!arg0_t || arg0_t->kind != IRON_TYPE_PTR ||
                         !arg0_t->ptr.is_unchecked) {
                         emit_error(ctx, IRON_ERR_PTR_ARITH_CHECKED,
                                    mc->args[0]->span,
                                    "Ptr.offset requires *unchecked T as first argument",
                                    "S4.3: Ptr.offset requires *unchecked T; use "
-                                   "Box.unwrap() or RawPtr (Phase 33) for explicit "
+                                   "Box.unwrap() or Ptr.of(place) for explicit "
                                    "pointer arithmetic");
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -7855,13 +7694,19 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     Iron_Type *arg0_t = check_expr(ctx, mc->args[0]);
                     Iron_Type *arg1_t = check_expr(ctx, mc->args[1]);
+                    if (iron_type_is_void_pointer(arg0_t) || iron_type_is_void_pointer(arg1_t)) {
+                        emit_error(ctx, IRON_ERR_OPAQUE_POINTER, mc->span,
+                                   "pointer arithmetic requires a sized pointee", "cast the pointer first");
+                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
                     if (!arg0_t || arg0_t->kind != IRON_TYPE_PTR ||
                         !arg0_t->ptr.is_unchecked) {
                         emit_error(ctx, IRON_ERR_PTR_ARITH_CHECKED,
                                    mc->args[0]->span,
                                    "Ptr.diff requires *unchecked T as first argument",
                                    "S4.3: Ptr.diff requires *unchecked T; use "
-                                   "Box.unwrap() or RawPtr (Phase 33) for explicit "
+                                   "Box.unwrap() or Ptr.of(place) for explicit "
                                    "pointer arithmetic");
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -7873,7 +7718,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                    mc->args[1]->span,
                                    "Ptr.diff requires *unchecked T as second argument",
                                    "S4.3: Ptr.diff requires *unchecked T; use "
-                                   "Box.unwrap() or RawPtr (Phase 33) for explicit "
+                                   "Box.unwrap() or Ptr.of(place) for explicit "
                                    "pointer arithmetic");
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -7957,43 +7802,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         : iron_type_make_object(ctx->arena, NULL);
                     if (!box_t) box_t = iron_type_make_primitive(IRON_TYPE_ERROR);
                     result = box_t;
-                    mc->resolved_type = result;
-                    break;
-                }
-
-                /* Phase 33 STDLIB-10 (Plan 33-06): RawPtr.of(x) CONSTRUCTOR
-                 * by-name dispatch — the type-erased member of the *unchecked T
-                 * regime. Mirrors the Box.new dispatch above. RawPtr.of IS the
-                 * address-producer for the unchecked regime (the E0294 `&`-
-                 * cannot-produce-unchecked guard remains intact for user code;
-                 * this compiler-builtin bypasses it explicitly). Returns the
-                 * same erased type that the `RawPtr` annotation resolves to
-                 * (*unchecked Int — the Int pointee is a stand-in 8B size,
-                 * type-erasure is enforced in the Ptr.cast dispatch below). */
-                if (obj_id_ptr->name &&
-                    strcmp(obj_id_ptr->name, "RawPtr") == 0 &&
-                    mc->method && strcmp(mc->method, "of") == 0) {
-                    if (mc->arg_count != 1) {
-                        char msg[128];
-                        snprintf(msg, sizeof(msg),
-                                 "RawPtr.of expects 1 argument (value), got %d",
-                                 mc->arg_count);
-                        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                        for (int i = 0; i < mc->arg_count; i++)
-                            check_expr(ctx, mc->args[i]);
-                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                        mc->resolved_type = result;
-                        break;
-                    }
-                    /* Type-check the argument; its concrete type is erased on
-                     * the result but the check must run for diagnostics. */
-                    (void)check_expr(ctx, mc->args[0]);
-                    Iron_Type *pointee = iron_type_make_primitive(IRON_TYPE_INT);
-                    Iron_Type *rp_t = iron_type_make_ptr(
-                        ctx->arena, pointee,
-                        /*is_unchecked=*/true);
-                    result = rp_t ? rp_t
-                                  : iron_type_make_primitive(IRON_TYPE_ERROR);
                     mc->resolved_type = result;
                     break;
                 }
@@ -8226,6 +8034,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * against the pointee type. Single-level only per CONTEXT.md
              * lock; multi-level **T receivers fall through to existing
              * not-found / not-callable diagnostics downstream. */
+            if (reject_opaque_access(ctx, obj_type_mc, mc->span)) {
+                result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_PTR &&
                 obj_type_mc->ptr.pointee &&
                 obj_type_mc->ptr.pointee->kind != IRON_TYPE_PTR) {
@@ -9498,6 +9310,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * branch narrows IRON_TYPE_NULLABLE{IRON_TYPE_PTR} to its
              * inner IRON_TYPE_PTR via narrowing_set, the IDENT lookup at
              * 1645 returns the PTR type, and we land here naturally. */
+            if (reject_opaque_access(ctx, obj_type, fa->span)) {
+                result = fa->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             if (obj_type->kind == IRON_TYPE_PTR) {
                 if (obj_type->ptr.pointee &&
                     obj_type->ptr.pointee->kind == IRON_TYPE_PTR) {
@@ -9869,6 +9685,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_Type *obj_type = check_expr(ctx, idx_e->object);
             Iron_Type *idx_type = check_expr(ctx, idx_e->index);
 
+            if (reject_opaque_access(ctx, obj_type, idx_e->span)) {
+                result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             if (obj_type && obj_type->kind == IRON_TYPE_ARRAY) {
                 result = obj_type->array.elem;
                 if (obj_type->array.is_unordered)

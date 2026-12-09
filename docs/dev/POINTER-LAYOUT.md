@@ -323,7 +323,7 @@ deliberately bypass the tracker:
 | `Iron_Map`, `Iron_Set` | `malloc` (stb_ds shmap/hmap) | Same |
 | `Iron_Rc` | `malloc` (Iron_RcControl + value bytes) | Phase 26 ships shared-policy; shared allocations slot into the same 16B `Iron_FatPtr` layout when Phase 26 wires them, but the generation source is the shared control block, NOT this tracker |
 | `Box[T]` (Phase 25) | underlying `malloc` | Spec §4.3 — `Box[T]` is in the unchecked-pointer regime; does NOT register |
-| `*unchecked T` (Phase 25) | obtained via `Box.unwrap()` or stdlib `RawPtr` | Spec §4.3 — does NOT register |
+| `*unchecked T` (Phase 25) | obtained via `Box.unwrap()` or stdlib `*unchecked Void` | Spec §4.3 — does NOT register |
 
 Phase 19 makes this explicit by ensuring `iron_heap_alloc` is the ONLY
 tracker-registering API.
@@ -422,9 +422,7 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 - **Nullability:** `?*T` encodes null as `addr=NULL` (Phase 19 reserved
   `gen=0` as freed-sentinel; `addr==NULL` is the additional null
   sentinel). Unwrap via flow-typing: `if p != null { use_p_as_T(p) }`.
-- **Casting:** `Ptr.cast[T](p)` is a compiler builtin; same-size types
-  only; size mismatch is E0269. Phase 25's `Ptr.offset` / `Ptr.diff`
-  work on `*unchecked T` only.
+- **Casting:** `Ptr.cast[T](p)` converts between unchecked pointer types.
 - **Closure capture (OQ-02 RESOLVED Plan 20-03):** a closure can capture a checked pointer; closure captures the 16B `Iron_FatPtr` by
   value into its captured-state struct (existing
   `emit_capture_rhs` + C struct-copy semantics handle 16B value-type

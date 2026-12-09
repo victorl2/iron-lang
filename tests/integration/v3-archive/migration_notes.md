@@ -104,7 +104,7 @@ All 47 expression fixtures + 4 singleton surface fixtures migrated as-is.
 Pure-expression semantics (arithmetic, bitwise, string ops, tuple
 destructure, comptime int folding, SoA layout, blind-cast escape hatch)
 are preserved v3→v4. `blind_cast_*` fixtures map to v4 `Ptr.cast[T]`
-through the Phase 25 + Phase 33-06 RawPtr surface — no syntactic changes
+through the Phase 25 + Phase 33-06 *unchecked Void surface — no syntactic changes
 in user code. Verified end-to-end via v4 ironc on silvaserver podman.
 
 Migrated:

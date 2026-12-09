@@ -26,7 +26,7 @@ module mutex.iron verified=0 vouched=0 foreign=6
 module mysql.iron verified=100 vouched=0 foreign=51
 module net.iron verified=0 vouched=0 foreign=18
 module os.iron verified=1 vouched=0 foreign=8
-module rawptr.iron verified=0 vouched=0 foreign=1
+module ptr.iron verified=0 vouched=0 foreign=1
 module raylib.iron verified=29 vouched=0 foreign=709
 module rwlock.iron verified=0 vouched=0 foreign=9
 module string.iron verified=2 vouched=0 foreign=27

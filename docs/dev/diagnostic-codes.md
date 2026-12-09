@@ -97,7 +97,7 @@ the invalid internal state being reported.
 | E0266 | `IRON_ERR_PARM_READ_ONLY` | Read-only parameter is mutated. | Assign an ordinary parameter in the callee. | emitted |
 | E0267 | `IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT` | `var` parameter receives a read-only place. | Pass a `val` binding to a `var` parameter. | emitted |
 | E0268 | `IRON_ERR_PTR_NO_ARITH` | Checked pointer arithmetic is forbidden. | Add one to `*Int`. | emitted |
-| E0269 | `IRON_ERR_PTR_CAST_SIZE_MISMATCH` | Pointer cast changes pointee size. | Cast raw `Int` storage to a larger object. | emitted |
+| E0269 | `IRON_ERR_PTR_CAST_SIZE_MISMATCH` | Pointer cast changes pointee size. | Former checked pointer size check. | retired |
 | E0270 | `IRON_ERR_PTR_ADDRESS_OF_TEMPORARY` | Address is taken from a temporary. | `sink(make())` for a checked pointer parameter | emitted |
 | E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame. | Return `local` from a function returning a checked pointer. | emitted |
 | E0272 | `IRON_ERR_PTR_NULL_DEREF` | Null is assigned to a non-null pointer or dereferenced. | `val p: *Int = null` | emitted |
@@ -125,6 +125,7 @@ the invalid internal state being reported.
 | E0293 | `IRON_ERR_MISSING_RETURN` | Value-returning function has a path with no return. | End `func f() -> Int` without returning. | emitted |
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
+| E0383 | `IRON_ERR_OPAQUE_POINTER` | Checked pointer to `Void`, or an access or arithmetic operation on an opaque unchecked pointer. | Declare `p: *Void`, read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
 | E0296 | `IRON_ERR_PTR_ADDRESS_OF_HANDLE` | Address is taken from a `shared` or `weak` handle. | `val p: *P = owner` where `owner` is `shared P`. | emitted |
 | E0297 | `IRON_ERR_RC_BAD_POSITION` | A binding uses `shared` as a modifier. | `shared val p = P()` | emitted |
 | E0298 | `IRON_ERR_CLOSED_POLICY_KEYWORD` | Unsupported lifecycle keyword is used. | `pool P()` | emitted |

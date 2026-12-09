@@ -6302,34 +6302,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, " };\n");
             }
         }
-        /* Phase 33 STDLIB-10 (Plan 33-06): RawPtr.of helper synthesis trigger.
-         * If the callee FUNC_REF name starts with "Iron_RawPtr_of_", recover
-         * the element type from the single argument's value type and call
-         * emit_ensure_rawptr so the per-T helper Iron_RawPtr_of_<elemC>(<elemC>*)
-         * is emitted before the call site references it. Mirrors the Box helper
-         * synthesis trigger pattern (which fires from emit_type_to_c when the
-         * Box object type is encountered — RawPtr has no carrier OBJECT, so the
-         * trigger must live at the call site). */
-        {
-            IronLIR_ValueId fptr = instr->call.func_ptr;
-            if (fptr != IRON_LIR_VALUE_INVALID &&
-                fptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                fn->value_table[fptr] != NULL &&
-                fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF &&
-                fn->value_table[fptr]->func_ref.func_name &&
-                strncmp(fn->value_table[fptr]->func_ref.func_name,
-                        "Iron_RawPtr_of_", 15) == 0 &&
-                instr->call.arg_count == 1) {
-                IronLIR_ValueId arg_v = instr->call.args[0];
-                if (arg_v != IRON_LIR_VALUE_INVALID &&
-                    arg_v < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                    fn->value_table[arg_v] != NULL &&
-                    fn->value_table[arg_v]->type) {
-                    emit_ensure_rawptr(ctx, fn->value_table[arg_v]->type);
-                }
-            }
-        }
-
         /* Check for __builtin_fill(count, value) -> stack array or Iron_List_T */
         {
             IronLIR_ValueId fptr = instr->call.func_ptr;
@@ -7512,9 +7484,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
         }
 
+        bool c_optional_ptr = is_extern_call && emit_optional_void_ptr(instr->type);
         bool c_string_result = is_extern_call && emit_extern_string_result(instr->type);
         emit_indent(sb, ind);
-        if (c_string_result) {
+        if (c_optional_ptr) {
+            iron_strbuf_appendf(sb, "void *_cptr%u = ", (unsigned)instr->id);
+        } else if (c_string_result) {
             iron_strbuf_appendf(sb, "const char *_cstr%u = ", (unsigned)instr->id);
         } else if (!is_void) {
             if (!is_hoisted) {
@@ -7922,6 +7897,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * was handed over as the runtime struct. */
                 Iron_Type *arg_type = emit_get_value_type(fn, arg_id);
 
+                if (emit_optional_void_ptr(arg_type)) {
+                    iron_strbuf_appendf(sb, "iron_optional_void_ptr_to_c(");
+                    emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ")");
+                    continue;
+                }
+
                 /* Resolve the extern's corresponding C parameter type, if any. */
                 Iron_Type *pt = NULL;
                 if (arg_type) {
@@ -8104,7 +8086,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_debug_list_check(sb, &dbg_list, instr->call.arg_count);
         iron_strbuf_appendf(sb, ";\n");
         if (instr->call.var_scopes) iron_strbuf_appendf(sb, "    iron_stk.var_gens = NULL;\n");
-        if (c_string_result) {
+        if (c_optional_ptr) {
+            unsigned id = (unsigned)instr->id;
+            const char *type = emit_type_to_c(instr->type, ctx);
+            emit_indent(sb, ind);
+            if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", type);
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, " = (%s){ .has_value = _cptr%u != NULL, .value = _cptr%u };\n",
+                                type, id, id);
+        } else if (c_string_result) {
             unsigned id = (unsigned)instr->id;
             bool optional = instr->type->kind == IRON_TYPE_NULLABLE;
             const char *type = emit_type_to_c(instr->type, ctx);
@@ -9209,7 +9199,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         fmt_spec = "%S";
                         break;
                     /* Phase 33 STDLIB-10 (Plan 33-06): *unchecked T pointers
-                     * (including the RawPtr alias for *unchecked Int) interpolate
+                     * interpolate
                      * as their dereferenced primitive value — `{p}` for
                      * `p: *unchecked Int` prints the Int the pointer references.
                      * Matches the UNCHECKED-LAYOUT.md spec: the unchecked regime
@@ -9369,7 +9359,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_free(&tmp);
                         break;
                     }
-                    /* Phase 33 STDLIB-10 (Plan 33-06): *unchecked T (incl. RawPtr)
+                    /* Phase 33 STDLIB-10 (Plan 33-06): *unchecked T
                      * interpolates as dereferenced pointee. Bare C `*p` — no
                      * generation check (UNCK-03 contract). UB if p is dangling
                      * (DROP-07 / UNCHECKED-LAYOUT §4); the user is responsible

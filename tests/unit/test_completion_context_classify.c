@@ -64,6 +64,10 @@ static void test_import_path(void) {
 
 /* Test 5: `val x: |` type position. */
 static void test_type_position(void) {
+    TEST_ASSERT_EQUAL_INT(ILSP_CCTX_UNCHECKED_POINTEE,
+        classify_at_marker("val p: ?*unchecked Vo|"));
+    TEST_ASSERT_EQUAL_INT(ILSP_CCTX_UNCHECKED_POINTEE,
+        classify_at_marker("val p = Ptr.cast[Vo|](q)"));
     TEST_ASSERT_EQUAL_INT(ILSP_CCTX_TYPE_POSITION,
         classify_at_marker("val x: |"));
     /* Function parameter form. */

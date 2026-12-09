@@ -6,7 +6,7 @@
 
 This document is the canonical reference for the Phase 33 outcome: the
 container drop/copy protocol, the resolutions of OQ-01 and OQ-06, the new
-nocopy resource surfaces, the RawPtr type-erased unchecked pointer, and the
+nocopy resource surfaces, the erased pointer type `*unchecked Void`, and the
 explicit DROP-07 residual decision.
 
 ---
@@ -24,7 +24,7 @@ plans that owned them:
 | 33-03 | 3 | OQ-06 resolved: per-element interface-method dispatch reuses the existing tagged-union mechanism (no new vtable struct) |
 | 33-04 | 4 | Element-destructor-aware `List` `_free` / `_clone` monomorphization; `Iron_String` as trivially-copied UTF-8-preserving value handle (Open Question 3) |
 | 33-05 | 5 | Nocopy resource types: `Mutex[T]` / `RWLock[T]` / `Channel[T]` / `FileHandle` with by-name dispatch + per-T emit synthesis |
-| 33-06 | 6 | `RawPtr` type-erased member of the `*unchecked T` regime; `Ptr.cast[T]` extension; final re-baseline + this doc |
+| 33-06 | 6 | `*unchecked Void` type-erased member of the `*unchecked T` regime; `Ptr.cast[T]` extension; final re-baseline + this doc |
 | 33-07 | 1 | (Landed parallel to 33-01..06) `Box[T]` end-to-end by-name dispatch (`Box.new` / `Box.unwrap` / `Box.free` / `Box.null` / `Box.is_null`) |
 
 All container surface files are always-prepended into every compilation
@@ -232,54 +232,12 @@ runtime no longer prints "closed fd", #570).
 
 ---
 
-## 6. RawPtr — the type-erased member of the `*unchecked T` regime (STDLIB-10 — Plan 33-06)
+## 6. Unchecked pointer operations
 
-`RawPtr` is **not** a new pointer kind. It is the type-erased arm of the
-existing Phase 25 `*unchecked T` regime. Internally:
-
-```
-RawPtr  ≡  IRON_TYPE_PTR { is_unchecked = true, pointee = Int }
-```
-
-The `Int` pointee is a stand-in for the 8-byte erased payload; the
-type-erasure semantics are enforced in the `Ptr.cast` dispatch (skipped
-size-equality check when the source is `*unchecked`) and in the dedicated
-`RawPtr.of` builtin which IS the address-producer for the unchecked
-regime (bypassing the E0294 `&`-cannot-produce-unchecked guard which
-remains intact for user `&` expressions).
-
-### 6.1 Regime guards (inherited)
-
-Because `RawPtr` is `IRON_TYPE_PTR is_unchecked=true`, every existing
-guard automatically applies:
-
-- An implicit address produces a checked pointer. An unchecked pointer or
-  `RawPtr` comes from an interop operation such as `Box.unwrap()`.
-- **Checked/unchecked regimes are disjoint.** Phase 25 PTR-02/03 emits
-  E0289 when the two regimes appear on either side of an assignment.
-
-### 6.2 The two builtins
-
-- **`RawPtr.of(x: T) -> RawPtr`** — the compiler-internal address-of for
-  the unchecked regime. Lowering (`hir_to_lir.c`) materializes a fresh
-  `ALLOCA` slot of `x`'s type, `STORE`s the value into it, then `CALL`s
-  the per-T helper `Iron_RawPtr_of_<elemC>(<elemC>*) -> int64_t*` with
-  `self_by_addr=true` so the call site emits `&_vN_alloca`. The
-  ALLOCA materialization sidesteps the inline-constant trap (`&7LL` is
-  not a valid C lvalue when the optimizer folds a constant init).
-
-- **`Ptr.cast[T](p)` — extended to type-erased semantics for unchecked
-  inputs.** Old contract (Phase 25 / Plan 25-02): require pointee size
-  equality; result inherits the checked regime. New contract (Plan
-  33-06):
-  - If source is `*unchecked T` (or `RawPtr`), skip the size-equality
-    check and produce `*unchecked Target`. This is the type-erased path.
-  - If source is `*T` (checked regime), retain the old size-equality
-    contract (UNCK-04 unchanged).
-
-  Lowering (`hir_lower.c`) emits a no-op HIR `CAST` node — at the C level
-  both source and target are pointer values, so a single
-  `(target_type)source` suffices.
+`Ptr.of(place)` returns a `*unchecked T` pointing to the place's storage.
+`Ptr.cast[U](p)` changes the pointee type of an unchecked pointer while
+preserving its address. Use `Ptr.cast[Void](p)` for the C `void *` ABI.
+Cast back to the storage's concrete type before accessing it.
 
 ### 6.3 Stringification
 
@@ -351,7 +309,7 @@ $ ctest --test-dir build -L phase33-invariant
   v4_7.5-stdlib_filehandle_drop           Passed   (STDLIB-09)
   v4_7.5-stdlib_list_drop_filehandle      Passed   (STDLIB-02 + STDLIB-09)
   v4_7.5-stdlib_string_utf8_roundtrip     Passed   (STDLIB-01 / Open Q3)
-  v4_7.5-stdlib_rawptr_cast               Passed   (STDLIB-10 — this plan)
+  v4_7.5-stdlib_ptr_cast               Passed   (STDLIB-10 — this plan)
   test_constraints                        Passed   (OQ-01 4/4)
   test_container_drop                     Passed   (STDLIB-02 3/3)
   v4_7.5-stdlib_list_copy_elements        Passed*  (WILL_FAIL — needs list copy-on-assign; documented residual)

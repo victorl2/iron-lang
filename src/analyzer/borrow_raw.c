@@ -3,8 +3,8 @@
  *
  * A verified function may not obtain an unchecked pointer and may not call
  * C directly. Unchecked pointers have one representation, `*unchecked T`
- * (`RawPtr` is the erased form of it), and three producers: `Box.unwrap()`,
- * `RawPtr.of(x)` and `Ptr.cast[T](raw)`. The rule therefore looks at where a
+ * (including `*unchecked Void`), and three producers: `Box.unwrap()`,
+ * `Ptr.of(x)` and `Ptr.cast[T](raw)`. The rule therefore looks at where a
  * raw value enters a function, not at every later use of it:
  *
  *   - a parameter whose type mentions an unchecked pointer;

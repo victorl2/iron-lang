@@ -381,7 +381,7 @@ weak while val var func if elif else while for in return break continue match ob
 enum interface impl true false null and or not is defer free leak heap rc weak spawn await
 parallel comptime import extern pub readonly self super drop copy nocopy patch in arena as
 range println print len main Int Int8 Int16 Int32 Int64 UInt UInt8 UInt16 UInt32 UInt64 Float
-Float32 Float64 Bool String Map Set List Channel Mutex RWLock Box Ptr RawPtr test'''.split())
+Float32 Float64 Bool String Map Set List Channel Mutex RWLock Box Ptr Void test'''.split())
 
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*|\S')
 

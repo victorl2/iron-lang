@@ -155,7 +155,7 @@ async def test_amp_produces_unchecked_publishes(client, tmp_path):
 
     Verifies IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294 surfaces through the CORE-22
     facade. Locks the & rejection at val/var-decl when LHS type is *unchecked T
-    (§4.3: only Box.unwrap() or RawPtr (Phase 33) can produce *unchecked T;
+    (§4.3: only Box.unwrap() or *unchecked Void (Phase 33) can produce *unchecked T;
     `&` is forbidden as a source of unchecked pointers).
     """
     uri = (tmp_path / "amp_produces_unchecked.iron").as_uri()

@@ -74,7 +74,7 @@ void iron_hir_module_destroy(IronHIR_Module *mod) {
 IronHIR_VarId iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
                                    Iron_Type *type, bool is_mutable) {
     IronHIR_VarId id = mod->next_var_id++;
-    IronHIR_VarInfo info;
+    IronHIR_VarInfo info = {0};
     info.id         = id;
     /* The name is copied into the module's arena: callers pass names from
      * the parser arena but also stack buffers (`__tuple_tmp_N`,

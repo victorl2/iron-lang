@@ -1,6 +1,6 @@
 /* stdlib_prepend.c -- the standard library prelude a source file is analyzed
  * with: the always-available modules (string, list, int, float, box, arena,
- * hashable, map, set, mutex, rwlock, channel, filehandle, rawptr) and the
+ * hashable, map, set, mutex, rwlock, channel, filehandle, ptr) and the
  * ones its `import` lines name, each prepended under a `-- @file:` marker so
  * diagnostics map back to the right file and line.
  *
@@ -471,15 +471,9 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
         check_prepend_marked_file(source_io, base_dir, "stdlib/filehandle.iron",
                                   line_markers);
 
-    /* Phase 33 STDLIB-10 (Plan 33-06): always prepend rawptr.iron — RawPtr is
-     * the type-erased member of the *unchecked T regime. Its `RawPtr.of(x)`
-     * compiler-builtin is dispatched in typecheck.c (mirrors Box.new / Ptr.cast
-     * precedent) and the by-name dispatch needs the `RawPtr` symbol in scope to
-     * resolve the type annotation `val raw: RawPtr`. Mirror of build.c arm.
-     * ANTI-PATTERN (Pitfall 4): prepending ONLY in build.c misses the check.c
-     * arm; iron_analyze_buffer (CORE-22 LSP facade) routes through this path. */
+    /* Ptr.of declaration and borrow summary. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/rawptr.iron",
+        check_prepend_marked_file(source_io, base_dir, "stdlib/ptr.iron",
                                   line_markers);
 
 

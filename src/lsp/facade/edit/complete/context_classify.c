@@ -296,6 +296,14 @@ IronLsp_CompletionContext ilsp_completion_context_classify_buf(
      *    always `name: Type`). */
     {
         size_t i = skip_ws_back(buf, cur, false);
+        size_t word = walk_ident_back(buf, i);
+        if (buf_matches_kw(buf, word, i - word, "unchecked")) {
+            size_t star = skip_ws_back(buf, word, false);
+            if (star && buf[star - 1] == '*') return ILSP_CCTX_UNCHECKED_POINTEE;
+        }
+        if (i >= 9 && !memcmp(buf + i - 9, "Ptr.cast[", 9) &&
+            (i == 9 || !is_ident_cont((unsigned char)buf[i - 10])))
+            return ILSP_CCTX_UNCHECKED_POINTEE;
         if (i > 0 && buf[i - 1] == ':') {
             /* Not `::`, already handled above. */
             if (i < 2 || buf[i - 2] != ':') {

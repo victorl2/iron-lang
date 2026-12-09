@@ -828,6 +828,7 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
             if (t->ptr.is_unchecked) {
                 /* Phase 25 UNCK-03 (Plan 25-02): bare C T* (8B) ABI.
                  * NOT Iron_FatPtr (16B) — Pitfall 5 honored. */
+                if (iron_type_is_void_pointer(t)) return "void *";
                 const char *pointee_c = emit_type_to_c(t->ptr.pointee, ctx);
                 /* Synthesize Iron_Box_<pointee> if not yet done — ensures the
                  * Box struct is available when this pointer type appears in
@@ -1027,6 +1028,10 @@ void emit_ensure_optional(EmitCtx *ctx, const Iron_Type *inner) {
     iron_strbuf_appendf(&ctx->struct_bodies,
                          "typedef struct { %s value; bool has_value; } %s;\n",
                          c_inner, struct_name);
+    if (iron_type_is_void_pointer(inner))
+        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "static inline void *iron_optional_void_ptr_to_c(%s p) {"
+                            " return p.has_value ? p.value : NULL; }\n", struct_name);
 }
 
 /* Phase 59 01d: synthesise a C typedef for a tuple on demand.
@@ -1635,7 +1640,6 @@ void emit_resolve_resource_calls(EmitCtx *ctx) {
             const Iron_Type *et = ref->func_ref.res_elem;
             const char *fmt = ref->func_ref.func_name;
             if (strncmp(fmt, "Iron_Box_", 9) == 0) emit_ensure_box(ctx, et);
-            else if (strncmp(fmt, "Iron_RawPtr_of_", 15) == 0) emit_ensure_rawptr(ctx, et);
             else if (strncmp(fmt, "Iron_Mutex", 10) == 0) emit_ensure_mutex(ctx, et);
             else if (strncmp(fmt, "Iron_Channel", 12) == 0) emit_ensure_channel(ctx, et);
             else emit_ensure_rwlock(ctx, et);
@@ -1682,50 +1686,6 @@ void emit_ensure_filehandle(EmitCtx *ctx) {
         "static void Iron_FileHandle_drop(Iron_FileHandle *fh) {\n"
         "    Iron_FileHandle_close(fh);\n"
         "}\n\n");
-}
-
-/* Phase 33 STDLIB-10 (Plan 33-06): per-T RawPtr.of helper synthesis.
- * Emits Iron_RawPtr_of_<elemC>(<elemC>*) -> int64_t* into lifted_funcs.
- * Body is a single cast: returns its argument re-typed as int64_t*. RawPtr
- * is the type-erased member of the *unchecked T regime; internally we
- * represent it as IRON_TYPE_PTR { is_unchecked=true, pointee=Int } (a bare
- * 8B int64_t* in C). The per-T helper exists so the SIGNATURE matches the
- * call site (the call site passes &x typed as <elemC>*, not void*, which
- * keeps -Wpedantic / -Werror clean across element types). Idempotent via
- * emitted_rawptrs (mirrors emit_ensure_box's dedup pattern). */
-void emit_ensure_rawptr(EmitCtx *ctx, const Iron_Type *elem_type) {
-    if (!elem_type) return;
-
-    const char *elem_c = emit_type_to_c(elem_type, ctx);
-    if (!elem_c) return;
-
-    /* Escaped suffix (` ` and `*` replaced with `_`), as the call names it. */
-    const char *esc = emit_elem_c_escaped(ctx, elem_type);
-    if (!esc) iron_oom_abort("emit_helpers.c:emit_ensure_rawptr esc");
-
-    /* Dedupe — Phase 25 emitted_boxes precedent. */
-    for (int i = 0; i < (int)arrlen(ctx->emitted_rawptrs); i++) {
-        if (strcmp(ctx->emitted_rawptrs[i], esc) == 0) return;
-    }
-    char *name_copy = iron_arena_strdup(ctx->arena, esc, strlen(esc));
-    if (!name_copy) iron_oom_abort("emit_helpers.c:emit_ensure_rawptr name_copy");
-    arrput(ctx->emitted_rawptrs, name_copy);
-
-    /* The function pre-declaration lands in struct_bodies so call sites
-     * compiled earlier in the .c output resolve cleanly (mirrors the
-     * FileHandle/Box forward-prototype pattern). The body lands in
-     * lifted_funcs (renders after struct_bodies). */
-    iron_strbuf_appendf(&ctx->struct_bodies,
-        "/* Phase 33 STDLIB-10: RawPtr.of[%s] per-T type-erasure helper */\n"
-        "static int64_t *Iron_RawPtr_of_%s(%s *p);\n",
-        elem_c, esc, elem_c);
-
-    iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static int64_t *Iron_RawPtr_of_%s(%s *p) {\n"
-        "    /* Type-erased cast — RawPtr is the unchecked-regime void*. */\n"
-        "    return (int64_t *)(void *)p;\n"
-        "}\n\n",
-        esc, elem_c);
 }
 
 /* Map a type annotation name to a C type string without needing Iron_Codegen */

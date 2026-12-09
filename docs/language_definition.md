@@ -344,7 +344,7 @@ strings.
 | `Float32`, `Float64` | floats of the given width |
 | `Bool` | `true` or `false` |
 | `String` | an immutable sequence of Unicode characters, stored as UTF-8 (it may also hold arbitrary bytes, section 1.4) |
-| `Void` | the result type of a function without `-> T` (never written) |
+| `Void` | the unit type for functions without a result, also used as a generic argument in types such as `Result[Void, E]` |
 
 Arithmetic on the same integer type wraps on overflow (two's complement).
 Integer division truncates toward zero and division by zero panics at run
@@ -2280,7 +2280,7 @@ The modules that require an import are `math`, `io`, `time`, `log`,
 `encoding`, `mysql` and `raylib`; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`). Everything else in section 9 (strings, lists, `Box`,
-`Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `RawPtr`)
+`Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 is available without an import.
 
 ### 5.10 Visibility
@@ -2714,7 +2714,7 @@ The borrow checker (section 6.9.5) reports most of these mistakes when the
 program is compiled, where it is turned on: a pointer used after the
 storage it points to is gone is `E0376`.
 
-### 6.5 Unchecked pointers, `Box` and `RawPtr`
+### 6.5 Unchecked pointers, `Box` and `Ptr`
 
 `*unchecked T` is a writable C pointer with no
 generation check; it exists for the FFI boundary and for `Box`. Iron code
@@ -2724,8 +2724,20 @@ heap cell (`Box` is `nocopy`), `b.unwrap()` returns a
 `b.free()` releases it, and `Box.null()` is an empty cell. Fields are
 accessed through the pointer with `.` as usual. Checked and unchecked
 pointers are distinct types (`E0289`, `E0294`) and implicit addressing never produces an
-unchecked pointer. `RawPtr.of(x)` produces a type-erased `RawPtr` and
-`Ptr.cast[T](raw)` turns it back into a `*unchecked T`.
+unchecked pointer.
+
+`Ptr.of(x)` takes the address of a binding, field or list element of type
+`T` and returns a `*unchecked T`. The address is valid only while that
+storage lives and stays in place. `Ptr.cast[U](p)` converts a
+`*unchecked T` to a `*unchecked U` at the same address. The caller must
+ensure that the storage is suitable for `U` before accessing it.
+
+The unit type `Void` can also serve as the pointee of an opaque unchecked
+pointer. `*unchecked Void` and its nullable form `?*unchecked Void` both
+use C `void *` in extern declarations. Cast to the concrete pointee type
+before reading, writing, accessing a field, indexing or doing pointer
+arithmetic (E0383). A checked `*Void` is also E0383. In borrow-checked
+code, use unchecked pointers inside functions marked `//iron:noborrow`.
 
 A pointer to a collection does not expose that collection's methods or
 indexing. Calling a list, map, set, channel or lock operation through a
@@ -2741,6 +2753,7 @@ object Config {
     }
 }
 
+//iron:noborrow
 func main() {
     val boxed = Box(Config(640, "Iron App"))
     val cfg: *unchecked Config = boxed.unwrap()
@@ -2750,7 +2763,7 @@ func main() {
     val empty: Box[Config] = Box.null()
     println("{boxed.is_null()} {empty.is_null()}")
     var n: Int = 7
-    val raw: RawPtr = RawPtr.of(n)
+    val raw: *unchecked Void = Ptr.cast[Void](Ptr.of(n))
     val p: *unchecked Int = Ptr.cast[Int](raw)
     println("{p}")
 }
@@ -3177,8 +3190,7 @@ encapsulate a private raw field. Reading that field still requires a vouched
 function.
 
 A borrow-checked function may not obtain an unchecked pointer: a parameter,
-a result, a field or an element whose type holds `*unchecked T` or
-`RawPtr`, or a call that yields one such as `Box.unwrap()`, `RawPtr.of(x)`
+a result, a field or an element whose type holds `*unchecked T`, or a call that yields one such as `Box.unwrap()`, `Ptr.of(x)`
 or `Ptr.cast[T](raw)` (section 6.5). It may not call an `extern func`
 (section 5.8) or use one as a value either (`E0374`). The checker cannot
 follow such memory. Reading or writing through an unchecked pointer belongs in
@@ -5268,7 +5280,7 @@ no argument carries the element type and no expected type gives it
 |---|---|
 | `Box[T]` (nocopy) | `Box(v)` or `Box[T](v) -> Box[T]`, `Box.null() -> Box[T]`, `b.unwrap() -> *unchecked T`, `b.is_null() -> Bool`, `b.free()` |
 | `Arena` | `Arena(bytes)`, `Arena.synchronized(bytes)`, `a.save() -> ArenaSave`, `a.restore(p: ArenaSave)`, `a.reset()`, `a.used() -> Int`, `a.capacity() -> Int` |
-| `RawPtr` | `RawPtr.of(x) -> RawPtr`, `Ptr.cast[T](raw) -> *unchecked T` |
+| `Ptr` | `Ptr.of(x) -> *unchecked T`, `Ptr.cast[U](p) -> *unchecked U` |
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
 | `Mutex[T]`, `MutexGuard[T]` (nocopy) | `Mutex(v)` or `Mutex[T](v)`, `m.lock() -> MutexGuard[T]`, `g.get() -> T`, `g.set(v: T)` |
 | `RWLock[T]`, `RWReadGuard[T]`, `RWWriteGuard[T]` (nocopy) | `RWLock(v)` or `RWLock[T](v)`, `l.read()`, `l.write()`, `g.get() -> T`, `g.set(v: T)` (write guard only) |
@@ -5872,6 +5884,7 @@ codes cited in this manual:
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
+| E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

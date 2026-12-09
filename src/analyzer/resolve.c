@@ -560,16 +560,9 @@ static void attach_method(ResolveCtx *ctx, Iron_Node *node) {
     /* Array extension methods (func [T].map(...)) have no owning type in scope */
     if (md->is_array_extension) return;
 
-    /* Phase 33 STDLIB-10 (Plan 33-06): RawPtr is a synthetic builtin type
-     * (resolved by name in typecheck.c::resolve_type_annotation, with no
-     * scope-level symbol). The standalone `func RawPtr.of[T](...)` decl in
-     * the always-prepended stdlib/rawptr.iron is a by-name compiler builtin
-     * — it has no owner symbol, dispatch happens through the dedicated arm
-     * in typecheck.c, and hir_lower.c skips lowering it. Skip the attach
-     * step so the synthetic decl doesn't trip "method on undeclared type". */
-    if (md->type_name && strcmp(md->type_name, "RawPtr") == 0) {
+    /* The Ptr.of declaration describes a compiler builtin without an owner type. */
+    if (md->type_name && !strcmp(md->type_name, "Ptr") && !strcmp(md->method_name, "of"))
         return;
-    }
 
     Iron_Symbol *owner = iron_scope_lookup(ctx->global_scope, md->type_name);
     if (!owner) {
@@ -1213,21 +1206,14 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
              * compiler builtins accessed through the synthetic "Ptr" namespace.
              * "Ptr" is NOT a user-defined identifier — skip the normal
              * resolve_expr path that would emit E0200 "undefined identifier".
-             * Phase 33 STDLIB-10 (Plan 33-06): same carve-out for the synthetic
-             * "RawPtr" namespace — `RawPtr.of(x)` is a compiler builtin and the
-             * uppercase ident "RawPtr" is never user-bound. */
+             */
             bool is_ptr_builtin_call =
                 mc->object && mc->object->kind == IRON_NODE_IDENT &&
                 mc->method &&
                 ((Iron_Ident *)mc->object)->name &&
                 strcmp(((Iron_Ident *)mc->object)->name, "Ptr") == 0 &&
-                (strcmp(mc->method, "offset") == 0 || strcmp(mc->method, "diff") == 0);
-            bool is_rawptr_builtin_call =
-                mc->object && mc->object->kind == IRON_NODE_IDENT &&
-                mc->method &&
-                ((Iron_Ident *)mc->object)->name &&
-                strcmp(((Iron_Ident *)mc->object)->name, "RawPtr") == 0 &&
-                strcmp(mc->method, "of") == 0;
+                (strcmp(mc->method, "offset") == 0 || strcmp(mc->method, "diff") == 0 ||
+                 strcmp(mc->method, "of") == 0 || strcmp(mc->method, "cast") == 0);
             /* `Hint.likely(c)`, `Float.from_bits(u)`, `String.from_utf8(b)`,
              * `StringBuilder.new()`: compiler intrinsics on a type name
              * (analyzer/intrinsics.h) that need no import. */
@@ -1246,7 +1232,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 is_static_intrinsic = recv && iron_intrinsic_find(mc->method, recv, true) &&
                                       !iron_scope_lookup(ctx->current_scope, tn);
             }
-            if (!is_ptr_builtin_call && !is_rawptr_builtin_call && !is_static_intrinsic) {
+            if (!is_ptr_builtin_call && !is_static_intrinsic) {
                 resolve_expr(ctx, mc->object);
             }
             resolve_node_list(ctx, mc->args, mc->arg_count);
@@ -2019,7 +2005,7 @@ static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "box", "channel", "crypto", "encoding", "filehandle", "float",
     "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math",
     "mutex", "mysql", "net", "os",
-    "rawptr", "raylib", "rwlock", "set", "string", "time", "url",
+    "ptr", "raylib", "rwlock", "set", "string", "time", "url",
     "websocket", NULL
 };
 

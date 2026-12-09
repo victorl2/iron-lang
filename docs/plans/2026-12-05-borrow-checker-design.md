@@ -305,7 +305,7 @@ awaited may only receive a carrier whose loans are all of globals. Anything
 else could outlive the origin with no way for the checker to follow it.
 
 **B5. Raw memory is confined to vouched functions.** A verified function
-may not mention `*unchecked T`, `RawPtr`, `Ptr.cast`, or `Box.unwrap()`, and
+may not mention `*unchecked T`, `*unchecked Void`, `Ptr.cast`, or `Box.unwrap()`, and
 may not call an `extern func` directly. These go in a `//iron:noborrow`
 function, which then plays the role of an `unsafe` block.
 
@@ -530,7 +530,7 @@ A survey of `src/stdlib/*.iron` today (by pattern match, so approximate):
 about 1,400 functions in 34 files, of which about 1,030 are runtime stubs
 with no Iron body (692 of them in `raylib.iron`) and about 375 are written
 in Iron (mostly `json.iron`, `url.iron`, `mysql.iron` and the kernels).
-Raw pointers appear in four files: `rawptr.iron`, `box.iron`,
+Raw pointers appear in four files: `ptr.iron`, `box.iron`,
 `concurrency.iron`, `mutex.iron`. The two groups need different work.
 
 **Functions written in Iron: make them verified.**
@@ -540,7 +540,7 @@ Raw pointers appear in four files: `rawptr.iron`, `box.iron`,
 - Where raw memory is really needed, it is moved into the smallest possible
   helper marked `//iron:noborrow`, with a comment saying what the caller
   must guarantee, so the function around it can be verified.
-- `Box` and `RawPtr` are the raw primitives and stay vouched or foreign. Verified code
+- `Box` and `*unchecked Void` are the raw primitives and stay vouched or foreign. Verified code
   can still create, test and free a `Box`; only `unwrap()` is closed to it
   (B5).
 
@@ -564,7 +564,7 @@ the truth about what they do with their arguments:
 **Order.** By how much code depends on the module: the core types (string,
 list, map, set, int, float, math, hashable); then io, os, time, log,
 encoding, url, json; then the concurrency modules (channel, mutex, rwlock,
-atomic, arena, concurrency, box, rawptr); then net, http, websocket,
+atomic, arena, concurrency, box, ptr); then net, http, websocket,
 crypto, mysql; raylib last.
 
 **Gate.** The compiler's CI runs `--report-borrow` over the standard

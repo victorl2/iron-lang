@@ -589,7 +589,7 @@ migration guide said `demote()` → guide fixed (4 sites).
   unsound-accept → leave red + report). arena_oom excluded (agent B).
 
 ### Diagnostics-quality bugs recorded by agent A (not blocking, for the report)
-Error headers under stdlib-prepend point at `rawptr.iron:1:1` with
+Error headers under stdlib-prepend point at `ptr.iron:1:1` with
 concatenated-TU line numbers; runtime `deref site` records line 1; E0200 help
 suggestions are noise ("Set"/"Map"). Deserves its own follow-up task.
 

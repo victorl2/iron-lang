@@ -1,7 +1,7 @@
 // B5: `Ptr.cast` produces an unchecked pointer.
 //iron:noborrow
-func erase(n: Int) -> RawPtr {
-    return RawPtr.of(n)
+func erase(n: Int) -> *unchecked Void {
+    return Ptr.cast[Void](Ptr.of(n))
 }
 
 //iron:borrow

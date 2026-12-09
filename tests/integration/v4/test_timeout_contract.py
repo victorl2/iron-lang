@@ -22,7 +22,7 @@ FIXTURES = (
     "v4_4.3-unchecked-ptr_panic_box_unwrap_null",
     "v4_8.1-composition-default_happy",
     "v4_7.5-stdlib_list_drop_filehandle",
-    "v4_7.5-stdlib_rawptr_cast",
+    "v4_7.5-stdlib_ptr_cast",
     "lsp_phase24_smoke",
     "lsp_phase25_smoke",
     "lsp_phase28_smoke",

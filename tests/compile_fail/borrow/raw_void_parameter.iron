@@ -1,0 +1,3 @@
+//iron:borrow
+func opaque(p: *unchecked Void) {}
+func main() {}

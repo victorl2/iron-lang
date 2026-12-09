@@ -1,3 +1,2 @@
-E0269
-Ptr.cast pointee size mismatch
-*unchecked T
+E0289
+Ptr.cast requires an unchecked pointer

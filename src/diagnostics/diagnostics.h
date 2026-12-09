@@ -379,8 +379,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  * Code references and quickfix-targets (Phase 34 LSP-06):
  *   268 PTR-11: pointer arithmetic in checked regime — quickfix points to
  *               *unchecked T + Ptr.offset escape hatch (Phase 25).
- *   269 (Plan 20-02): Ptr.cast[T] same-size violation — quickfix shows the
- *                     two type sizes side-by-side.
+ *   269: retired checked pointer cast size diagnostic.
  *   270 (Plan 20-02): `&` on rvalue (literal, function-call result) —
  *                     quickfix offers "bind to local first then take &".
  *   271 (Plan 20-02): compile-time stack-escape (returning &local) —
@@ -390,7 +389,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *                     iron_panic_stale_pointer hdr=NULL path (Phase 19
  *                     panic infra; Plan 20-02 wires runtime emission). */
 #define IRON_ERR_PTR_NO_ARITH             268   /* PTR-11 */
-#define IRON_ERR_PTR_CAST_SIZE_MISMATCH   269   /* Ptr.cast[T] (Plan 20-02) */
+#define IRON_ERR_PTR_CAST_SIZE_MISMATCH   269   /* retired */
 #define IRON_ERR_PTR_ADDRESS_OF_TEMPORARY     270  /* address requires a stable place */
 #define IRON_ERR_PTR_ESCAPE_STACK_REF     271   /* compile-time escape (Plan 20-02) */
 #define IRON_ERR_PTR_NULL_DEREF           272   /* PTR-13 + runtime panic identifier */
@@ -463,7 +462,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *   294 (Plan 25-01): PTR-05/UNCK-04 — `&` cannot produce *unchecked T.
  *                     Emitted at val/var declaration when lhs is *unchecked T
  *                     and rhs is a unary `&` expression. Hint cites §4.3 and
- *                     points to Box.unwrap() or RawPtr (Phase 33).
+ *                     points to Box.unwrap() or Ptr.of(place).
  *   295 (Plan 25-01 reserves; Plan 25-02 emits): UNCK-06 — Ptr.offset and
  *                     Ptr.diff require *unchecked T argument. Emitted when
  *                     these compiler builtins receive a checked pointer.
@@ -471,6 +470,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_PTR_REGIME_MISMATCH     289  /* PTR-02/03 cross-regime assign/call/return (Plan 25-01) */
 /* Codes 290-293: DO NOT USE — pre-allocated (see comment above).           */
 #define IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED    294  /* an implicit address is always checked */
+#define IRON_ERR_OPAQUE_POINTER               383  /* invalid checked Void pointer or opaque pointee access */
 #define IRON_ERR_PTR_ARITH_CHECKED       295  /* UNCK-06 Ptr.offset/Ptr.diff require *unchecked T (Plan 25-01 reserves; Plan 25-02 emits) */
 
 /* Phase 26 — rc Policy (§4.5 + §12 step 12 — POL-06/07/10/11 + OQ-03)
@@ -695,7 +695,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_CONFIG         373   /* `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` value that is not off, on or strict */
 /* Borrow-checker rules (docs/plans/2026-12-05-borrow-checker-design.md):
  * numbers reserved, emitted as each rule lands. */
-#define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `RawPtr`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */
+#define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `Ptr.of`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */
 #define IRON_ERR_BORROW_CONSUMED          375   /* B2: use of a binding after it was freed, moved or awaited */
 #define IRON_ERR_BORROW_OUTLIVES          376   /* B1: a pointer, or a value holding one, is used or returned after the storage it borrows from is gone, or stored in storage of the caller that outlives it */
 #define IRON_ERR_BORROW_STRUCTURAL        377   /* B3: a list changed, directly or by a called function, while a `for` loop over it runs or a call holds a pointer to one of its elements; a pointer into a nullable used after it may be null */

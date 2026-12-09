@@ -24,7 +24,7 @@ tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron | E0374 | raw-me
 tests/integration/v4/4.3-unchecked-ptr/happy.iron | E0374 | raw-memory
 tests/integration/v4/4.3-unchecked-ptr/panic_box_unwrap_null.iron | E0374 | raw-memory
 tests/integration/v4/7.5-stdlib/box_roundtrip.iron | E0374 | raw-memory
-tests/integration/v4/7.5-stdlib/rawptr_cast.iron | E0374 | raw-memory
+tests/integration/v4/7.5-stdlib/ptr_cast.iron | E0374 | raw-memory
 tests/integration/v4/8.5-composition-box/extends_box_in_loop.iron | E0374 | raw-memory
 tests/integration/v4/8.5-composition-box/happy.iron | E0374 | raw-memory
 tests/integration/v4/8.7-composition-mixing/happy.iron | E0374 | raw-memory
@@ -41,7 +41,7 @@ tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-r
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
-tests/integration/v4/regressions/rawptr_of_storage.iron | E0374 | raw-memory
+tests/integration/v4/regressions/ptr_of_storage.iron | E0374 | raw-memory
 tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/spawn_var_outlives_block.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | raw-memory

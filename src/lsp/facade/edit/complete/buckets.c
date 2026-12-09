@@ -1047,6 +1047,18 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
             (c >= '0' && c <= '9') || c == '_') { id_start--; continue; }
         break;
     }
+    if (last + 1 - id_start == 3 && !memcmp(doc->text + id_start, "Ptr", 3)) {
+        static const struct { const char *name, *signature; } methods[] = {
+            { "of", "Ptr.of(place: T) -> *unchecked T" },
+            { "cast", "Ptr.cast[U](p: *unchecked T) -> *unchecked U" },
+            { "offset", "Ptr.offset(p: *unchecked T, n: Int) -> *unchecked T" },
+            { "diff", "Ptr.diff(p: *unchecked T, q: *unchecked T) -> Int" },
+        };
+        for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
+            maybe_push(out_arr, arena, methods[i].name, LSP_CK_METHOD, ILSP_COMPLETION_BUCKET_LOCAL,
+                       methods[i].signature, "", methods[i].name, false, false, query_prefix);
+        return;
+    }
     if (id_start <= last && id_start >= 2 && doc->text[id_start - 1] == '.') {
         size_t obj_last = id_start - 2;
         uint32_t ol = ilsp_line_of_byte(&doc->line_idx, obj_last);
@@ -1219,7 +1231,8 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
     }
 
     /* TYPE_POSITION: only Object / Interface / Enum decls + primitives. */
-    if (ctx == ILSP_CCTX_TYPE_POSITION || ctx == ILSP_CCTX_GENERIC_CONSTRAINT) {
+    if (ctx == ILSP_CCTX_TYPE_POSITION || ctx == ILSP_CCTX_GENERIC_CONSTRAINT ||
+        ctx == ILSP_CCTX_UNCHECKED_POINTEE) {
         if (canceled(cancel)) goto finish;
         if (program) {
             for (int i = 0; i < program->decl_count; i++) {

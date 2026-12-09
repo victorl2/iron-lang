@@ -21,6 +21,7 @@
 
 #include "hir/hir_lower.h"
 #include "analyzer/global_order.h"
+#include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
@@ -345,6 +346,12 @@ static Iron_Type *resolve_type_ann(IronHIR_LowerCtx *ctx, Iron_Node *ann_node) {
     if (ann_node->kind != IRON_NODE_TYPE_ANNOTATION) return NULL;
     Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann_node;
     if (ta->simd_type) return ta->simd_type;
+    if (ta->is_pointer) {
+        Iron_Type *elem = resolve_type_ann(ctx, ta->pointer_pointee);
+        if (!elem) return NULL;
+        Iron_Type *ptr = iron_type_make_ptr(ctx->module->arena, elem, ta->is_unchecked);
+        return ptr && ta->is_nullable ? iron_type_make_nullable(ctx->module->arena, ptr) : ptr;
+    }
 
     Iron_Type *base = NULL;
 
@@ -2440,30 +2447,6 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return lower_expr_hir(ctx, ce->desugared);
         }
 
-        /* Phase 20 OQ-D + Phase 33 STDLIB-10: Ptr.cast[T](p) compiler builtin.
-         * Lowers to a no-op HIR CAST node — the C output is a pointer
-         * reinterpretation (typecheck.c verified pointee size equality for the
-         * checked regime and skipped the check for the unchecked regime). The
-         * source is `*S` (or `*unchecked S`); the target carried on
-         * ce->resolved_type is `*T` (or `*unchecked T`). At the C level both
-         * are pointer values, so a single iron_hir_expr_cast does the job.
-         * Sidesteps the broken generic-CALL fallthrough where the callee
-         * INDEX(FIELD_ACCESS) would produce an undeclared `_v` reference. */
-        if (ce->callee && ce->callee->kind == IRON_NODE_INDEX) {
-            Iron_IndexExpr *idx = (Iron_IndexExpr *)ce->callee;
-            if (idx->object && idx->object->kind == IRON_NODE_FIELD_ACCESS) {
-                Iron_FieldAccess *fa = (Iron_FieldAccess *)idx->object;
-                if (fa->object && fa->object->kind == IRON_NODE_IDENT &&
-                    fa->field && strcmp(fa->field, "cast") == 0 &&
-                    ((Iron_Ident *)fa->object)->name &&
-                    strcmp(((Iron_Ident *)fa->object)->name, "Ptr") == 0 &&
-                    ce->arg_count == 1) {
-                    IronHIR_Expr *src = lower_expr_hir(ctx, ce->args[0]);
-                    return iron_hir_expr_cast(mod, src, ce->resolved_type, span);
-                }
-            }
-        }
-
         /* Primitive cast: Float(x), Int(x), etc. */
         if (ce->is_primitive_cast && ce->arg_count == 1) {
             /* Determine target type from callee name */
@@ -2532,6 +2515,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Method call ─────────────────────────────────────────────────────── */
     case IRON_NODE_METHOD_CALL: {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+        if (mc->object && mc->object->kind == IRON_NODE_IDENT &&
+            !strcmp(((Iron_Ident *)mc->object)->name, "Ptr") && mc->arg_count == 1) {
+            if (!strcmp(mc->method, "cast"))
+                return iron_hir_expr_cast(mod, lower_expr_hir(ctx, mc->args[0]), mc->resolved_type, span);
+            if (!strcmp(mc->method, "of")) {
+                Iron_Symbol *root = iron_walk_to_root_binding(mc->args[0]);
+                IronHIR_VarId id = root ? lookup_var(ctx, root->name) : IRON_HIR_VAR_INVALID;
+                if (id != IRON_HIR_VAR_INVALID) mod->name_table[id].needs_storage = true;
+            }
+        }
         if (mc->is_task_take) {
             IronHIR_Expr **args = NULL;
             arrput(args, lower_expr_hir(ctx, mc->object));
@@ -3232,14 +3225,8 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 break;
             }
 
-            /* Phase 33 STDLIB-10 (Plan 33-06): rawptr.iron's `func RawPtr.of[T]`
-             * is a by-name compiler builtin (Box / Mutex precedent). The empty
-             * body + method-level T return type would otherwise lower to a
-             * broken foreign C prototype. The real dispatch + value production
-             * happens in typecheck.c + hir_to_lir.c. Skip lowering. */
-            if (md->type_name && strcmp(md->type_name, "RawPtr") == 0) {
+            if (md->type_name && !strcmp(md->type_name, "Ptr") && !strcmp(md->method_name, "of"))
                 break;
-            }
 
             /* list.iron's `func [T].map[U](...)` and the other list
              * extensions are stubs too: calls dispatch to the runtime's

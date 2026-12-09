@@ -1,0 +1,1 @@
+func main() { val p = Ptr.of(42) }

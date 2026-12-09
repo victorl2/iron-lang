@@ -2212,13 +2212,9 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/filehandle.iron", line_markers);
 
-    /* 1r. Phase 33 STDLIB-10 (Plan 33-06): always prepend rawptr.iron — RawPtr
-     * is the type-erased member of the *unchecked T regime. Its `RawPtr.of(x)`
-     * compiler-builtin is dispatched in typecheck.c and the by-name dispatch
-     * needs the `RawPtr` symbol in scope to resolve the type annotation
-     * `val raw: RawPtr`. Mirror of check.c arm. */
+    /* Ptr.of declaration and borrow summary. */
     stdlib_prepended_lines +=
-        prepend_marked_file(&source, base_dir, "stdlib/rawptr.iron",
+        prepend_marked_file(&source, base_dir, "stdlib/ptr.iron",
                             line_markers);
 
     } else {

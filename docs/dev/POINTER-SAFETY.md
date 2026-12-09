@@ -200,7 +200,7 @@ temporary list and a list kept as a stack array need no pin.
   those fields were destroyed by an inner destructor (a shared field whose
   object's drop block holds a pointer back into the owner) is not caught:
   a value's generation ends after its whole destruction.
-- Unchecked pointers (`*unchecked T`, `Box`, `RawPtr`) are not covered.
+- Unchecked pointers (`*unchecked T`, `Box`, `*unchecked Void`) are not covered.
 - A loop over a `Map` or a `Set` is not pinned: the body must not add or
   remove entries (manual 9.10).
 
