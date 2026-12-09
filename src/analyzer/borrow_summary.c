@@ -542,6 +542,41 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
     return fa->field;
 }
 
+/* A function that just sets the value behind a borrowed write guard.
+ * The lock belongs to its caller. Preserve the exact replacement, so a
+ * subsequent call can also repair an expired pointer before it is read. */
+void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
+                              const Iron_BorrowSummaries *table) {
+    if (decl->kind != IRON_NODE_FUNC_DECL || !s) return;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1 ||
+        body->stmts[0]->kind != IRON_NODE_METHOD_CALL) return;
+    const Iron_MethodCallExpr *call = (const Iron_MethodCallExpr *)body->stmts[0];
+    if (!call->object || call->object->kind != IRON_NODE_IDENT || call->arg_count != 1 ||
+        call->args[0]->kind != IRON_NODE_IDENT) return;
+    const Iron_Node *method = iron_borrow_callee_of(table, body->stmts[0]);
+    const Iron_BorrowSummary *effect = iron_borrow_summary_of(table, method);
+    if (!method || method->kind != IRON_NODE_METHOD_DECL || !effect || !effect->declared ||
+        !effect->has_self || !(iron_borrow_summary_param(effect, 1)->replaces & 1u)) return;
+    const char *guard = ((const Iron_MethodDecl *)method)->type_name;
+    if (!guard || (strcmp(guard, "MutexGuard") && strcmp(guard, "RWWriteGuard"))) return;
+    const Iron_Symbol *receiver = ((const Iron_Ident *)call->object)->resolved_sym;
+    const Iron_Symbol *value = ((const Iron_Ident *)call->args[0])->resolved_sym;
+    if (!receiver || !value) return;
+    int from = -1, to = -1;
+    for (int i = 0; i < fn->param_count; i++) {
+        if (fn->params[i] == receiver->decl_node) to = i;
+        if (fn->params[i] == value->decl_node) from = i;
+    }
+    if (from < 0 || to < 0 || to >= IRON_BORROW_SUMMARY_MAX_SLOTS || !s->params[from].pointer)
+        return;
+    uint64_t dest = UINT64_C(1) << to;
+    s->params[from].to_param |= dest;
+    s->params[from].replaces |= dest;
+    s->params[from].direct |= (uint8_t)(1u << IRON_BORROW_FACT_TO_PARAM);
+}
+
 /* The runtime target of a regular call or an explicit object initializer.
  * Positional construction and desugared outer nodes have no such target. */
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n) {

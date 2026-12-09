@@ -273,6 +273,7 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
 
 /* ── Call order ──────────────────────────────────────────────────────────── */
 
+void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s, const Iron_BorrowSummaries *table);
 const char *iron_borrow_forwarded_field(const Iron_Node *decl, const Iron_BorrowSummaries *table);
 Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
                                    const Iron_BorrowSummary *runner);

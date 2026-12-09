@@ -2339,7 +2339,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             }
             bool replaced = !c->infer && to < IRON_BORROW_SUMMARY_MAX_SLOTS &&
                             ((p->replaces >> to) & 1u);
-            if (!any(c, kept) && !field) continue;
+            if (!any(c, kept) && !field && !replaced) continue;
             const char *destination;
             if (dst.row_count == 0 || (to_param && to_param->is_var &&
                 long_lived(c, y, true, &destination) == LONG_CALLER)) {
@@ -3303,9 +3303,31 @@ static void map_pattern(Loans *c, const Iron_Node *pat, const Iron_Node *subject
 
 /* Is this identifier only the way to a part of its binding that holds no
  * borrow, or to a part that is being overwritten? */
+/* A direct guard setter takes an immutable guard binding by loan.
+ * It replaces the lock's value and cannot replace the guard binding. */
+static bool passed_to_guard_setter(Loans *c, const Iron_Node *parent, const Iron_Node *id) {
+    if (!parent || parent->kind != IRON_NODE_CALL) return false;
+    Callee k = callee_of(c, parent);
+    if (!k.s || !k.decl || k.decl->kind != IRON_NODE_FUNC_DECL) return false;
+    const Iron_CallExpr *call = (const Iron_CallExpr *)parent;
+    for (int i = 0; i < call->arg_count; i++) {
+        if (call->args[i] != id) continue;
+        const Iron_Param *param;
+        int slot = arg_slot(&k, i, &param);
+        if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS || !param || param->is_var) return false;
+        for (int j = 0; j < k.s->param_count; j++)
+            if ((k.s->params[j].replaces >> slot) & 1u) return true;
+    }
+    return false;
+}
+
 static void classify_ident(Loans *c, const Iron_Node *ident) {
     const Iron_Node *cur = ident;
     int i = (int)arrlen(c->parents) - 1;
+    if (!c->infer && i >= 0 && passed_to_guard_setter(c, c->parents[i], ident)) {
+        hmput(c->nonuse, ident, NONUSE_WRITE);
+        return;
+    }
     /* The lock of `val g = m.lock()` or `g = m.lock()`: the guard takes
      * over what the lock holds (inherit_lent), the lock is not read. */
     if (!c->infer && i >= 1 && c->parents[i]->kind == IRON_NODE_METHOD_CALL &&
@@ -3822,7 +3844,8 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             if (c->guards) {
                 ptrdiff_t at = hmgeti(c->guards, b.decl);
                 const Iron_Node *parent = arrlen(c->parents) ? arrlast(c->parents) : NULL;
-                if (at >= 0 && !(parent && parent->kind == IRON_NODE_METHOD_CALL &&
+                if (at >= 0 && !passed_to_guard_setter(c, parent, n) &&
+                    !(parent && parent->kind == IRON_NODE_METHOD_CALL &&
                     ((const Iron_MethodCallExpr *)parent)->object == n) &&
                     !(parent && parent->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)parent)->target == n))
                     c->guards[at].value = -1;
