@@ -26,7 +26,7 @@ determine which jobs run, regardless of the author or number of changed lines.
 A rename includes both paths. Mixed changes run the union of their suites.
 Unknown paths, an unavailable diff, releases and manual dispatches select all
 suites in the workflows that were triggered. Pushing a new commit to an open
-PR cancels superseded runs. Main-branch build-time baseline writes stay serialized.
+PR cancels superseded runs.
 
 | Change | Work selected by the shared planner |
 |---|---|
@@ -40,7 +40,7 @@ PR cancels superseded runs. Main-branch build-time baseline writes stay serializ
 | Compiler or runtime | Run native tests, CLI/LSP parity, acceptance, coverage and performance checks. Runtime and packaging inputs also exercise release bundles |
 | Windows test harness | Run the Windows CI suite |
 | OS-specific runtime bundle recipe | Build and smoke-test that platform’s bundle, including both cross-build directions for Linux |
-| Language server | Run native tests, parity, coverage, build-time and editor integration checks |
+| Language server | Run native tests, parity, coverage and editor integration checks |
 
 Release dry runs build and exercise the selected archives immediately. Published releases and manual release runs also execute the complete release preflight.
 
@@ -51,21 +51,21 @@ have their own path filters.
 
 ## Required status checks
 
-The current `main` ruleset requires these eight names. They appear on every
+The current `main` ruleset requires these six names. They appear on every
 pull request. Jobs report an out-of-scope native build on a Linux runner.
-The release and build-time checks verify the result of their selected platform
-matrix. The native release check also verifies the selected editor and grammar
+The release checks verify the result of their selected platform matrix. The native release check also verifies the selected editor and grammar
 checks. A classifier error or failed required workload blocks the merge.
 
 | Workflow | Required checks |
 |---|---|
 | CI | `build-and-test (ubuntu-latest)`, `build-and-test (macos-latest)`, `build-and-test-release` |
 | Release | `build (ubuntu-24.04, linux-x86_64)`, `build (macos-26, macos-arm64)`, `build (macos-26-intel, macos-x86_64)` |
-| Build time | `build-time (ubuntu-latest)`, `build-time (macos-latest)` |
 
 `parity` and `v4-acceptance` keep stable names and run when their components
-change. Review a failing applicable check before merging. The build-time
-regression threshold remains advisory within a required workflow.
+change. Review a failing applicable check before merging.
+
+The build-time measurement runs only when a release is published, or by hand.
+It is informational: nothing waits on it, and it never fails the release.
 
 ## Configuration walkthrough (GitHub UI)
 

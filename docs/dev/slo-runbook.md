@@ -1,7 +1,7 @@
 # Iron LSP SLO Runbook
 
 Phase 7 Plan 07-04 (HARD-18, HARD-23, D-06) establishes a per-PR p50
-SLO gate on four LSP methods and a per-PR build-time regression alert
+SLO gate on four LSP methods and a per-release build-time measurement
 with a rolling per-OS baseline. This runbook captures the local
 reproduction path, the re-calibration procedure, and the threshold-
 tuning policy that MUST be followed when an SLO regresses.
@@ -110,14 +110,16 @@ run variance does not flake the gate.
 
 ## Build-time regression alert (HARD-23)
 
-A separate `.github/workflows/build-time.yml` job measures
+A separate `.github/workflows/build-time.yml` job, run when a release is
+published or by hand, measures
 `cmake -B build && cmake --build build -j4` wall-clock and
 compares it against a per-OS rolling 20-sample window in
 `build-time-baseline.json`. The check is ADVISORY: if the current
 build time exceeds `1.30 x rolling_average` for the current OS,
 the run gets a warning annotation but the job stays green.
 GitHub-hosted runner variance (~45% observed spread on
-macos-latest) makes a hard perf gate too flaky to block merges;
+macos-latest) makes a hard perf gate too flaky to block anything, so the job is
+never required;
 pass `--strict` to the script locally to get exit-1 semantics
 when bisecting a suspected real regression.
 
@@ -126,12 +128,12 @@ when bisecting a suspected real regression.
 The checked-in `build-time-baseline.json` ships with 5 seed
 samples per OS and acts only as the cold-cache seed. The live
 rolling window is persisted in the per-OS GitHub Actions cache:
-each push-to-main run restores the newest window
+each release run restores the newest window
 (`build-time-baseline-<os>-` restore-key), appends its sample,
 FIFO-trims to 20 per OS, and saves under a fresh run-scoped key.
 It is NOT committed back to main -- branch protection (PR-only,
-required status checks) rejects bot pushes with GH013. PR runs
-read the newest main-scoped cache entry via the same restore-key.
+required status checks) rejects bot pushes with GH013. A manual run
+reads the newest entry via the same restore-key without saving.
 
 Warmup tolerance: until the window for a given OS has >= 5
 samples, `scripts/ci/build_time_check.py` skips the threshold
