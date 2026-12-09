@@ -1,0 +1,19 @@
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func store(g: MutexGuard[*P], p: *P) { g.set(p) }
+func forward(p: *P, guard: MutexGuard[*P]) { store(guard, p) }
+func main() {
+    val first = P(1)
+    val a = Mutex(pointer(first))
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        var g = a.lock()
+        g = b.lock()
+        forward(inner, g)
+    }
+    val guard = b.lock()
+    forward(first, guard)
+    val back: *P = guard.get()
+    println("{back.hp}")
+}

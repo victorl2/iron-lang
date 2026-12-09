@@ -37,6 +37,7 @@ tests/integration/v4/regressions/for_list_grown_by_callee.iron | list-changed | 
 tests/integration/v4/regressions/for_list_rc_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/guard_changes_lock.iron | dangling | E0376
+tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_parameter_store.iron | dangling | E0376
 tests/integration/v4/regressions/heap_capture_after_free.iron | stale | E0375
 tests/integration/v4/regressions/heap_mut_method_after_free.iron | stale | E0375
