@@ -1,0 +1,24 @@
+func refill(var xs: [Int]) { xs = [4] }
+
+func choose(flag: Bool) -> Int {
+    var xs = [1]
+    val moved = xs.take()
+    if flag { xs.push(2) }
+    if flag { return xs[0] }
+    return moved[0]
+}
+
+func loop(n: Int) -> Int {
+    var xs = [1]
+    xs.clear()
+    for i in range(n) { xs.push(3) }
+    if n > 0 { return xs.get(0) }
+    return 0
+}
+
+func main() {
+    var xs = [1]
+    xs.clear()
+    refill(xs)
+    println("{choose(false)} {choose(true)} {loop(0)} {loop(1)} {xs[0]}")
+}

@@ -8,7 +8,9 @@
  * existing list. See list_ownership.h. */
 
 #include "analyzer/list_ownership.h"
+#include "analyzer/generics.h"
 #include "analyzer/scope.h"
+#include "parser/printer.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
 
@@ -104,10 +106,35 @@ static bool is_list_place(Iron_Node *n) {
     return n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX;
 }
 
-static const char *place_text(Iron_Node *n) {
-    if (n->kind == IRON_NODE_IDENT) return ((Iron_Ident *)n)->name;
-    if (n->kind == IRON_NODE_FIELD_ACCESS) return ((Iron_FieldAccess *)n)->field;
-    return NULL;
+const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena) {
+    if (expr->kind == IRON_NODE_IDENT) return ((Iron_Ident *)expr)->name;
+    char *text = iron_print_ast(expr, NULL, arena);
+    size_t len = strlen(text);
+    while (len && (text[len - 1] == '\n' || text[len - 1] == ' ')) text[--len] = 0;
+    return len && len < 160 && !strchr(text, '\n') ? text : "this expression";
+}
+
+const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool direct,
+                                const Iron_Type *nocopy, const char *operation) {
+    char msg[512];
+    snprintf(msg, sizeof(msg), "'%s' %s a nocopy %s; %s would copy it", source,
+             direct ? "is" : "holds", iron_type_to_string(nocopy, arena), operation);
+    const char *pretty = iron_generics_prettify(msg, arena);
+    return pretty ? pretty : iron_arena_strdup(arena, msg, strlen(msg));
+}
+
+void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *source,
+                        Iron_Span at, bool direct, const Iron_Type *nocopy,
+                        const char *operation, const char *help) {
+    const char *msg = iron_nocopy_message(arena, iron_ownership_expr(source, arena),
+                                          direct, nocopy, operation);
+    if (direct && nocopy->object.decl && nocopy->object.decl->name &&
+        strcmp(nocopy->object.decl->name, "IronTaskHandle") == 0)
+        help = "use take() to transfer the task handle, then await the new owner once";
+    iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_COPY_OF_NOCOPY_TYPE,
+                           at, msg, NULL, (Iron_Span){0}, NULL,
+                           "a nocopy value has a single owner. A second owner could drop the same value twice",
+                           help);
 }
 
 static Iron_Symbol *place_root_symbol(Iron_Node *n) {
@@ -155,91 +182,60 @@ static void report_reallocating_list_borrow(ListOwnCtx *c, Iron_Node *address,
  * owner, given a second one: its drop would run for each (#512). `val b =
  * a` and `return a` of a nocopy object itself are reported by the type
  * checker; `tc_covers` skips those. */
-static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers) {
+static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers,
+                                 const char *operation, const char *help) {
     if (!value) return;
     const Iron_Type *t = node_type(value);
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
+        if (tc_covers && t == nc) return;
         Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
         if (!sym || !(sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM ||
                       sym->sym_kind == IRON_SYM_FIELD))
             return;
-        if (tc_covers && t == nc) return;
     } else if (value->kind != IRON_NODE_FIELD_ACCESS && value->kind != IRON_NODE_INDEX) {
         return;
     }
-    const char *name = place_text(value);
-    const char *tn = nc->object.decl->name ? nc->object.decl->name : "?";
-    char msg[320], help[400];
-    if (t == nc)
-        snprintf(msg, sizeof(msg), "'%s' is a nocopy %s and cannot be copied",
-                 name ? name : "this element", tn);
-    else
-        snprintf(msg, sizeof(msg), "'%s' holds a nocopy %s and cannot be copied",
-                 name ? name : "this element", tn);
-    snprintf(help, sizeof(help),
-             "a nocopy value has a single owner, and a copy would drop it a second time: "
-             "pass a pointer (`*T`) to read it, or create it as `rc %s(...)` to share it", tn);
-    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                   IRON_ERR_COPY_OF_NOCOPY_TYPE, value->span, msg, help);
+    iron_report_nocopy(c->diags, c->arena, value, value->span, t == nc, nc, operation, help);
 }
 
 static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
     if (!is_list_place(value)) return;
-    const char *name = place_text(value);
-    char msg[320], help[320];
-    const Iron_Type *vt = strip_nullable(node_type(value));
-    bool nullable = vt != node_type(value);
-    bool is_hash = is_hash_container(vt);
-    bool is_obj = !is_dynamic_list(vt);
-    if (name && nullable) {
-        /* copy() and take() are reached through a null check. */
-        snprintf(msg, sizeof(msg), "%s '%s' cannot be duplicated implicitly",
-                 is_obj && !is_hash ? "nullable value" : "nullable collection", name);
-        snprintf(help, sizeof(help),
-                 "check '%s' for null, then use %s.copy() for an independent copy%s",
-                 name, name, is_obj && !is_hash ? "" : " or .take() to move its contents out");
-    } else if (name && is_hash) {
-        const char *what = strcmp(vt->object.decl->name, "Map") == 0 ? "map" : "set";
-        snprintf(msg, sizeof(msg),
-                 "%s '%s' cannot be duplicated implicitly", what, name);
-        snprintf(help, sizeof(help),
-                 "use %s.copy() for an independent %s, %s.take() to move "
-                 "its contents out, or share it as rc", name, what, name);
-    } else if (name && is_obj) {
-        snprintf(msg, sizeof(msg),
-                 "'%s' holds a list and cannot be duplicated implicitly", name);
-        snprintf(help, sizeof(help),
-                 "use %s.copy() for an independent copy, or share it as rc", name);
-    } else if (name) {
-        snprintf(msg, sizeof(msg),
-                 "list '%s' cannot be duplicated implicitly", name);
-        snprintf(help, sizeof(help),
-                 "use %s.copy() for an independent list, %s.take() to move "
-                 "its contents out, or share it as rc", name, name);
-    } else {
-        snprintf(msg, sizeof(msg), "a list element cannot be duplicated implicitly");
-        snprintf(help, sizeof(help),
-                 "use .copy() for an independent list or .take() to move "
-                 "its contents out");
+    const char *name = iron_ownership_expr(value, c->arena);
+    char msg[320], help[640];
+    const Iron_Type *t = node_type(value);
+    const Iron_Type *vt = strip_nullable(t);
+    bool collection = is_dynamic_list(vt);
+    bool nullable = vt != t;
+    if (!collection && !nullable)
+        snprintf(msg, sizeof(msg), "'%s' holds a list and cannot be duplicated implicitly", name);
+    else {
+        const char *kind = nullable ? (collection ? "nullable collection" : "nullable value")
+                         : is_hash_container(vt) ? (strcmp(vt->object.decl->name, "Map") == 0 ? "map" : "set")
+                         : "list";
+        snprintf(msg, sizeof(msg), "%s '%s' cannot be duplicated implicitly", kind, name);
     }
-    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                   IRON_ERR_LIST_IMPLICIT_COPY, value->span,
-                   iron_arena_strdup(c->arena, msg, strlen(msg)),
-                   iron_arena_strdup(c->arena, help, strlen(help)));
+    snprintf(help, sizeof(help), "%suse %s.copy() for an independent copy, %s%s, or share it as rc",
+             nullable ? "check for null, then " : "", name,
+             collection ? name : "move the contents of a mutable collection field with ",
+             collection ? ".take() to move its contents out" : "take()");
+    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
+                   value->span, msg, help);
 }
 
 /* A new owner receives `value`: it must be a fresh value. */
-static void require_fresh(ListOwnCtx *c, Iron_Node *value) {
-    require_fresh_nocopy(c, value, false);
+static void require_fresh(ListOwnCtx *c, Iron_Node *value, const char *operation) {
+    require_fresh_nocopy(c, value, false, operation,
+                         "construct a fresh value for this owner, or store an rc reference to share the original");
     require_fresh_list_only(c, value);
 }
 
 /* A binding initializer: the type checker reports `val b = a` of a nocopy
  * object itself. */
 static void require_fresh_list(ListOwnCtx *c, Iron_Node *value) {
-    require_fresh_nocopy(c, value, true);
+    require_fresh_nocopy(c, value, true, "assignment",
+                         "read the original value through a pointer (`*T`), or create it as rc to share it");
     require_fresh_list_only(c, value);
 }
 
@@ -256,7 +252,8 @@ static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
 static void check_return(ListOwnCtx *c, Iron_Node *value) {
     /* a local moves out; a field or element is still owned (a nocopy
      * binding itself is the type checker's E0286) */
-    if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false);
+    if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false, "return",
+        "return a fresh value, or return an rc reference to share ownership");
     if (!is_list_place(value)) return;
     if (value->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
@@ -266,7 +263,7 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
             !is_top_level_decl(c, d))
             return;
     }
-    require_fresh(c, value);
+    require_fresh(c, value, "return");
 }
 
 /* Does `type_name` have a user init? Its arguments are then ordinary
@@ -286,7 +283,7 @@ static bool type_has_user_init(ListOwnCtx *c, const char *type_name) {
 static void check_field_args(ListOwnCtx *c, const char *type_name,
                              Iron_Node **args, int argc) {
     if (type_has_user_init(c, type_name)) return;
-    for (int i = 0; i < argc; i++) require_fresh(c, args[i]);
+    for (int i = 0; i < argc; i++) require_fresh(c, args[i], "storing it in a field");
 }
 
 /* "list", "map" or "set" for the owning collection `t`, for messages. */
@@ -368,13 +365,16 @@ static void check_var_list_alias(ListOwnCtx *c, Iron_FuncDecl *fd, Iron_CallExpr
                 snprintf(help, sizeof(help),
                          "%s() can change '%s' through both '%s' and '%s'; each change works on "
                          "the same %s, so growing it through one can move the %s the "
-                         "other still uses (a use after free). %s, or pass two different %ss",
+                         "other still uses (a use after free). %s, or pass two different %ss. "
+                         "To transfer ownership, take() into a separate binding before the call. "
+                         "For shared ownership, change the callee to accept one rc owner",
                          fname, name, pa, pb, what, items, fix, what);
             else
                 snprintf(help, sizeof(help),
                          "%s() can change '%s' through its var parameter '%s' (%s). Growing a "
                          "%s can move its %s, so '%s' would then read freed memory. %s, or "
-                         "pass two different %ss",
+                         "pass two different %ss. To transfer ownership, take() into a separate binding before the call. "
+                         "For shared ownership, change the callee to accept one rc owner",
                          fname, name, pa, ops, what, items, pb, fix, what);
             iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
                            IRON_ERR_LIST_IMPLICIT_COPY, b->span,
@@ -426,7 +426,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                                   vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                                   vd->init->kind == IRON_NODE_INDEX) &&
                      tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type)) {
-                const char *name = place_text(vd->init);
+                const char *name = iron_ownership_expr(vd->init, c->arena);
                 char msg[320];
                 snprintf(msg, sizeof(msg),
                          "destructuring '%s' would duplicate the list it holds",
@@ -435,7 +435,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                                IRON_ERR_LIST_IMPLICIT_COPY, vd->span,
                                iron_arena_strdup(c->arena, msg, strlen(msg)),
                                "take the tuple apart where it is made (`val (a, b) = f()`), "
-                               "or pass the list on its own");
+                               "or pass the list separately using copy(), take() on a mutable list, or rc to share it");
             }
             break;
         }
@@ -447,7 +447,9 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
-            if (as->op == IRON_TOK_ASSIGN) require_fresh(c, as->value);
+            if (as->op == IRON_TOK_ASSIGN) require_fresh(c, as->value,
+                as->target && as->target->kind == IRON_NODE_FIELD_ACCESS ? "storing it in a field" :
+                as->target && as->target->kind == IRON_NODE_INDEX ? "storing it in an element" : "assignment");
             break;
         }
         case IRON_NODE_RETURN:
@@ -456,7 +458,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)n;
             for (int i = 0; i < al->element_count; i++)
-                require_fresh(c, al->elements[i]);
+                require_fresh(c, al->elements[i], "storing it in a list");
             break;
         }
         /* An enum payload is owned by the enum like a field by its object:
@@ -464,7 +466,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
          * parameter's buffer, freed by the caller, #618). */
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            for (int i = 0; i < ec->arg_count; i++) require_fresh(c, ec->args[i]);
+            for (int i = 0; i < ec->arg_count; i++) require_fresh(c, ec->args[i], "storing it in an enum payload");
             break;
         }
         case IRON_NODE_CONSTRUCT: {
@@ -491,7 +493,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             /* Generated `T.__fields(...)` stores its arguments in the new
              * value, as positional construction does. */
             if (mc->is_memberwise && mc->object && mc->object->kind == IRON_NODE_IDENT) {
-                for (int i = 0; i < mc->arg_count; i++) require_fresh(c, mc->args[i]);
+                for (int i = 0; i < mc->arg_count; i++) require_fresh(c, mc->args[i], "storing it in a field");
                 break;
             }
             Iron_Type *rt = mc->object ? node_type(mc->object) : NULL;
@@ -511,13 +513,13 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if (rt && rt->kind == IRON_TYPE_ARRAY && mc->method && mc->arg_count > 0 &&
                 (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0 ||
                  strcmp(mc->method, "set") == 0))
-                require_fresh(c, mc->args[mc->arg_count - 1]);
+                require_fresh(c, mc->args[mc->arg_count - 1], "storing it in a list");
             /* A map stores the value of put / get_or's default; a set stores
              * what it adds (#193). */
             if (rt && is_hash_container(rt) && mc->method && mc->arg_count > 0 &&
                 (strcmp(mc->method, "put") == 0 || strcmp(mc->method, "get_or") == 0 ||
                  strcmp(mc->method, "add") == 0))
-                require_fresh(c, mc->args[mc->arg_count - 1]);
+                require_fresh(c, mc->args[mc->arg_count - 1], strcmp(mc->method, "add") == 0 ? "storing it in a set" : "storing it in a map");
             /* A lock keeps what `set` gives it and a channel what `send`
              * gives it, as a map keeps what `put` gives it (#431). */
             if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&
@@ -526,7 +528,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 if (((strcmp(on, "MutexGuard") == 0 || strcmp(on, "RWWriteGuard") == 0) &&
                      strcmp(mc->method, "set") == 0) ||
                     (strcmp(on, "Channel") == 0 && strcmp(mc->method, "send") == 0))
-                    require_fresh(c, mc->args[mc->arg_count - 1]);
+                    require_fresh(c, mc->args[mc->arg_count - 1], strcmp(mc->method, "send") == 0 ? "sending it on a channel" : "storing it in a lock");
             }
             break;
         }

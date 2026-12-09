@@ -1,1 +1,1 @@
-E0286
+error[E0286]: 'h.r' is a nocopy Res; assignment would copy it

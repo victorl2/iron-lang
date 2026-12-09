@@ -114,7 +114,7 @@ the invalid internal state being reported.
 | E0283 | `IRON_ERR_VEC_BOUNDED_TO_FIXED_FORBIDDEN` | Fixed and bounded arrays require explicit conversion. | Assign `[Int; <=3]` to `[Int; 3]`. | emitted |
 | E0284 | `IRON_ERR_DROP_DUPLICATE` | Object declares more than one `drop`. | Two `drop` blocks in one object. | emitted |
 | E0285 | `IRON_ERR_COPY_DUPLICATE` | Object declares more than one `copy`. | Two `copy` blocks in one object. | emitted |
-| E0286 | `IRON_ERR_COPY_OF_NOCOPY_TYPE` | Operation would copy a `nocopy` value. | Store a closure that captures a nocopy handle. | emitted |
+| E0286 | `IRON_ERR_COPY_OF_NOCOPY_TYPE` | Copying would give a single-owner value a second owner. The diagnostic identifies the operation and the nocopy type. | Store a closure that captures a nocopy handle. | emitted |
 | E0287 | `IRON_ERR_DROP_NOT_READONLY` | `drop` carries the forbidden readonly modifier. | `readonly drop {}` | emitted |
 | E0288 | `IRON_ERR_DROP_NO_EARLY_RETURN` | `drop` returns before cleanup finishes. | `return` inside `drop`. | emitted |
 | E0289 | `IRON_ERR_PTR_REGIME_MISMATCH` | Checked and unchecked pointer regimes are mixed. | Assign `*T` to `*unchecked T`. | emitted |
@@ -144,7 +144,7 @@ the invalid internal state being reported.
 | E0325 | `IRON_ERR_AWAIT_TWICE` | Spawn handle is awaited more than once. | `await task` twice. | emitted |
 | E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Worker pool argument has the wrong type. | `spawn("x", 1) {}` | emitted |
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |
-| E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | List operation would implicitly copy owned elements. | Assign a list containing nocopy elements. | emitted |
+| E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | A collection or a value holding one would acquire a second owner, or a capture or call would alias its storage. | Bind an existing list or a row of a nested list to another name. | emitted |
 | E0329 | `IRON_ERR_UNORDERED_POSITION` | Unordered list is indexed by position. | Read `xs[0]` from `[I, unordered]`. | emitted |
 | E0330 | `IRON_ERR_PTR_INTO_LIST` | Address is taken into movable list storage. | `&xs[i]` for a growable list. | emitted |
 | E0331 | `IRON_ERR_ARRAY_EXT_BODY` | User list extension has a body where only intrinsic stubs are allowed. | `func [T].extra() {}` | emitted |
@@ -210,6 +210,7 @@ the invalid internal state being reported.
 | W0616 | `IRON_WARN_NULL_COMPARE_NEVER` | Null comparison on a non-nullable value is constant. | Compare `n: Int` with `null`. | emitted |
 | W0617 | `IRON_WARN_UNKNOWN_IRON_HINT` | Compiler hint is unknown or does not apply to that declaration. | Put `//iron:fusable` above a function. | emitted |
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
+| W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |
 | E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has more than one main-loop registration. | Call the raylib frame-loop form twice. | emitted |

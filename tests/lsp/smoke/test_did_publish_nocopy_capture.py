@@ -38,7 +38,7 @@ async def test_nocopy_capture_full_message(client, tmp_path):
     assert len(diags) == 1, f"expected one E0286, got {client.diagnostics.get(uri, [])!r}"
     d = diags[0]
     m = d.message
-    assert "closure captures the nocopy value `h`, but the closure can outlive it" in m, m
+    assert "'h' is a nocopy Res; capture by the closure would copy it" in m, m
     assert "captured here by a closure that is stored in `reader`" in m, m
     assert "note: a nocopy value can only be borrowed" in m, m
     assert "val h = rc Res(1)" in m, m

@@ -326,6 +326,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow.c
     src/analyzer/borrow_raw.c
     src/analyzer/borrow_flow.c
+    src/analyzer/borrow_empty.c
     src/analyzer/borrow_consume.c
     src/analyzer/borrow_rc.c
     src/analyzer/borrow_loans.c
@@ -1161,6 +1162,13 @@ add_test(NAME diag_error_receiver
         -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/error_receiver.iron
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/error_receiver.expected_help
         -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/error_receiver.forbidden
+        -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
+
+add_test(NAME diag_ownership_operations
+    COMMAND ${CMAKE_COMMAND}
+        -DIRONC=$<TARGET_FILE:ironc>
+        -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/ownership_operations.iron
+        -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/ownership_operations.expected_help
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
 
 # A nocopy capture that is not a borrow (#512): labels, note and the rc help.

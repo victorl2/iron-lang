@@ -8,6 +8,14 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+/* Shared wording for ownership diagnostics from typing, storage and capture. */
+const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena);
+const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool direct,
+                                const struct Iron_Type *nocopy, const char *operation);
+void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *source,
+                        Iron_Span at, bool direct, const struct Iron_Type *nocopy,
+                        const char *operation, const char *help);
+
 /* A dynamic list is never duplicated implicitly (#174). Where a list gets a
  * new owner (a binding initializer, an assignment, a constructor argument
  * that becomes a field, a list element, a push / insert / set argument, or

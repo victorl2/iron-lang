@@ -164,6 +164,10 @@ void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_
 /* B5: raw memory and direct `extern` calls (borrow_raw.c). */
 void iron_borrow_rule_raw(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags);
 
+/* Warning for an element read from a definitely emptied list. */
+void iron_borrow_rule_empty(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                            const _Atomic bool *cancel_flag);
+
 /* B2: use after `free`, double free, a task handle used after `await` or
  * `take()`, a Box unwrapped after `free()` (borrow_consume.c). */
 void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,

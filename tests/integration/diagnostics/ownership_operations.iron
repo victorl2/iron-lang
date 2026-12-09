@@ -1,0 +1,32 @@
+nocopy object Token impl Hashable {
+    val id: Int
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Token { return self.id == other.id }
+        return false
+    }
+}
+object Holder { var item: Token }
+enum Payload { Item(Token) }
+
+func main() {
+    val t = Token(7)
+    val cp = t.copy()
+    var h = Holder(Token(0))
+    h.item = t
+    var xs = [Token(1)]
+    xs.push(t)
+    xs[0] = t
+    var m = Map[String, Token]()
+    m.put("k", t)
+    var keys = Set[Token]()
+    keys.add(t)
+    val ch = Channel[Token](1)
+    ch.send(t)
+    val lock = Mutex(Token(0))
+    val guard = lock.lock()
+    guard.set(t)
+    val payload = Payload.Item(t)
+    val grid = [[1]]
+    val row = grid[0]
+}

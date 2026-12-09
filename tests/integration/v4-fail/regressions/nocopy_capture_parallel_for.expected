@@ -1,1 +1,1 @@
-E0286
+error[E0286]: 'r' is a nocopy Res; capture by the parallel for would copy it

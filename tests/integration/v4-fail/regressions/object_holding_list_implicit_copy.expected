@@ -1,1 +1,1 @@
-E0328
+use a.copy() for an independent copy, move the contents of a mutable collection field with take(), or share it as rc

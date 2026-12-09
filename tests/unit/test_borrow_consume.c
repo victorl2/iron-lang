@@ -616,8 +616,66 @@ void test_negated_literal_skips_use_of_awaited_handle(void) {
     expect_verified(res, "f");
 }
 
+void test_definitely_empty_list_warning(void) {
+    iron_borrow_config_set_default(IRON_BORROW_STRICT);
+    Iron_BorrowResult *res = analyze(
+        "func f(b: Bool) -> Int {\n"
+        "    var xs = [1]\n"
+        "    if b { xs.clear() } else { val moved = xs.take() }\n"
+        "    return xs[xs.len() - 1]\n}\n"
+        "func last() -> Int {\n"
+        "    var xs = [2]\n"
+        "    xs.clear()\n"
+        "    return xs.pop()\n}\n"
+        "func first() -> Int {\n"
+        "    var xs = [1]\n"
+        "    val moved = xs.take()\n"
+        "    println(\"{xs.len()}\")\n"
+        "    return xs.get(len(xs) - 1)\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_WARN_BORROW_EMPTY_LIST));
+    expect_verified(res, "f");
+    expect_verified(res, "last");
+    for (int i = 0; i < diags.count; i++) {
+        const Iron_Diagnostic *d = &diags.items[i];
+        if (d->code != IRON_WARN_BORROW_EMPTY_LIST) continue;
+        TEST_ASSERT_EQUAL_INT(IRON_DIAG_WARNING, d->level);
+        TEST_ASSERT_EQUAL_UINT(d->span.line == 15 ? 13 : d->span.line - 1, d->related_span.line);
+    }
+}
+
+void test_possibly_refilled_lists_do_not_warn(void) {
+    iron_borrow_config_set_default(IRON_BORROW_STRICT);
+    analyze(
+        "func refill(var xs: [Int]) { xs = [1] }\n"
+        "func branch(b: Bool) -> Int { var xs = [1]\n"
+        "    xs.clear()\n    if b { xs.push(3) }\n    return xs[0]\n}\n"
+        "func loop(n: Int) -> Int { var xs = [1]\n"
+        "    xs.clear()\n    for i in range(n) { xs.push(i) }\n    return xs.get(0)\n}\n"
+        "func call() -> Int { var xs = [1]\n"
+        "    val moved = xs.take()\n    refill(xs)\n    return xs[0]\n}\n"
+        "func guarded() -> Int { var xs = [1]\n"
+        "    xs.clear()\n    if xs.len() > 0 { return xs[0] }\n    return 0\n}\n"
+        "func deferred(b: Bool) { var xs = [1]\n"
+        "    defer println(\"{xs[0]}\")\n    if b { return }\n    xs.clear()\n}\n");
+    for (int i = 0; i < diags.count; i++)
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(IRON_DIAG_ERROR, diags.items[i].level, diags.items[i].message);
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_WARN_BORROW_EMPTY_LIST));
+}
+
+void test_empty_list_warning_off(void) {
+    iron_borrow_config_set_default(IRON_BORROW_OFF);
+    Iron_BorrowResult *res = analyze(
+        "func f() -> Int { var xs = [1]\n    xs.clear()\n    return xs.get(0)\n}\n");
+    expect_verified(res, "f");
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_WARN_BORROW_EMPTY_LIST));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_definitely_empty_list_warning);
+    RUN_TEST(test_possibly_refilled_lists_do_not_warn);
+    RUN_TEST(test_empty_list_warning_off);
     RUN_TEST(test_negated_literal_skips_use_of_awaited_handle);
     RUN_TEST(test_read_of_list_after_await_in_worker);
     RUN_TEST(test_handle_used_after_await);

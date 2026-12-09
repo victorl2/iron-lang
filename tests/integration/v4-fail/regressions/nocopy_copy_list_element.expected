@@ -1,1 +1,1 @@
-E0286
+error[E0286]: 'a' is a nocopy Res; storing it in a list would copy it
