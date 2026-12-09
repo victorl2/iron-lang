@@ -189,20 +189,20 @@ func main() -> Int32 {
 -- ── TEX-12: Texture draw variants (inside Draw.begin/end) ─────────
     Draw.begin()
     Draw.clear(BLACK)
-    Texture.draw(tex, Int32(0), Int32(0), WHITE)
-    Texture.draw_v(tex, Vector2(Float32(10.0), Float32(10.0)), WHITE)
-    Texture.draw_ex(tex, Vector2(Float32(20.0), Float32(20.0)), Float32(45.0), Float32(1.0), WHITE)
-    Texture.draw_rec(tex,
+    Texture.draw(tex_mips, Int32(0), Int32(0), WHITE)
+    Texture.draw_v(tex_mips, Vector2(Float32(10.0), Float32(10.0)), WHITE)
+    Texture.draw_ex(tex_mips, Vector2(Float32(20.0), Float32(20.0)), Float32(45.0), Float32(1.0), WHITE)
+    Texture.draw_rec(tex_mips,
         Rectangle(Float32(0.0), Float32(0.0), Float32(8.0), Float32(8.0)),
         Vector2(Float32(30.0), Float32(30.0)), WHITE)
-    Texture.draw_pro(tex,
+    Texture.draw_pro(tex_mips,
         Rectangle(Float32(0.0), Float32(0.0), Float32(8.0), Float32(8.0)),
         Rectangle(Float32(40.0), Float32(40.0), Float32(16.0), Float32(16.0)),
         Vector2(Float32(0.0), Float32(0.0)), Float32(0.0), WHITE)
     val n_patch = NPatchInfo(
         Rectangle(Float32(0.0), Float32(0.0), Float32(8.0), Float32(8.0)),
         Int32(1), Int32(1), Int32(1), Int32(1), Int32(0))
-    Texture.draw_n_patch(tex, n_patch,
+    Texture.draw_n_patch(tex_mips, n_patch,
         Rectangle(Float32(50.0), Float32(50.0), Float32(12.0), Float32(12.0)),
         Vector2(Float32(0.0), Float32(0.0)), Float32(0.0), WHITE)
     Draw.end()
@@ -212,7 +212,7 @@ func main() -> Int32 {
     -- Image.load_anim dropped its `frames` out-param in Plan 66-02 —
     -- call site exists via Image.load_anim(path) but requires a fixture;
     -- the remaining 2 surfaces cover TEX-02's regression contract.
-    val img_from_tex    = Image.from_texture(tex)
+    val img_from_tex    = Image.from_texture(tex_mips)
     val img_from_screen = Image.from_screen()
     print("TEX-02: from_texture + from_screen operational")
 
@@ -226,11 +226,17 @@ func main() -> Int32 {
     Image.unload(img_perlin)
     Image.unload(img_cell)
     Image.unload(img_text)
+    Image.unload(loaded)
+    Image.unload(clone_a)
+    Image.unload(from_rect)
+    Image.unload(from_ch)
+    Image.unload(mask_src)
+    Image.unload(dithered)
     Image.unload(canvas20)
     Image.unload(cube_img)
     Image.unload(img_from_tex)
     Image.unload(img_from_screen)
-    Texture.unload(tex)
+    Texture.unload(tex_mips)
     Texture.unload(cube)
     RenderTexture.unload(rt)
     Window.close()

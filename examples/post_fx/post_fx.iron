@@ -36,10 +36,9 @@ func main() -> Int32 {
     val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 
     -- Load the 3D scene model, falling back to a procedural cube if needed.
-    val loaded = Model.load("tests/assets/models/cube.obj")
-    val loaded_ok = Model.is_valid(loaded)
-    var model = loaded
-    if not loaded_ok {
+    var model = Model.load("tests/assets/models/cube.obj")
+    if not Model.is_valid(model) {
+        model.unload()
         print("cube.obj failed to load; falling back to Mesh.cube")
         model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
     }
@@ -95,12 +94,11 @@ func main() -> Int32 {
         Draw.clear(BLACK)
 
         -- Select the active shader.
-        var active_shader = fx_grayscale
         if current_fx == Int32(1) {
-            active_shader = fx_invert
+            Draw.begin_shader_mode(fx_invert)
+        } else {
+            Draw.begin_shader_mode(fx_grayscale)
         }
-
-        Draw.begin_shader_mode(active_shader)
         -- Y-flip via negative-height Rectangle (Pitfall 6 — OpenGL
         -- RenderTexture origin is bottom-left).
         Texture.draw_rec(

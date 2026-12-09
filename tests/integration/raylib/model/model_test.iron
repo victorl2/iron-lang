@@ -31,7 +31,6 @@ func main() -> Int32 {
     val mat_valid = Material.is_valid(mat)
     val placeholder_img = Image.color(Int32(2), Int32(2), RED)
     val placeholder_tex = Image.to_texture(placeholder_img)
-    mat = Material.set_texture(mat, MaterialMapIndex.ALBEDO, placeholder_tex)
 
     -- ModelAnimation (empty list on nonexistent file)
     val anims = ModelAnimation.load("nonexistent.iqm")
@@ -60,7 +59,8 @@ func main() -> Int32 {
     Mesh.unload(m_sphere)
     Mesh.unload(m_cyl)
     Model.unload(model)
-    Texture.unload(placeholder_tex)
+    mat = Material.set_texture(mat, MaterialMapIndex.ALBEDO, placeholder_tex)
+    mat.unload()
     Image.unload(placeholder_img)
 
     Window.close()

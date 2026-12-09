@@ -34,8 +34,8 @@ static Iron_Closure closure(atomic_int *calls) {
 static void *run(void *arg) {
     Worker *w = arg;
     pthread_barrier_wait(&barrier);
-    Iron_audiostream_set_callback(w->stream, closure(&w->calls[0]));
-    Iron_audiostream_attach_processor(w->stream, closure(&w->calls[1]));
+    Iron_audiostream_set_callback((struct Iron_AudioStream){0}, &w->stream, closure(&w->calls[0]));
+    Iron_audiostream_attach_processor((struct Iron_AudioStream){0}, &w->stream, closure(&w->calls[1]));
     Iron_audio_attach_mixed_processor(closure(&w->calls[2]));
     Iron_audiostream_play(w->stream);
 
@@ -78,9 +78,9 @@ int main(int argc, char **argv) {
     assert(Iron_audio_is_ready());
     pthread_barrier_init(&barrier, NULL, workers);
     for (int i = 0; i < workers; i++) {
-        w[i].sound = Iron_sound_from_wave(wave);
-        w[i].music = Iron_music_load(music_path);
-        w[i].stream = Iron_audiostream_load(44100, 32, 2);
+        w[i].sound = Iron_sound_from_wave((struct Iron_Sound){0}, &wave);
+        w[i].music = Iron_music_load((struct Iron_Music){0}, music_path);
+        w[i].stream = Iron_audiostream_load((struct Iron_AudioStream){0}, 44100, 32, 2);
         assert(Iron_sound_is_valid(w[i].sound) && Iron_music_is_valid(w[i].music));
         assert(Iron_audiostream_is_valid(w[i].stream));
         assert(pthread_create(&threads[i], NULL, run, &w[i]) == 0);

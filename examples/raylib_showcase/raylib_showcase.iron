@@ -49,9 +49,9 @@ func main() -> Int32 {
     Image.unload(checker_img)
 
 -- ── MODEL: Model.load with procedural-cube fallback (from model_viewer) ─
-    val loaded_model = Model.load("tests/assets/models/cube.obj")
-    var model = loaded_model
-    if not Model.is_valid(loaded_model) {
+    var model = Model.load("tests/assets/models/cube.obj")
+    if not Model.is_valid(model) {
+        model.unload()
         model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
     }
     val bbox = Model.bounding_box(model)

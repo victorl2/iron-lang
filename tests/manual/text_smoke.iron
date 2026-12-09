@@ -149,7 +149,7 @@ func main() -> Int32 {
 
     Draw.end()
 
-    -- Cleanup — Pitfall 7: do not use glyph_info.image after Font.unload.
+    glyph_info.image.unload()
     Font.unload(f)
     Font.unload(f3)
 
@@ -166,7 +166,6 @@ func main() -> Int32 {
     val _k6  = w_default
     val _k7  = v_custom
     val _k8  = glyph_index
-    val _k9  = glyph_info
     val _k10 = glyph_rec
     val _k11 = cps.len()
     val _k12 = cp_count

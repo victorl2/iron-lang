@@ -5,6 +5,11 @@
  * ...) {}` empty-body stub in src/stdlib/raylib.iron lowers to a call
  * to `Iron_texture_draw(...)` which is implemented here.
  *
+ * Resource patch methods retain the generated self slot, including factories
+ * called on the type (their self is unused). Explicit nocopy arguments are
+ * lent as const pointers. Native raylib sees its own structs only during
+ * the call.
+ *
  * The file is populated incrementally:
  *   Phase 60: this scaffold (no wrappers, section markers only).
  *   Phase 61: Window & System wrappers (~35 functions).
@@ -47,6 +52,7 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 #include <string.h>
 #include "iron_raylib.h"
 #include "raylib.h"
+#include "rlgl.h"
 #include "iron_raylib_digest.h"
 /* raymath.h reuses raylib's Vector2/3/4/Matrix typedefs via the
  * RL_VECTOR2_TYPE guard family. raylib.h defines those guards BEFORE
@@ -114,13 +120,13 @@ bool Iron_window_is_state(uint32_t flag) {
 
 /* Window runtime properties (WIN-04) */
 
-void Iron_window_set_icon(struct Iron_Image image) {
+void Iron_window_set_icon(const struct Iron_Image *image) {
     /* Iron_Image is byte-compatible with raylib Image (verified by
      * iron_raylib_layout.c _Static_assert grid, Plan 60-03). Copy
      * via memcpy to avoid any strict-aliasing warnings; the compiler
      * will elide it. */
     Image rl_image;
-    memcpy(&rl_image, &image, sizeof(Image));
+    memcpy(&rl_image, image, sizeof(Image));
     SetWindowIcon(rl_image);
 }
 
@@ -619,9 +625,9 @@ void Iron_draw_end_mode_2d(void) { EndMode2D(); }
 /* Texture mode (DRAW2D-04) — first RenderTexture struct-by-value
  * input. raylib's RenderTexture2D is a typedef alias for
  * RenderTexture; both names produce identical layout. */
-void Iron_draw_begin_texture_mode(struct Iron_RenderTexture target) {
+void Iron_draw_begin_texture_mode(const struct Iron_RenderTexture *target) {
     RenderTexture2D rl;
-    memcpy(&rl, &target, sizeof(RenderTexture2D));
+    memcpy(&rl, target, sizeof(RenderTexture2D));
     BeginTextureMode(rl);
 }
 
@@ -630,9 +636,9 @@ void Iron_draw_end_texture_mode(void) { EndTextureMode(); }
 /* Shader mode (DRAW2D-05, part 1) — first Shader struct-by-value input.
  * Iron_Shader is 16 bytes (id:4 + 4 pad + _locs:8); raylib Shader is
  * 16 bytes (id:4 + 4 pad + int *locs:8). memcpy is safe. */
-void Iron_draw_begin_shader_mode(struct Iron_Shader shader) {
+void Iron_draw_begin_shader_mode(const struct Iron_Shader *shader) {
     Shader rl;
-    memcpy(&rl, &shader, sizeof(Shader));
+    memcpy(&rl, shader, sizeof(Shader));
     BeginShaderMode(rl);
 }
 
@@ -1295,12 +1301,12 @@ struct Iron_RayCollision Iron_ray_hit_box(struct Iron_Ray self, struct Iron_Boun
     return out;
 }
 
-struct Iron_RayCollision Iron_ray_hit_mesh(struct Iron_Ray self, struct Iron_Mesh mesh, struct Iron_Matrix transform) {
+struct Iron_RayCollision Iron_ray_hit_mesh(struct Iron_Ray self, const struct Iron_Mesh *mesh, struct Iron_Matrix transform) {
     Ray r;
     Mesh m;
     Matrix tx;
     memcpy(&r, &self, sizeof(Ray));
-    memcpy(&m, &mesh, sizeof(Mesh));      /* 120 bytes */
+    memcpy(&m, mesh, sizeof(Mesh));      /* 120 bytes */
     memcpy(&tx, &transform, sizeof(Matrix));    /* 64 bytes */
     RayCollision rl = GetRayCollisionMesh(r, m, tx);
     struct Iron_RayCollision out;
@@ -2842,7 +2848,8 @@ int32_t Iron_color_pixel_data_size(int32_t width, int32_t height, int32_t format
  * ════════════════════════════════════════════════════════════════════ */
 
 /* TEX-01 + narrowed TEX-02 (file-path load + screen/texture sources) */
-struct Iron_Image Iron_image_load(Iron_String path) {
+struct Iron_Image Iron_image_load(struct Iron_Image self, Iron_String path) {
+    (void)self;
     const char *cpath = iron_string_cstr(&path);
     Image src = LoadImage(cpath ? cpath : "");
     struct Iron_Image out;
@@ -2866,7 +2873,8 @@ bool Iron_image_is_valid(struct Iron_Image img) {
  * out-param. Iron has no out-ref mechanism; the frame count is
  * discarded here. Callers needing it must wait for [UInt8]-FFI phase
  * when an out-tuple variant can land alongside. */
-struct Iron_Image Iron_image_load_anim(Iron_String path) {
+struct Iron_Image Iron_image_load_anim(struct Iron_Image self, Iron_String path) {
+    (void)self;
     const char *cpath = iron_string_cstr(&path);
     int frames = 0;
     Image src = LoadImageAnim(cpath ? cpath : "", &frames);
@@ -2875,16 +2883,18 @@ struct Iron_Image Iron_image_load_anim(Iron_String path) {
     return out;
 }
 
-struct Iron_Image Iron_image_from_texture(struct Iron_Texture tex) {
+struct Iron_Image Iron_image_from_texture(struct Iron_Image self, const struct Iron_Texture *tex) {
+    (void)self;
     Texture t;
-    memcpy(&t, &tex, sizeof(Texture));
+    memcpy(&t, tex, sizeof(Texture));
     Image src = LoadImageFromTexture(t);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
 }
 
-struct Iron_Image Iron_image_from_screen(void) {
+struct Iron_Image Iron_image_from_screen(struct Iron_Image self) {
+    (void)self;
     Image src = LoadImageFromScreen();
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
@@ -2892,7 +2902,8 @@ struct Iron_Image Iron_image_from_screen(void) {
 }
 
 /* TEX-03 procedural generators (9 functions) */
-struct Iron_Image Iron_image_color(int32_t width, int32_t height, struct Iron_Color color) {
+struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_t height, struct Iron_Color color) {
+    (void)self;
     Color col;
     memcpy(&col, &color, sizeof(Color));
     Image src = GenImageColor((int)width, (int)height, col);
@@ -2901,8 +2912,9 @@ struct Iron_Image Iron_image_color(int32_t width, int32_t height, struct Iron_Co
     return out;
 }
 
-struct Iron_Image Iron_image_gradient_linear(int32_t width, int32_t height, int32_t direction,
+struct Iron_Image Iron_image_gradient_linear(struct Iron_Image self, int32_t width, int32_t height, int32_t direction,
                                               struct Iron_Color start, struct Iron_Color finish) {
+    (void)self;
     Color a, b;
     memcpy(&a, &start,  sizeof(Color));
     memcpy(&b, &finish, sizeof(Color));
@@ -2912,8 +2924,9 @@ struct Iron_Image Iron_image_gradient_linear(int32_t width, int32_t height, int3
     return out;
 }
 
-struct Iron_Image Iron_image_gradient_radial(int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_radial(struct Iron_Image self, int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer) {
+    (void)self;
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
@@ -2923,8 +2936,9 @@ struct Iron_Image Iron_image_gradient_radial(int32_t width, int32_t height, floa
     return out;
 }
 
-struct Iron_Image Iron_image_gradient_square(int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_square(struct Iron_Image self, int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer) {
+    (void)self;
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
@@ -2934,8 +2948,9 @@ struct Iron_Image Iron_image_gradient_square(int32_t width, int32_t height, floa
     return out;
 }
 
-struct Iron_Image Iron_image_checked(int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
+struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
                                       struct Iron_Color c1, struct Iron_Color c2) {
+    (void)self;
     Color a, b;
     memcpy(&a, &c1, sizeof(Color));
     memcpy(&b, &c2, sizeof(Color));
@@ -2945,15 +2960,17 @@ struct Iron_Image Iron_image_checked(int32_t width, int32_t height, int32_t chec
     return out;
 }
 
-struct Iron_Image Iron_image_white_noise(int32_t width, int32_t height, float factor) {
+struct Iron_Image Iron_image_white_noise(struct Iron_Image self, int32_t width, int32_t height, float factor) {
+    (void)self;
     Image src = GenImageWhiteNoise((int)width, (int)height, factor);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
 }
 
-struct Iron_Image Iron_image_perlin_noise(int32_t width, int32_t height, int32_t offset_x,
+struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width, int32_t height, int32_t offset_x,
                                            int32_t offset_y, float scale) {
+    (void)self;
     Image src = GenImagePerlinNoise((int)width, (int)height,
                                      (int)offset_x, (int)offset_y, scale);
     struct Iron_Image out;
@@ -2961,7 +2978,8 @@ struct Iron_Image Iron_image_perlin_noise(int32_t width, int32_t height, int32_t
     return out;
 }
 
-struct Iron_Image Iron_image_cellular(int32_t width, int32_t height, int32_t tile_size) {
+struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int32_t height, int32_t tile_size) {
+    (void)self;
     Image src = GenImageCellular((int)width, (int)height, (int)tile_size);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
@@ -2971,7 +2989,8 @@ struct Iron_Image Iron_image_cellular(int32_t width, int32_t height, int32_t til
 /* GenImageText(width, height, text) — grayscale bitmap from text using
  * the default font. Requires Window.init() first (default font isn't
  * loaded until the raylib context is up; RESEARCH Pitfall 4). */
-struct Iron_Image Iron_image_text(int32_t width, int32_t height, Iron_String text) {
+struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t height, Iron_String text) {
+    (void)self;
     const char *ctext = iron_string_cstr(&text);
     Image src = GenImageText((int)width, (int)height, ctext ? ctext : "");
     struct Iron_Image out;
@@ -3244,10 +3263,10 @@ struct Iron_Image Iron_image_alpha_clear(struct Iron_Image img, struct Iron_Colo
     return out;
 }
 
-struct Iron_Image Iron_image_alpha_mask(struct Iron_Image img, struct Iron_Image mask) {
+struct Iron_Image Iron_image_alpha_mask(struct Iron_Image img, const struct Iron_Image *mask) {
     Image src, mk;
     memcpy(&src, &img,  sizeof(Image));
-    memcpy(&mk,  &mask, sizeof(Image));
+    memcpy(&mk,  mask, sizeof(Image));
     ImageAlphaMask(&src, mk);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
@@ -3708,14 +3727,14 @@ struct Iron_Image Iron_image_draw_triangle_strip(struct Iron_Image img, Iron_Lis
     return out;
 }
 
-struct Iron_Image Iron_image_draw(struct Iron_Image img, struct Iron_Image src_img,
+struct Iron_Image Iron_image_draw(struct Iron_Image img, const struct Iron_Image *src_img,
                                    struct Iron_Rectangle src_rec, struct Iron_Rectangle dst_rec,
                                    struct Iron_Color tint) {
     Image dst, sc;
     Rectangle sr, dr;
     Color col;
     memcpy(&dst, &img,     sizeof(Image));
-    memcpy(&sc,  &src_img, sizeof(Image));
+    memcpy(&sc,  src_img, sizeof(Image));
     memcpy(&sr,  &src_rec, sizeof(Rectangle));
     memcpy(&dr,  &dst_rec, sizeof(Rectangle));
     memcpy(&col, &tint,    sizeof(Color));
@@ -3748,12 +3767,13 @@ struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, 
  * internally to look up glyphs).
  */
 
-struct Iron_Image Iron_image_text_ex(struct Iron_Font font, Iron_String text,
+struct Iron_Image Iron_image_text_ex(struct Iron_Image self, const struct Iron_Font *font, Iron_String text,
                                       float font_size, float spacing,
                                       struct Iron_Color tint) {
+    (void)self;
     Font f;
     Color c;
-    memcpy(&f, &font, sizeof(Font));
+    memcpy(&f, font, sizeof(Font));
     memcpy(&c, &tint, sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
     Image rl = ImageTextEx(f, ctext ? ctext : "", font_size, spacing, c);
@@ -3762,7 +3782,7 @@ struct Iron_Image Iron_image_text_ex(struct Iron_Font font, Iron_String text,
     return out;
 }
 
-struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, struct Iron_Font font,
+struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Iron_Font *font,
                                            Iron_String text, struct Iron_Vector2 position,
                                            float font_size, float spacing,
                                            struct Iron_Color tint) {
@@ -3771,7 +3791,7 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, struct Iron_Fon
     Vector2 p;
     Color c;
     memcpy(&src, &img,      sizeof(Image));
-    memcpy(&f,   &font,     sizeof(Font));
+    memcpy(&f,   font,     sizeof(Font));
     memcpy(&p,   &position, sizeof(Vector2));
     memcpy(&c,   &tint,     sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
@@ -3794,7 +3814,8 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, struct Iron_Fon
 
 /* TEX-08: Texture load/unload/valid (4 shims). */
 
-struct Iron_Texture Iron_texture_load(Iron_String path) {
+struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path) {
+    (void)self;
     const char *cpath = iron_string_cstr(&path);
     Texture2D t = LoadTexture(cpath ? cpath : "");
     struct Iron_Texture out;
@@ -3826,9 +3847,10 @@ bool Iron_texture_is_valid(struct Iron_Texture tex) {
 /* TEX-09: Cubemap + RenderTexture load/unload/valid (4 shims).
  * First RenderTexture-by-value RETURN at 44 B. */
 
-struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Image img, int32_t layout) {
+struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout) {
+    (void)self;
     Image src;
-    memcpy(&src, &img, sizeof(Image));
+    memcpy(&src, img, sizeof(Image));
     TextureCubemap tc = LoadTextureCubemap(src, (int)layout);
     struct Iron_Texture out;
     /* TextureCubemap is typedef of Texture — Pitfall 8 */
@@ -3836,7 +3858,8 @@ struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Image img, int32_t lay
     return out;
 }
 
-struct Iron_RenderTexture Iron_rendertexture_load(int32_t width, int32_t height) {
+struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height) {
+    (void)self;
     RenderTexture2D rt = LoadRenderTexture((int)width, (int)height);
     struct Iron_RenderTexture out;
     /* 44 B memcpy — first RenderTexture by-value return */
@@ -4013,14 +4036,16 @@ void Iron_texture_draw_n_patch(struct Iron_Texture tex, struct Iron_NPatchInfo n
  *   Unblocks when Iron_List_uint8_t lands in iron_runtime.h.
  * ══════════════════════════════════════════════════════════════════════ */
 
-struct Iron_Font Iron_font_default(void) {
+struct Iron_Font Iron_font_default(struct Iron_Font self) {
+    (void)self;
     Font rl = GetFontDefault();
     struct Iron_Font out;
     memcpy(&out, &rl, sizeof(struct Iron_Font));
     return out;
 }
 
-struct Iron_Font Iron_font_load(Iron_String file_name) {
+struct Iron_Font Iron_font_load(struct Iron_Font self, Iron_String file_name) {
+    (void)self;
     const char *cpath = iron_string_cstr(&file_name);
     Font rl = LoadFont(cpath ? cpath : "");
     struct Iron_Font out;
@@ -4028,8 +4053,9 @@ struct Iron_Font Iron_font_load(Iron_String file_name) {
     return out;
 }
 
-struct Iron_Font Iron_font_load_ex(Iron_String file_name, int32_t font_size,
+struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name, int32_t font_size,
                                     Iron_List_int32_t codepoints) {
+    (void)self;
     const char *cpath = iron_string_cstr(&file_name);
     /* codepoints.items is int32_t * (pre-declared in iron_runtime.h:826);
      * raylib's LoadFontEx expects int *. Same type on all 64-bit targets
@@ -4041,11 +4067,12 @@ struct Iron_Font Iron_font_load_ex(Iron_String file_name, int32_t font_size,
     return out;
 }
 
-struct Iron_Font Iron_font_from_image(struct Iron_Image image, struct Iron_Color key,
+struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_Image *image, struct Iron_Color key,
                                        int32_t first_char) {
+    (void)self;
     Image img;
     Color col;
-    memcpy(&img, &image, sizeof(Image));
+    memcpy(&img, image, sizeof(Image));
     memcpy(&col, &key,   sizeof(Color));
     Font rl = LoadFontFromImage(img, col, (int)first_char);
     struct Iron_Font out;
@@ -4094,8 +4121,9 @@ bool Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name) {
  */
 
 Iron_Tuple_Image__Rectangle_
-Iron_font_gen_image_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
+Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method) {
+    (void)self;
     Rectangle *recs_out = NULL;
     Image rl = GenImageFontAtlas((const GlyphInfo *)glyphs.items, &recs_out,
                                   (int)glyphs.count, (int)font_size,
@@ -4126,10 +4154,10 @@ Iron_font_gen_image_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
     return out;
 }
 
-void Iron_font_unload_data(Iron_List_Iron_GlyphInfo glyphs) {
-    /* Cast-safe: Iron_GlyphInfo is byte-identical to raylib GlyphInfo
-     * per Phase 60-03 _Static_assert grid. */
-    UnloadFontData((GlyphInfo *)glyphs.items, (int)glyphs.count);
+void Iron_font_unload_data(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs) {
+    (void)self;
+    /* Iron drops the list buffer. Each glyph owns its image. */
+    for (int64_t i = 0; i < glyphs.count; i++) Iron_image_unload(glyphs.items[i].image);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -4164,11 +4192,7 @@ void Iron_text_set_line_spacing(int32_t spacing) {
  * int32_t * to const int * is safe on all 64-bit targets Iron supports
  * (Iron Int32 is int32_t, raylib takes int which is also 32-bit).
  *
- * Iron_font_get_glyph_info returns Iron_GlyphInfo (40 B) by value —
- * FIRST GlyphInfo RETURN in the binding. The embedded Image at
- * offset 16 carries a .data pointer aliasing the parent Font's heap
- * glyph array (Pitfall 7). Users must keep the parent Font alive as
- * long as the returned GlyphInfo is read — documented in raylib.iron.
+ * Iron_font_get_glyph_info gives the caller its own copy of the glyph image.
  *
  * 40 B is under clang's default -Wlarge-by-value-copy threshold (64 B),
  * so no warning is expected for the GlyphInfo return.
@@ -4252,11 +4276,8 @@ int32_t Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint) {
 struct Iron_GlyphInfo Iron_font_get_glyph_info(struct Iron_Font font, int32_t codepoint) {
     Font f;
     memcpy(&f, &font, sizeof(Font));
-    /* First GlyphInfo (40 B) struct-by-value RETURN in the binding.
-     * Byte-identity pinned by Phase 60-03 _Static_assert grid — the
-     * embedded Image at offset 16 carries a .data pointer aliasing the
-     * parent Font's heap glyph array (Pitfall 7). */
     GlyphInfo rl = GetGlyphInfo(f, (int)codepoint);
+    rl.image = ImageCopy(rl.image);
     struct Iron_GlyphInfo out;
     memcpy(&out, &rl, sizeof(struct Iron_GlyphInfo));
     return out;
@@ -4795,16 +4816,18 @@ float Iron_audio_get_master_volume(void) {
  * TRACELOG warning. Users MUST call wave.is_valid() before wave.to_sound().
  */
 
-struct Iron_Wave Iron_wave_load(Iron_String file_name) {
+struct Iron_Wave Iron_wave_load(struct Iron_Wave self, Iron_String file_name) {
+    (void)self;
     Wave rl = LoadWave(iron_string_cstr(&file_name));
     struct Iron_Wave out;
     memcpy(&out, &rl, sizeof(struct Iron_Wave));
     return out;
 }
 
-struct Iron_Wave Iron_wave_load_from_memory(Iron_String file_type,
+struct Iron_Wave Iron_wave_load_from_memory(struct Iron_Wave self, Iron_String file_type,
                                              Iron_List_uint8_t file_data,
                                              int32_t data_size) {
+    (void)self;
     /* Pass Iron_List_uint8_t.items directly — raylib takes
      * `const unsigned char *fileData`. items is already uint8_t *. */
     Wave rl = LoadWaveFromMemory(iron_string_cstr(&file_type),
@@ -4949,20 +4972,22 @@ Iron_List_float Iron_wave_load_samples(struct Iron_Wave wave) {
  *     no silent dispatch.
  */
 
-struct Iron_Sound Iron_sound_load(Iron_String file_name) {
+struct Iron_Sound Iron_sound_load(struct Iron_Sound self, Iron_String file_name) {
+    (void)self;
     Sound rl = LoadSound(iron_string_cstr(&file_name));
     struct Iron_Sound out;
     memcpy(&out, &rl, sizeof(struct Iron_Sound));
     return out;
 }
 
-struct Iron_Sound Iron_sound_from_wave(struct Iron_Wave wave) {
+struct Iron_Sound Iron_sound_from_wave(struct Iron_Sound self, const struct Iron_Wave *wave) {
+    (void)self;
     /* Shared with AUDIO-03 wave.to_sound — raylib.iron exposes both
      * entry points (Sound.from_wave + wave.to_sound); ironc mangles
      * them to distinct C symbols (Path B in the plan's aliasing
      * strategy), so Iron_wave_to_sound below forwards here. */
     Wave w;
-    memcpy(&w, &wave, sizeof(Wave));
+    memcpy(&w, wave, sizeof(Wave));
     Sound rl = LoadSoundFromWave(w);
     struct Iron_Sound out;
     memcpy(&out, &rl, sizeof(struct Iron_Sound));
@@ -5009,7 +5034,7 @@ void Iron_sound_unload_alias(struct Iron_Sound alias) {
  * semantics; the forwarder is a pure call-through.
  */
 struct Iron_Sound Iron_wave_to_sound(struct Iron_Wave wave) {
-    return Iron_sound_from_wave(wave);
+    return Iron_sound_from_wave((struct Iron_Sound){0}, &wave);
 }
 
 /* ── AUDIO-06 Sound management (5 shims) ───────────────────────────── */
@@ -5162,16 +5187,18 @@ void Iron_sound_update(struct Iron_Sound sound,
  * _ctxData is NULL.
  */
 
-struct Iron_Music Iron_music_load(Iron_String file_name) {
+struct Iron_Music Iron_music_load(struct Iron_Music self, Iron_String file_name) {
+    (void)self;
     Music rl = LoadMusicStream(iron_string_cstr(&file_name));
     struct Iron_Music out;
     memcpy(&out, &rl, sizeof(struct Iron_Music));
     return out;
 }
 
-struct Iron_Music Iron_music_load_from_memory(Iron_String file_type,
+struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_String file_type,
                                                 Iron_List_uint8_t data,
                                                 int32_t data_size) {
+    (void)self;
     Music rl = LoadMusicStreamFromMemory(iron_string_cstr(&file_type),
                                           data.items,
                                           (int)data_size);
@@ -5403,9 +5430,10 @@ float Iron_music_get_time_played(struct Iron_Music music) {
  * Image.*, Texture.* precedent).
  */
 
-struct Iron_AudioStream Iron_audiostream_load(uint32_t sample_rate,
+struct Iron_AudioStream Iron_audiostream_load(struct Iron_AudioStream self, uint32_t sample_rate,
                                                uint32_t sample_size,
                                                uint32_t channels) {
+    (void)self;
     AudioStream rl = LoadAudioStream((unsigned int)sample_rate,
                                       (unsigned int)sample_size,
                                       (unsigned int)channels);
@@ -5490,23 +5518,26 @@ void Iron_audiostream_set_pan(struct Iron_AudioStream stream, float pan) {
     SetAudioStreamPan(rl, pan);
 }
 
-void Iron_audiostream_set_buffer_size_default(int32_t size) {
+void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int32_t size) {
+    (void)self;
     SetAudioStreamBufferSizeDefault((int)size);
 }
 
 /* Each registration or detach sweep is one caller operation. */
-void Iron_audiostream_set_callback(struct Iron_AudioStream stream, Iron_Closure cb) {
+void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
+    (void)self;
     AudioStream s;
-    memcpy(&s, &stream, sizeof(s));
+    memcpy(&s, stream, sizeof(s));
     lock_audio_registry(&callback_lock);
     AudioCallback fn = audio_cb_alloc(cb);
     if (fn) SetAudioStreamCallback(s, fn);
     iron_mutex_unlock(&callback_lock);
 }
 
-void Iron_audiostream_attach_processor(struct Iron_AudioStream stream, Iron_Closure cb) {
+void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
+    (void)self;
     AudioStream s;
-    memcpy(&s, &stream, sizeof(s));
+    memcpy(&s, stream, sizeof(s));
     lock_audio_registry(&callback_lock);
     AudioCallback fn = audio_cb_alloc(cb);
     if (fn) AttachAudioStreamProcessor(s, fn);
@@ -5909,16 +5940,18 @@ void Iron_draw_grid(int32_t slices, float spacing) {
 
 /* MODEL-01: Model load / from_mesh / is_valid / unload — raylib.h:1553-1556 */
 
-struct Iron_Model Iron_model_load(Iron_String file_name) {
+struct Iron_Model Iron_model_load(struct Iron_Model self, Iron_String file_name) {
+    (void)self;
     Model rl = LoadModel(iron_string_cstr(&file_name));
     struct Iron_Model out;
     memcpy(&out, &rl, sizeof(struct Iron_Model));
     return out;
 }
 
-struct Iron_Model Iron_model_from_mesh(struct Iron_Mesh mesh) {
+struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh) {
+    (void)self;
     Mesh rm;
-    memcpy(&rm, &mesh, sizeof(Mesh));
+    memcpy(&rm, mesh, sizeof(Mesh));
     Model rl = LoadModelFromMesh(rm);
     struct Iron_Model out;
     memcpy(&out, &rl, sizeof(struct Iron_Model));
@@ -5934,6 +5967,10 @@ bool Iron_model_is_valid(struct Iron_Model model) {
 void Iron_model_unload(struct Iron_Model model) {
     Model rm;
     memcpy(&rm, &model, sizeof(Model));
+    /* raylib 6 frees the skeleton in UnloadModel. Its animated-model
+     * loaders also allocate these two independent runtime pose arrays. */
+    RL_FREE(rm.currentPose);
+    RL_FREE(rm.boneMatrices);
     UnloadModel(rm);
 }
 
@@ -5961,13 +5998,14 @@ void Iron_model_draw(struct Iron_Model model, struct Iron_Vector3 position,
     DrawModel(rm, pos, scale, c);
 }
 
-void Iron_model_draw_ex(struct Iron_Model model, struct Iron_Vector3 position,
+void Iron_model_draw_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
                         struct Iron_Vector3 rotation_axis, float rotation_angle,
                         struct Iron_Vector3 scale, struct Iron_Color tint) {
+    (void)self;
     Model   rm;
     Vector3 pos, ax, sc;
     Color   c;
-    memcpy(&rm,  &model,         sizeof(Model));
+    memcpy(&rm,  model,         sizeof(Model));
     memcpy(&pos, &position,      sizeof(Vector3));
     memcpy(&ax,  &rotation_axis, sizeof(Vector3));
     memcpy(&sc,  &scale,         sizeof(Vector3));
@@ -5986,13 +6024,14 @@ void Iron_model_draw_wires(struct Iron_Model model, struct Iron_Vector3 position
     DrawModelWires(rm, pos, scale, c);
 }
 
-void Iron_model_draw_wires_ex(struct Iron_Model model, struct Iron_Vector3 position,
+void Iron_model_draw_wires_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
                               struct Iron_Vector3 rotation_axis, float rotation_angle,
                               struct Iron_Vector3 scale, struct Iron_Color tint) {
+    (void)self;
     Model   rm;
     Vector3 pos, ax, sc;
     Color   c;
-    memcpy(&rm,  &model,         sizeof(Model));
+    memcpy(&rm,  model,         sizeof(Model));
     memcpy(&pos, &position,      sizeof(Vector3));
     memcpy(&ax,  &rotation_axis, sizeof(Vector3));
     memcpy(&sc,  &scale,         sizeof(Vector3));
@@ -6021,11 +6060,12 @@ struct Iron_Mesh Iron_mesh_upload(struct Iron_Mesh mesh, bool dynamic) {
     return out;
 }
 
-void Iron_mesh_update_buffer(struct Iron_Mesh mesh, int32_t index,
+void Iron_mesh_update_buffer(struct Iron_Mesh self, const struct Iron_Mesh *mesh, int32_t index,
                              Iron_List_uint8_t data, int32_t data_size,
                              int32_t offset) {
+    (void)self;
     Mesh rm;
-    memcpy(&rm, &mesh, sizeof(Mesh));
+    memcpy(&rm, mesh, sizeof(Mesh));
     UpdateMeshBuffer(rm, (int)index, (const void *)data.items,
                      (int)data_size, (int)offset);
 }
@@ -6116,23 +6156,24 @@ struct Iron_Mesh Iron_mesh_gen_tangents(struct Iron_Mesh mesh) {
  * Forward .items as (const Matrix *).
  */
 
-void Iron_mesh_draw(struct Iron_Mesh mesh, struct Iron_Material material,
+void Iron_mesh_draw(struct Iron_Mesh mesh, const struct Iron_Material *material,
                     struct Iron_Matrix transform) {
     Mesh     rm;
     Material rmat;
     Matrix   rt;
     memcpy(&rm,   &mesh,      sizeof(Mesh));
-    memcpy(&rmat, &material,  sizeof(Material));
+    memcpy(&rmat, material,  sizeof(Material));
     memcpy(&rt,   &transform, sizeof(Matrix));
     DrawMesh(rm, rmat, rt);
 }
 
-void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, struct Iron_Material material,
+void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mesh, const struct Iron_Material *material,
                               Iron_List_Iron_Matrix transforms, int32_t instances) {
+    (void)self;
     Mesh     rm;
     Material rmat;
-    memcpy(&rm,   &mesh,     sizeof(Mesh));
-    memcpy(&rmat, &material, sizeof(Material));
+    memcpy(&rm,   mesh,     sizeof(Mesh));
+    memcpy(&rmat, material, sizeof(Material));
     DrawMeshInstanced(rm, rmat, (const Matrix *)transforms.items, (int)instances);
 }
 
@@ -6150,7 +6191,8 @@ void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, struct Iron_Material materi
  * the Iron struct return.
  */
 
-struct Iron_Mesh Iron_mesh_cube(float width, float height, float length) {
+struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height, float length) {
+    (void)self;
     Mesh rl = GenMeshCube(width, height, length);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
@@ -6163,66 +6205,75 @@ struct Iron_Mesh Iron_mesh_cube(float width, float height, float length) {
  * probe). Heightmap + Cubicmap also take Image (40 B) + Vector3 (12 B)
  * by value — Template B composition. */
 
-struct Iron_Mesh Iron_mesh_poly(int32_t sides, float radius) {
+struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radius) {
+    (void)self;
     Mesh rl = GenMeshPoly((int)sides, radius);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_plane(float width, float length, int32_t res_x, int32_t res_z) {
+struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float length, int32_t res_x, int32_t res_z) {
+    (void)self;
     Mesh rl = GenMeshPlane(width, length, (int)res_x, (int)res_z);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_sphere(float radius, int32_t rings, int32_t slices) {
+struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+    (void)self;
     Mesh rl = GenMeshSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_hemi_sphere(float radius, int32_t rings, int32_t slices) {
+struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+    (void)self;
     Mesh rl = GenMeshHemiSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_cylinder(float radius, float height, int32_t slices) {
+struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+    (void)self;
     Mesh rl = GenMeshCylinder(radius, height, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_cone(float radius, float height, int32_t slices) {
+struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+    (void)self;
     Mesh rl = GenMeshCone(radius, height, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_torus(float radius, float size, int32_t rad_seg, int32_t sides) {
+struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+    (void)self;
     Mesh rl = GenMeshTorus(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_knot(float radius, float size, int32_t rad_seg, int32_t sides) {
+struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+    (void)self;
     Mesh rl = GenMeshKnot(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Image heightmap, struct Iron_Vector3 size) {
+struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Image *heightmap, struct Iron_Vector3 size) {
+    (void)self;
     Image   hm;
     Vector3 sz;
-    memcpy(&hm, &heightmap, sizeof(Image));
+    memcpy(&hm, heightmap, sizeof(Image));
     memcpy(&sz, &size,      sizeof(Vector3));
     Mesh rl = GenMeshHeightmap(hm, sz);
     struct Iron_Mesh out;
@@ -6230,10 +6281,11 @@ struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Image heightmap, struct Iron_Ve
     return out;
 }
 
-struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Image cubicmap, struct Iron_Vector3 cube_size) {
+struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size) {
+    (void)self;
     Image   cm;
     Vector3 sz;
-    memcpy(&cm, &cubicmap,  sizeof(Image));
+    memcpy(&cm, cubicmap,  sizeof(Image));
     memcpy(&sz, &cube_size, sizeof(Vector3));
     Mesh rl = GenMeshCubicmap(cm, sz);
     struct Iron_Mesh out;
@@ -6254,7 +6306,8 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Image cubicmap, struct Iron_Vect
  * mutating-return-by-value (Phase 66-03 template).
  */
 
-Iron_List_Iron_Material Iron_material_load(Iron_String file_name) {
+Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_String file_name) {
+    (void)self;
     int count = 0;
     Material *raw = LoadMaterials(iron_string_cstr(&file_name), &count);
     Iron_List_Iron_Material out = {0};
@@ -6276,7 +6329,8 @@ Iron_List_Iron_Material Iron_material_load(Iron_String file_name) {
     return out;
 }
 
-struct Iron_Material Iron_material_default(void) {
+struct Iron_Material Iron_material_default(struct Iron_Material self) {
+    (void)self;
     Material rl = LoadMaterialDefault();
     struct Iron_Material out;
     memcpy(&out, &rl, sizeof(struct Iron_Material));
@@ -6295,13 +6349,19 @@ void Iron_material_unload(struct Iron_Material material) {
     UnloadMaterial(rm);
 }
 
-struct Iron_Material Iron_material_set_texture(struct Iron_Material material,
+struct Iron_Material Iron_material_set_texture(struct Iron_Material self, const struct Iron_Material *material,
                                                int32_t map_type,
-                                               struct Iron_Texture texture) {
+                                               const struct Iron_Texture *texture) {
+    (void)self;
     Material local;
     Texture  tex;
-    memcpy(&local, &material, sizeof(Material));
-    memcpy(&tex,   &texture,  sizeof(Texture));
+    memcpy(&local, material, sizeof(Material));
+    memcpy(&tex,   texture,  sizeof(Texture));
+    /* The material owns an installed texture. Release the displaced owner
+     * when replacing a map, preserving raylib's shared default texture. */
+    Texture previous = local.maps[map_type].texture;
+    if (previous.id && previous.id != tex.id && previous.id != rlGetTextureIdDefault())
+        UnloadTexture(previous);
     SetMaterialTexture(&local, (int)map_type, tex);
     struct Iron_Material out;
     memcpy(&out, &local, sizeof(struct Iron_Material));
@@ -6323,7 +6383,7 @@ struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
  * LoadModelAnimations returns raylib-allocated ModelAnimation*; Iron deep-
  * copies the wrappers into Iron_List_Iron_ModelAnimation and free()s ONLY
  * the outer array. Interior _keyframePoses pointers stay live until
- * UnloadModelAnimations is called via unload / unload_all (Pitfall 7).
+ * unload or unload_all releases the pose buffers.
  *
  * raylib 6 dropped the per-animation `bones` array (bones moved into
  * Model.skeleton) and renamed frameCount → keyframeCount, framePoses →
@@ -6333,7 +6393,8 @@ struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
  * signature matches raylib: model.animation_valid(anim).
  */
 
-Iron_List_Iron_ModelAnimation Iron_modelanimation_load(Iron_String file_name) {
+Iron_List_Iron_ModelAnimation Iron_modelanimation_load(struct Iron_ModelAnimation self, Iron_String file_name) {
+    (void)self;
     int count = 0;
     ModelAnimation *raw = LoadModelAnimations(iron_string_cstr(&file_name), &count);
     Iron_List_Iron_ModelAnimation out = {0};
@@ -6356,64 +6417,54 @@ Iron_List_Iron_ModelAnimation Iron_modelanimation_load(Iron_String file_name) {
 }
 
 bool Iron_model_animation_valid(struct Iron_Model model,
-                                struct Iron_ModelAnimation anim) {
+                                const struct Iron_ModelAnimation *anim) {
     Model          rm;
     ModelAnimation ra;
     memcpy(&rm, &model, sizeof(Model));
-    memcpy(&ra, &anim,  sizeof(ModelAnimation));
+    memcpy(&ra, anim,  sizeof(ModelAnimation));
     return (bool)(IsModelAnimationValid(rm, ra) != 0);
 }
 
 void Iron_model_update_animation(struct Iron_Model model,
-                                 struct Iron_ModelAnimation anim,
+                                 const struct Iron_ModelAnimation *anim,
                                  float frame) {
     Model          rm;
     ModelAnimation ra;
     memcpy(&rm, &model, sizeof(Model));
-    memcpy(&ra, &anim,  sizeof(ModelAnimation));
+    memcpy(&ra, anim,  sizeof(ModelAnimation));
     UpdateModelAnimation(rm, ra, frame);
 }
 
 void Iron_model_update_animation_ex(struct Iron_Model model,
-                                    struct Iron_ModelAnimation anim_a,
+                                    const struct Iron_ModelAnimation *anim_a,
                                     float frame_a,
-                                    struct Iron_ModelAnimation anim_b,
+                                    const struct Iron_ModelAnimation *anim_b,
                                     float frame_b,
                                     float blend) {
     Model          rm;
     ModelAnimation ra;
     ModelAnimation rb;
     memcpy(&rm, &model,  sizeof(Model));
-    memcpy(&ra, &anim_a, sizeof(ModelAnimation));
-    memcpy(&rb, &anim_b, sizeof(ModelAnimation));
+    memcpy(&ra, anim_a, sizeof(ModelAnimation));
+    memcpy(&rb, anim_b, sizeof(ModelAnimation));
     UpdateModelAnimationEx(rm, ra, frame_a, rb, frame_b, blend);
 }
 
 void Iron_modelanimation_unload(struct Iron_ModelAnimation anim) {
-    /* raylib 6 dropped the singular UnloadModelAnimation; the only entry
-     * point is UnloadModelAnimations(arr, count), which RL_FREEs the outer
-     * pointer at the end. We malloc a 1-slot heap copy and let raylib free
-     * it. Safe because raylib.h:131-142 defaults RL_MALLOC/RL_FREE to
-     * malloc/free and neither config.h nor any Iron TU overrides them; if
-     * that ever changes (e.g. custom RL_FREE), this hand-off is UB. */
-    ModelAnimation *heap = (ModelAnimation *)malloc(sizeof(ModelAnimation));
-    if (!heap) {
-        return;
-    }
-    memcpy(heap, &anim, sizeof(ModelAnimation));
-    UnloadModelAnimations(heap, 1);
+    ModelAnimation animation;
+    memcpy(&animation, &anim, sizeof(animation));
+    for (int i = 0; i < animation.keyframeCount; i++) RL_FREE(animation.keyframePoses[i]);
+    RL_FREE(animation.keyframePoses);
 }
 
-void Iron_modelanimation_unload_all(Iron_List_Iron_ModelAnimation anims) {
-    /* Forward the list back to raylib. Safe because Iron_modelanimation_load
-     * freed ONLY the outer wrapper; _keyframePoses are still raylib-owned
-     * and will be released here. */
-    UnloadModelAnimations((ModelAnimation *)anims.items, (int)anims.count);
+void Iron_modelanimation_unload_all(struct Iron_ModelAnimation self, Iron_List_Iron_ModelAnimation anims) {
+    (void)self;
+    for (int64_t i = 0; i < anims.count; i++) Iron_modelanimation_unload(anims.items[i]);
 }
 
 /* MODEL-09: Billboards (3) — raylib.h:1567-1569 */
 
-void Iron_draw_billboard(struct Iron_Camera3D camera, struct Iron_Texture texture,
+void Iron_draw_billboard(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
                          struct Iron_Vector3 position, float scale,
                          struct Iron_Color tint) {
     Camera  cam;
@@ -6421,13 +6472,13 @@ void Iron_draw_billboard(struct Iron_Camera3D camera, struct Iron_Texture textur
     Vector3 pos;
     Color   c;
     memcpy(&cam, &camera,   sizeof(Camera));
-    memcpy(&tex, &texture,  sizeof(Texture));
+    memcpy(&tex, texture,  sizeof(Texture));
     memcpy(&pos, &position, sizeof(Vector3));
     memcpy(&c,   &tint,     sizeof(Color));
     DrawBillboard(cam, tex, pos, scale, c);
 }
 
-void Iron_draw_billboard_rec(struct Iron_Camera3D camera, struct Iron_Texture texture,
+void Iron_draw_billboard_rec(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
                              struct Iron_Rectangle source, struct Iron_Vector3 position,
                              struct Iron_Vector2 size, struct Iron_Color tint) {
     Camera    cam;
@@ -6437,7 +6488,7 @@ void Iron_draw_billboard_rec(struct Iron_Camera3D camera, struct Iron_Texture te
     Vector2   sz;
     Color     c;
     memcpy(&cam, &camera,   sizeof(Camera));
-    memcpy(&tex, &texture,  sizeof(Texture));
+    memcpy(&tex, texture,  sizeof(Texture));
     memcpy(&src, &source,   sizeof(Rectangle));
     memcpy(&pos, &position, sizeof(Vector3));
     memcpy(&sz,  &size,     sizeof(Vector2));
@@ -6445,7 +6496,7 @@ void Iron_draw_billboard_rec(struct Iron_Camera3D camera, struct Iron_Texture te
     DrawBillboardRec(cam, tex, src, pos, sz, c);
 }
 
-void Iron_draw_billboard_pro(struct Iron_Camera3D camera, struct Iron_Texture texture,
+void Iron_draw_billboard_pro(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
                              struct Iron_Rectangle source, struct Iron_Vector3 position,
                              struct Iron_Vector3 up, struct Iron_Vector2 size,
                              struct Iron_Vector2 origin, float rotation,
@@ -6457,7 +6508,7 @@ void Iron_draw_billboard_pro(struct Iron_Camera3D camera, struct Iron_Texture te
     Vector2   sz, org;
     Color     c;
     memcpy(&cam, &camera,   sizeof(Camera));
-    memcpy(&tex, &texture,  sizeof(Texture));
+    memcpy(&tex, texture,  sizeof(Texture));
     memcpy(&src, &source,   sizeof(Rectangle));
     memcpy(&pos, &position, sizeof(Vector3));
     memcpy(&upv, &up,       sizeof(Vector3));
@@ -6482,7 +6533,8 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
 /* SHADER-01: Load with empty-string → NULL fallback.
  * See rcore.c:1302-1303: LoadShader calls LoadFileText only if path != NULL.
  * Iron users pass "" to get raylib's default shader for that stage. */
-struct Iron_Shader Iron_shader_load(Iron_String vs_path, Iron_String fs_path) {
+struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path) {
+    (void)self;
     const char *vs_c = iron_string_cstr(&vs_path);
     const char *fs_c = iron_string_cstr(&fs_path);
     Shader rl = LoadShader(
@@ -6496,7 +6548,8 @@ struct Iron_Shader Iron_shader_load(Iron_String vs_path, Iron_String fs_path) {
 
 /* SHADER-01: Same NULL-fallback convention for inline source code strings.
  * "vs_code" / "fs_code" are GLSL source text, NOT paths. */
-struct Iron_Shader Iron_shader_load_from_memory(Iron_String vs_code, Iron_String fs_code) {
+struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code) {
+    (void)self;
     const char *vs_c = iron_string_cstr(&vs_code);
     const char *fs_c = iron_string_cstr(&fs_code);
     Shader rl = LoadShaderFromMemory(
@@ -6519,7 +6572,12 @@ bool Iron_shader_is_valid(struct Iron_Shader shader) {
 void Iron_shader_unload(struct Iron_Shader shader) {
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
-    UnloadShader(rs);
+    /* A failed shader load still allocates locations. On a backend with
+     * default id zero, UnloadShader would mistake it for the default. */
+    if (rs.id == 0 && rlGetShaderIdDefault() == 0 && rs.locs != rlGetShaderLocsDefault())
+        RL_FREE(rs.locs);
+    else
+        UnloadShader(rs);
 }
 
 /* SHADER-02: Resolve uniform location by name; returns -1 if optimized out. */
@@ -6581,11 +6639,11 @@ void Iron_shader_set_value_matrix(struct Iron_Shader shader, int32_t loc,
 /* SHADER-03: Dedicated 20 B Texture path (Template F — simultaneous
  * 16 B Shader + 20 B Texture struct-by-value INPUT). */
 void Iron_shader_set_value_texture(struct Iron_Shader shader, int32_t loc,
-                                   struct Iron_Texture tex) {
+                                   const struct Iron_Texture *tex) {
     Shader rs;
     Texture2D rtex;
     memcpy(&rs,   &shader, sizeof(Shader));
-    memcpy(&rtex, &tex,    sizeof(Texture2D));
+    memcpy(&rtex, tex,    sizeof(Texture2D));
     SetShaderValueTexture(rs, (int)loc, rtex);
 }
 
@@ -7013,11 +7071,12 @@ void Iron_random_unload_sequence(Iron_List_int32_t seq) {
  * raylib LoadFontFromMemory(const char *fileType, const unsigned char *fileData,
  *                           int dataSize, int fontSize, int *codepoints,
  *                           int codepointCount) -> Font */
-struct Iron_Font Iron_font_from_memory(Iron_String file_type,
+struct Iron_Font Iron_font_from_memory(struct Iron_Font self, Iron_String file_type,
                                         Iron_List_uint8_t data,
                                         int32_t data_size,
                                         int32_t font_size,
                                         Iron_List_int32_t codepoints) {
+    (void)self;
     const char *cft = iron_string_cstr(&file_type);
     Font rl = LoadFontFromMemory(cft ? cft : "",
                                  (const unsigned char *)data.items,
@@ -7038,11 +7097,12 @@ struct Iron_Font Iron_font_from_memory(Iron_String file_type,
  * raylib's LoadFontData retains per-glyph image.data ptrs into its own
  * heap — a plain free() on glyphs.items would leak those. Pitfall
  * documented alongside Iron_font_unload_data. */
-Iron_List_Iron_GlyphInfo Iron_font_load_data(Iron_List_uint8_t file_data,
+Iron_List_Iron_GlyphInfo Iron_font_load_data(struct Iron_Font self, Iron_List_uint8_t file_data,
                                               int32_t data_size,
                                               int32_t font_size,
                                               Iron_List_int32_t codepoints,
                                               int32_t type) {
+    (void)self;
     int glyph_count = 0;
     GlyphInfo *raw = LoadFontData((const unsigned char *)file_data.items,
                                   (int)data_size,
@@ -7051,31 +7111,18 @@ Iron_List_Iron_GlyphInfo Iron_font_load_data(Iron_List_uint8_t file_data,
                                   (int)codepoints.count,
                                   (int)type,
                                   &glyph_count);
-    int64_t count = (int64_t)glyph_count;
+    /* Transfer both the glyph images and their malloc-compatible array. */
     Iron_List_Iron_GlyphInfo out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (raw && count > 0) {
-        out.items = (struct Iron_GlyphInfo *)calloc((size_t)count,
-                                                     sizeof(struct Iron_GlyphInfo));
-        if (out.items) {
-            memcpy(out.items, raw, (size_t)count * sizeof(struct Iron_GlyphInfo));
-            out.count    = count;
-            out.capacity = count;
-        }
-    }
-    /* Do NOT UnloadFontData here — Iron owns the copy; raylib's ptrs
-     * inside per-GlyphInfo.image.data are still raylib-owned and will be
-     * freed when the caller invokes Font.unload_data on the Iron copy
-     * (which forwards to UnloadFontData via items cast). */
+    out.items = (struct Iron_GlyphInfo *)raw;
+    out.count = out.capacity = glyph_count;
     return out;
 }
 
 /* Image.load_raw — file-path only (NOT [UInt8] per raylib.h:1324). */
-struct Iron_Image Iron_image_load_raw(Iron_String file_name,
+struct Iron_Image Iron_image_load_raw(struct Iron_Image self, Iron_String file_name,
                                        int32_t width, int32_t height,
                                        int32_t format, int32_t header_size) {
+    (void)self;
     const char *cpath = iron_string_cstr(&file_name);
     Image rl = LoadImageRaw(cpath ? cpath : "",
                             (int)width, (int)height,
@@ -7086,9 +7133,10 @@ struct Iron_Image Iron_image_load_raw(Iron_String file_name,
 }
 
 /* Image.load_from_memory — Template A. */
-struct Iron_Image Iron_image_load_from_memory(Iron_String file_type,
+struct Iron_Image Iron_image_load_from_memory(struct Iron_Image self, Iron_String file_type,
                                                Iron_List_uint8_t file_data,
                                                int32_t data_size) {
+    (void)self;
     const char *cft = iron_string_cstr(&file_type);
     Image rl = LoadImageFromMemory(cft ? cft : "",
                                     (const unsigned char *)file_data.items,
@@ -7103,9 +7151,10 @@ struct Iron_Image Iron_image_load_from_memory(Iron_String file_type,
  * (auto-emitted by ironc in consumer TUs; guarded here for standalone
  * `clang -c iron_raylib.c`). */
 Iron_Tuple_Image_Int32
-Iron_image_load_anim_from_memory(Iron_String file_type,
+Iron_image_load_anim_from_memory(struct Iron_Image self, Iron_String file_type,
                                   Iron_List_uint8_t file_data,
                                   int32_t data_size) {
+    (void)self;
     const char *cft = iron_string_cstr(&file_type);
     int frames = 0;
     Image rl = LoadImageAnimFromMemory(cft ? cft : "",

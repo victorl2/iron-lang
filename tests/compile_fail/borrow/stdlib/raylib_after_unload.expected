@@ -1,0 +1,3 @@
+error[E0375]: `image` is used after its resource was consumed
+error[E0375]: `mesh` is used after its resource was consumed
+error[E0375]: `target.texture` is used after its resource was consumed

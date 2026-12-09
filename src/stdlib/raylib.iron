@@ -656,7 +656,7 @@ enum Result[T, E] {
 -- hidden behind the underscore convention. `format` carries a
 -- `PixelFormat` enum value (defined in Plan 60-07); stored as Int32
 -- here and tightened to the enum type in a follow-up cleanup. (TYPE-07)
-object Image {
+nocopy object Image {
     val _data: Int
     val width: Int32
     val height: Int32
@@ -670,7 +670,7 @@ object Image {
 -- Note: raylib's Texture2D and TextureCubemap are C typedefs for
 -- Texture. Iron has a single `Texture` type for all three; functions
 -- that distinguish cubemaps vs 2D handle it via parameter/doc text.
-object Texture {
+nocopy object Texture {
     val id: UInt32
     val width: Int32
     val height: Int32
@@ -682,7 +682,7 @@ object Texture {
 -- Texture fields are stored by value — Iron's nested-object layout
 -- MUST match C's struct-by-value embedding. The _Static_assert in
 -- iron_raylib_layout.c enforces this. (TYPE-09)
-object RenderTexture {
+nocopy object RenderTexture {
     val id: UInt32
     val texture: Texture
     val depth: Texture
@@ -701,7 +701,7 @@ object NPatchInfo {
 
 -- Per-glyph font metadata — `image` is a full Image struct embedded
 -- by value (not a pointer). (TYPE-11)
-object GlyphInfo {
+nocopy object GlyphInfo {
     val value: Int32
     val offsetX: Int32
     val offsetY: Int32
@@ -713,7 +713,7 @@ object GlyphInfo {
 -- `_glyphs` are `Rectangle *` / `GlyphInfo *` pointers hidden behind
 -- the underscore convention. Access via font.glyph_at(i) / font.rec_at(i)
 -- helpers to be added in Phase 67. (TYPE-12)
-object Font {
+nocopy object Font {
     val baseSize: Int32
     val glyphCount: Int32
     val glyphPadding: Int32
@@ -809,7 +809,7 @@ object ModelSkeleton {
 -- Mesh vertex data. raylib 6 moves skinning metadata ahead of the runtime
 -- animated buffers and renames `boneIds` to `boneIndices`. `_vboId` stays
 -- opaque. (TYPE-15)
-object Mesh {
+nocopy object Mesh {
     val vertexCount: Int32
     val triangleCount: Int32
     val _vertices: Int
@@ -829,13 +829,13 @@ object Mesh {
 }
 
 -- GPU shader. `_locs` is `int *` (opaque). (TYPE-16)
-object Shader {
+nocopy object Shader {
     val id: UInt32
     val _locs: Int
 }
 
 -- Material map. (TYPE-17)
-object MaterialMap {
+nocopy object MaterialMap {
     val texture: Texture
     val color: Color
     val value: Float32
@@ -843,7 +843,7 @@ object MaterialMap {
 
 -- Material. `_maps` is opaque `MaterialMap *`. `_params_0.._params_3`
 -- flatten the inline `float params[4]`. (TYPE-18)
-object Material {
+nocopy object Material {
     val shader: Shader
     val _maps: Int
     val _params_0: Float32
@@ -854,7 +854,7 @@ object Material {
 
 -- 3D model — raylib 6 embeds a `ModelSkeleton` plus runtime pose / bone
 -- matrix pointers. Those runtime pointers stay opaque in Iron. (TYPE-21)
-object Model {
+nocopy object Model {
     val transform: Matrix
     val meshCount: Int32
     val materialCount: Int32
@@ -868,7 +868,7 @@ object Model {
 
 -- Skeletal animation — raylib 6 stores the name first and keeps only the
 -- keyframe pose table as a pointer. (TYPE-22)
-object ModelAnimation {
+nocopy object ModelAnimation {
     val _name_00: UInt8
     val _name_01: UInt8
     val _name_02: UInt8
@@ -932,7 +932,7 @@ object BoundingBox {
 }
 
 -- CPU-side audio wave data. `_data` is raylib's `void *data`. (TYPE-26)
-object Wave {
+nocopy object Wave {
     val frameCount: UInt32
     val sampleRate: UInt32
     val sampleSize: UInt32
@@ -943,7 +943,7 @@ object Wave {
 -- Audio stream — both `_buffer` and `_processor` are raylib-internal
 -- opaque pointers (Kind 2 — NO Iron accessors). sampleRate/sampleSize/
 -- channels are plain UInt32. (TYPE-27)
-object AudioStream {
+nocopy object AudioStream {
     val _buffer: Int
     val _processor: Int
     val sampleRate: UInt32
@@ -952,14 +952,14 @@ object AudioStream {
 }
 
 -- Sound effect — embeds AudioStream by value. (TYPE-28)
-object Sound {
+nocopy object Sound {
     val stream: AudioStream
     val frameCount: UInt32
 }
 
 -- Music stream — embeds AudioStream plus metadata plus an opaque
 -- `_ctxData` pointer (Kind 2 — NO Iron accessors). (TYPE-29)
-object Music {
+nocopy object Music {
     val stream: AudioStream
     val frameCount: UInt32
     val looping: Bool
@@ -1362,6 +1362,7 @@ patch object Color {
 -- Image load/unload/valid (TEX-01) + narrowed TEX-02
 patch object Image {
     readonly func load(path: String) -> Image {}
+    //iron:summary consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
     readonly func export(path: String) -> Bool {}
@@ -1395,29 +1396,53 @@ patch object Image {
     readonly func from_rectangle(rec: Rectangle) -> Image {}
     readonly func from_channel(selected_channel: Int32) -> Image {}
 -- Group B — 24 mutating transforms (Pattern 2)
+    //iron:summary consumes(self)
     readonly func format(new_format: PixelFormat) -> Image {}
+    //iron:summary consumes(self)
     readonly func to_pot(fill: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func crop(crop: Rectangle) -> Image {}
+    //iron:summary consumes(self)
     readonly func alpha_crop(threshold: Float32) -> Image {}
+    //iron:summary consumes(self)
     readonly func alpha_clear(color: Color, threshold: Float32) -> Image {}
+    //iron:summary consumes(self)
     readonly func alpha_mask(mask: Image) -> Image {}
+    //iron:summary consumes(self)
     readonly func alpha_premultiply() -> Image {}
+    //iron:summary consumes(self)
     readonly func blur_gaussian(blur_size: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func resize(new_width: Int32, new_height: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func resize_nn(new_width: Int32, new_height: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func resize_canvas(new_width: Int32, new_height: Int32, offset_x: Int32, offset_y: Int32, fill: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func mipmaps() -> Image {}
+    //iron:summary consumes(self)
     readonly func dither(r_bpp: Int32, g_bpp: Int32, b_bpp: Int32, a_bpp: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func flip_vertical() -> Image {}
+    //iron:summary consumes(self)
     readonly func flip_horizontal() -> Image {}
+    //iron:summary consumes(self)
     readonly func rotate(degrees: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func rotate_cw() -> Image {}
+    //iron:summary consumes(self)
     readonly func rotate_ccw() -> Image {}
+    //iron:summary consumes(self)
     readonly func color_tint(color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func color_invert() -> Image {}
+    //iron:summary consumes(self)
     readonly func color_grayscale() -> Image {}
+    //iron:summary consumes(self)
     readonly func color_contrast(contrast: Float32) -> Image {}
+    //iron:summary consumes(self)
     readonly func color_brightness(brightness: Int32) -> Image {}
+    //iron:summary consumes(self)
     readonly func color_replace(color: Color, replace: Color) -> Image {}
 -- ──────────────────────────────────────────────────────────────────────
 -- Image CPU draw (Plan 66-03 — TEX-07, 21 bindings)
@@ -1440,31 +1465,54 @@ patch object Image {
 --
 -- ImageDrawTextEx: Phase 66 deferral CLOSED in Phase 67 Plan 01 Task 2 —
 -- see Image.draw_text_ex in the Phase 67 section below.
+    //iron:summary consumes(self)
     readonly func clear_background(color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_pixel(pos_x: Int32, pos_y: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_pixel_v(position: Vector2, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_line(start_x: Int32, start_y: Int32, end_x: Int32, end_y: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_line_v(start: Vector2, finish: Vector2, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_line_ex(start: Vector2, finish: Vector2, thick: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_circle(center_x: Int32, center_y: Int32, radius: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_circle_v(center: Vector2, radius: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_circle_lines(center_x: Int32, center_y: Int32, radius: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_circle_lines_v(center: Vector2, radius: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_rectangle(pos_x: Int32, pos_y: Int32, width: Int32, height: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_rectangle_v(position: Vector2, size: Vector2, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_rectangle_rec(rec: Rectangle, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_rectangle_lines(rec: Rectangle, thick: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_triangle(v1: Vector2, v2: Vector2, v3: Vector2, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_triangle_ex(v1: Vector2, v2: Vector2, v3: Vector2, c1: Color, c2: Color, c3: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_triangle_lines(v1: Vector2, v2: Vector2, v3: Vector2, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_triangle_fan(points: [Vector2], point_count: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_triangle_strip(points: [Vector2], point_count: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw(src: Image, src_rec: Rectangle, dst_rec: Rectangle, tint: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_text(text: String, pos_x: Int32, pos_y: Int32, font_size: Int32, color: Color) -> Image {}
+    //iron:summary consumes(self)
     readonly func draw_text_ex(font: Font, text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
     //iron:summary main-thread
     readonly func to_texture() -> Texture {}
     readonly func export_to_memory(file_type: String) -> [UInt8] {}
+    //iron:summary consumes(self)
     readonly func kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image {}
     readonly func load_anim(path: String) -> Image {}
     //iron:summary main-thread
@@ -1512,7 +1560,7 @@ patch object Image {
 patch object Texture {
     //iron:summary main-thread
     readonly func load(path: String) -> Texture {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread
@@ -1524,7 +1572,7 @@ patch object Texture {
     readonly func set_filter(filter: TextureFilter) {}
     //iron:summary main-thread
     readonly func set_wrap(wrap: TextureWrap) {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func gen_mipmaps() -> Texture {}
 -- Texture draw variants (Plan 66-04 — TEX-12, 6 bindings)
 --
@@ -1555,7 +1603,7 @@ patch object Texture {
 patch object RenderTexture {
     //iron:summary main-thread
     readonly func load(width: Int32, height: Int32) -> RenderTexture {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
 }
@@ -1605,7 +1653,7 @@ patch object Font {
     //iron:summary main-thread
     readonly func from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font {}
     readonly func is_valid() -> Bool {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     //iron:summary main-thread
     readonly func export_as_code(filePath: String) -> Bool {}
@@ -1634,10 +1682,7 @@ patch object Font {
 --
 -- get_glyph_index: 0-based atlas slot for `codepoint`; returns the `?`
 -- fallback index on miss.
--- get_glyph_info: FIRST GlyphInfo struct-by-value RETURN in the
--- binding. WARNING: the returned GlyphInfo.image.data aliases the
--- parent Font's heap glyph array — do NOT read after Font.unload.
--- (Pitfall 7, 67-RESEARCH.md.)
+-- get_glyph_info returns a glyph with its own image. Unload that image after use.
 -- get_glyph_atlas_rec: source Rectangle inside the font's atlas
 -- texture; useful for manual Texture.draw_rec uploads of a single
 -- glyph bitmap.
@@ -1645,6 +1690,7 @@ patch object Font {
     readonly func get_glyph_info(codepoint: Int32) -> GlyphInfo {}
     readonly func get_glyph_atlas_rec(codepoint: Int32) -> Rectangle {}
     readonly func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
+    //iron:summary consumes(glyphs)
     readonly func unload_data(glyphs: [GlyphInfo]) {}
     //iron:summary main-thread
     readonly func from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font {}
@@ -2820,6 +2866,7 @@ patch object Wave {
     readonly func load(filePath: String) -> Wave {}
     readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Wave {}
     readonly func is_valid() -> Bool {}
+    //iron:summary consumes(self)
     readonly func unload() {}
     readonly func export(filePath: String) -> Bool {}
     readonly func export_as_code(filePath: String) -> Bool {}
@@ -2842,7 +2889,9 @@ patch object Wave {
 -- unchanged (Iron_wave_is_valid / Iron_sound_play / Iron_music_seek)
 -- since ironc lowercases the namespace.
     readonly func copy() -> Wave {}
+    //iron:summary consumes(self)
     readonly func crop(initFrame: Int32, finalFrame: Int32) -> Wave {}
+    //iron:summary consumes(self)
     readonly func format(sampleRate: Int32, sampleSize: Int32, channels: Int32) -> Wave {}
     readonly func load_samples() -> [Float32] {}
 -- ── AUDIO-03 bridge: Wave.to_sound() ────────────────────────────────
@@ -2873,7 +2922,9 @@ patch object Sound {
     readonly func from_wave(wave: Wave) -> Sound {}
     readonly func alias() -> Sound {}
     readonly func is_valid() -> Bool {}
+    //iron:summary consumes(self)
     readonly func unload() {}
+    //iron:summary consumes(self)
     readonly func unload_alias() {}
 -- ── AUDIO-06 Sound management (5 methods) ──────────────────────────
 -- Playback state transitions. raylib is a no-op when the audio device
@@ -2924,6 +2975,7 @@ patch object Music {
     readonly func load(filePath: String) -> Music {}
     readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Music {}
     readonly func is_valid() -> Bool {}
+    //iron:summary consumes(self)
     readonly func unload() {}
 -- Music.looping write-through — Path B fallback.
 -- raylib exposes `bool looping` as a writable public C struct field,
@@ -2942,6 +2994,7 @@ patch object Music {
 -- writes (IRON_NODE_FIELD_ACCESS) — so `m.looping = true` likely
 -- compiles after an ironc rebuild. But the setter is the portable
 -- form that works in all paths; see 68-04 SUMMARY for details.
+    //iron:summary consumes(self)
     readonly func set_looping(looping: Bool) -> Music {}
 -- ── AUDIO-10 Music management (6 methods) ──────────────────────────
 -- Playback state transitions plus the per-frame update hook.
@@ -3002,6 +3055,7 @@ patch object Music {
 patch object AudioStream {
     readonly func load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> AudioStream {}
     readonly func is_valid() -> Bool {}
+    //iron:summary consumes(self)
     readonly func unload() {}
     readonly func update(data: [Float32], frameCount: Int32) {}
     readonly func is_processed() -> Bool {}
@@ -3197,9 +3251,10 @@ patch object Camera3D {
 patch object Model {
     //iron:summary main-thread
     readonly func load(file_name: String) -> Model {}
+    //iron:summary consumes(mesh)
     readonly func from_mesh(mesh: Mesh) -> Model {}
     readonly func is_valid() -> Bool {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
 -- ── MODEL-02: Bounding box — raylib.h:1557 ─────────────────────────────
 -- First 24 B BoundingBox struct-by-value RETURN (Ray / RayCollision
@@ -3211,6 +3266,7 @@ patch object Model {
     readonly func draw(position: Vector3, scale: Float32, tint: Color) {}
     //iron:summary main-thread
     readonly func draw_wires(position: Vector3, scale: Float32, tint: Color) {}
+    //iron:summary consumes(self)
     readonly func set_mesh_material(mesh_id: Int32, material_id: Int32) -> Model {}
     readonly func animation_valid(anim: ModelAnimation) -> Bool {}
     //iron:summary main-thread
@@ -3233,14 +3289,14 @@ patch object Model {
 -- [UInt8] which ironc lowers to Iron_List_uint8_t (ABI-UINT8 closed
 -- Phase 68-01); shim casts to (const void *) at the raylib call site.
 patch object Mesh {
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func upload(dynamic: Bool) -> Mesh {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     readonly func export(file_name: String) -> Bool {}
     readonly func export_as_code(file_name: String) -> Bool {}
     readonly func bounding_box() -> BoundingBox {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func gen_tangents() -> Mesh {}
 -- ── MODEL-05: Mesh draw (2) — raylib.h:1575-1576 ──────────────────────
 -- DrawMesh: first simultaneous 120+40+64 = 224 B struct-by-value input
@@ -3303,8 +3359,9 @@ patch object Material {
     readonly func load(file_name: String) -> [Material] {}
     readonly func default() -> Material {}
     readonly func is_valid() -> Bool {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
+    //iron:summary main-thread, consumes(material), consumes(texture)
     readonly func set_texture(material: Material, map_type: MaterialMapIndex, texture: Texture) -> Material {}
 }
 
@@ -3321,7 +3378,9 @@ patch object Material {
 -- ModelAnimation.unload_all(anims) — namespace-level for list-cleanup.
 patch object ModelAnimation {
     readonly func load(file_name: String) -> [ModelAnimation] {}
+    //iron:summary consumes(self)
     readonly func unload() {}
+    //iron:summary consumes(anims)
     readonly func unload_all(anims: [ModelAnimation]) {}
 }
 
@@ -3349,7 +3408,7 @@ patch object Shader {
     //iron:summary main-thread
     readonly func load_from_memory(vs_code: String, fs_code: String) -> Shader {}
     readonly func is_valid() -> Bool {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(self)
     readonly func unload() {}
 -- SHADER-02: Location resolution (3 entries; set_location is Iron-side helper)
 -- Returns -1 if uniform/attrib is optimized out by the GLSL compiler.
