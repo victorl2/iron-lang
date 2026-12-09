@@ -37,7 +37,7 @@ PR cancels superseded runs.
 | Tree-sitter grammar | Build and test the grammar and check its Neovim and Zed consumers |
 | TextMate grammar | Check for unsafe regexes, test grammar snapshots, and exercise the VS Code extension |
 | Documentation | Existing documentation, link, site and executable-example checks select their own inputs |
-| Compiler or runtime | Run native tests, CLI/LSP parity, acceptance, coverage and performance checks. Runtime and packaging inputs also exercise release bundles |
+| Compiler or runtime | Run native tests, CLI/LSP parity, acceptance and coverage checks. Runtime and packaging inputs also exercise release bundles |
 | Windows test harness | Run the Windows CI suite |
 | OS-specific runtime bundle recipe | Build and smoke-test that platform’s bundle, including both cross-build directions for Linux |
 | Language server | Run native tests, parity, coverage and editor integration checks |
@@ -64,8 +64,10 @@ checks. A classifier error or failed required workload blocks the merge.
 `parity` and `v4-acceptance` keep stable names and run when their components
 change. Review a failing applicable check before merging.
 
-The build-time measurement runs only when a release is published, or by hand.
-It is informational: nothing waits on it, and it never fails the release.
+Performance is measured after a release is published, or by hand: the
+Benchmark, SLO and build-time workflows. They are informational: the release
+binaries do not wait on them, and a slow result or an unavailable runner never
+fails the release.
 
 ## Configuration walkthrough (GitHub UI)
 

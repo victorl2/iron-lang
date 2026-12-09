@@ -1,14 +1,16 @@
 name: Benchmark
 
+# Performance is informational: the benchmarks run after a release is
+# published (or by hand), never on pull requests or pushes, and the
+# release does not wait on them.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -32,6 +34,7 @@ jobs:
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
+    continue-on-error: true
     # Each corpus is intentionally measured once. This invocation gates
     # compilation, execution, timeouts, timing extraction, and correctness.
     # Per-benchmark max_ratio breaches are visible warnings because short

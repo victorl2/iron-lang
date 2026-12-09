@@ -1,6 +1,6 @@
 # Iron LSP SLO Runbook
 
-Phase 7 Plan 07-04 (HARD-18, HARD-23, D-06) establishes a per-PR p50
+Phase 7 Plan 07-04 (HARD-18, HARD-23, D-06) establishes a per-release p50
 SLO gate on four LSP methods and a per-release build-time measurement
 with a rolling per-OS baseline. This runbook captures the local
 reproduction path, the re-calibration procedure, and the threshold-
@@ -77,7 +77,7 @@ SLO thresholds are DELIBERATELY sticky; D-06 locks them. Raise a
 threshold only after this procedure. Lower them only after a
 multi-PR stable p50 sits ~30% below the current gate.
 
-1. Run five consecutive green PRs that touch `src/lsp/**`. Collect
+1. Run five consecutive release or manual SLO runs. Collect
    each run's `slo-result` artifact from the GitHub Actions UI.
 2. For each method, compute the p90 of the 5 measured p50 values.
    (In practice: `python3 -c "import json, glob; ps=[json.load(open(f))

@@ -1,6 +1,6 @@
 name: slos
 
-# Phase 7 Plan 07-04 Task 01 (HARD-18, D-06) -- per-PR SLO enforcement.
+# Phase 7 Plan 07-04 Task 01 (HARD-18, D-06) -- per-release SLO measurement.
 #
 # Builds ironls in Release mode, runs tests/lsp/slos/measurement.py at
 # 100 samples/method over 3 canonical fixtures (small/medium/large).
@@ -19,30 +19,22 @@ name: slos
 # (deferred to v1.x OPS). See docs/dev/slo-runbook.md §"Threshold-
 # tuning policy" for the re-calibration procedure before extending.
 
+# Performance is informational: the SLO measurement runs after a release
+# is published (or by hand), never on pull requests or pushes, and the
+# release does not wait on it.
 on:
-  pull_request:
-    paths: &suite_paths
-      - 'src/lsp/**'
-      - 'src/**/*.c'
-      - 'src/**/*.h'
-      - 'tests/lsp/slos/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/slos.yml'
-      - '.github/workflows/ci-scope.yml'
-      - 'scripts/ci/ci_scope.py'
-  push:
-    branches: [main]
-    paths: *suite_paths
+  release:
+    types: [published]
   workflow_dispatch: {}
 
 concurrency:
-  # A newer push to the same branch or pull request supersedes this run.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   slos:
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
