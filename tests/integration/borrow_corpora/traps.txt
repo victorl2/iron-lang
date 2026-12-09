@@ -51,6 +51,7 @@ tests/integration/v4/regressions/list_elem_ptr_global.iron | list-changed | E037
 tests/integration/v4/regressions/list_elem_ptr_grow_in_call.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E0377
+tests/integration/v4/regressions/list_held_through_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_arena_in_field.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_outlives_arena.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_reset_in_callee.iron | stale | E0376
