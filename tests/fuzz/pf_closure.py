@@ -126,7 +126,7 @@ class ClosureGen(Gen):
             return []
         ns = super().names(typ, mut)
         if self.lam_depth:
-            # a var parameter is written back to the caller: lambdas leave it alone
+            # A var parameter borrows the caller's place for this call only.
             vis = self.visible()
             ns = [n for n in ns if not (vis[n][1] and vis[n][2] == n and n not in self.globals)]
             # A lambda that captures a `var` holding a closure can close a

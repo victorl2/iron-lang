@@ -19,5 +19,5 @@ func remember(p: *P) {
 //iron:borrow
 func main() {
     val x = P(1)
-    remember(&x)
+    remember(x)
 }

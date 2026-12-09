@@ -22,5 +22,5 @@ func attach(h: shared Hub, p: *P) {
 func main() {
     val h = shared Hub()
     val x = P(1)
-    attach(h, &x)
+    attach(h, x)
 }

@@ -8,7 +8,7 @@ object P {
 func last() -> *P {
     val p = P(8)
     val ch = Channel[*P](1)
-    ch.send(&p)
+    ch.send(p)
     return ch.recv()
 }
 

@@ -384,9 +384,9 @@ void test_report_marks_the_bodiless_functions_taken_on_trust(void) {
         "//iron:noborrow\n"
         "func a() -> Int {\n"
         "    val x = 1\n"
-        "    c_fill(&x)\n"
+        "    c_fill(x)\n"
         "    val p = getpid()\n"
-        "    return c_peek(&x)\n"
+        "    return c_peek(x)\n"
         "}\n",
         IRON_BORROW_OFF);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);

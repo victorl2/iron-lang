@@ -29,14 +29,14 @@ object HQ {
         self.p = null
     }
 }
-func keep(h: *var HQ, p: *Sq) {
+func keep(var h: HQ, p: *Sq) {
     h.p = p
 }
 func main() {
     var hub = HQ()
     var sh: Shape = Sq(4)
     if sh is Sq {
-        keep(&hub, sh)
+        keep(hub, sh)
     }
     sh = Ci()
     val q = hub.p

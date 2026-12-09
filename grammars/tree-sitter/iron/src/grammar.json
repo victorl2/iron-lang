@@ -3292,10 +3292,6 @@
                 {
                   "type": "STRING",
                   "value": "not"
-                },
-                {
-                  "type": "STRING",
-                  "value": "&"
                 }
               ]
             }
@@ -5029,22 +5025,6 @@
           {
             "type": "STRING",
             "value": "*"
-          },
-          {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "FIELD",
-                "name": "mutable",
-                "content": {
-                  "type": "STRING",
-                  "value": "var"
-                }
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
           },
           {
             "type": "CHOICE",

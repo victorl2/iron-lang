@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func firsts() -> [*P] {
     val a = P(1)
-    val ps: [*P] = [&a]
+    val ps: [*P] = [a]
     return ps.map(func(p: *P) -> *P { return p })
 }
 

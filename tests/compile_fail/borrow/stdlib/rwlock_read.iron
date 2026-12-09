@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func held() -> *P {
     val p = P(8)
-    val l = RWLock(&p)
+    val l = RWLock[*P](p)
     val g = l.read()
     val out: *P = g.get()
     return out

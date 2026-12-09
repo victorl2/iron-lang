@@ -19,22 +19,22 @@ object Sq impl Shape {
     }
 }
 object Keep {
-    var p: ?*var Shape
+    var p: ?*Shape
     init() {
         self.p = null
     }
 }
-func show(p: *var Shape) -> Int {
+func show(var p: Shape) -> Int {
     p.grow(1)
     return p.area()
 }
 func main() {
     var a: Shape = Sq(2)
-    println("{show(&a)} {a.area()}")
+    println("{show(a)} {a.area()}")
     var k = Keep()
     {
         var b: Shape = Sq(5)
-        k.p = &b
+        k.p = b
         val q = k.p
         if q != null {
             println("inside {q.area()}")

@@ -1,4 +1,4 @@
--- B1: a lambda captures a `val` by value, so `&x` inside it is the address
+-- B1: a lambda captures a `val` by value, so taking its address inside it uses the storage
 -- of the lambda's own copy, gone when the lambda returns.
 object P {
     var hp: Int
@@ -12,21 +12,15 @@ object Hub {
         self.p = null
     }
 }
-object FB {
-    val f: func()
-}
+func invoke(f: func()) { f() }
 
 //iron:borrow
-func mk(h: *var Hub) -> FB {
+func mk(var h: Hub) {
     val x = P(5)
-    val f = func() {
-        h.p = &x
-    }
-    return FB(f)
+    invoke(func() { h.p = x })
 }
 
 func main() {
     var hub = Hub()
-    val b = mk(&hub)
-    b.f()
+    mk(hub)
 }

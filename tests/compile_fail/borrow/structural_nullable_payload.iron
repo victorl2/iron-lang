@@ -15,7 +15,7 @@ func show(p: *Int) {
 func main() {
     var opt: P? = P(1)
     if opt != null {
-        val p = &opt.hp
+        val p: *Int = opt.hp
         opt = null
         show(p)
     }

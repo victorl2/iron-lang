@@ -5,8 +5,8 @@ CORE-22 facade (zero src/lsp/ source modifications).
 NOT a Wave 0 RED gate -- by the time this fixture runs, Plans 27-01/02/03
 have already committed IRON_ERR_WEAK_RC_DEREF=299 (POL-08 deref
 enforcement), IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC=300 (POL-08 downgrade
-receiver type), and the extended message for IRON_ERR_PTR_AMP_ON_RC=296
-(POL-07 + Phase 27 GA4 — `&` on weak covered by the same diagnostic
+receiver type), and the extended message for IRON_ERR_PTR_ADDRESS_OF_HANDLE=296
+(POL-07 + Phase 27 GA4 — taking the address of a weak handle covered by the same diagnostic
 code with updated message text). This smoke test is a regression anchor
 verifying the CORE-22 facade still flows the new weak-policy
 diagnostic codes through publishDiagnostics, locking in the "zero LSP
@@ -21,8 +21,8 @@ Three scenarios:
   Confirms code 300 surfaces with a `shared` substring in the diagnostic
   message.
 - Phase 27 GA4 E0296 extension: `&` on a weak value triggers
-  IRON_ERR_PTR_AMP_ON_RC=296 with the extended message naming both
-  `shared` and `weak` (the `shared/weak` substring proves the Plan 27-02
+  IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 with the extended message naming both
+  `shared` and `weak` (the `shared handle or weak handle` substring proves the Plan 27-02
   message extension landed without allocating a new diagnostic code).
 
 Locked from Phase 27 CONTEXT.md and Phase 17-26 conventions:
@@ -80,9 +80,9 @@ _DOWNGRADE_NOT_RC_SOURCE = (
 
 # Phase 27 GA4 E0296 message-extension trigger: `&` on a weak value.
 # Takes the address of a weak binding obtained via .weak().
-# Triggers IRON_ERR_PTR_AMP_ON_RC=296 (same code as Phase 26, no new code
+# Triggers IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 (same code as Phase 26, no new code
 # allocated per CONTEXT.md GA4); message text is updated to mention both
-# `shared` and `weak` regimes — proved by the `shared/weak` substring on
+# `shared` and `weak` regimes — proved by the `shared handle or weak handle` substring on
 # the diagnostic message.
 # Spec POL-07 + POL-08: shared and weak values are non-addressable; use
 # weak T (Phase 27) for non-owning references or shared() for
@@ -94,7 +94,7 @@ _AMP_ON_WEAK_RC_SOURCE = (
     "func main() {\n"
     "    val strong = shared Counter(99)\n"
     "    val observer = strong.weak()\n"
-    "    val r = &observer\n"
+    "    val r: *Counter = observer\n"
     "}\n"
 )
 
@@ -215,9 +215,9 @@ async def test_e0300_downgrade_not_rc_via_publishdiagnostics(client, tmp_path):
 async def test_e0296_extended_amp_on_weak_rc_via_publishdiagnostics(client, tmp_path):
     """End-to-end Phase 27 GA4 (E0296 message extension) -> publishDiagnostics.
 
-    Verifies the extended IRON_ERR_PTR_AMP_ON_RC=296 message (no new
+    Verifies the extended IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 message (no new
     code allocated) surfaces through the CORE-22 facade with the
-    `shared/weak` substring proving the Plan 27-02 message extension
+    `shared handle or weak handle` substring proving the Plan 27-02 message extension
     landed. CONTEXT.md GA4 explicitly forbids allocating a new code
     for the weak address-of case; the same code 296 must cover both
     regimes.
@@ -239,21 +239,21 @@ async def test_e0296_extended_amp_on_weak_rc_via_publishdiagnostics(client, tmp_
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
-        f"expected >=1 diagnostic for Phase 27 GA4 `&` on weak, "
+        f"expected >=1 diagnostic for Phase 27 GA4 taking the address of a weak handle, "
         f"got {diags!r}"
     )
     matching = [d for d in diags if _matches_code(d.code, "296")]
     assert matching, (
-        f"expected diagnostic code 296 (IRON_ERR_PTR_AMP_ON_RC), "
+        f"expected diagnostic code 296 (IRON_ERR_PTR_ADDRESS_OF_HANDLE), "
         f"got {[d.code for d in diags]!r}"
     )
     messages = [d.message for d in matching]
-    # Phase 27 GA4 lock: the substring `shared/weak` proves the message
+    # Phase 27 GA4 lock: the substring `shared handle or weak handle` proves the message
     # extension landed (the bare `shared` would match the Phase 26 message too).
     assert any(
-        "shared/weak" in m
+        "shared handle or weak handle" in m
         for m in messages
     ), (
-        f"expected substring 'shared/weak' in diag messages "
+        f"expected substring 'shared handle or weak handle' in diag messages "
         f"(Phase 27 GA4 message extension), got {messages!r}"
     )

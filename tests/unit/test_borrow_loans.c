@@ -101,7 +101,7 @@ void test_pointer_to_block_local_read_after_the_block(void) {
         "    var p: ?*P = null\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        p = &inner\n"
+        "        p = inner\n"
         "    }\n"
         "    if p != null {\n"
         "        return p.hp\n"
@@ -121,7 +121,7 @@ void test_enforced_violation_is_an_error_that_points_at_the_end(void) {
         "    var slot = Slot()\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        slot.p = &inner\n"
+        "        slot.p = inner\n"
         "    }\n"
         "    val q = slot.p\n"
         "    if q != null {\n"
@@ -147,7 +147,7 @@ void test_vouched_function_keeps_its_stamp(void) {
         "    var p: ?*P = null\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        p = &inner\n"
+        "        p = inner\n"
         "    }\n"
         "    if p != null {\n"
         "        return p.hp\n"
@@ -171,7 +171,7 @@ void test_pointer_carried_into_the_next_iteration(void) {
         "            total += last.hp\n"
         "        }\n"
         "        val cur = P(i)\n"
-        "        last = &cur\n"
+        "        last = cur\n"
         "        i += 1\n"
         "    }\n"
         "    return total\n"
@@ -185,7 +185,7 @@ void test_break_leaves_the_block_too(void) {
         "    var last: ?*P = null\n"
         "    while true {\n"
         "        val cur = P(1)\n"
-        "        last = &cur\n"
+        "        last = cur\n"
         "        break\n"
         "    }\n"
         "    if last != null {\n"
@@ -202,7 +202,7 @@ void test_copy_of_a_pointer_carries_the_loan(void) {
         "    var kept: ?*P = null\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        val p = &inner\n"
+        "        val p: *P = inner\n"
         "        val h = Holder(p)\n"
         "        kept = h.p\n"
         "    }\n"
@@ -217,11 +217,11 @@ void test_copy_of_a_pointer_carries_the_loan(void) {
 void test_pointer_through_a_pointer_borrows_from_the_same_origin(void) {
     expect_b1(
         "func f() -> Int {\n"
-        "    var field: ?*var Int = null\n"
+        "    var field: ?*Int = null\n"
         "    {\n"
         "        var inner = P(5)\n"
-        "        val p = &inner\n"
-        "        field = &p.hp\n"
+        "        val p: *P = inner\n"
+        "        field = p.hp\n"
         "    }\n"
         "    if field != null {\n"
         "        return 1\n"
@@ -237,7 +237,7 @@ void test_returned_object_holds_a_pointer_to_a_local(void) {
     Iron_BorrowFunc *f = expect_b1(
         "func f() -> Holder {\n"
         "    val x = P(5)\n"
-        "    val h = Holder(&x)\n"
+        "    val h = Holder(x)\n"
         "    return h\n"
         "}\n",
         "the returned value borrows from `x`, which ends when the function returns");
@@ -249,7 +249,7 @@ void test_returning_the_address_directly_is_left_to_E0271(void) {
         "//iron:borrow\n"
         "func f() -> *P {\n"
         "    val x = P(5)\n"
-        "    return &x\n"
+        "    return x\n"
         "}\n";
     analyze(src);
     TEST_ASSERT_NOT_NULL(first_error(IRON_ERR_PTR_ESCAPE_STACK_REF));
@@ -260,7 +260,7 @@ void test_returning_a_pointer_from_a_parameter_is_fine(void) {
     expect_verified(
         "func f(p: *P, own: P) -> *P {\n"
         "    val same = p\n"
-        "    val q = &own.hp\n"
+        "    val q: *Int = own.hp\n"
         "    if q != null {\n"
         "        return same\n"
         "    }\n"
@@ -274,7 +274,7 @@ void test_pointer_into_heap_value_read_after_free(void) {
     Iron_BorrowFunc *f = expect_b1(
         "func f() -> Int {\n"
         "    var h = heap P(7)\n"
-        "    val v = Holder(&h)\n"
+        "    val v = Holder(h)\n"
         "    free h\n"
         "    return v.p.hp\n"
         "}\n",
@@ -286,7 +286,7 @@ void test_free_on_one_path(void) {
     expect_b1(
         "func f(early: Bool) -> Int {\n"
         "    var h = heap P(7)\n"
-        "    val p = &h\n"
+        "    val p: *P = h\n"
         "    if early {\n"
         "        free h\n"
         "    } else {\n"
@@ -299,10 +299,10 @@ void test_free_on_one_path(void) {
 
 void test_deferred_free_ends_what_is_returned(void) {
     expect_b1(
-        "func f() -> *var Int {\n"
+        "func f() -> *Int {\n"
         "    var h = heap P(7)\n"
         "    defer free h\n"
-        "    val field = &h.hp\n"
+        "    val field: *Int = h.hp\n"
         "    return field\n"
         "}\n",
         "the returned value borrows from `h`, which is freed before the function returns");
@@ -316,7 +316,7 @@ void test_heap_value_is_not_ended_by_its_block(void) {
         "    {\n"
         "        val h = heap P(7)\n"
         "        leak h\n"
-        "        p = &h\n"
+        "        p = h\n"
         "    }\n"
         "    if p != null {\n"
         "        return p.hp\n"
@@ -334,7 +334,7 @@ void test_outer_origin_is_still_alive(void) {
         "    val outer = P(7)\n"
         "    {\n"
         "        val inner = P(8)\n"
-        "        slot.p = &outer\n"
+        "        slot.p = outer\n"
         "        slot.uses = inner.hp\n"
         "    }\n"
         "    val q = slot.p\n"
@@ -353,7 +353,7 @@ void test_new_target_before_the_next_use(void) {
         "    var i = 0\n"
         "    while i < 3 {\n"
         "        val item = P(i)\n"
-        "        cur = &item\n"
+        "        cur = item\n"
         "        if cur != null {\n"
         "            total += cur.hp\n"
         "        }\n"
@@ -370,7 +370,7 @@ void test_field_that_holds_no_borrow_can_still_be_read(void) {
         "    var slot = Slot()\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        slot.p = &inner\n"
+        "        slot.p = inner\n"
         "        slot.uses += 1\n"
         "    }\n"
         "    slot.uses += 1\n"
@@ -387,7 +387,7 @@ void test_free_after_the_last_use(void) {
     expect_verified(
         "func f() -> Int {\n"
         "    var h = heap P(7)\n"
-        "    val v = Holder(&h)\n"
+        "    val v = Holder(h)\n"
         "    val hp = v.p.hp\n"
         "    free h\n"
         "    return hp\n"
@@ -400,7 +400,7 @@ void test_closure_called_inside_the_block(void) {
         "    var total = 0\n"
         "    {\n"
         "        val x = P(5)\n"
-        "        val p = &x\n"
+        "        val p: *P = x\n"
         "        val read = func() -> Int { return p.hp }\n"
         "        total = read()\n"
         "    }\n"
@@ -414,7 +414,7 @@ void test_closure_called_after_the_block(void) {
         "    var read: func() -> Int = func() -> Int { return 0 }\n"
         "    {\n"
         "        val x = P(5)\n"
-        "        val p = &x\n"
+        "        val p: *P = x\n"
         "        read = func() -> Int { return p.hp }\n"
         "    }\n"
         "    return read()\n"
@@ -440,7 +440,7 @@ void test_value_with_drop_outlives_what_it_points_to(void) {
         "func f() {\n"
         "    var g = Guard()\n"
         "    val target = P(4)\n"
-        "    g.p = &target\n"
+        "    g.p = target\n"
         "}\n",
         "`g` still borrows from `target` when its `drop` block runs, and `target` is "
         "destroyed first");
@@ -451,7 +451,7 @@ void test_value_with_drop_declared_after_its_target(void) {
         "func f() {\n"
         "    val target = P(4)\n"
         "    var g = Guard()\n"
-        "    g.p = &target\n"
+        "    g.p = target\n"
         "}\n");
 }
 
@@ -460,7 +460,7 @@ void test_value_without_drop_may_dangle_unused(void) {
         "func f() {\n"
         "    var slot = Slot()\n"
         "    val target = P(4)\n"
-        "    slot.p = &target\n"
+        "    slot.p = target\n"
         "}\n");
 }
 
@@ -487,7 +487,7 @@ void test_function_without_borrows_is_verified(void) {
     "func hp_of(x: *P) -> Int {\n"                                           \
     "    return x.hp\n"                                                      \
     "}\n"                                                                    \
-    "func put(s: *var Slot, x: *P) {\n"                                      \
+    "func put(var s: Slot, x: *P) {\n"                                      \
     "    s.p = x\n"                                                          \
     "}\n"                                                                    \
     "func held(s: *Slot) -> ?*P {\n"                                         \
@@ -501,7 +501,7 @@ void test_result_of_a_call_borrows_what_the_callee_returns(void) {
         "    var p: ?*P = null\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        p = same(&inner)\n"
+        "        p = same(inner)\n"
         "    }\n"
         "    if p != null {\n"
         "        return p.hp\n"
@@ -526,7 +526,7 @@ void test_a_call_that_returns_no_borrow(void) {
         "    var total = 0\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        total = hp_of(&inner)\n"
+        "        total = hp_of(inner)\n"
         "    }\n"
         "    return total\n"
         "}\n");
@@ -539,7 +539,7 @@ void test_callee_keeps_its_argument_in_another(void) {
         "    var slot = Slot()\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        put(&slot, &inner)\n"
+        "        put(slot, inner)\n"
         "    }\n"
         "    val q = slot.p\n"
         "    if q != null {\n"
@@ -565,8 +565,8 @@ void test_what_a_value_holds_is_not_the_value(void) {
         "    var keep: ?*P = null\n"
         "    {\n"
         "        var near = Slot()\n"
-        "        near.p = &far\n"
-        "        keep = held(&near)\n"
+        "        near.p = far\n"
+        "        keep = held(near)\n"
         "    }\n"
         "    if keep != null {\n"
         "        return keep.hp\n"
@@ -583,8 +583,8 @@ void test_what_a_value_holds_ends_with_what_it_points_to(void) {
         "    var keep: ?*P = null\n"
         "    {\n"
         "        val inner = P(5)\n"
-        "        slot.p = &inner\n"
-        "        keep = held(&slot)\n"
+        "        slot.p = inner\n"
+        "        keep = held(slot)\n"
         "    }\n"
         "    if keep != null {\n"
         "        return keep.hp\n"
@@ -601,12 +601,12 @@ void test_method_gives_out_its_receiver(void) {
         "    init(n: Int) {\n"
         "        self.n = n\n"
         "    }\n"
-        "    func handle() -> *var Int {\n"
-        "        return &self.n\n"
+        "    func handle() -> *Int {\n"
+        "        return self.n\n"
         "    }\n"
         "}\n"
         "func f() {\n"
-        "    var h: ?*var Int = null\n"
+        "    var h: ?*Int = null\n"
         "    {\n"
         "        var c = Counter(1)\n"
         "        h = c.handle()\n"
@@ -630,7 +630,7 @@ void test_init_keeps_its_argument_in_the_new_value(void) {
         "}\n"
         "func f() -> Keeper {\n"
         "    val local = P(5)\n"
-        "    return Keeper(&local)\n"
+        "    return Keeper(local)\n"
         "}\n",
         "the returned value borrows from `local`, which ends when the function returns");
 }
@@ -653,7 +653,7 @@ void test_init_keeps_its_argument_in_the_new_value(void) {
     "func run(p: *P, g: func(*P) -> Int) -> Int {\n"                         \
     "    return g(p)\n"                                                      \
     "}\n"                                                                    \
-    "func put(s: *var Slot, p: ?*P) {\n"                                     \
+    "func put(var s: Slot, p: ?*P) {\n"                                     \
     "    s.p = p\n"                                                          \
     "}\n"
 
@@ -674,7 +674,7 @@ void test_pointer_to_a_local_stored_in_a_global(void) {
     Iron_BorrowFunc *f = expect_code(
         "func f() {\n"
         "    val x = P(1)\n"
-        "    saved = &x\n"
+        "    saved = x\n"
         "}\n",
         IRON_ERR_BORROW_LONG_LIVED,
         "cannot store a value that borrows from `x` in the global `saved`, which outlives it");
@@ -685,7 +685,7 @@ void test_pointer_to_a_local_pushed_to_a_global_list(void) {
     expect_code(
         "func f() {\n"
         "    val x = P(1)\n"
-        "    val p = &x\n"
+        "    val p: *P = x\n"
         "    all.push(p)\n"
         "}\n",
         IRON_ERR_BORROW_LONG_LIVED,
@@ -698,7 +698,7 @@ void test_value_holding_a_pointer_stored_in_a_global_field(void) {
         "func f() {\n"
         "    val x = P(1)\n"
         "    var mine = Slot()\n"
-        "    mine.p = &x\n"
+        "    mine.p = x\n"
         "    slot = mine\n"
         "}\n",
         IRON_ERR_BORROW_LONG_LIVED,
@@ -710,7 +710,7 @@ void test_callee_keeps_its_argument_in_a_global(void) {
         "//iron:borrow\n"
         "func f() {\n"
         "    val x = P(1)\n"
-        "    keep_twice(&x)\n"
+        "    keep_twice(x)\n"
         "}\n";
     analyze(src);
     TEST_ASSERT_EQUAL_INT(1, diags.error_count);
@@ -726,9 +726,9 @@ void test_callee_keeps_its_argument_in_a_global(void) {
 
 void test_local_stored_in_what_a_parameter_points_to(void) {
     expect_code(
-        "func f(s: *var Slot) {\n"
+        "func f(var s: Slot) {\n"
         "    val x = P(1)\n"
-        "    s.p = &x\n"
+        "    s.p = x\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "a value that borrows from `x` is stored in what `s` points to, which outlives `x`");
@@ -736,9 +736,9 @@ void test_local_stored_in_what_a_parameter_points_to(void) {
 
 void test_callee_stores_a_local_in_what_a_parameter_points_to(void) {
     expect_code(
-        "func f(s: *var Slot) {\n"
+        "func f(var s: Slot) {\n"
         "    val x = P(1)\n"
-        "    put(s, &x)\n"
+        "    put(s, x)\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "a value that borrows from `x` is stored in what `s` points to, which outlives `x`");
@@ -747,20 +747,20 @@ void test_callee_stores_a_local_in_what_a_parameter_points_to(void) {
 void test_long_lived_near_misses(void) {
     char src[4096];
     snprintf(src, sizeof(src), "%s%s%s", TYPES, LONG,
-        "func f(s: *var Slot, given: *P) -> Int {\n"
-        "    saved = &origin\n"             /* a pointer to a global */
-        "    all.push(&origin)\n"
-        "    keep(&origin)\n"
+        "func f(var s: Slot, given: *P) -> Int {\n"
+        "    saved = origin\n"             /* a pointer to a global */
+        "    all.push(origin)\n"
+        "    keep(origin)\n"
         "    saved = given\n"               /* the caller answers for its own */
         "    s.p = given\n"
-        "    put(s, &origin)\n"
+        "    put(s, origin)\n"
         "    val x = P(1)\n"
         "    var mine = Slot()\n"
-        "    mine.p = &x\n"                 /* a local holds a pointer to a local */
-        "    put(&mine, &x)\n"
+        "    mine.p = x\n"                 /* a local holds a pointer to a local */
+        "    put(mine, x)\n"
         "    val back = saved\n"            /* read back: free to use */
-        "    var n = look(&x)\n"            /* lent for the call */
-        "    n += run(&x, func(p: *P) -> Int { return p.hp })\n"
+        "    var n = look(x)\n"            /* lent for the call */
+        "    n += run(x, func(p: *P) -> Int { return p.hp })\n"
         "    if back != null {\n"
         "        n += back.hp\n"
         "    }\n"
@@ -783,7 +783,7 @@ void test_var_parameter_left_pointing_to_a_local(void) {
     expect_code(
         "func f(var out: ?*P) {\n"
         "    var x = P(1)\n"
-        "    out = &x\n"
+        "    out = x\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "the `var` parameter `out` still borrows from `x` when the function returns, and its "
@@ -792,7 +792,7 @@ void test_var_parameter_left_pointing_to_a_local(void) {
         "func f(var out: ?*P, c: Bool) {\n"
         "    if c {\n"
         "        var x = P(1)\n"
-        "        out = &x\n"
+        "        out = x\n"
         "    }\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
@@ -801,7 +801,7 @@ void test_var_parameter_left_pointing_to_a_local(void) {
     expect_verified(
         "func f(var out: ?*P, from: *P) -> Int {\n"
         "    var x = P(1)\n"
-        "    out = &x\n"
+        "    out = x\n"
         "    val n = x.hp\n"
         "    out = from\n"
         "    return n\n"
@@ -810,26 +810,26 @@ void test_var_parameter_left_pointing_to_a_local(void) {
 
 void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
     expect_code(
-        "func f(s: *var Slot) {\n"
+        "func f(var s: Slot) {\n"
         "    var x = P(5)\n"
         "    val g = func() {\n"
         "        x.hp += 1\n"
         "    }\n"
         "    g()\n"
-        "    s.p = &x\n"
+        "    s.p = x\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "a value that borrows from `x` is stored in what `s` points to, which outlives `x`: no "
         "closure that captured `x` outlives the function");
     /* Stored from inside the closure, which is only ever called. */
     expect_code(
-        "func f(s: *var Slot) {\n"
+        "func invoke(g: func()) { g() }\n"
+        "func f(var s: Slot) {\n"
         "    var x = P(5)\n"
-        "    val g = func() {\n"
+        "    invoke(func() {\n"
         "        x.hp += 1\n"
-        "        s.p = &x\n"
-        "    }\n"
-        "    g()\n"
+        "        s.p = x\n"
+        "    })\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "a value that borrows from `x` is stored in what `s` points to, which outlives `x`: no "
@@ -837,9 +837,9 @@ void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
     /* The closure is returned: the cell lives on with it. */
     expect_verified(
         CLOSURE_TYPES
-        "func f(s: *var Slot) -> FB {\n"
+        "func f(var s: Slot) -> FB {\n"
         "    var x = P(5)\n"
-        "    s.p = &x\n"
+        "    s.p = x\n"
         "    val g = func() {\n"
         "        x.hp += 1\n"
         "    }\n"
@@ -848,9 +848,9 @@ void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
     /* A closure that calls it is returned. */
     expect_verified(
         CLOSURE_TYPES
-        "func f(s: *var Slot) -> FB {\n"
+        "func f(var s: Slot) -> FB {\n"
         "    var x = P(5)\n"
-        "    s.p = &x\n"
+        "    s.p = x\n"
         "    val g = func() {\n"
         "        x.hp += 1\n"
         "    }\n"
@@ -873,7 +873,7 @@ void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
         "            x.hp += 1\n"
         "        }\n"
         "        g()\n"
-        "        q = &x\n"
+        "        q = x\n"
         "    }\n"
         "    val r = q\n"
         "    return 0\n"
@@ -890,7 +890,7 @@ void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
         "            x.hp += 1\n"
         "        }\n"
         "        g()\n"
-        "        q = &x\n"
+        "        q = x\n"
         "        val r = q\n"
         "        n = x.hp\n"
         "    }\n"
@@ -908,7 +908,7 @@ void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
         "            x.hp += 1\n"
         "        }\n"
         "        keep = FB(g)\n"
-        "        q = &x\n"
+        "        q = x\n"
         "    }\n"
         "    val r = q\n"
         "    keep.g()\n"
@@ -918,13 +918,10 @@ void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
 
 void test_address_of_a_copy_a_closure_captured(void) {
     expect_code(
-        CLOSURE_TYPES
-        "func f(s: *var Slot) -> FB {\n"
+        "func invoke(g: func()) { g() }\n"
+        "func f(var s: Slot) {\n"
         "    val x = P(5)\n"
-        "    val g = func() {\n"
-        "        s.p = &x\n"
-        "    }\n"
-        "    return FB(g)\n"
+        "    invoke(func() { s.p = x })\n"
         "}\n",
         IRON_ERR_BORROW_OUTLIVES,
         "a pointer to `x` taken in a closure that captured it by value points to the closure's "
@@ -932,14 +929,14 @@ void test_address_of_a_copy_a_closure_captured(void) {
         "which outlives it");
     /* A `val` a closure copied is still a local of its block. */
     expect_b1(
-        "func f(s: *var Slot) -> Int {\n"
+        "func f(var s: Slot) -> Int {\n"
         "    var r: ?*P = null\n"
         "    if s.uses > 0 {\n"
         "        val x = P(5)\n"
         "        val g = func() -> Int {\n"
         "            return x.hp\n"
         "        }\n"
-        "        r = &x\n"
+        "        r = x\n"
         "        s.uses = g()\n"
         "    }\n"
         "    val q = r\n"
@@ -951,7 +948,7 @@ void test_address_of_a_copy_a_closure_captured(void) {
         "    val x = P(5)\n"
         "    var total = 0\n"
         "    val g = func() {\n"
-        "        val p = &x\n"
+        "        val p: *P = x\n"
         "        total += p.hp\n"
         "    }\n"
         "    g()\n"
@@ -977,7 +974,7 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
         "    var gs: [Guard] = []\n"
         "    gs.push(Guard())\n"
         "    var c = P(4)\n"
-        "    gs[0].c = &c\n"
+        "    gs[0].c = c\n"
         "}\n",
         "`gs` still borrows from `c` when its `drop` block runs, and `c` is destroyed first");
     expect_verified(
@@ -986,7 +983,7 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
         "    var c = P(4)\n"
         "    var gs: [Guard] = []\n"
         "    gs.push(Guard())\n"
-        "    gs[0].c = &c\n"
+        "    gs[0].c = c\n"
         "}\n");
 }
 
@@ -997,10 +994,10 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
     "        self.p = null\n"                                                \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "func hold(h: *var HB, p: *P) {\n"                                       \
+    "func hold(var h: HB, p: *P) {\n"                                       \
     "    h.p = p\n"                                                          \
     "}\n"                                                                    \
-    "func view(h: *var HB, p: *P) -> Int {\n"                                \
+    "func view(var h: HB, p: *P) -> Int {\n"                                \
     "    return p.hp\n"                                                      \
     "}\n"
 
@@ -1029,7 +1026,7 @@ void test_negated_literal_skips_arena_callback(void) {
         "    val done = (not false) or cb()\n    return p.hp\n}\n"
         "func f(a: Arena) -> Int {\n"
         "    val p = heap(in: a) P(6)\n"
-        "    return read(&p, func() -> Bool { a.reset()\n        return true })\n}\n");
+        "    return read(p, func() -> Bool { a.reset()\n        return true })\n}\n");
 }
 
 void test_narrowed_variable_kept_by_a_callee(void) {
@@ -1037,7 +1034,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
         NARROW_TYPES
         "func f() -> Int {\n"
         "    var h = HB()\n    var o: P? = P(3)\n    var n = 0\n"
-        "    if o != null {\n        hold(&h, o)\n        val q = h.p\n"
+        "    if o != null {\n        hold(h, o)\n        val q = h.p\n"
         "        if q != null { n = q.hp }\n    }\n    o = null\n    return n\n}\n",
         "this pointer into a narrowed variable expired when the storing call returned");
     expect_code(
@@ -1046,7 +1043,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
         "    var hub = HB()\n"
         "    var o: P? = P(3)\n"
         "    if o != null {\n"
-        "        hold(&hub, o)\n"
+        "        hold(hub, o)\n"
         "    }\n"
         "    o = null\n"
         "    val q = hub.p\n"
@@ -1061,8 +1058,8 @@ void test_narrowed_variable_kept_by_a_callee(void) {
         "    var o: P? = P(3)\n"
         "    var n = 0\n"
         "    if o != null {\n"
-        "        n = view(&hub, o)\n"
-        "        hold(&hub, o)\n"
+        "        n = view(hub, o)\n"
+        "        hold(hub, o)\n"
         "        val q = hub.p\n"
         "    }\n"
         "    o = null\n"
@@ -1105,7 +1102,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
     "        self.p = null\n"                                                \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "func keep_sq(h: *var HQ, p: *Sq) {\n"                                   \
+    "func keep_sq(var h: HQ, p: *Sq) {\n"                                   \
     "    h.p = p\n"                                                          \
     "}\n"
 
@@ -1116,7 +1113,7 @@ void test_interface_variable_replaced_under_a_pointer_or_a_method(void) {
         "    var hub = HQ()\n"
         "    var sh: Shape = Sq(4)\n"
         "    if sh is Sq {\n"
-        "        keep_sq(&hub, sh)\n"
+        "        keep_sq(hub, sh)\n"
         "    }\n"
         "    sh = Ci()\n"
         "    val q = hub.p\n"
@@ -1162,7 +1159,7 @@ void test_lambda_stores_its_parameter_in_a_global(void) {
         "        kept = p\n"
         "    }\n"
         "    var x = P(1)\n"
-        "    keep(&x)\n"
+        "    keep(x)\n"
         "    return x.hp\n"
         "}\n",
         IRON_ERR_BORROW_LONG_LIVED,
@@ -1178,8 +1175,8 @@ void test_lambda_stores_its_parameter_in_a_global(void) {
         "        return p.hp\n"
         "    }\n"
         "    var x = P(1)\n"
-        "    keep(&home)\n"
-        "    return look(&x)\n"
+        "    keep(home)\n"
+        "    return look(x)\n"
         "}\n");
 }
 
@@ -1192,7 +1189,7 @@ void test_lambda_stores_its_parameter_in_a_global(void) {
     "        self.q = null\n"                                                \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "func keep(h: *var Hub, q: *P) {\n"                                      \
+    "func keep(var h: Hub, q: *P) {\n"                                      \
     "    h.q = q\n"                                                          \
     "}\n"                                                                    \
     "func read(q: *P) -> Int {\n"                                            \
@@ -1208,7 +1205,7 @@ void test_element_pointer_kept_by_the_callee(void) {
         "func f() -> Int {\n"
         "    var ps: [P] = [P(7), P(8)]\n"
         "    var hub = Hub()\n"
-        "    keep(&hub, &ps[0])\n"
+        "    keep(hub, ps[0])\n"
         "    val q = hub.q\n"
         "    if q != null {\n"
         "        return q.hp\n"
@@ -1224,7 +1221,7 @@ void test_element_passed_automatically_and_kept(void) {
         "func f() -> Int {\n"
         "    var ps: [P] = [P(7), P(8)]\n"
         "    var hub = Hub()\n"
-        "    keep(&hub, ps[1])\n"
+        "    keep(hub, ps[1])\n"
         "    val q = hub.q\n"
         "    if q != null {\n"
         "        return q.hp\n"
@@ -1239,7 +1236,7 @@ void test_element_pointer_returned_by_the_call_it_was_lent_to(void) {
         ELEM_TYPES
         "func f() -> Int {\n"
         "    var ps: [P] = [P(7), P(8)]\n"
-        "    val q = pass(&ps[0])\n"
+        "    val q = pass(ps[0])\n"
         "    return q.hp\n"
         "}\n",
         "`q` is used after the call that lent it a pointer to an element of `ps` returned");
@@ -1250,7 +1247,7 @@ void test_element_pointer_passed_on_to_another_call(void) {
         ELEM_TYPES
         "func f() -> Int {\n"
         "    var ps: [P] = [P(7), P(8)]\n"
-        "    return read(pass(&ps[0]))\n"
+        "    return read(pass(ps[0]))\n"
         "}\n",
         "the pointer this call returns points to an element of `ps`, which was lent to that "
         "call only");
@@ -1263,10 +1260,10 @@ void test_element_lent_for_the_call_only(void) {
         "    var ps: [P] = [P(7), P(8)]\n"
         "    var hub = Hub()\n"
         "    val own = P(1)\n"
-        "    keep(&hub, &ps[0])\n"
-        "    hub.q = &own\n"
+        "    keep(hub, ps[0])\n"
+        "    hub.q = own\n"
         "    val q = hub.q\n"
-        "    var n = read(&ps[1]) + read(ps[0])\n"
+        "    var n = read(ps[1]) + read(ps[0])\n"
         "    if q != null {\n"
         "        n += q.hp\n"
         "    }\n"
@@ -1303,13 +1300,13 @@ void test_element_lent_for_the_call_only(void) {
     "        registry.push(r)\n"                                             \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "func swap(h: *var Rh) {\n"                                              \
+    "func swap(var h: Rh) {\n"                                              \
     "    h.r = shared Wrap(P(9))\n"                                                    \
     "}\n"                                                                    \
-    "func look(h: *var Rh) -> Int {\n"                                       \
+    "func look(var h: Rh) -> Int {\n"                                       \
     "    return h.r.inner.hp\n"                                                    \
     "}\n"                                                                    \
-    "func stash(h: *var Rh) -> shared Wrap {\n"                                     \
+    "func stash(var h: Rh) -> shared Wrap {\n"                                     \
     "    return h.r\n"                                                       \
     "}\n"
 
@@ -1318,7 +1315,7 @@ void test_pointer_into_rc_object_after_its_only_handle_is_replaced(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
+        "    val v = Holder(h.r.inner)\n"
         "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
@@ -1331,8 +1328,8 @@ void test_pointer_into_rc_object_after_a_callee_replaces_the_handle(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
-        "    swap(&h)\n"
+        "    val v = Holder(h.r.inner)\n"
+        "    swap(h)\n"
         "    return v.p.hp\n"
         "}\n",
         "`v` is used after the `shared` object it points into was released: `h.r` held the only "
@@ -1344,7 +1341,7 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
@@ -1354,7 +1351,7 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         RC_TYPES
         "func f() -> Holder {\n"
         "    val a = shared Wrap(P(3))\n"
-        "    return Holder(&a.inner)\n"
+        "    return Holder(a.inner)\n"
         "}\n",
         "the returned value borrows from `a`, which ends when the function returns");
     /* A copy of the handle keeps the object alive. */
@@ -1363,7 +1360,7 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
         "    val other = a\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    a = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
@@ -1373,7 +1370,7 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
         "    registry.push(a)\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
@@ -1382,9 +1379,9 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
-        "    var v = Holder(&a.inner)\n"
+        "    var v = Holder(a.inner)\n"
         "    a = shared Wrap(P(9))\n"
-        "    v = Holder(&a.inner)\n"
+        "    v = Holder(a.inner)\n"
         "    return v.p.hp\n"
         "}\n");
 }
@@ -1396,7 +1393,7 @@ void test_last_rc_local_ends_the_borrow(void) {
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
         "    var b = a\n"
-        "    val v = Holder(&b.inner)\n"
+        "    val v = Holder(b.inner)\n"
         "    val n = read(a, b)\n"
         "    a = shared Wrap(P(9))\n"
         "    b = a\n"
@@ -1408,7 +1405,7 @@ void test_last_rc_local_ends_the_borrow(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    {\n"
         "        val last = a\n"
         "        a = shared Wrap(P(9))\n"
@@ -1421,7 +1418,7 @@ void test_last_rc_local_ends_the_borrow(void) {
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
         "    var last: shared Wrap? = a\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    a = shared Wrap(P(9))\n"
         "    if last != null {\n"
         "        last = null\n"
@@ -1440,7 +1437,7 @@ void test_external_handle_prevents_a_last_local_release(void) {
         "func f() -> Int {\n"
         "    var a = shared Wrap(P(3))\n"
         "    var b = a\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    keep(b)\n"
         "    a = shared Wrap(P(4))\n"
         "    b = a\n"
@@ -1451,7 +1448,7 @@ void test_external_handle_prevents_a_last_local_release(void) {
         "func f(incoming: shared Wrap) -> Holder {\n"
         "    var a = incoming\n"
         "    val b = a\n"
-        "    val v = Holder(&b.inner)\n"
+        "    val v = Holder(b.inner)\n"
         "    a = shared Wrap(P(9))\n"
         "    return v\n"
         "}\n");
@@ -1461,7 +1458,7 @@ void test_external_handle_prevents_a_last_local_release(void) {
         "    var a = shared Wrap(P(3))\n"
         "    val b = a\n"
         "    val keep = func() -> Int { return b.inner.hp }\n"
-        "    val v = Holder(&a.inner)\n"
+        "    val v = Holder(a.inner)\n"
         "    a = shared Wrap(P(4))\n"
         "    return v.p.hp + keep()\n"
         "}\n");
@@ -1474,9 +1471,9 @@ void test_drop_value_in_a_field_destroyed_after_what_it_points_to(void) {
         "object Outer {\n    val w: W\n}\n"
         "func f() {\n"
         "    val first = Q(1)\n"
-        "    var o = Outer(W(&first))\n"
+        "    var o = Outer(W(first))\n"
         "    val later = Q(2)\n"
-        "    o = Outer(W(&later))\n"
+        "    o = Outer(W(later))\n"
         "}\n",
         "`o` still borrows from `later` when its `drop` block runs, and `later` is destroyed "
         "first");
@@ -1487,8 +1484,8 @@ void test_drop_value_in_a_field_destroyed_after_what_it_points_to(void) {
         "func f() {\n"
         "    val first = Q(1)\n"
         "    val later = Q(2)\n"
-        "    var o = Outer(W(&first))\n"
-        "    o = Outer(W(&later))\n"
+        "    var o = Outer(W(first))\n"
+        "    o = Outer(W(later))\n"
         "}\n");
 }
 
@@ -1499,7 +1496,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
         "    val other = h.r\n"
-        "    val v = Holder(&h.r.inner)\n"
+        "    val v = Holder(h.r.inner)\n"
         "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
@@ -1508,8 +1505,8 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
-        "    val n = look(&h)\n"
+        "    val v = Holder(h.r.inner)\n"
+        "    val n = look(h)\n"
         "    return v.p.hp + n\n"
         "}\n");
     /* The callee may hand a second handle back. */
@@ -1517,8 +1514,8 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
-        "    val other = stash(&h)\n"
+        "    val v = Holder(h.r.inner)\n"
+        "    val other = stash(h)\n"
         "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
@@ -1527,7 +1524,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Leaky(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
+        "    val v = Holder(h.r.inner)\n"
         "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
@@ -1537,7 +1534,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         "func f() -> Int {\n"
         "    val first = shared Wrap(P(3))\n"
         "    var h = Two(first, first)\n"
-        "    val v = Holder(&h.a.inner)\n"
+        "    val v = Holder(h.a.inner)\n"
         "    h.a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
@@ -1546,7 +1543,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
         RC_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
+        "    val v = Holder(h.r.inner)\n"
         "    val n = v.p.hp\n"
         "    h.r = shared Wrap(P(9))\n"
         "    return n + h.r.inner.hp\n"
@@ -1557,29 +1554,29 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
 
 #define KEEP_TYPES                                                           \
     RC_TYPES                                                                 \
-    "func keep_first(q: *var P, h: *var Rh) -> Int {\n"                      \
+    "func keep_first(var q: P, var h: Rh) -> Int {\n"                      \
     "    val keep = h.r\n"                                                   \
     "    h.r = shared Wrap(P(9))\n"                                              \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + keep.inner.hp\n"                                      \
     "}\n"                                                                    \
-    "func keep_late(q: *var P, h: *var Rh) -> Int {\n"                       \
+    "func keep_late(var q: P, var h: Rh) -> Int {\n"                       \
     "    h.r = shared Wrap(P(9))\n"                                              \
     "    val keep = h.r\n"                                                   \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + keep.inner.hp\n"                                      \
     "}\n"                                                                    \
-    "func keep_inner(h: *var Rh) -> Int {\n"                                 \
+    "func keep_inner(var h: Rh) -> Int {\n"                                 \
     "    val keep = h.r\n"                                                   \
     "    return keep.inner.hp\n"                                             \
     "}\n"                                                                    \
-    "func keep_nested(q: *var P, h: *var Rh) -> Int {\n"                     \
+    "func keep_nested(var q: P, var h: Rh) -> Int {\n"                     \
     "    val n = keep_inner(h)\n"                                            \
     "    h.r = shared Wrap(P(9))\n"                                              \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + n\n"                                                  \
     "}\n"                                                                    \
-    "func keep_in_block(q: *var P, h: *var Rh) -> Int {\n"                   \
+    "func keep_in_block(var q: P, var h: Rh) -> Int {\n"                   \
     "    if q.hp > 0 {\n"                                                    \
     "        val keep = h.r\n"                                               \
     "    }\n"                                                                \
@@ -1597,7 +1594,7 @@ void test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted(void) {
         KEEP_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    return keep_first(&h.r.inner, &h)\n"
+        "    return keep_first(h.r.inner, h)\n"
         "}\n");
 }
 
@@ -1607,7 +1604,7 @@ void test_callee_that_takes_the_rc_handle_after_replacing_it_is_reported(void) {
         KEEP_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    return keep_late(&h.r.inner, &h)\n"
+        "    return keep_late(h.r.inner, h)\n"
         "}\n",
         IN_USE_MSG);
 }
@@ -1618,7 +1615,7 @@ void test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported(void) {
         KEEP_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    return keep_nested(&h.r.inner, &h)\n"
+        "    return keep_nested(h.r.inner, h)\n"
         "}\n",
         IN_USE_MSG);
     /* A `val` of an inner block has ended by the assignment. */
@@ -1626,7 +1623,7 @@ void test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported(void) {
         KEEP_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    return keep_in_block(&h.r.inner, &h)\n"
+        "    return keep_in_block(h.r.inner, h)\n"
         "}\n",
         IN_USE_MSG);
 }
@@ -1636,8 +1633,8 @@ void test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle(vo
         KEEP_TYPES
         "func f() -> Int {\n"
         "    var h = Rh(shared Wrap(P(3)))\n"
-        "    val v = Holder(&h.r.inner)\n"
-        "    val n = keep_first(&h.r.inner, &h)\n"
+        "    val v = Holder(h.r.inner)\n"
+        "    val n = keep_first(h.r.inner, h)\n"
         "    return v.p.hp + n\n"
         "}\n",
         "`v` is used after the `shared` object it points into was released: `h.r` held the only "
@@ -1690,10 +1687,10 @@ static char *chain_source(int steps) {
     size_t cap = 1024 + (size_t)steps * 96;
     char *src = (char *)malloc(cap);
     size_t n = (size_t)snprintf(src, cap, TYPES "func f() -> Int {\n    var safe = P(1)\n    var k = 0\n"
-                                          "    var p0: *P = &safe\n");
+                                          "    var p0: *P = safe\n");
     for (int i = 1; i <= steps; i++)
-        n += (size_t)snprintf(src + n, cap - n, "    var p%d: *P = &safe\n", i);
-    n += (size_t)snprintf(src + n, cap - n, "    {\n        var t = P(5)\n        p0 = &t\n");
+        n += (size_t)snprintf(src + n, cap - n, "    var p%d: *P = safe\n", i);
+    n += (size_t)snprintf(src + n, cap - n, "    {\n        var t = P(5)\n        p0 = t\n");
     n += (size_t)snprintf(src + n, cap - n, "        while k < 3 {\n");
     for (int i = steps; i >= 1; i--)
         n += (size_t)snprintf(src + n, cap - n, "            p%d = p%d\n", i, i - 1);
@@ -1744,10 +1741,10 @@ void test_summary_that_did_not_finish_taints_its_callers(void) {
     n += (size_t)snprintf(src + n, cap - n,
         "func f() -> Int {\n"
         "    var safe = P(1)\n"
-        "    var q: *P = &safe\n"
+        "    var q: *P = safe\n"
         "    {\n"
         "        var t = P(5)\n"
-        "        q = carry(&t, &safe)\n"
+        "        q = carry(t, safe)\n"
         "    }\n"
         "    return q.hp\n"
         "}\n"
@@ -1774,24 +1771,24 @@ void test_field_replacement_and_projection(void) {
         "object Pair { val a: *P\n val b: *P }\n"
         "val global = P(7)\nvar saved: ?*P = null\n"
         "func f() {\n var s = Slot()\n { val local = P(1)\n"
-        " s.p = &local\n s.p = null\n"
-        " val pair = Pair(&local, &global)\n saved = pair.b\n }\n"
+        " s.p = local\n s.p = null\n"
+        " val pair = Pair(local, global)\n saved = pair.b\n }\n"
         " println(\"{s.p == null}\")\n}\n");
 }
 
 void test_list_member_result_keeps_its_loan(void) {
     Iron_BorrowResult *res = analyze(
         "var saved: ?*Int = null\nfunc f() { val x = 1\n"
-        " var xs: [*Int] = [&x]\n saved = xs.pop()\n}\n");
+        " var xs: [*Int] = [x]\n saved = xs.pop()\n}\n");
     TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_LONG_LIVED, find(res, "f")->reason_code);
 }
 
 void test_setter_replaces_a_local_loan_with_a_global(void) {
     expect_verified(
         "val stable = P(7)\n"
-        "func assign(s: *var Slot, q: *P) { s.p = q }\n"
+        "func assign(var s: Slot, q: *P) { s.p = q }\n"
         "func f() { var s = Slot()\n { val x = P(3)\n"
-        " assign(&s, &x)\n }\n assign(&s, &stable)\n"
+        " assign(s, x)\n }\n assign(s, stable)\n"
         " println(\"{s.p != null}\")\n}\n");
 }
 

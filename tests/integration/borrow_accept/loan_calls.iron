@@ -30,8 +30,8 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
@@ -54,7 +54,7 @@ func stronger(a: *P, b: *P) -> *P {
 func in_scope() -> Int {
     val a = P(1)
     val b = P(2)
-    val best = stronger(&a, &b)
+    val best = stronger(a, b)
     return best.hp
 }
 
@@ -63,7 +63,7 @@ func plain_result() -> Int {
     var total = 0
     {
         val inner = P(5)
-        total = hp_of(&inner)
+        total = hp_of(inner)
     }
     return total
 }
@@ -74,7 +74,7 @@ func holder_goes_first() -> Int {
     var keep: ?*P = null
     {
         var near = Slot()
-        near.set(&far)
+        near.set(far)
         keep = near.get()
         println("uses {near.count()}")
     }
@@ -87,12 +87,12 @@ func holder_goes_first() -> Int {
 -- The borrowed pointer is replaced before the local goes.
 func replaced() -> Int {
     val outer = P(3)
-    var p = &outer
+    var p: *P = outer
     {
         val inner = P(4)
-        p = same(&inner)
+        p = same(inner)
         println("inner {p.hp}")
-        p = same(&outer)
+        p = same(outer)
     }
     return p.hp
 }

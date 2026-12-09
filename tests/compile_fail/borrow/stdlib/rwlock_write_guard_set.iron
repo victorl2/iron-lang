@@ -7,11 +7,11 @@ object P {
 //iron:borrow
 func main() {
     val first = P(1)
-    val l = RWLock(&first)
+    val l = RWLock[*P](first)
     val g = l.write()
     {
         val inner = P(8)
-        g.set(&inner)
+        g.set(inner)
     }
     val back: *P = g.get()
     println("{back.hp}")

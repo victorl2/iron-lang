@@ -26,6 +26,6 @@ object Player {
 func main() {
     val player = Player(100, 15)
     val enemy = Enemy(50, 5)
-    val dmg = player.compute_damage(&enemy)
+    val dmg = player.compute_damage(enemy)
     println("damage: {dmg}")
 }

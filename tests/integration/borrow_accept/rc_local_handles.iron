@@ -29,7 +29,7 @@ func keep(a: shared BoxedPoint) -> Saved {
 func stored() -> Int {
     var a = shared BoxedPoint(Point(11))
     var b = a
-    val p = ViewPoint(&b.point)
+    val p = ViewPoint(b.point)
     val saved = keep(b)
     a = shared BoxedPoint(Point(22))
     b = a
@@ -38,11 +38,11 @@ func stored() -> Int {
 
 func last_in_outer_scope() -> Int {
     var outer = shared BoxedPoint(Point(1))
-    var p = ViewPoint(&outer.point)
+    var p = ViewPoint(outer.point)
     {
         val inner = shared BoxedPoint(Point(7))
         outer = inner
-        p = ViewPoint(&inner.point)
+        p = ViewPoint(inner.point)
     }
     return p.p.x
 }
@@ -50,7 +50,7 @@ func last_in_outer_scope() -> Int {
 func conditional(choose: Bool) -> Int {
     var a = shared BoxedPoint(Point(3))
     var b = a
-    val p = ViewPoint(&b.point)
+    val p = ViewPoint(b.point)
     a = shared BoxedPoint(Point(4))
     if choose {
         b = a
@@ -78,12 +78,12 @@ func task_after_reassignment() -> Int {
 -- handle still owns the first one when the second iteration ends.
 func two_iterations() -> Int {
     var keep = shared BoxedPoint(Point(0))
-    var view = ViewPoint(&keep.point)
+    var view = ViewPoint(keep.point)
     for i in range(2) {
         val current = shared BoxedPoint(Point(i + 10))
         if i == 0 {
             keep = current
-            view = ViewPoint(&current.point)
+            view = ViewPoint(current.point)
         }
     }
     return view.p.x
@@ -136,7 +136,7 @@ func sibling_element() -> Int {
     val safe = Point(19)
     var a = shared BoxedPoint(Point(1))
     var b = a
-    val views = [ViewPoint(&b.point), ViewPoint(&safe)]
+    val views = [ViewPoint(b.point), ViewPoint(safe)]
     a = shared BoxedPoint(Point(2))
     b = a
     return views[1].p.x

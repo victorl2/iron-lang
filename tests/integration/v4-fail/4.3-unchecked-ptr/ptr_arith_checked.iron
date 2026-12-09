@@ -10,6 +10,6 @@ object Point {
 }
 func main() {
     var p: Point = Point()
-    val checked: *Point = &p
+    val checked: *Point = p
     val offset_ptr = Ptr.offset(checked, 1)
 }

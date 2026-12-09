@@ -24,7 +24,7 @@ func main() {
     println("{ss.len()} {ss[1].is_null()} {last.is_null()}")
     var cs: [Box[Cell]] = []
     cs.push(Box(Cell("a cell label long enough to be heap allocated {i}")))
-    val pc: *var unchecked Cell = cs[0].unwrap()
+    val pc: *unchecked Cell = cs[0].unwrap()
     pc.label = "changed {i}"
     println(pc.label)
     val s = "kept string long enough to be heap allocated {i}"
@@ -39,14 +39,14 @@ func main() {
     }
     println("{words.len()}")
     val bs = Box("boxed")
-    val p: *var unchecked String = bs.unwrap()
+    val p: *unchecked String = bs.unwrap()
     println("{p.byte_len()} {p.upper()} {p.index_of("x")}")
     var t = "abc"
-    val q = &t
+    val q: *String = t
     println("{q.len()} {q.substring(1, 3)} {q.contains("b")}")
     var n = 42
-    val r = &n
+    val r: *Int = n
     var f = 2.5
-    val g = &f
+    val g: *Float = f
     println("{r.to_string()} {g.to_string()}")
 }

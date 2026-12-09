@@ -3,7 +3,7 @@ object Hub {
     var p: ?*B
     init() { self.p = null }
 }
-func keep(h: *var Hub, p: *B) { h.p = p }
+func keep(var h: Hub, p: *B) { h.p = p }
 
 //iron:borrow
 func read_back() -> Int {
@@ -11,7 +11,7 @@ func read_back() -> Int {
     var o: B? = B("some text")
     var n = 0
     if o != null {
-        keep(&hub, o)
+        keep(hub, o)
         val q = hub.p
         if q != null { n += q.s.len() }
     }

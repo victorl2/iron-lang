@@ -109,6 +109,24 @@ void   iron_mem_free(void *ptr);
  * or moved memory. The pointer's generation (from iron_list_pin) ends when
  * the call returns, so a copy kept by the callee is stale afterwards. The
  * fast path of the check is one relaxed load of the pin count. */
+/* A column-list row has no contiguous address. A call lends a descriptor
+ * whose field projections resolve to the original columns. The generation
+ * of any checked pointer to the descriptor still ends with the call. */
+typedef struct IronRowRef {
+    const void *place;
+    const void *list;
+    int64_t index;
+    struct IronRowRef *next;
+} IronRowRef;
+void *iron_row_lend(IronRowRef *ref, void *place, const void *list, int64_t index);
+void iron_row_end(IronRowRef *ref);
+bool iron_row_find_slow(const void *place, IronRowRef *out);
+extern _Atomic unsigned iron_row_count;
+static inline bool iron_row_find(const void *place, IronRowRef *out) {
+    return atomic_load_explicit(&iron_row_count, memory_order_acquire) &&
+           iron_row_find_slow(place, out);
+}
+
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
@@ -238,7 +256,7 @@ typedef _Atomic uint64_t iron_atomic_u64;
 #endif
 
 /* ── Phase 19: Generational pointer infrastructure (heap-only this phase) ──
- * Phase 20 surfaces *T / *var T to Iron source; Phase 19 lands the runtime
+ * Phase 20 surfaces *T to Iron source; Phase 19 lands the runtime
  * substrate Phase 20 will codegen against.
  *
  * Public ABI commitment: Iron_FatPtr is exactly 16B (8B addr + 8B gen).
@@ -621,8 +639,13 @@ uint64_t iron_heap_next_gen(void);
  * thread's exit takes to unregister it, so they never read a block that
  * went away with its thread. */
 typedef _Atomic(iron_atomic_u64 *) iron_stack_chunk_ptr;
+/* Tag bit reserved for an interface descriptor lending concrete storage. */
+#define IRON_IFACE_REF (1u << 30)
+#define IRON_IFACE_ROW (1u << 29)
+typedef struct { void *list; int64_t index; } IronIfaceRow;
 typedef struct IronStackTLS {
     uint64_t         gen;          /* the innermost scope's gen */
+    const uint64_t  *var_gens;     /* generations lent by the immediate caller */
     uint64_t         self_gen;     /* receiver handoff (#542) */
     _Atomic uint32_t depth;        /* written by the owner only */
     uint32_t         tno;          /* thread number, 0 until the first scope */
@@ -724,7 +747,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_stale_stack_pointer(const char *
 #endif
 
 /* Interface `var` parameter boundary: the callee rebound a wrapped concrete
- * binding to another implementor, so the write-back cannot proceed.
+ * binding to another implementor, which its concrete storage cannot hold.
  * Forward-declared here for generated code; definition in
  * src/runtime/iron_panic.c, canonical declaration in iron_panic.h. */
 #if defined(__GNUC__) || defined(__clang__)

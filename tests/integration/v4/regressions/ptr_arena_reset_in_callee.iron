@@ -18,5 +18,5 @@ func rd(p: *P, f: func()) -> Int {
 func main() {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    println("{rd(&h, func() { a.reset() })}")
+    println("{rd(h, func() { a.reset() })}")
 }

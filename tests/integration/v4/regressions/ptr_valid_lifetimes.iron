@@ -34,7 +34,7 @@ var g = P(42)
 
 func noise(n: Int) -> Int {
     val a = P(n)
-    val pa = &a
+    val pa: *P = a
     if n > 0 {
         return noise(n - 1) + pa.hp
     }
@@ -47,15 +47,15 @@ func read_through(h: Holder) -> Int {
 
 func depth(n: Int, p: *P) -> Int {
     val x = P(n)
-    val px = &x
+    val px: *P = x
     if n == 0 {
         return p.hp + px.hp
     }
     return depth(n - 1, p) + px.hp - px.hp
 }
 
-func global_ptr() -> *var P {
-    return &g
+func global_ptr() -> *P {
+    return g
 }
 
 func main() {
@@ -64,7 +64,7 @@ func main() {
     val outer = P(7)
     {
         val y = P(1)
-        v.p = &outer
+        v.p = outer
         println("inner {y.hp}")
     }
     {
@@ -79,7 +79,7 @@ func main() {
     -- a val's address taken in an inner block
     val b = P(3)
     {
-        v.p = &b
+        v.p = b
     }
     val qb = v.p
     if qb != null {
@@ -87,28 +87,28 @@ func main() {
     }
 
     -- a pointer to the caller's local, read 1200 frames deeper
-    println("deep {depth(1200, &outer)}")
+    println("deep {depth(1200, outer)}")
 
     -- heap: interior pointer and field pointer while live
     var h = heap P(11)
-    val hp = &h.hp
-    val hv = Holder(&h)
+    val hp: *Int = h.hp
+    val hv = Holder(h)
     println("heap {hp} {read_through(hv)}")
     free h
 
     -- shared: a field pointer while a handle lives
     val r = R(shared P(13))
-    val rp = &r.r.hp
+    val rp: *Int = r.r.hp
     println("shared {rp}")
 
     -- arena: values before a save point survive a restore
     val a = Arena(4096)
     val keep = heap(in: a) P(17)
-    val kp = &keep
+    val kp: *P = keep
     val mark = a.save()
     for i in range(3) {
         val t = heap(in: a) P(i)
-        val tp = &t
+        val tp: *P = t
         println("temp {tp.hp}")
         a.restore(mark)
     }
@@ -124,7 +124,7 @@ func main() {
 
     -- pointers in a list while their targets live
     var ps: [*P] = []
-    ps.push(&outer)
-    ps.push(&b)
+    ps.push(outer)
+    ps.push(b)
     println("list {ps[0].hp} {ps[1].hp}")
 }

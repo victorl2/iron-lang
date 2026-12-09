@@ -26,11 +26,11 @@ object Pair {
 //iron:borrow
 func main() {
     val outer = P(1)
-    var pair = Pair(&outer, &outer)
+    var pair = Pair(outer, outer)
     if true {
         val inner = P(2)
-        pair.set_b(&inner)
-        pair.set_a(&outer)
+        pair.set_b(inner)
+        pair.set_a(outer)
     }
     println("{pair.b.hp}")
 }

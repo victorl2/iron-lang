@@ -302,6 +302,7 @@ void test_all_keywords(void) {
         { "pool",       IRON_TOK_POOL       },
         { "private",    IRON_TOK_PRIVATE    },
         { "shared",     IRON_TOK_SHARED     },
+        { "readonly",   IRON_TOK_READONLY   },
         { "return",     IRON_TOK_RETURN     },
         { "self",       IRON_TOK_SELF       },
         { "spawn",      IRON_TOK_SPAWN      },

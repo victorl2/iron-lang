@@ -3,7 +3,7 @@ val permanent = Item(12)
 var saved: ?*Item = null
 func choose() {
     val local = Item(1)
-    var xs: [*Item] = [&local, &permanent]
+    var xs: [*Item] = [local, permanent]
     saved = xs.pop()
 }
 func main() {

@@ -18,7 +18,7 @@ func inspect(e: *Entity) {
 func main() {
     val entity = Entity(7, 100)
     -- Explicitly take checked pointer; no implicit conversion ever attempted
-    val checked: *Entity = &entity
+    val checked: *Entity = entity
     inspect(checked)
     -- Auto-deref field access on checked pointer
     println("direct: {checked.id}")

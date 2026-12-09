@@ -20,8 +20,8 @@ object H { var xs: [P, layout: soa]
 object Keep { var p: *P
     init(p: *P) { self.p = p } }
 func observe(p: *P) -> Int { return p.x }
-func edit(p: *var P) { p.x += 10 }
-func editn(p: *var Inner) { p.n += 5 }
+func edit(var p: P) { p.x += 10 }
+func editn(var p: Inner) { p.n += 5 }
 func obsi(p: *Int) -> String { return "{p}" }
 func main() {
     var ps: [P, layout: soa] = [P(1), P(2)]
@@ -29,19 +29,19 @@ func main() {
     var shared_: shared [P, layout: soa] = shared [P(3)]
     var grid: [[P, layout: soa]] = [[P(4)]]
     var arr: [P; 2] = [P(5), P(6)]
-    println("{observe(&ps[0])} {obsi(&ps[0].x)} {obsi(&ps[1].inner.n)} {obsi(&ps[0].fixed[1])} {obsi(&ps[1].nums[0])}")
-    println("{observe(&h.xs[0])} {observe(&shared_[0])} {observe(&grid[0][0])} {observe(&arr[1])}")
-    edit(&ps[1])
-    edit(&h.xs[0])
-    edit(&shared_[0])
-    edit(&grid[0][0])
-    edit(&arr[0])
-    editn(&ps[0].inner)
-    editn(&grid[0][0].inner)
+    println("{observe(ps[0])} {obsi(ps[0].x)} {obsi(ps[1].inner.n)} {obsi(ps[0].fixed[1])} {obsi(ps[1].nums[0])}")
+    println("{observe(h.xs[0])} {observe(shared_[0])} {observe(grid[0][0])} {observe(arr[1])}")
+    edit(ps[1])
+    edit(h.xs[0])
+    edit(shared_[0])
+    edit(grid[0][0])
+    edit(arr[0])
+    editn(ps[0].inner)
+    editn(grid[0][0].inner)
     println("{ps[1].x} {h.xs[0].x} {shared_[0].x} {grid[0][0].x} {arr[0].x} {ps[0].inner.n} {grid[0][0].inner.n}")
     -- An element pointer lives for the call it is passed to (manual 6.4):
     -- the copy a constructor keeps is stale afterwards, in either layout
     -- (regressions/ptr_list_soa_elem_kept, ptr_list_aos_elem_kept).
-    val k = Keep(&arr[1])
+    val k = Keep(arr[1])
     println("{k.p.x}")
 }

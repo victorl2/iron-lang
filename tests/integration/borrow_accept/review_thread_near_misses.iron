@@ -33,7 +33,7 @@ func main() {
     val t = spawn("worker") {
         val x = Item(4)
         val ch = Channel[*Item](1)
-        ch.send(&x)
+        ch.send(x)
         val p: *Item = ch.recv()
         return p.n
     }

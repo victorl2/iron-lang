@@ -34,7 +34,7 @@ func by_pointer(p: *Player) -> Int { return p.hp }
 func main() {
     var a = Player(3)
     val b = Player(4)
-    println("{by_value(a)} {by_pointer(a)} {by_pointer(&a)}")
+    println("{by_value(a)} {by_pointer(a)} {by_pointer(a)}")
     a.heal_from(b)
     println("{a.hp}")
     val r = Ranked(10)

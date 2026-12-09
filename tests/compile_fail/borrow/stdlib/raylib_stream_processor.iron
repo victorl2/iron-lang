@@ -12,7 +12,7 @@ object Gain {
 //iron:borrow
 func install(stream: AudioStream) {
     var gain = Gain()
-    val g = &gain
+    val g: *Gain = gain
     AudioStream.attach_processor(stream, func(buffer: Int, frames: UInt32) {
         println("{g.level}")
     })

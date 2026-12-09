@@ -23,20 +23,14 @@ func clobber() -> Int {
     return y.hp + z.hp
 }
 
-object FB {
-    val f: func()
-}
-func mk(h: *var Hub) -> FB {
+func invoke(f: func()) { f() }
+func save(var h: Hub) {
     val x = P(5)
-    val f = func() {
-        h.p = &x
-    }
-    return FB(f)
+    invoke(func() { h.p = x })
 }
 func main() {
     var hub = Hub()
-    val b = mk(&hub)
-    b.f()
+    save(hub)
     println("{clobber()}")
     val q = hub.p
     if q != null {

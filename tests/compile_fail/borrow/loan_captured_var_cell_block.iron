@@ -14,7 +14,7 @@ func main() {
             x = P(6)
         }
         f()
-        q = &x
+        q = x
     }
     val big = [P(100), P(200), P(300), P(400)]
     if q != null {

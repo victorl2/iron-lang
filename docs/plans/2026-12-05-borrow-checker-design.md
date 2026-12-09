@@ -216,8 +216,7 @@ The checker tracks **loans**. A loan is a reference to a **place** (a local
 or global, optionally followed by fields; the elements of a list or fixed
 array count as one place) that some value is holding.
 
-Loans are created by `&place`, by the automatic address taken for a `*T`
-parameter, by `view()` / `view_mut()` / `bytes()`, by a `for` loop over a
+Loans are created by an implicit address taken for a checked pointer target, by `view()` / `view_mut()` / `bytes()`, by a `for` loop over a
 collection (for the duration of the loop), by a closure or `spawn` that
 captures a list or `nocopy` value as a borrow, and by a method called on a
 place with a pointer receiver.

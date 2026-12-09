@@ -9,6 +9,6 @@ object Bag {
 
 func main() {
     var b = Bag()
-    val q = &b.m
+    val q: *Map[String, Int] = b.m
     q.put("a", 1)
 }

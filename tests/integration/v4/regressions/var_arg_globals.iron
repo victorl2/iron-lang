@@ -30,8 +30,7 @@ func main() {
 
     point.add_to(count)
     set_count(point.x)
-    val ptr = &point
-    double_x(ptr.x)
+    double_x(point.x)
     val i = 1
     point.add_to(numbers[i])
     println("{count} {point.x} {numbers[0]} {numbers[1]}")

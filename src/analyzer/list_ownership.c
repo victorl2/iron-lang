@@ -164,20 +164,20 @@ static bool place_is_inside_dynamic_list(Iron_Node *n) {
 static Iron_Node *addressed_list_place(Iron_Node *n) {
     if (!n) return NULL;
     Iron_Node *place = n;
-    if (n->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_AMP)
+    if (n->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         place = ((Iron_UnaryExpr *)n)->operand;
-    else if (!(n->kind == IRON_NODE_FIELD_ACCESS && ((Iron_FieldAccess *)n)->is_auto_address_target) &&
-             !(n->kind == IRON_NODE_INDEX && ((Iron_IndexExpr *)n)->is_auto_address_target))
+    else
         return NULL;
     return place_is_inside_dynamic_list(place) ? place : NULL;
 }
 
 static void report_reallocating_list_borrow(ListOwnCtx *c, Iron_Node *address,
                                              const char *owner) {
-    char msg[384];
+    char msg[768];
+    const char *reason = address->kind == IRON_NODE_UNARY ? ((Iron_UnaryExpr *)address)->address_reason : NULL;
     snprintf(msg, sizeof(msg),
-             "cannot borrow an address inside '%s' while the same call may grow it",
-             owner ? owner : "a list");
+             "cannot borrow an address inside '%s' while the same call may grow it%s%s",
+             owner ? owner : "a list", reason ? ": " : "", reason ? reason : "");
     iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
                    IRON_ERR_PTR_INTO_LIST, address->span,
                    iron_arena_strdup(c->arena, msg, strlen(msg)),

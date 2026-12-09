@@ -16,16 +16,16 @@ object V {
     }
 }
 
-func repoint(v: *var V) {
+func repoint(var v: V) {
     val x = P(9)
-    v.p = &x
+    v.p = x
 }
 
 func main() {
     val a = P(5)
-    var v = V(&a)
+    var v = V(a)
     val s1 = v.p.hp
-    repoint(&v)
+    repoint(v)
     val s2 = v.p.hp
     println("{s1} {s2}")
 }

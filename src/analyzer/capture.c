@@ -93,6 +93,21 @@ static bool type_holds_owned_list(const struct Iron_Type *t, int depth) {
 }
 
 
+/* A var parameter is storage lent by the caller. Only an immediately
+ * borrowed closure or a task joined within the call may capture it. */
+static void check_reference_capture(CaptureCtx *ctx, const Iron_CaptureEntry *caps,
+                                    int count, Iron_Span span) {
+    for (int i = 0; i < count; i++) {
+        const Iron_Symbol *sym = caps[i].sym;
+        if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_PARAM ||
+            !((Iron_Param *)sym->decl_node)->is_var) continue;
+        char message[256];
+        snprintf(message, sizeof(message), "capture of var parameter '%s' may outlive the call", caps[i].name);
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_PTR_ESCAPE_STACK_REF,
+                       span, message, "share the value with shared, or borrow it only during this call");
+    }
+}
+
 static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
                                 const char *what, const char *help) {
     char msg[320];
@@ -1082,6 +1097,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
         /* A callee that keeps the closure (stores it, a constructor, push)
          * would keep the borrow past the call too. */
         if (ctx->lambda_use != LUSE_ARG_BORROW) {
+            check_reference_capture(ctx, arr, count, le->span);
             /* A view borrows its source for the block it lives in (manual
              * 2.15): the closure may use it only during the call. */
             for (int ci = 0; ci < count; ci++) {
@@ -1119,13 +1135,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
             else report_nocopy_capture(ctx, &arr[ci], nc, NOCOPY_CAPTURE_CLOSURE, le->span);
         }
 
-        /* Phase 22 OQ-04: if this lambda inherits readonly context, reject
-         * mutable captures (var bindings + *var T pointers).
-         * §6: closures in readonly methods must not capture var bindings or
-         * *var T pointers. Reuses Plan 22-01 IRON_ERR_READONLY_PARAM_MUTATION
-         * (277) per CONTEXT decision (closures share parent codes); the hint
-         * substring `§6: closures in readonly...` distinguishes closure-capture
-         * from body-mutation in error messages. */
+        /* Readonly closures cannot capture mutable bindings. */
         if (ctx->readonly_context) {
             for (int ci = 0; ci < count; ci++) {
                 if (arr[ci].is_mutable) {
@@ -1136,7 +1146,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
                     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                                    IRON_ERR_READONLY_PARAM_MUTATION,
                                    le->span, cap_msg,
-                                   "a closure in a readonly method cannot capture a var binding or a *var T pointer: capture a val copy instead");
+                                   "a closure in a readonly method cannot capture a var binding: capture a val copy instead");
                 }
             }
         }
@@ -1183,6 +1193,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
         /* An await that a return, break or continue may skip, or that only
          * a branch runs, leaves the task running past the list. */
         if (!ctx->spawn_strict_await) {
+            check_reference_capture(ctx, arr, count, ss->span);
             for (int ci = 0; ci < count; ci++) {
                 if (!arr[ci].type || arr[ci].type->kind != IRON_TYPE_VIEW) continue;
                 char msg[320];

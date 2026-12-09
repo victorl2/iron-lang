@@ -12,7 +12,7 @@ object World {
 
 func main() {
     val world = heap World(42)
-    val ptr: *World = &world
+    val ptr: *World = world
     free world
     println("seed: {ptr.seed}")
 }

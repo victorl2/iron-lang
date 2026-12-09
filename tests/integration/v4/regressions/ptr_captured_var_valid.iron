@@ -27,7 +27,7 @@ func main() {
     var hub = Hub()
     var x = P(5)
     val f = func() {
-        hub.p = &x
+        hub.p = x
     }
     f()
     val q = hub.p
@@ -36,7 +36,7 @@ func main() {
     }
     x.hp = 6
     val g = func() -> Int {
-        val p = &x
+        val p: *P = x
         return p.hp
     }
     println("{g()}")

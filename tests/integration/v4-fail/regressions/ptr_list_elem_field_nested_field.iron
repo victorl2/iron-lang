@@ -10,6 +10,6 @@ object P {
 }
 func main() {
     var ps: [P] = [P()]
-    val p = &ps[0].i.a
+    val p: *Int = ps[0].i.a
     println("{p}")
 }

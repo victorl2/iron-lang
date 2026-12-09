@@ -6,7 +6,7 @@ object P {
         self.hp = hp
     }
     func view() -> V {
-        return V(&self.hp)
+        return V(self.hp)
     }
 }
 
@@ -21,18 +21,18 @@ object H {
     }
 }
 
-func swap(h: *var H) {
+func swap(var h: H) {
     h.r = shared P(9)
 }
 
-func refresh(h: *var H) {
+func refresh(var h: H) {
     swap(h)
 }
 
 //iron:borrow
 func main() {
     var h = H(shared P(3))
-    val v = V(&h.r.hp)
-    refresh(&h)
+    val v = V(h.r.hp)
+    refresh(h)
     println("{v.p}")
 }

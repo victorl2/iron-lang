@@ -10,7 +10,7 @@ object V {
 //iron:borrow
 func mk() -> V {
     val x = P(5)
-    val v = V(&x)
+    val v = V(x)
     return v
 }
 

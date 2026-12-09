@@ -17,7 +17,7 @@ func main() {
     }
     if true {
         val x = P(3)
-        inbox.send(&x)
+        inbox.send(x)
     }
     println("{await reader}")
 }

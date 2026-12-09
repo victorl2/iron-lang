@@ -1,9 +1,8 @@
 -- section: 5-mutability
 -- @req: PARM-02, IFACE-MUT
 -- @expect-panic: rebound to a different implementor
--- extends-spec: a concrete `var` binding passed to a `var <Interface>` parameter is written
--- back after the call; if the callee rebound the parameter to another implementor the
--- payload cannot be stored into the source binding, so the program panics at the call site.
+-- A concrete binding passed by reference can only hold its own implementor.
+-- Assigning another implementor through the interface parameter panics immediately.
 
 interface Game {
     func update(dt: Int)

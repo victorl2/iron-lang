@@ -1,5 +1,5 @@
 -- A second name for a val in another block (`val b = a`) shares a's
--- storage. It re-tagged the value with that block's scope, so `&a` taken in
+-- storage. It re-tagged the value with that block's scope, so `a` taken in
 -- a sibling block carried the generation of a block that was never entered
 -- and a valid pointer panicked as stale.
 object P {
@@ -13,7 +13,7 @@ func pick(k: Int) -> Int {
     val a = P(7)
     if k > 0 {
         var o: ?*P = null
-        o = &a
+        o = a
         if o != null {
             return o.hp
         }

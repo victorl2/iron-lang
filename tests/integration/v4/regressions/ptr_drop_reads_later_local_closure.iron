@@ -37,6 +37,6 @@ func main() {
         return 1
     }
     var c = Cnt(4)
-    slot.c = &c
+    slot.c = c
     println("end {f()}")
 }

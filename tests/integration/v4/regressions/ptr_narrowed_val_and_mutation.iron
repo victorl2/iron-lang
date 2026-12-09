@@ -23,14 +23,14 @@ func clobber() -> Int {
     return y.hp + z.hp
 }
 
-func bump(p: *var P) {
+func bump(var p: P) {
     p.hp += 1
 }
 func main() {
     var hub = Hub()
     val o2: P? = P(5)
     if o2 != null {
-        hub.p = &o2
+        hub.p = o2
     }
     val q = hub.p
     if q != null {
@@ -39,7 +39,7 @@ func main() {
     var o3: P? = P(5)
     if o3 != null {
         bump(o3)
-        bump(&o3)
+        bump(o3)
         o3.hp -= 1
         println("{o3.hp}")
     }

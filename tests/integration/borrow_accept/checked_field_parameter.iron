@@ -3,6 +3,6 @@ object Slot { val p: *Item }
 func read(slot: *Slot) -> Int { return slot.p.n }
 func main() {
     val item = Item(8)
-    val slot = Slot(&item)
-    println("{read(&slot)}")
+    val slot = Slot(item)
+    println("{read(slot)}")
 }

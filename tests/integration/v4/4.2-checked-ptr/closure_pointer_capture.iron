@@ -17,7 +17,7 @@ func make_observer(p: *Player) -> func() -> Int {
 
 func build_observer() -> func() -> Int {
     val player = Player(100, 15)
-    return make_observer(&player)
+    return make_observer(player)
 }
 
 func main() {

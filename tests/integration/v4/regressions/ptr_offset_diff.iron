@@ -5,7 +5,7 @@ object Cell {
 }
 func main() {
     val b = Box(Cell(1))
-    val p: *var unchecked Cell = b.unwrap()
+    val p: *unchecked Cell = b.unwrap()
     val one = 1
     val q = Ptr.offset(p, one)
     println("{Ptr.diff(q, p)}")

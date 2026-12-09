@@ -13,14 +13,14 @@ object Q {
         self.n = n
     }
     func view() -> V {
-        return V(&self.n)
+        return V(self.n)
     }
     func view2() -> V {
         return self.view()
     }
 }
 
-func via(p: *var Q) -> V {
+func via(var p: Q) -> V {
     return p.view2()
 }
 
@@ -30,7 +30,7 @@ func main() {
     val w = o.view2()
     o.n = 5
     println("{v.p} {w.p}")
-    val u = via(&o)
+    val u = via(o)
     println("{u.p}")
     val r = shared Q(6)
     val rv = r.view()

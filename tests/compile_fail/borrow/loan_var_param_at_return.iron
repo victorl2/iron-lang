@@ -10,7 +10,7 @@ object P {
 //iron:borrow
 func pick(var out: ?*P) {
     var x = P(1)
-    out = &x
+    out = x
 }
 
 func main() {

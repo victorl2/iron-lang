@@ -27,7 +27,7 @@ func main() {
     {
         val o2: P? = P(5)
         if o2 != null {
-            hub.p = &o2
+            hub.p = o2
         }
     }
     val y = P(9)

@@ -21,7 +21,7 @@ object Outer {
 //iron:borrow
 func main() {
     val first = P(1)
-    var o = Outer(W(&first))
+    var o = Outer(W(first))
     val later = P(2)
-    o = Outer(W(&later))
+    o = Outer(W(later))
 }

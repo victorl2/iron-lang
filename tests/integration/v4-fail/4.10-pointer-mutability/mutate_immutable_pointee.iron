@@ -4,6 +4,6 @@
 -- *Player (non-var) pointer does not allow mutation of the pointee
 func main() {
     val player: Player = Player.new()
-    val p: *Player = &player
+    val p: *Player = player
     p.hp = 0
 }

@@ -24,7 +24,7 @@ object V {
 
 func mk() -> V {
     val x = Q(5)
-    return V(&x)
+    return V(x)
 }
 
 func main() {

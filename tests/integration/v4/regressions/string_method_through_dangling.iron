@@ -7,7 +7,7 @@ object V {
 
 func mk() -> V {
     val t = "gone"
-    return V(&t)
+    return V(t)
 }
 
 func main() {

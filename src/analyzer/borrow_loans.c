@@ -771,6 +771,9 @@ static bool is_element_step(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
 }
 
+static int narrowed_var(const Loans *c, const Iron_Node *x);
+static int plain_root(const Loans *c, const Iron_Node *place);
+
 /* The storage `place` names, as a set of origins: the address of it, or a
  * view of it, borrows from these. */
 static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t *out) {
@@ -818,7 +821,7 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
     int idx = binding_of(c, e);
     if (idx < 0) return;
     /* A place inside a nullable binding also borrows its payload (B3). */
-    if (!through && e != place && c->payload_col[idx] >= 0) set(out, c->payload_col[idx]);
+    if (!through && c->payload_col[idx] >= 0 && (e != place || narrowed_var(c, e) >= 0)) set(out, c->payload_col[idx]);
     if (through) {
         loans_of(c, state, through, out, 0);
     } else if (c->kind[idx] == KIND_ARENA_VALUE) {
@@ -864,9 +867,9 @@ static int narrowed_var(const Loans *c, const Iron_Node *x) {
 /* The code generator lends the payload for this call when a checked
  * pointer argument addresses a narrowed binding whose storage can change. */
 static int narrowed_address(const Loans *c, const Iron_Node *arg) {
-    if (arg->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)arg)->op == IRON_TOK_AMP)
+    if (arg->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)arg)->op == IRON_OP_IMPLICIT_ADDRESS)
         arg = ((const Iron_UnaryExpr *)arg)->operand;
-    else if (arg->kind != IRON_NODE_IDENT || !((const Iron_Ident *)arg)->is_auto_address_target)
+    else
         return -1;
     return narrowed_var(c, arg);
 }
@@ -998,7 +1001,7 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
         }
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
-            if (u->op == (Iron_OpKind)IRON_TOK_AMP) {
+            if (u->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
                 c->elems = true;
                 place_loans(c, state, u->operand, out);
                 c->elems = false;
@@ -1479,7 +1482,7 @@ static LongKind long_lived(const Loans *c, const Iron_Node *place, bool handle,
     const Iron_Node *e = place;
     *name = NULL;
     if (handle && e && e->kind == IRON_NODE_UNARY &&
-        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_AMP)
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         e = ((const Iron_UnaryExpr *)e)->operand;
     bool rc = false, through = false;
     if (handle) {
@@ -1513,6 +1516,7 @@ static LongKind long_lived(const Loans *c, const Iron_Node *place, bool handle,
     if (!d || d->kind != IRON_NODE_PARAM) return LONG_NONE;
     const Iron_Param *p = (const Iron_Param *)d;
     const Iron_Type *pt = strip(p->resolved_type);
+    if (p->is_var) return LONG_CALLER;
     if (pt && pt->kind == IRON_TYPE_PTR) return through ? LONG_CALLER : LONG_NONE;
     if (p->name && strcmp(p->name, "self") == 0) return LONG_CALLER;
     return LONG_NONE;
@@ -1592,7 +1596,9 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
     const char *o = row_name(c, origin);
     const char *what = value && value->kind == IRON_NODE_LAMBDA ? "a closure" : "a value";
     char msg[640], label[400], decl[160], where[320];
-    const char *caret = NULL;
+    const char *caret = value && value->kind == IRON_NODE_UNARY &&
+                        ((const Iron_UnaryExpr *)value)->op == IRON_OP_IMPLICIT_ADDRESS
+                      ? ((const Iron_UnaryExpr *)value)->address_reason : NULL;
     snprintf(decl, sizeof(decl), "`%s` is declared here", o);
     Iron_Span origin_span = iron_flow_binding_at(c->table, origin).decl->span;
     if (via && via->callee) {
@@ -1664,7 +1670,13 @@ static void store_outside(Loans *c, Iron_Flow *f, const uint64_t *loans, const I
     LongKind kind = long_lived(c, place, handle, &dest);
     if (kind == LONG_GLOBAL || kind == LONG_RC)
         flow_facts(c, f, loans, IRON_BORROW_FACT_ESCAPES, -1, at);
+    int before = c->infer ? 0 : c->fn->violations;
     report_long(c, f, loans, kind, dest, value, at, via);
+    if (!c->infer && kind == LONG_CALLER && c->fn->violations > before) {
+        /* The store through the reference already reported this escape. */
+        int row = plain_root(c, place);
+        if (row >= 0) set(c->reported, row);
+    }
 }
 
 static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
@@ -1882,7 +1894,7 @@ static int store_rows(Loans *c, void *state, const Iron_Node *place, int *rows, 
 static void reset_by_call(Loans *c, void *state, const Iron_Node *arg, const Iron_Node *call,
                           const Callee *k, const Iron_BorrowParamSummary *p) {
     if (arg && arg->kind == IRON_NODE_UNARY &&
-        ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_TOK_AMP)
+        ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         arg = ((const Iron_UnaryExpr *)arg)->operand;
     if (!arg || arg->kind != IRON_NODE_IDENT) return;
     int idx = binding_of(c, arg);
@@ -2028,7 +2040,7 @@ static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Cal
          value_type->kind == IRON_TYPE_SIMD)) return;
     const Iron_Node *place = x;
     if (place->kind == IRON_NODE_UNARY &&
-        ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_TOK_AMP)
+        ((const Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         place = ((const Iron_UnaryExpr *)place)->operand;
     bool through, aggregates;
     int row = place ? place_root(c, place, &through, &aggregates) : -1;
@@ -2257,7 +2269,9 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             bool replaced = !c->infer && to < IRON_BORROW_SUMMARY_MAX_SLOTS &&
                             ((p->replaces >> to) & 1u);
             if (!any(c, kept) && !field) continue;
-            if (dst.row_count == 0) {
+            const char *destination;
+            if (dst.row_count == 0 || (to_param && to_param->is_var &&
+                long_lived(c, y, true, &destination) == LONG_CALLER)) {
                 Via via = { k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM], IRON_BORROW_FACT_TO_PARAM,
                             p->name, iron_borrow_summary_param(k.s, to)->name };
                 store_outside(c, f, kept, y, true, x, x->span, &via);
@@ -2266,7 +2280,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                 int row = dst.rows[r];
                 const Iron_Node *dest = y;
                 if (dest->kind == IRON_NODE_UNARY &&
-                    ((const Iron_UnaryExpr *)dest)->op == (Iron_OpKind)IRON_TOK_AMP)
+                    ((const Iron_UnaryExpr *)dest)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
                     dest = ((const Iron_UnaryExpr *)dest)->operand;
                 bool direct = dest->kind == IRON_NODE_IDENT && binding_of(c, dest) == row;
                 const Iron_Type *target = strip(expr_type(y));
@@ -2369,7 +2383,7 @@ static bool var_lock_visit(Iron_Visitor *v, Iron_Node *n) {
             (a->op != IRON_TOK_ASSIGN || !same_lock(lent_arg(x->c, a->value), x->lock)))
             x->other = true;
     } else if (n->kind == IRON_NODE_UNARY &&
-               ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_AMP) {
+               ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
         Iron_FlowPlace pl;
         const Iron_Node *operand = ((const Iron_UnaryExpr *)n)->operand;
         if (operand && iron_flow_place_of(operand, &pl) && iron_flow_binding_eq(pl.root, x->var))
@@ -2548,10 +2562,10 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
     }
     for (int i = 0; i < argc; i++) {
         const Iron_Node *x = args[i];
-        if (!x || x->kind != IRON_NODE_UNARY ||
-            ((const Iron_UnaryExpr *)x)->op != (Iron_OpKind)IRON_TOK_AMP)
-            continue;
-        const Iron_Node *root = ((const Iron_UnaryExpr *)x)->operand;
+        if (!x) continue;
+        const Iron_Node *root = x;
+        if (x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
+            root = ((const Iron_UnaryExpr *)x)->operand;
         if (!root || root->kind != IRON_NODE_IDENT) continue;
         int owner = binding_of(c, root);
         if (owner < 0 || owner >= c->n || c->rc_state[owner] != RC_SOLE_BORROWED ||
@@ -2765,6 +2779,9 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
         c->last_via.callee = NULL;
         loans_of(c, state, a->value, loans, 0);
         int idx = plain_root(c, a->target);
+        if (idx >= 0 && idx < c->n && c->kind[idx] == KIND_PARAM) {
+            store_outside(c, f, loans, a->target, false, a->value, n->span, NULL);
+        }
         if (idx < 0) {
             /* Through a pointer: the store lands in what it points to. */
             int rows[8];
@@ -2811,7 +2828,7 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
         if (!loans) return;
         /* `return &local` is E0271 already, and a returned view E0369. */
         bool direct = value && value->kind == IRON_NODE_UNARY &&
-                      ((const Iron_UnaryExpr *)value)->op == (Iron_OpKind)IRON_TOK_AMP;
+                      ((const Iron_UnaryExpr *)value)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS;
         const Iron_Type *vt = value ? strip(expr_type(value)) : NULL;
         if (vt && vt->kind == IRON_TYPE_VIEW) direct = true;
         /* For a summary those count too: the caller has to know. A `return`
@@ -2921,8 +2938,7 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
         end_origin(c, state, col, end_of(scope), IRON_LOAN_END_SCOPE);
         if (returned) report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
     }
-    /* The function is left: the caller's variable takes the final value
-     * of a `var` parameter. */
+    /* A borrow still stored in the caller's place survives this return. */
     if (final && !c->infer && scope == c->root && c->var_params) {
         for (int idx = 0; idx < c->n; idx++) {
             if (!test(c->var_params, idx) ||
@@ -3021,7 +3037,7 @@ static void own_writes(Loans *c, int slot) {
 static int root_slot(const Loans *c, const Iron_Node *e, bool *shared) {
     *shared = false;
     if (e && e->kind == IRON_NODE_UNARY &&
-        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_AMP)
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         e = ((const Iron_UnaryExpr *)e)->operand;
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
         const Iron_Node *obj = e->kind == IRON_NODE_FIELD_ACCESS
@@ -3131,13 +3147,17 @@ static void scan_call(Loans *c, Iron_Node *n) {
         int slot = x ? arg_slot(&k, a, &param) : -1;
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
+        if (param && param->is_var) {
+            int root = plain_root(c, x);
+            if (root >= 0 && root < c->n) add_column(c, root);
+        }
         if (!c->infer && iron_borrow_direct_store_field(k.decl)) {
             if (p->to_param && narrowed_address(c, x) >= 0) c->track_call_pointers = true;
             /* Taking the address of a local to overwrite a field does not
              * read the previous contents of that field or its siblings. */
             if (iron_borrow_summary_writes_slot(k.s, slot)) {
                 const Iron_Node *dest = x;
-                if (x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_TOK_AMP)
+                if (x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
                     dest = ((const Iron_UnaryExpr *)x)->operand;
                 const Iron_Type *dt = expr_type(dest);
                 if (dest->kind == IRON_NODE_IDENT && dt && dt->kind == IRON_TYPE_OBJECT)
@@ -3179,7 +3199,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
             if (to >= 0) own_writes(c, to);
             const Iron_Node *g = x;
             if (g->kind == IRON_NODE_UNARY &&
-                ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_TOK_AMP)
+                ((const Iron_UnaryExpr *)g)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
                 g = ((const Iron_UnaryExpr *)g)->operand;
             if (a >= 0 && g != x && g && is_global_var(c, root_of(g))) own_global(c, root_of(g), true);
         }
@@ -3205,7 +3225,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
 /* B3: `&opt.field` where `opt` is a nullable `var`: the pointer is good
  * only while `opt` holds the value it was taken from. */
 static void add_payload_column(Loans *c, int idx, const Iron_Node *operand) {
-    if (idx < 0 || c->payload_col[idx] >= 0 || !operand || operand->kind == IRON_NODE_IDENT) return;
+    if (idx < 0 || c->payload_col[idx] >= 0 || !operand) return;
     const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
     const Iron_Type *t = NULL;
     if (d->kind == IRON_NODE_VAR_DECL) {
@@ -3214,7 +3234,8 @@ static void add_payload_column(Loans *c, int idx, const Iron_Node *operand) {
     } else if (d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var) {
         t = ((const Iron_Param *)d)->resolved_type;
     }
-    if (!t || t->kind != IRON_TYPE_NULLABLE) return;
+    if (!t || (t->kind != IRON_TYPE_NULLABLE && t->kind != IRON_TYPE_INTERFACE)) return;
+    if (operand->kind == IRON_NODE_IDENT && narrowed_var(c, operand) < 0) return;
     c->payload_col[idx] = (int)arrlen(c->col_owner);
     arrput(c->col_owner, idx);
     arrput(c->col_slot, -1);
@@ -3586,10 +3607,13 @@ static void rc_note_use(Loans *c, const Iron_Node *ident, int idx) {
     if (arrlen(c->closures) > 0 && !inside(b.decl, c->closures[arrlen(c->closures) - 1])) {
         ok = false;
     } else if (p1 && p2 && p1->kind == IRON_NODE_UNARY &&
-               ((const Iron_UnaryExpr *)p1)->op == (Iron_OpKind)IRON_TOK_AMP &&
+               ((const Iron_UnaryExpr *)p1)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS &&
                ((const Iron_UnaryExpr *)p1)->operand == ident &&
                (p2->kind == IRON_NODE_CALL || p2->kind == IRON_NODE_METHOD_CALL)) {
         ok = rc_call_keeps_sole(callee_of(c, p2), p2, p1);
+    } else if (p1 && (p1->kind == IRON_NODE_CALL || p1->kind == IRON_NODE_METHOD_CALL)) {
+        Callee k = callee_of(c, p1);
+        ok = rc_call_keeps_sole(k, p1, ident);
     } else if (p1 && p1->kind == IRON_NODE_FIELD_ACCESS &&
                ((const Iron_FieldAccess *)p1)->object == ident &&
                ((const Iron_FieldAccess *)p1)->field) {
@@ -3710,7 +3734,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *u = (Iron_UnaryExpr *)n;
             Iron_FlowPlace place;
-            if (u->op == (Iron_OpKind)IRON_TOK_AMP && u->operand &&
+            if (u->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS && u->operand &&
                 iron_flow_place_of(u->operand, &place)) {
                 int top = (int)arrlen(c->closures) - 1;
                 if (top >= 0 && !inside(place.root.decl, c->closures[top]) &&
@@ -4007,7 +4031,7 @@ static void param_rows(Loans *c, Iron_Node **params, int param_count, int recv, 
         c->param_slot[idx] = slot;
         const Iron_Type *t = strip(c->type[idx]);
         if (p->is_var) {
-            /* In-out: the final value is written back to the caller's. */
+            /* In-out: the caller’s place now contains the final value. */
             c->slot_of_row[idx] = slot;
         } else if (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW)) {
             c->pointee[idx] = next;

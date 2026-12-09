@@ -837,7 +837,7 @@ IronHIR_Expr *iron_hir_expr_addr_of(IronHIR_Module *mod, IronHIR_Expr *target,
 
 /* Phase 20 PTR-06 — auto-deref expansion at FIELD_ACCESS / METHOD_CALL on
  * *T receivers (read half) AND OQ-A write half (assignment-LHS field-access
- * on *var T, lowered to DEREF + field-store). LIR side picks PTR_LOAD vs
+ * on *unchecked T, lowered to DEREF + field-store). LIR side picks PTR_LOAD vs
  * PTR_STORE based on usage context. */
 IronHIR_Expr *iron_hir_expr_deref(IronHIR_Module *mod, IronHIR_Expr *target,
                                    IronHIR_GenSource gen_source,

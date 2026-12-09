@@ -6,5 +6,5 @@ func sample(p: *Item, cleanup: func()) -> Int {
 func main() {
     val a = Arena(4096)
     val item = heap(in: a) Item(7)
-    println("{sample(&item, func() { a.reset() })}")
+    println("{sample(item, func() { a.reset() })}")
 }

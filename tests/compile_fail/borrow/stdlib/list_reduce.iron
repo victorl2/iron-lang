@@ -7,7 +7,8 @@ object P {
 //iron:borrow
 func strongest(ps: [*P]) -> *P {
     val none = P(0)
-    return ps.reduce(&none, func(best: *P, p: *P) -> *P {
+    val initial: *P = none
+    return ps.reduce(initial, func(best: *P, p: *P) -> *P {
         if p.hp > best.hp {
             return p
         }

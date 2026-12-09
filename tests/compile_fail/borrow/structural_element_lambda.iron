@@ -1,4 +1,4 @@
--- B3: f(&xs[0], ...) borrows an element for the call, and the lambda the
+-- B3: f(xs[0], ...) borrows an element for the call, and the lambda the
 -- callee runs grows the list.
 func f(p: *Int, grow: func()) -> String {
     grow()
@@ -8,7 +8,7 @@ func f(p: *Int, grow: func()) -> String {
 //iron:borrow
 func main() {
     var xs = [1, 2, 3]
-    val r = f(&xs[0], func() {
+    val r = f(xs[0], func() {
         xs.push(4)
     })
     println("{r}")

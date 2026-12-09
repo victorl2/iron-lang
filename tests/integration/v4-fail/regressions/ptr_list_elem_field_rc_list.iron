@@ -6,6 +6,6 @@ object P {
 }
 func main() {
     val ps: shared [P] = shared [P(1)]
-    val p = &ps[0].x
+    val p: *Int = ps[0].x
     println("{p}")
 }

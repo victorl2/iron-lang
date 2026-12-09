@@ -16,7 +16,7 @@ object Inner {
 }
 func bump_int(var n: Int, d: Int) { n += d }
 func poke(var i: Inner) { i.n += 100 }
-func through(p: *var Inner) { p.n += 1000 }
+func through(var p: Inner) { p.n += 1000 }
 func whole(var u: Unit) { u.a += 7 }
 object Unit {
     var a: Int
@@ -70,7 +70,7 @@ object Unit {
     }
     func by_var() { bump_int(self.a, 5) }
     func by_var_object() { poke(self.inner) }
-    func by_pointer() { through(&self.inner) }
+    func by_pointer() { through(self.inner) }
     func chained() {
         self.both()
         self.text()

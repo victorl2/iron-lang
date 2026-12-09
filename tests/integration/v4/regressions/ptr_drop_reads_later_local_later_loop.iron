@@ -26,7 +26,7 @@ func main() {
         var g = Guard()
         var c = Cnt(i)
         if i == 1 {
-            g.c = &c
+            g.c = c
             continue
         }
         println("it {i}")

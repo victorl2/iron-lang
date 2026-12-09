@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func boxed() -> Box[*P] {
     val p = P(8)
-    return Box(&p)
+    return Box[*P](p)
 }
 
 func main() {

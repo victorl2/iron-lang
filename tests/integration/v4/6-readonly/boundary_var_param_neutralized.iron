@@ -1,6 +1,6 @@
 -- section: 6-readonly
 -- @req: READ-01, READ-02
--- extends-spec: a readonly method may take a *var parameter; it can read
+-- extends-spec: a readonly method may take a *parameter; it can read
 -- through it but not mutate it (§6.3 neutralization)
 
 object Player {
@@ -11,11 +11,11 @@ object Player {
 object Observer {
     val id: Int
 
-    readonly func observe_hp(p: *var Player) -> Int {
+    readonly func observe_hp(var p: Player) -> Int {
         return p.hp
     }
 
-    readonly func observe_attack(p: *var Player) -> Int {
+    readonly func observe_attack(var p: Player) -> Int {
         return p.attack
     }
 }
@@ -23,7 +23,7 @@ object Observer {
 func main() {
     var player = Player(75, 12)
     val o = Observer(1)
-    val hp = o.observe_hp(&player)
-    val atk = o.observe_attack(&player)
+    val hp = o.observe_hp(player)
+    val atk = o.observe_attack(player)
     println("hp={hp} attack={atk}")
 }

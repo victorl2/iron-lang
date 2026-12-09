@@ -262,6 +262,7 @@ struct IronLIR_Instr {
              * under -Werror=switch-enum and stay untouched. Default NULL
              * via alloc_instr's memset. */
             const char *global_name;
+            IronLIR_ValueId reference_param; /* slot aliases this incoming var parameter, or zero */
             /* Set by hir_to_lir's SSA construction when the slot's address
              * leaves the function's load/store discipline (pointer-receiver
              * call, var-param by-addr arg, closure capture, stored/returned).
@@ -362,6 +363,7 @@ struct IronLIR_Instr {
              * local. */
             bool            pass_self_gen;
             int             recv_scope;
+            int            *var_scopes; /* caller scope per var argument, -1 for other arguments */
             /* List element borrows (#543): the receiver is an element of a
              * growable list and the callee might change lists (or needs
              * the receiver's generation): pin the list for the call. */
@@ -733,38 +735,7 @@ struct IronLIR_Func {
     bool              *param_is_var;
     bool              *param_is_lent; /* const pointer to caller storage */
 
-    /* Phase 5: WEB-EMIT-02/03 — frame-state captures for the canonical
-     * `while(!WindowShouldClose())` main loop on --target=web.
-     *
-     * Populated by iron_lir_web_main_loop_split() when the canonical shape is
-     * detected in a function containing InitWindow(). Each entry describes
-     * one outer-scope local that the loop body reads or writes, so Phase 6's
-     * emit_web.c can synthesize a heap-allocated frame state struct and
-     * rewrite alloca/load/store accesses through `state->field`.
-     *
-     * CRITICAL: this is a SEPARATE field from `capture_metadata` above.
-     * `capture_metadata` signals "this function is a lifted lambda with an
-     * implicit _e pointer parameter" to emit_c.c; setting it on Iron_main
-     * would corrupt native builds (research: 05-RESEARCH.md trigger 3).
-     * `web_frame_captures` is inert on native and read only by emit_web.c
-     * in Phase 6.
-     *
-     * Both fields are NULL/0 for every function created via
-     * iron_lir_func_create() because of the existing memset at lir.c:122.
-     *
-     * PARM-02 mutable-reference params (see param_is_var below): parallel
-     * flag array (param_count entries, arena-owned); param_is_var[i] true
-     * when surface param i was declared `var name: T` on a non-lifted
-     * function. NULL (memset default) = no var params. Set by hir_to_lir.c
-     * flatten_func. emit_c.c consumes it to (a) emit the C parameter as
-     * `T *_vN` instead of `T _vN`, (b) deref the pointer in the entry-block
-     * copy-in STORE and the return-site write-back STORE, and (c) exclude
-     * the param from the read-only param-alias scan; lir_optimize.c uses it
-     * to refuse store→load forwarding of the copy-in, pointer-mode array
-     * analysis, and function inlining for var-param callees. Lives on the
-     * Func (not on IronLIR_Param) so unit tests' partial struct
-     * initializations of param arrays stay valid.
-     * Do NOT add an explicit initializer there. */
+    /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     Iron_CaptureEntry *web_frame_captures;
     int                web_frame_capture_count;
 

@@ -1,0 +1,10 @@
+object Cell {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+//iron:borrow
+func change(box: Box[Cell]) {
+    val raw = box.unwrap()
+    raw.n = 9
+}
+func main() {}

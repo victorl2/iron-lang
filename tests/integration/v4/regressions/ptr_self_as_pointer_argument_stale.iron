@@ -8,7 +8,7 @@ object Reg {
     }
 }
 
-func store(r: *var Reg, c: *Counter) {
+func store(var r: Reg, c: *Counter) {
     r.c = c
 }
 
@@ -17,7 +17,7 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func reg(r: *var Reg) {
+    func reg(var r: Reg) {
         store(r, self)
     }
 }
@@ -25,7 +25,7 @@ object Counter {
 func main() {
     var r = Reg()
     var h = heap Counter(8)
-    h.reg(&r)
+    h.reg(r)
     free h
     val q = r.c
     if q != null {

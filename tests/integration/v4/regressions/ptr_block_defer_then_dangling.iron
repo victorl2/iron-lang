@@ -11,7 +11,7 @@ func main() {
     var keep: ?*P = null
     {
         val x = P(3)
-        val px = &x
+        val px: *P = x
         defer println("defer {px.hp}")
         keep = px
     }

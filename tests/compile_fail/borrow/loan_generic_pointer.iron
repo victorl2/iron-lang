@@ -11,7 +11,8 @@ func same[T](x: T) -> T {
 //iron:borrow
 func pick() -> *P {
     val p = P(1)
-    return same(&p)
+    val address: *P = p
+    return same(address)
 }
 
 func main() {

@@ -50,7 +50,7 @@ var counter = Counter()
 func rc_shared() {
     var a = shared P(3)
     val b = a
-    val v = V(&a.hp)
+    val v = V(a.hp)
     a = shared P(4)
     println("{v.p} {b.hp}")
 }
@@ -59,7 +59,7 @@ func rc_shared() {
 func rc_kept() {
     var a = shared P(3)
     keep.push(a)
-    val v = V(&a.hp)
+    val v = V(a.hp)
     a = shared P(4)
     println("{v.p}")
 }
@@ -68,10 +68,10 @@ func rc_kept() {
 -- field does not replace the object.
 func rc_retaken() {
     var a = shared P(3)
-    var v = V(&a.hp)
+    var v = V(a.hp)
     println("{v.p} {a.get()}")
     a = shared P(4)
-    v = V(&a.hp)
+    v = V(a.hp)
     a.hp = 9
     println("{v.p}")
 }
@@ -92,18 +92,18 @@ func lambda_replaced() {
 func drop_in_order() {
     val first = Q(1)
     val later = Q(2)
-    var o = Outer(W(&first))
-    o = Outer(W(&later))
+    var o = Outer(W(first))
+    o = Outer(W(later))
 }
 
 -- A guard stores what outlives the lock.
 func guard_stores_longer_lived() {
     val first = Q(1)
     val second = Q(2)
-    val m = Mutex(&first)
+    val m = Mutex[*Q](first)
     {
         val g = m.lock()
-        g.set(&second)
+        g.set(second)
     }
     val n = Mutex(5)
     {

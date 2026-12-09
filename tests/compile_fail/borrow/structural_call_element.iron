@@ -10,7 +10,7 @@ object Sack {
     }
 }
 
-func bump(var x: Int, s: *var Sack) {
+func bump(var x: Int, var s: Sack) {
     s.wipe()
     x += 1
 }
@@ -18,6 +18,6 @@ func bump(var x: Int, s: *var Sack) {
 //iron:borrow
 func main() {
     var s = Sack()
-    bump(s.xs[0], &s)
+    bump(s.xs[0], s)
     println("{s.xs.len()}")
 }

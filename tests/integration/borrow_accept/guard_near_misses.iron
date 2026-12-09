@@ -8,28 +8,28 @@ object P {
 -- The lock is given a live pointer again before anything reads it.
 func repaired_var() -> Int {
     val first = P(1)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val inner = P(8)
         var g = m.lock()
-        g.set(&inner)
+        g.set(inner)
     }
     val g2 = m.lock()
-    g2.set(&first)
+    g2.set(first)
     val back: *P = g2.get()
     return back.hp
 }
 
 func repaired_val() -> Int {
     val first = P(2)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val inner = P(8)
         val g = m.lock()
-        g.set(&inner)
+        g.set(inner)
     }
     val g2 = m.lock()
-    g2.set(&first)
+    g2.set(first)
     val back: *P = g2.get()
     return back.hp
 }
@@ -37,11 +37,11 @@ func repaired_val() -> Int {
 -- Locking, and dropping the lock, read nothing it holds.
 func locked_only() -> Int {
     val first = P(3)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val inner = P(8)
         val g = m.lock()
-        g.set(&inner)
+        g.set(inner)
     }
     val g2 = m.lock()
     return 3
@@ -49,11 +49,11 @@ func locked_only() -> Int {
 
 func never_read_again() -> Int {
     val first = P(4)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val inner = P(8)
         var g = m.lock()
-        g.set(&inner)
+        g.set(inner)
     }
     return 4
 }
@@ -62,14 +62,14 @@ func never_read_again() -> Int {
 -- iteration's local ends.
 func per_iteration() -> Int {
     val first = P(5)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     var total = 0
     for i in range(3) {
         val inner = P(i)
         var g = m.lock()
-        g.set(&inner)
+        g.set(inner)
         total += g.get().hp
-        g.set(&first)
+        g.set(first)
     }
     val g2 = m.lock()
     return total + g2.get().hp
@@ -79,16 +79,16 @@ func per_iteration() -> Int {
 -- store is not followed, so nothing is said of either lock.
 func two_locks(swap: Bool) -> Int {
     val first = P(6)
-    val a = Mutex(&first)
+    val a = Mutex[*P](first)
     {
         val inner = P(8)
-        val b = Mutex(&first)
+        val b = Mutex[*P](first)
         var g = a.lock()
         if swap {
             g = b.lock()
         }
         if swap {
-            g.set(&inner)
+            g.set(inner)
         }
     }
     val ga = a.lock()

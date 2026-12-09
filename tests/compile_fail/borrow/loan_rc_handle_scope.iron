@@ -5,7 +5,7 @@ object P {
         self.hp = hp
     }
     func view() -> V {
-        return V(&self.hp)
+        return V(self.hp)
     }
 }
 
@@ -23,7 +23,7 @@ object H {
 //iron:borrow
 func make() -> V {
     var h = H(shared P(3))
-    return V(&h.r.hp)
+    return V(h.r.hp)
 }
 
 func main() {

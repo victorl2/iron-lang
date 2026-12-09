@@ -5,8 +5,8 @@ object P {
     init(x: Int) {
         self.x = x
     }
-    func handle() -> *var Int {
-        return &self.x
+    func handle() -> *Int {
+        return self.x
     }
 }
 
@@ -17,7 +17,7 @@ object Hub {
     }
 }
 
-func keep(h: *var Hub, q: *Int) {
+func keep(var h: Hub, q: *Int) {
     h.q = q
 }
 
@@ -33,7 +33,7 @@ func show(q: *Int) {
 func main() {
     var ps: [P] = [P(7), P(8)]
     var hub = Hub()
-    keep(&hub, &ps[0].x)
+    keep(hub, ps[0].x)
     val q = hub.q
     if q != null {
         println("{q}")

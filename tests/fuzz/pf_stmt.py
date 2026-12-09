@@ -246,7 +246,7 @@ class Gen(Scoped):
             e = self.int_expr(3, ctx)
             typ = 'Int'
             if not ctx.pure and not ctx.in_defer and r.random() < 0.25:
-                # value of an impure call, var arguments written back
+                # An impure call can update its var arguments.
                 calls = [fd for fd, meta in self.funcs if fd.ret == 'Int' and not meta['rec']]
                 if calls:
                     fd = r.choice(calls)

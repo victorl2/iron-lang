@@ -61,7 +61,7 @@ func count_aos(var ps: [Particle]) {
     for i in range(ps.len()) { ps[i].hits += ps[i].id }
 }
 
--- a method on each element (a whole element lent and written back)
+-- a mutating method on each element
 func advance_soa(var ps: [Particle, layout: soa], dt: Float) {
     for i in range(ps.len()) { ps[i].advance(dt) }
 }

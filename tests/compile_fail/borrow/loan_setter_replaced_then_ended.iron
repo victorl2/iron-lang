@@ -20,11 +20,11 @@ object Slot {
 //iron:borrow
 func main() {
     val outer = P(1)
-    var s = Slot(&outer)
+    var s = Slot(outer)
     if true {
         val inner = P(2)
-        s.set(&outer)
-        s.set(&inner)
+        s.set(outer)
+        s.set(inner)
     }
     println("{s.p.hp}")
 }

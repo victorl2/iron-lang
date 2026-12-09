@@ -13,7 +13,7 @@
  * label is dropped from this entry's set_tests_properties line.
  *
  * Pattern: lex → parse → analyze; AST walk to find the IRON_NODE_UNARY
- * with op==IRON_TOK_AMP and inspect resolved_type.
+ * with op==IRON_OP_IMPLICIT_ADDRESS and inspect resolved_type.
  */
 #include "unity.h"
 #include "analyzer/analyzer.h"
@@ -55,7 +55,7 @@ static int total_errors(void) {
     return n;
 }
 
-/* Visitor: find the first Iron_UnaryExpr with op==IRON_TOK_AMP. */
+/* Visitor: find the first Iron_UnaryExpr with op==IRON_OP_IMPLICIT_ADDRESS. */
 typedef struct {
     Iron_UnaryExpr *out;
 } FindAmpCtx;
@@ -65,7 +65,7 @@ static bool find_amp_visit(Iron_Visitor *v, Iron_Node *n) {
     if (ctx->out) return false;
     if (n && n->kind == IRON_NODE_UNARY) {
         Iron_UnaryExpr *ue = (Iron_UnaryExpr *)n;
-        if (ue->op == (Iron_OpKind)IRON_TOK_AMP) {
+        if (ue->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
             ctx->out = ue;
             return false;
         }
@@ -89,7 +89,7 @@ void test_amp_on_local_resolves_to_ptr(void) {
         "func sink(p: *Int) {}\n"
         "func main() {\n"
         "    val x: Int = 42\n"
-        "    sink(&x)\n"
+        "    sink(x)\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
     Iron_UnaryExpr *ue = find_amp(r.program);
@@ -99,25 +99,25 @@ void test_amp_on_local_resolves_to_ptr(void) {
     TEST_ASSERT_NOT_NULL(ue->resolved_type->ptr.pointee);
     TEST_ASSERT_EQUAL_INT(IRON_TYPE_INT, ue->resolved_type->ptr.pointee->kind);
     /* `val x` source is non-mutable; pointer type should be `*Int`,
-     * not `*var Int`. */
-    TEST_ASSERT_FALSE(ue->resolved_type->ptr.is_var);
+     * not `*Int`. */
+    TEST_ASSERT_FALSE(ue->resolved_type->ptr.is_unchecked);
 }
 
-/* Case 2: `&y` for `var y: Int` resolves to *var Int.
+/* Case 2: `&y` for `var y: Int` resolves to *Int.
  * GREEN in 20-02a (analyzer-side). */
 void test_amp_on_var_local_resolves_to_var_ptr(void) {
     Iron_AnalyzeResult r = analyze_src(
-        "func sink(p: *var Int) {}\n"
+        "func sink(p: *Int) {}\n"
         "func main() {\n"
         "    var y: Int = 42\n"
-        "    sink(&y)\n"
+        "    sink(y)\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
     Iron_UnaryExpr *ue = find_amp(r.program);
     TEST_ASSERT_NOT_NULL(ue);
     TEST_ASSERT_NOT_NULL(ue->resolved_type);
     TEST_ASSERT_EQUAL_INT(IRON_TYPE_PTR, ue->resolved_type->kind);
-    TEST_ASSERT_TRUE(ue->resolved_type->ptr.is_var);
+    TEST_ASSERT_FALSE(ue->resolved_type->ptr.is_unchecked);
 }
 
 int main(void) {

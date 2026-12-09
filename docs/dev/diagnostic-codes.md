@@ -98,8 +98,8 @@ the invalid internal state being reported.
 | E0267 | `IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT` | `var` parameter receives a read-only place. | Pass a `val` binding to a `var` parameter. | emitted |
 | E0268 | `IRON_ERR_PTR_NO_ARITH` | Checked pointer arithmetic is forbidden. | Add one to `*Int`. | emitted |
 | E0269 | `IRON_ERR_PTR_CAST_SIZE_MISMATCH` | Pointer cast changes pointee size. | Cast raw `Int` storage to a larger object. | emitted |
-| E0270 | `IRON_ERR_PTR_AMP_ON_RVALUE` | Address is taken from a temporary. | `sink(&make())` | emitted |
-| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame. | Return `&local`. | emitted |
+| E0270 | `IRON_ERR_PTR_ADDRESS_OF_TEMPORARY` | Address is taken from a temporary. | `sink(make())` for a checked pointer parameter | emitted |
+| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame. | Return `local` from a function returning a checked pointer. | emitted |
 | E0272 | `IRON_ERR_PTR_NULL_DEREF` | Null is assigned to a non-null pointer or dereferenced. | `val p: *Int = null` | emitted |
 | E0273 | `IRON_ERR_HEAP_BAD_POSITION` | `heap` appears outside an allocation expression. | `val p: heap P = heap P()` | emitted |
 | E0274 | `IRON_ERR_FREE_NOT_BINDING` | `free` target is not a binding name. | `free holder.item` | emitted |
@@ -122,9 +122,9 @@ the invalid internal state being reported.
 | E0291 | `IRON_ERR_COMPTIME_FS_DISABLED_IN_LSP_MODE` | LSP analysis refuses compile-time filesystem access. | Call `read_file` during editor analysis. | emitted |
 | E0292 | `IRON_ERR_TYPE_MISMATCH_LITERAL` | Literal cannot be adapted to the required type. | Assign `300` to `Int8`. | emitted |
 | E0293 | `IRON_ERR_MISSING_RETURN` | Value-returning function has a path with no return. | End `func f() -> Int` without returning. | emitted |
-| E0294 | `IRON_ERR_PTR_AMP_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `&x`. | emitted |
+| E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
-| E0296 | `IRON_ERR_PTR_AMP_ON_RC` | Address is taken from a `shared` or `weak` handle. | `&owner` where `owner` is `shared P`. | emitted |
+| E0296 | `IRON_ERR_PTR_ADDRESS_OF_HANDLE` | Address is taken from a `shared` or `weak` handle. | `val p: *P = owner` where `owner` is `shared P`. | emitted |
 | E0297 | `IRON_ERR_RC_BAD_POSITION` | A binding uses `shared` as a modifier. | `shared val p = P()` | emitted |
 | E0298 | `IRON_ERR_CLOSED_POLICY_KEYWORD` | Unsupported lifecycle keyword is used. | `pool P()` | emitted |
 | E0299 | `IRON_ERR_WEAK_RC_DEREF` | Weak reference is used without calling `.shared()`. | Read `weak_handle.x`. | emitted |
@@ -146,7 +146,7 @@ the invalid internal state being reported.
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |
 | E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | A collection or a value holding one would acquire a second owner, or a capture or call would alias its storage. | Bind an existing list or a row of a nested list to another name. | emitted |
 | E0329 | `IRON_ERR_UNORDERED_POSITION` | Unordered list is indexed by position. | Read `xs[0]` from `[I, unordered]`. | emitted |
-| E0330 | `IRON_ERR_PTR_INTO_LIST` | Address is taken into movable list storage. | `&xs[i]` for a growable list. | emitted |
+| E0330 | `IRON_ERR_PTR_INTO_LIST` | Address is taken into movable list storage. | `val p: *Int = xs[i]` for a growable list. | emitted |
 | E0331 | `IRON_ERR_ARRAY_EXT_BODY` | User list extension has a body where only intrinsic stubs are allowed. | `func [T].extra() {}` | emitted |
 | E0332 | `IRON_ERR_NESTED_PATTERN` | Nested refutable enum pattern is unsupported. | `Outer.A(Inner.B(x))`. | emitted |
 | E0333 | `IRON_ERR_CTOR_SPELLING` | Removed `.new` constructor spelling is used. | `Channel.new(4)`. | emitted |
@@ -181,9 +181,9 @@ the invalid internal state being reported.
 | E0373 | `IRON_ERR_BORROW_CONFIG` | The borrow-check enforcement settings contradict each other or are invalid. | `//iron:borrow` and `//iron:noborrow` above one function; `borrow_check = "yes"` in `iron.toml`. | emitted |
 | E0374 | `IRON_ERR_BORROW_RAW_MEMORY` | Raw memory or a direct `extern` call outside a `//iron:noborrow` function. | Call `Box.unwrap()` or an `extern func` in a function compiled with `--borrow-check`. | emitted |
 | E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed, or freed twice, or freed while a closure that uses it may still run (also one a callee keeps); a task handle, in a local, a field or a list element, is used after `await` or `take()`; a `Box` is unwrapped after `free()`. | `free buf` then `buf.id` in a function compiled with `--borrow-check`. | emitted |
-| E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone (a local's block ended, a `free`, an arena reset, the call a list element was lent to returned, the only handle to a `shared` object was replaced), or is stored in storage of the caller that outlives it; a closure that a call runs resets an arena the callee still uses; an arena is restored to a save point of another arena. | `p = &inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
+| E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone (a local's block ended, a `free`, an arena reset, the call a list element was lent to returned, the only handle to a `shared` object was replaced), or is stored in storage of the caller that outlives it; a closure that a call runs resets an arena the callee still uses; an arena is restored to a save point of another arena. | `p = inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
 | E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set loses entries in a loop over it; a pointer into a nullable or an interface variable is used after the variable was set to a value that may be null, or replaced; an interface variable is assigned by a closure that a method called on it runs. | `for x in self.items { self.items.push(x) }` in a function compiled with `--borrow-check`. | emitted |
-| E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A value that borrows from a local (a pointer, a value or a closure holding one) is stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place. | `saved = &x` with `saved` a global and `x` a local, in a function compiled with `--borrow-check`. | emitted |
+| E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A value that borrows from a local (a pointer, a value or a closure holding one) is stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place. | `saved = x` with `saved` a global and `x` a local, in a function compiled with `--borrow-check`. | emitted |
 | E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures, or a channel is sent, a value that cannot cross threads; or a captured `var` is written while the other thread may use it. | A `spawn` that is not awaited reads `p`, a `*P` to a local, in a function compiled with `--borrow-check`. | emitted |
 | E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task writes a mutable global, or reads one that a function writes, without a lock, itself or through a function it calls; or it calls a function that must run on the main thread (`main-thread`). | `hits = hits + 1` on a global `var` in a `spawn` body, or a call there to a function that does it, in a function compiled with `--borrow-check`. | emitted |
 | E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A call in a function checked as `strict` can reach a function that is not verified and not enforced. | With `--borrow-check=strict`, a call to a function of a vendored package whose `borrow_check` is off and which uses a value after `free`. | emitted |

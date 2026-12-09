@@ -9,7 +9,7 @@ func main() {
     var hold: ?*P = null
     {
         val inner = P(8)
-        val l = RWLock(&inner)
+        val l = RWLock[*P](inner)
         val g = l.read()
         hold = g.get()
     }

@@ -1,5 +1,5 @@
 -- @expect-panic: stale pointer dereference
--- &self.field taken by a method called on a narrowed var: the pointer lives
+-- self.field taken by a method called on a narrowed var: the pointer lives
 -- for the call, as a pointer argument into the var's value does.
 object P {
     var hp: Int
@@ -34,15 +34,15 @@ object B {
     init(s: String) {
         self.s = s
     }
-    func reg(h: *var HS) {
-        h.p = &self.s
+    func reg(var h: HS) {
+        h.p = self.s
     }
 }
 func main() {
     var hub = HS()
     var o: B? = B("a long heap string that is definitely not inline 0123456789")
     if o != null {
-        o.reg(&hub)
+        o.reg(hub)
         val q0 = hub.p
         if q0 != null {
             println("in {q0.len()}")

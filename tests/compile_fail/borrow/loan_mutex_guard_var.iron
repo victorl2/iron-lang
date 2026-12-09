@@ -8,11 +8,11 @@ object P {
 //iron:borrow
 func main() {
     val first = P(1)
-    val m = Mutex(&first)
+    val m = Mutex[*P](first)
     {
         val inner = P(8)
         var g = m.lock()
-        g.set(&inner)
+        g.set(inner)
     }
     val g2 = m.lock()
     val back: *P = g2.get()

@@ -10,5 +10,5 @@ func f(p: *Int) -> String {
 }
 
 func main() {
-    println("{f(&g[0])}")
+    println("{f(g[0])}")
 }

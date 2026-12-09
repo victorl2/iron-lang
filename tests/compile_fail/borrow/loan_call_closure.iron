@@ -12,7 +12,7 @@ func observer(p: *P) -> func() -> Int {
 //iron:borrow
 func build() -> func() -> Int {
     val player = P(100)
-    return observer(&player)
+    return observer(player)
 }
 
 func main() {

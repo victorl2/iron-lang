@@ -67,8 +67,8 @@ func main() {
     println("cell {cell.n} kept {kept.len()}")
 
     // A write through a pointer.
-    var plain = Cell(0)
-    val p = &plain
+    val plain = shared Cell(0)
+    val p = plain
     val kept2 = xs.map(func(x: Int) -> Int {
         p.n = p.n + x
         return x

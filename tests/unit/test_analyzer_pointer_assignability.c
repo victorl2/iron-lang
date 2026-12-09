@@ -56,7 +56,7 @@ void test_full_pipeline_address_of_local_to_ptr(void) {
         "}\n"
         "func main() {\n"
         "    val pt = Point()\n"
-        "    val p: *Point = &pt\n"
+        "    val p: *Point = pt\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
 }
@@ -75,43 +75,13 @@ void test_full_pipeline_cross_pointee_rejected(void) {
         "}\n"
         "func main() {\n"
         "    val pl = Player()\n"
-        "    val p: *Point = &pl\n"
+        "    val p: *Point = pl\n"
         "}\n");
     TEST_ASSERT_GREATER_THAN_INT(0, total_errors());
 }
 
-/* Case 3: `val p: *Point = q` where q: *var Point typechecks (PTR-12
- * covariance: *var T -> *T). */
-void test_full_pipeline_var_to_nonvar_covariance(void) {
-    analyze_src(
-        "object Point {\n"
-        "    var x: Int\n"
-        "    init() { self.x = 0 }\n"
-        "}\n"
-        "func reads(q: *var Point) {\n"
-        "    val p: *Point = q\n"
-        "}\n"
-        "func main() {}\n");
-    TEST_ASSERT_EQUAL_INT(0, total_errors());
-}
-
-/* Case 4: `val p: *var Point = q` where q: *Point emits an error
- * (PTR-12 invariance: *T -> *var T rejected). */
-void test_full_pipeline_nonvar_to_var_rejected(void) {
-    analyze_src(
-        "object Point {\n"
-        "    var x: Int\n"
-        "    init() { self.x = 0 }\n"
-        "}\n"
-        "func reads(q: *Point) {\n"
-        "    val p: *var Point = q\n"
-        "}\n"
-        "func main() {}\n");
-    TEST_ASSERT_GREATER_THAN_INT(0, total_errors());
-}
-
 /* Case 5: Auto-address composition with PTR-12 — `func g(p: *Point)`
- * accepts an expression `&pt` where `pt: *var Point` would not be valid
+ * accepts an expression `&pt` where `pt: *Point` would not be valid
  * (cross-pointee), but `pt: Point` IS valid via auto-address. This
  * verifies that the analyzer's `&`-resolves-to-*T path composes with the
  * existing types_assignable rules. (Array-of-pointers element-type
@@ -126,7 +96,7 @@ void test_full_pipeline_amp_to_param_ok(void) {
         "func sink(q: *Point) {}\n"
         "func main() {\n"
         "    val pt = Point()\n"
-        "    sink(&pt)\n"
+        "    sink(pt)\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, total_errors());
 }
@@ -135,8 +105,6 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_full_pipeline_address_of_local_to_ptr);
     RUN_TEST(test_full_pipeline_cross_pointee_rejected);
-    RUN_TEST(test_full_pipeline_var_to_nonvar_covariance);
-    RUN_TEST(test_full_pipeline_nonvar_to_var_rejected);
     RUN_TEST(test_full_pipeline_amp_to_param_ok);
     return UNITY_END();
 }

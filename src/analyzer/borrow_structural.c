@@ -540,7 +540,7 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
         }
         if (!arg) return false;
         if (arg->kind == IRON_NODE_UNARY &&
-            ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_TOK_AMP)
+            ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
             arg = ((const Iron_UnaryExpr *)arg)->operand;
         if (!arg || !place_of(arg, out)) return false;
         /* A handle stored in a field may be shared with anything. */
@@ -1155,15 +1155,13 @@ static void start_call(Structural *c, Iron_Node *call) {
         if (!a) continue;
         const Iron_Node *place = NULL;
         if (a->kind == IRON_NODE_UNARY &&
-            ((const Iron_UnaryExpr *)a)->op == (Iron_OpKind)IRON_TOK_AMP) {
+            ((const Iron_UnaryExpr *)a)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
             place = ((const Iron_UnaryExpr *)a)->operand;
         } else if (decl && (a->kind == IRON_NODE_INDEX || a->kind == IRON_NODE_FIELD_ACCESS)) {
             const Iron_Param *p = params[i] && params[i]->kind == IRON_NODE_PARAM
                                       ? (const Iron_Param *)params[i] : NULL;
             const Iron_Type *pt = p ? p->resolved_type : NULL;
-            if (p && (p->is_var || iron_type_lent_part(pt) ||
-                      (a->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)a)->is_auto_address_target) ||
-                      (a->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)a)->is_auto_address_target)))
+            if (p && (p->is_var || iron_type_lent_part(pt)))
                 place = a;
         }
         if (place && element_list(place, &h.place, &h.elem)) {

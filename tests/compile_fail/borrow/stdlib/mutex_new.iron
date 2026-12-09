@@ -9,7 +9,7 @@ func main() {
     var hold: ?*P = null
     {
         val inner = P(8)
-        val m = Mutex(&inner)
+        val m = Mutex[*P](inner)
         val g = m.lock()
         hold = g.get()
     }

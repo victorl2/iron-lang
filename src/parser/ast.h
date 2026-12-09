@@ -165,6 +165,8 @@ void iron_node_assert_kind_impl(const Iron_Node *node,
 /* ── Forward-declare token kind for operators stored in nodes ────────────── */
 /* We need Iron_TokenKind from lexer.h but avoid a circular include.
  * The token kind values fit in an int; use int here and cast at use sites. */
+/* Internal coercion inserted by the type checker. It has no source token. */
+enum { IRON_OP_IMPLICIT_ADDRESS = -1 };
 typedef int Iron_OpKind;  /* stores Iron_TokenKind values for operators */
 
 /* ── Documentation and directive comments ────────────────────────────────
@@ -416,13 +418,7 @@ typedef struct {
     const char        *doc_comment;
     Iron_Directive *directives;       /* see Iron_Directive */
     int             directive_count;
-    /* Phase 20 PTR-10 (Plan 20-02a): set by mark_takes_local_addr_pass after
-     * typecheck when the function body contains either an explicit `&local`
-     * unary expression OR an is_auto_address_target flag rooted at a stack-
-     * local Iron_Symbol. Plan 20-02b's emit_c.c reads this bit to inject
-     * `iron_stack_gen += 1;` prologue/epilogue around the function body
-     * (per-function-decl pessimistic detection per CONTEXT.md OQ-E lock;
-     * pure syntactic walk per RESEARCH Pitfall 6). Default false. */
+    /* Mark functions that take the address of local storage after type checking. */
     bool               takes_local_addr;
     /* `test "name" { ... }`: a parameterless function the test build runs
      * (`ironc build --test`); other builds drop it after checking. */
@@ -523,11 +519,7 @@ typedef struct {
      * Both default false via arena-zalloc; mutually exclusive. */
     bool               is_drop;
     bool               is_copy;
-    /* Phase 20 PTR-10 (Plan 20-02a): set by mark_takes_local_addr_pass
-     * when the method body contains `&local` OR an is_auto_address_target
-     * flag rooted at a stack-local. Mirrors the Iron_FuncDecl bit; same
-     * semantics. Plan 20-02b's emit_c.c reads it on method bodies for
-     * the iron_stack_gen prologue/epilogue injection. Default false. */
+    /* Mark functions that take the address of local storage after type checking. */
     bool               takes_local_addr;
     uint8_t            hints;     /* IRON_HINT_* from `//iron:` directives */
     /* `static func` in an object, patch or interface default body: no
@@ -566,9 +558,7 @@ typedef struct {
      * Field name locked by CONTEXT.md Decisions section; mirrors the
      * existing `bool is_mutable` pattern on capture entries at line 19. */
     bool          is_mut_receiver;
-    /* Set by the type checker when the body uses this parameter in a way
-     * that needs a mutable binding (mutating method call, field write,
-     * `var` / `*var` argument). Read by the W0614 unused-var pass. */
+    /* Mutating a binding or passing it to a var parameter requires mutable storage. */
     bool          requires_mutable;
 } Iron_Param;
 
@@ -646,20 +636,8 @@ typedef struct {
      * TypeCtx.enclosing_type_name, or emits E0259 if used outside a
      * method/interface context. Defaults false at every allocation site. */
     bool          is_self_type;
-    /* Phase 20 PTR-* — checked pointer types (Plan 20-01).
-     * is_pointer       — true for `*T`, `*var T`, `?*T`, `?*var T` shapes.
-     * is_var_pointer   — true only when is_pointer; encodes the `var` modifier.
-     * pointer_pointee  — the inner type-annotation AST when is_pointer; NULL
-     *                    otherwise. For `?*T` the OUTER annotation carries
-     *                    is_pointer=true + is_nullable=true (leading-`?`
-     *                    surface form locked by 20-CONTEXT.md). */
     bool          is_pointer;
-    bool          is_var_pointer;
     Iron_Node    *pointer_pointee;
-    /* Phase 25 PTR-02 (Plan 25-01): unchecked regime flag — orthogonal to
-     * is_var_pointer. is_unchecked=true only when is_pointer=true.
-     * Default-zero via arena-zalloc at every allocation site.
-     * Source surface: `*unchecked T` and `*var unchecked T`. */
     bool          is_unchecked;
     /* Phase 27 POL-08 (Plan 27-02): `weak rc T` type annotation marker.
      * is_weak_rc=true wraps weak_rc_inner; resolve_type_annotation lowers
@@ -741,10 +719,7 @@ typedef struct {
     Iron_Node         *type_ann;  /* NULL if inferred */
     Iron_Node         *init;
     struct Iron_Type  *declared_type;  /* set by type checker */
-    /* Set by the type checker when the binding is used in a way that a
-     * `val` would reject (mutating method call, field write, `var` / `*var`
-     * argument, `&` producing `*var T`). The W0613 unused-var pass skips
-     * such bindings instead of suggesting `val`. */
+    /* Mutating a binding or passing it to a var parameter requires mutable storage. */
     bool               requires_mutable;
     /* Set by compile-time reflection when this local is a Fields[T]
      * construction target. Such a binding must stay mutable even if a
@@ -949,11 +924,6 @@ typedef struct {
     const char         *name;
     struct Iron_Symbol *resolved_sym;   /* set by resolver; NULL = unresolved */
     const char         *constraint_name;  /* generic param constraint; NULL if unconstrained */
-    /* Phase 20 PTR-07 (Plan 20-02a): set by typecheck.c when this ident is a
-     * call-arg that auto-addresses a *T / *var T parameter. HIR lowering
-     * (Plan 20-02b) reads this bit to emit a fat-pointer literal at the call
-     * site. Default false (arena zero-init covers non-auto-address idents). */
-    bool                is_auto_address_target;
     /* The type checker resolved this use to an integer parameter. */
     bool                integer_value_arg;
     bool                integer_writeback_arg;
@@ -982,9 +952,7 @@ typedef struct {
     struct Iron_Type  *resolved_type;  /* set by type checker */
     Iron_OpKind        op;
     Iron_Node         *operand;
-    /* `&expr` written directly as a call argument: the pointer lives only
-     * for the call, so an element of a growable list may be borrowed. */
-    bool               is_call_arg;
+    const char        *address_reason; /* diagnostic context of an implicit address */
 } Iron_UnaryExpr;
 
 typedef struct {
@@ -1062,16 +1030,11 @@ typedef struct {
     bool               is_pub_access;
     /* Phase 20 PTR-06 (Plan 20-02a): set by typecheck.c when the receiver
      * `object` resolves to IRON_TYPE_PTR (read side) OR when this field-access
-     * is the LHS of an assignment whose receiver is *var T (OQ-A write side).
+     * is the LHS of an assignment whose receiver is *unchecked T (OQ-A write side).
      * HIR lowering (Plan 20-02b) reads this bit on read-side accesses to
      * emit `iron_check_pointer_gen` + field-load and on write-side LHS to
      * emit a deref-store. Default false (arena zero-init). */
     bool               is_auto_deref;
-    /* Phase 20 PTR-07 (Plan 20-02a): set when a field-access is a call-arg
-     * that auto-addresses a *T / *var T parameter (e.g. `f(obj.field)` where
-     * f expects `*Int`). HIR lowering reads this bit at call sites to emit
-     * the field-pointer fat-ptr literal. Default false. */
-    bool               is_auto_address_target;
     /* Parsed from compiler-generated source (see Iron_MethodCallExpr):
      * may assign a `val` field of a local being built (#455). */
     bool               is_generated;
@@ -1095,11 +1058,6 @@ typedef struct {
      * single-index form. */
     Iron_Node        **type_args;
     int                type_arg_count;
-    /* Phase 20 PTR-07 (Plan 20-02a): set when an index expression is a
-     * call-arg that auto-addresses a *T / *var T parameter (e.g. `f(arr[i])`
-     * where f expects `*Int`). HIR lowering reads this bit at call sites to
-     * emit the element-pointer fat-ptr literal. Default false. */
-    bool               is_auto_address_target;
 } Iron_IndexExpr;
 
 typedef struct {

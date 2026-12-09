@@ -4,7 +4,7 @@ var saved: ?*Int = null
 //iron:borrow
 func remember() {
     val x = 1
-    var xs: [*Int] = [&x]
+    var xs: [*Int] = [x]
     saved = xs.pop()
 }
 

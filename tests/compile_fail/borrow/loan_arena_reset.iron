@@ -7,7 +7,7 @@ object DrawCmd {
 func main() {
     val arena = Arena(4096)
     val cmd = heap(in: arena) DrawCmd(42)
-    val ptr: *DrawCmd = &cmd
+    val ptr: *DrawCmd = cmd
     arena.reset()
     println("id: {ptr.id}")
 }

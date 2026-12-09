@@ -4,7 +4,7 @@
 -- dispatcher is not a function the check lowering knew, so the call ran on
 -- freed memory.
 interface Shape {
-    func area() -> Int
+    readonly func area() -> Int
 }
 
 object Sq impl Shape {
@@ -12,7 +12,7 @@ object Sq impl Shape {
     init(s: Int) {
         self.s = s
     }
-    func area() -> Int {
+    readonly func area() -> Int {
         return self.s * self.s
     }
 }
@@ -27,7 +27,7 @@ object Big {
 
 func main() {
     var h = heap Big()
-    val q = &h.sh
+    val q: *Shape = h.sh
     println("{q.area()}")
     free h
     println("{q.area()}")

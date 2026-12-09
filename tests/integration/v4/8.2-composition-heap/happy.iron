@@ -38,7 +38,7 @@ object World {
     }
 }
 
-func game_loop(world: *var World) {
+func game_loop(var world: World) {
     world.should_quit = true
 }
 
@@ -46,6 +46,6 @@ func main() {
     var world = heap World(42)
     defer free world
 
-    game_loop(&world)
+    game_loop(world)
     println("quit: {world.should_quit}")
 }

@@ -1,4 +1,4 @@
--- A field is written only through a `*var T` pointer (manual 6.4): a `var`
+-- A field is written only through a `*T` pointer (manual 6.4): a `var`
 -- binding holding a read-only `*T` or `?*T` wrote the pointee, even a
 -- `val` object. And there is no implicit numeric conversion (manual 2):
 -- an Int32 value went into an Int binding, parameter or compound
@@ -17,10 +17,10 @@ func take(n: Int) -> Int {
 
 func main() {
     var a = P(1)
-    var r: *P = &a
+    var r: *P = a
     r.hp = 5
     val c = P(2)
-    var q: ?*P = &c
+    var q: ?*P = c
     if q != null {
         q.hp = 4
     }

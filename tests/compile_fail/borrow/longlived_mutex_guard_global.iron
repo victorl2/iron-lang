@@ -4,13 +4,13 @@ object P {
 }
 
 val origin = P(0)
-val cell = Mutex(&origin)
+val cell = Mutex[*P](origin)
 
 //iron:borrow
 func put() {
     val inner = P(8)
     val g = cell.lock()
-    g.set(&inner)
+    g.set(inner)
 }
 
 func main() {

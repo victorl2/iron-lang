@@ -261,6 +261,49 @@ static bool addr_is_pinned(const void *buf, int kind) {
     return pinned;
 }
 
+static IronRowRef *s_rows;
+_Atomic unsigned iron_row_count;
+
+void *iron_row_lend(IronRowRef *ref, void *place, const void *list, int64_t index) {
+    pin_lock();
+    if (!ref->place) {
+        ref->next = s_rows;
+        s_rows = ref;
+        atomic_fetch_add_explicit(&iron_row_count, 1, memory_order_release);
+    }
+    ref->place = place;
+    ref->list = list;
+    ref->index = index;
+    pin_unlock();
+    return place;
+}
+
+void iron_row_end(IronRowRef *ref) {
+    if (!ref->place) return;
+    pin_lock();
+    IronRowRef **link = &s_rows;
+    while (*link && *link != ref) link = &(*link)->next;
+    if (*link) {
+        *link = ref->next;
+        atomic_fetch_sub_explicit(&iron_row_count, 1, memory_order_release);
+    }
+    ref->place = NULL;
+    pin_unlock();
+}
+
+bool iron_row_find_slow(const void *place, IronRowRef *out) {
+    bool found = false;
+    pin_lock();
+    for (IronRowRef *r = s_rows; r; r = r->next) {
+        if (r->place != place) continue;
+        *out = *r;
+        found = true;
+        break;
+    }
+    pin_unlock();
+    return found;
+}
+
 uint64_t iron_list_pin(const void *buf) {
     if (buf) addr_pin(buf, 0);
     return iron_gen_new(false);

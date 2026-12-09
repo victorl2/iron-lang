@@ -94,7 +94,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         hmput(rc->row, n, row);
         hmput(s->home, n, scope);
         /* A parameter's caller may own another handle. It supplies identity
-         * for a task, never a last-handle proof. A var parameter writes back. */
+         * for a task, never a last-handle proof. A var parameter aliases caller storage. */
         if (n->kind == IRON_NODE_PARAM) {
             const Iron_Param *param = (const Iron_Param *)n;
             if (param->is_var) hmput(rc->captured, n, 1);
@@ -132,7 +132,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             !(scope == s->task && (use == ACCESS || use == ARGUMENT)))
             hmput(rc->captured, d, 1);
         if (parent && parent->kind == IRON_NODE_UNARY &&
-            ((const Iron_UnaryExpr *)parent)->op == (Iron_OpKind)IRON_TOK_AMP)
+            ((const Iron_UnaryExpr *)parent)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
             hmput(rc->captured, d, 1);
     }
     arrput(s->parents, (const Iron_Node *)n);

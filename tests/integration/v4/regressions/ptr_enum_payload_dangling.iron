@@ -15,7 +15,7 @@ func main() {
     var r = R.Nothing
     {
         val x = P(8)
-        r = R.Some(&x)
+        r = R.Some(x)
     }
     match r {
         R.Some(p) -> println("{p.hp}")

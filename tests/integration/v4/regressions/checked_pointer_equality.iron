@@ -7,9 +7,9 @@ object Res {
 func main() {
     val a = Res(1)
     val b = Res(1)
-    val p: *Res = &a
-    val q: *Res = &a
-    val r: *Res = &b
+    val p: *Res = a
+    val q: *Res = a
+    val r: *Res = b
     println("{p == q} {p != q}")
     println("{p == r} {p != r}")
 }

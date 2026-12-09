@@ -13,7 +13,7 @@ object V {
 //iron:borrow
 func main() {
     var h = heap P(7)
-    val v = V(&h)
+    val v = V(h)
     println("live {v.p.hp}")
     free h
     println("{v.p.hp}")

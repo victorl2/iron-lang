@@ -12,12 +12,12 @@ point at comes and goes:
     points a reset or an earlier restore invalidated (#432)
   - rc objects, kept alive by a list in the hub or released at the end of
     their binding's block (#540)
-  - pointers to fields (`&x.v`), derived from another pointer (`&q.v`) or
-    taken by a method from its receiver (`&self.v`, #542)
+  - pointers to fields (`x.v`), derived from another pointer (`q.v`) or
+    taken by a method from its receiver (`self.v`, #542)
   - list element pointers handed to a call that keeps them (stale after the
     call) or that grows the list during the call (#543)
   - pointers handed on through a `?*T` parameter, made from a place
-    reached through a block's own pointer (`&p.v`), or taken by a method
+    reached through a block's own pointer (`p.v`), or taken by a method
     called through a pointer parameter, each of which must end with the
     block that owns the storage
   - guards: objects with a `drop` block that reads a pointer. Locals are
@@ -245,7 +245,7 @@ class TakeC(Stmt):
         self.slot, self.name = slot, name
 
     def lines(self, ind):
-        return [f'{ind}h.c{self.slot} = &{self.name}']
+        return [f'{ind}h.c{self.slot} = {self.name}']
 
     def run(self, m, sc):
         m.cslot[self.slot] = target_sid(m, sc, self.name)
@@ -256,7 +256,7 @@ class TakeI(Stmt):
         self.slot, self.name = slot, name
 
     def lines(self, ind):
-        return [f'{ind}h.i{self.slot} = &{self.name}.v']
+        return [f'{ind}h.i{self.slot} = {self.name}.v']
 
     def run(self, m, sc):
         sid = target_sid(m, sc, self.name)
@@ -266,7 +266,7 @@ class TakeI(Stmt):
 
 
 class Derive(Stmt):
-    """&q.v for q read out of a *Cell slot: a field access through q (so
+    """q.v for q read out of a *Cell slot: a field access through q (so
     q is checked) giving a pointer to the same storage (#539)."""
 
     def __init__(self, islot, cslot):
@@ -274,7 +274,7 @@ class Derive(Stmt):
 
     def lines(self, ind):
         return [f'{ind}{{', f'{ind}    val q = h.c{self.cslot}', f'{ind}    if q != null {{',
-                f'{ind}        h.i{self.islot} = &q.v', f'{ind}    }}', f'{ind}}}']
+                f'{ind}        h.i{self.islot} = q.v', f'{ind}    }}', f'{ind}}}']
 
     def run(self, m, sc):
         sid = m.cslot[self.cslot]
@@ -334,7 +334,7 @@ class Write(Stmt):
 
 
 class Pin(Stmt):
-    """A method storing &self.v into an *Int slot: the receiver's
+    """A method storing self.v into an *Int slot: the receiver's
     generation (#542). The receiver is dereferenced at the call."""
 
     def __init__(self, name, slot):
@@ -350,14 +350,14 @@ class Pin(Stmt):
 
 
 class KeepN(Stmt):
-    """keepn(h, &x): the pointer goes through a `?*Cell` parameter into a
+    """keepn(h, x): the pointer goes through a `?*Cell` parameter into a
     hub slot."""
 
     def __init__(self, slot, name):
         self.slot, self.name = slot, name
 
     def lines(self, ind):
-        return [f'{ind}keepn{self.slot}(h, &{self.name})']
+        return [f'{ind}keepn{self.slot}(h, {self.name})']
 
     def run(self, m, sc):
         m.cslot[self.slot] = target_sid(m, sc, self.name)
@@ -372,7 +372,7 @@ class ViaField(Stmt):
         self.slot, self.name, self.pname = slot, name, pname
 
     def lines(self, ind):
-        return [f'{ind}val {self.pname} = &{self.name}', f'{ind}h.i{self.slot} = &{self.pname}.v']
+        return [f'{ind}val {self.pname}: *Cell = {self.name}', f'{ind}h.i{self.slot} = {self.pname}.v']
 
     def run(self, m, sc):
         sid = target_sid(m, sc, self.name)
@@ -381,14 +381,14 @@ class ViaField(Stmt):
 
 
 class PinVia(Stmt):
-    """pinvia(&x, h, k): a function that calls the &self.v method through
+    """pinvia(x, h, k): a function that calls the self.v method through
     its pointer parameter."""
 
     def __init__(self, name, slot):
         self.name, self.slot = name, slot
 
     def lines(self, ind):
-        return [f'{ind}pinvia(&{self.name}, h, {self.slot})']
+        return [f'{ind}pinvia({self.name}, h, {self.slot})']
 
     def run(self, m, sc):
         sid = target_sid(m, sc, self.name)
@@ -420,7 +420,7 @@ class SetGuard(Stmt):
         self.gname, self.name = gname, name
 
     def lines(self, ind):
-        return [f'{ind}{self.gname}.p = &{self.name}']
+        return [f'{ind}{self.gname}.p = {self.name}']
 
     def run(self, m, sc):
         g = sc.lookup(self.gname)
@@ -441,7 +441,7 @@ class CellVar(Stmt):
     def lines(self, ind):
         return [f'{ind}var {self.name} = Cell({self.v})',
                 f'{ind}h.g = func() {{', f'{ind}    {self.name}.v += 1',
-                f'{ind}    h.c{self.slot} = &{self.name}', f'{ind}}}']
+                f'{ind}    h.c{self.slot} = {self.name}', f'{ind}}}']
 
     def run(self, m, sc):
         sid = m.new('heap', self.v)       # stale, not dangling, once the cell is gone
@@ -588,14 +588,14 @@ class ArenaReset(Stmt):
 
 
 class ElemStash(Stmt):
-    """stash(&xs[j], h): the callee keeps the element pointer, which is
+    """stash(xs[j], h): the callee keeps the element pointer, which is
     only valid during the call (#543)."""
 
     def __init__(self, j, slot):
         self.j, self.slot = j, slot
 
     def lines(self, ind):
-        return [f'{ind}stash{self.slot}(&xs[{self.j}], h)']
+        return [f'{ind}stash{self.slot}(xs[{self.j}], h)']
 
     def run(self, m, sc):
         sid = m.new('elem', m.xs[self.j])
@@ -615,15 +615,15 @@ class ElemWrite(Stmt):
 
 
 class ElemGrow(Stmt):
-    """grow(&xs[j], g): a closure the callee runs grows the list the
+    """grow(xs[j], g): a closure the callee runs grows the list the
     pointer points into while the call runs: the borrow panics at the growth
-    (#543). (`grow(&xs[j], xs)` with a `var` list parameter is E0330.)"""
+    (#543). (`grow(xs[j], xs)` with a `var` list parameter is E0330.)"""
 
     def __init__(self, j):
         self.j = j
 
     def lines(self, ind):
-        return [f'{ind}grow(&xs[{self.j}], func() {{',
+        return [f'{ind}grow(xs[{self.j}], func() {{',
                 f'{ind}    for k in range(1000) {{',
                 f'{ind}        xs.push(Cell(k))',
                 f'{ind}    }}',
@@ -661,7 +661,7 @@ class CaptureC(Stmt):
         self.name, self.pname = name, pname
 
     def lines(self, ind):
-        return [f'{ind}val {self.pname} = &{self.name}',
+        return [f'{ind}val {self.pname}: *Cell = {self.name}',
                 f'{ind}h.f = func() -> Int {{ return {self.pname}.v }}']
 
     def run(self, m, sc):
@@ -701,7 +701,7 @@ class WithReset(Stmt):
 
 
 class DeepCall(Stmt):
-    """deep(h, n, at, rd): frame `at` (counted down from n) stores &c into
+    """deep(h, n, at, rd): frame `at` (counted down from n) stores c into
     the deep slot, frame `rd` reads it, then every frame returns."""
 
     def __init__(self, n, at, rd, tag):
@@ -734,7 +734,7 @@ class Fn:
         self.body = Block([])
 
     def lines(self):
-        return ([f'func f{self.idx}(h: *var Hub, ar: Arena, d: Int) {{'] +
+        return ([f'func f{self.idx}(h: shared Hub, ar: Arena, d: Int) {{'] +
                 self.body.lines('    ') + ['}'])
 
     def call(self, m, d):
@@ -754,7 +754,7 @@ DECLS = '''object Cell {
     init(v: Int) {
         self.v = v
     }
-    func pin(h: *var Hub, k: Int) {
+    func pin(h: shared Hub, k: Int) {
 %PIN%
     }
     func with(f: func()) {
@@ -791,7 +791,7 @@ object Guard {
     }
 }
 
-func pinvia(p: *var Cell, h: *var Hub, k: Int) {
+func pinvia(var p: Cell, h: shared Hub, k: Int) {
     p.pin(h, k)
 }
 
@@ -800,10 +800,10 @@ func grow(p: *Cell, g: func()) {
     println("grown {p.v}")
 }
 
-func deep(h: *var Hub, d: Int, at: Int, rd: Int, tag: String) {
+func deep(h: shared Hub, d: Int, at: Int, rd: Int, tag: String) {
     var c = Cell(d)
     if d == at {
-        h.c%DEEP% = &c
+        h.c%DEEP% = c
     }
     if d == rd {
         val q = h.c%DEEP%
@@ -895,7 +895,7 @@ class PtrLifeGen:
                 out.append(DeclRc(nm, r.randint(1, 999), r.random() < 0.5))
                 vis.append((nm, 'rc'))
             elif x < 0.36 and vis:
-                # `&` of an rc handle is E0296; its field (&r.v) is fine
+                # Taking the address of a shared handle is E0296; its field (r.v) is fine
                 nm = r.choice([v for v in vis if v[1] != 'rc'] + [('gcell', 'global')])[0]
                 out.append(TakeC(r.randrange(NC), nm))
             elif x < 0.42 and vis:
@@ -988,7 +988,7 @@ class PtrLifeGen:
         pin = []
         for k in range(NI):
             kw = 'if' if k == 0 else '} elif'
-            pin += [f'        {kw} k == {k} {{', f'            h.i{k} = &self.v']
+            pin += [f'        {kw} k == {k} {{', f'            h.i{k} = self.v']
         pin.append('        }')
         slots = ([f'    var c{k}: ?*Cell' for k in range(NC)] +
                  [f'    var i{k}: ?*Int' for k in range(NI)])
@@ -998,12 +998,12 @@ class PtrLifeGen:
                 .replace('%INIT%', '\n'.join(init)).replace('%DEEP%', str(DEEP_SLOT)))
         lines = text.rstrip('\n').split('\n') + ['', f'var gcell = Cell({self.gval})', '']
         for k in range(NC):
-            lines += [f'func stash{k}(p: *Cell, h: *var Hub) {{', f'    h.c{k} = p', '}', '']
-            lines += [f'func keepn{k}(h: *var Hub, p: ?*Cell) {{', f'    h.c{k} = p', '}', '']
+            lines += [f'func stash{k}(p: *Cell, h: shared Hub) {{', f'    h.c{k} = p', '}', '']
+            lines += [f'func keepn{k}(h: shared Hub, p: ?*Cell) {{', f'    h.c{k} = p', '}', '']
         for (fn,) in self.funcs:
             lines += fn.lines() + ['']
         xs = ', '.join(f'Cell({v})' for v in self.xs_init)
-        lines += ['func main() {', '    var hub = Hub()', '    val h = &hub',
+        lines += ['func main() {', '    val h = shared Hub()',
                   '    val ar = Arena(4194304)', f'    var xs = [{xs}]', f'    val d = {self.d0}']
         lines += self.mainblock.lines('    ') + ['}']
         return '\n'.join(lines) + '\n'

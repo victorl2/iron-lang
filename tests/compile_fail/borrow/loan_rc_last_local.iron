@@ -16,7 +16,7 @@ func read(a: shared BoxedPoint) -> Int {
 func main() {
     var first = shared BoxedPoint(Point(1))
     var last = first
-    val view = ViewPoint(&last.point)
+    val view = ViewPoint(last.point)
     val n = read(last)
     first = shared BoxedPoint(Point(2))
     last = first

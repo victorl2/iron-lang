@@ -46,7 +46,7 @@ typedef enum {
     IRON_TYPE_ARRAY,         /* [T; N] or [T] */
     IRON_TYPE_RC,            /* rc T       */
     IRON_TYPE_WEAK_RC,       /* weak rc T  (Phase 27 POL-08 — non-owning ref; implicitly nullable) */
-    IRON_TYPE_PTR,           /* Phase 20 — *T or *var T (PTR-01) */
+    IRON_TYPE_PTR,           /* Checked or unchecked pointer */
     IRON_TYPE_VIEW,          /* View[T], ViewMut[T], Bytes (= View[UInt8]): a borrowed window */
 
     IRON_TYPE_SIMD,          /* Lane vector or comparison mask. */
@@ -121,17 +121,10 @@ typedef struct Iron_Type {
             struct Iron_Type          *inner;
         } weak_rc;
 
-        /* IRON_TYPE_PTR — Phase 20 PTR-01 + Phase 25 PTR-02.
-         * `*T` carries pointee=T, is_var=false, is_unchecked=false.
-         * `*var T` carries is_var=true; `*unchecked T` carries is_unchecked=true.
-         * `*var unchecked T` carries both. `?*T` is encoded as
-         * IRON_TYPE_NULLABLE wrapping IRON_TYPE_PTR.
-         * Four distinct types: *T, *var T, *unchecked T, *var unchecked T.
-         * Anti-Pattern 1 (RESEARCH) honored: no new IRON_TYPE_UNCHECKED_PTR
-         * variant — is_unchecked flag avoids switch-on-kind churn. */
+        /* A nullable pointer wraps this type in IRON_TYPE_NULLABLE.
+         * Checked pointers are read-only. Unchecked pointers use the C ABI. */
         struct {
             struct Iron_Type          *pointee;
-            bool                       is_var;
             bool                       is_unchecked; /* Phase 25 PTR-02 (Plan 25-01) */
         } ptr;
 
@@ -225,11 +218,8 @@ Iron_Type *iron_type_make_rc(Iron_Arena *a, Iron_Type *inner);
  * established IRON_TYPE_ERROR poison via the caller (HARD-09 pattern). */
 Iron_Type *iron_type_make_weak_rc(Iron_Arena *a, Iron_Type *inner);
 
-/* Phase 20 PTR-01: construct a checked pointer type (`*T` or `*var T`).
- * No interning — distinct (pointee, is_var) combinations always yield a
- * fresh Iron_Type. Returns NULL on OOM (caller propagates to
- * IRON_TYPE_ERROR poison per the established convention). */
-Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_var, bool is_unchecked);
+/* Construct a pointer type in the selected pointer regime. */
+Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_unchecked);
 
 /* A fixed-width lane vector or its comparison mask. Invalid shapes return NULL. */
 Iron_Type *iron_type_make_simd(Iron_Arena *a, Iron_Type *elem, unsigned lanes, bool mask);

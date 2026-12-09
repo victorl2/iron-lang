@@ -21,11 +21,11 @@ func show(p: *Int, q: *Int) -> String {
 
 func main() {
     var xs = [1, 2, 3]
-    println(show(&xs[0], &xs[2]))
+    println(show(xs[0], xs[2]))
     for i in range(100) {
         xs.push(i)
     }
-    println(show(&xs[1], &xs[99]))
+    println(show(xs[1], xs[99]))
     var cs = [C(1), C(2)]
     cs[0].bump()
     cs[1].bump()

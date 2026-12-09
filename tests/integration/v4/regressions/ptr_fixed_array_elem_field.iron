@@ -6,9 +6,9 @@ object P {
 }
 func main() {
     var arr: [P; 2] = [P(1), P(2)]
-    val p = &arr[1].x
+    val p: *Int = arr[1].x
     println("{p}")
     var fa: [Int; 3] = [4, 5, 6]
-    val q = &fa[1]
+    val q: *Int = fa[1]
     println("{q}")
 }

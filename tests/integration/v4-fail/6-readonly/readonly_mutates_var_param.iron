@@ -5,7 +5,7 @@
 object Counter {
     val seed: Int
 
-    readonly func bad(x: *var Int) {
+    readonly func bad(var x: Int) {
         x = 5
     }
 }

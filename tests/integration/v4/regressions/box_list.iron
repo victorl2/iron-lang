@@ -14,7 +14,7 @@ func main() {
     var xs: [Box[Int]] = []
     xs.push(Box(1))
     xs.push(Box(2))
-    val p: *var unchecked Int = xs[1].unwrap()
+    val p: *unchecked Int = xs[1].unwrap()
     println("{xs.len()} {p}")
     var ys: [Box[P]] = []
     ys.push(Box(P(7)))

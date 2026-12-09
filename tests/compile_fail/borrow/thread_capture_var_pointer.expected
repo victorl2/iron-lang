@@ -1,1 +1,1 @@
-error[E0379]: task `writer` captures `p`, which cannot cross threads: it is a checked pointer (`*var P`)
+error[E0379]: task `writer` captures `p`, which cannot cross threads: it is a checked pointer (`*P`)

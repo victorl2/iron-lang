@@ -65,9 +65,9 @@ func main() {
 
     var p = Pt(4, 5)
     val ptrs = Channel[*Pt](1)
-    ptrs.send(&p)
+    ptrs.send(p)
     val pp: *Pt = ptrs.recv()
-    val q = id[*Pt](&p)
+    val q = id[*Pt](p)
     val nul = Channel[?*Pt](1)
     nul.send(null)
     val np: ?*Pt = nul.recv()

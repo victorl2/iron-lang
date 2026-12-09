@@ -23,7 +23,7 @@ func main() {
     match e {
         E.A(n) -> {
             val x = P(n)
-            v.p = &x
+            v.p = x
             println("arm")
         }
         E.B -> println("b")

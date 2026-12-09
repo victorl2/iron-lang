@@ -17,7 +17,7 @@
 This page is the source of truth for the runtime substrate that backs
 every checked Iron pointer. It is read top-to-bottom by:
 
-- Codegen authors (Phase 20+) wiring `*T` / `*var T` deref / `&` / `heap T(...)`
+- Codegen authors (Phase 20+) wiring `*T` dereference and implicit addressing / `heap T(...)`
 - Optimizer authors (Phase 30) elide-check transforms
 - Debug-allocator authors (Phase 31) extending the debug header
 - Arena authors (Phase 28) reusing the fat-pointer ABI with a different
@@ -392,7 +392,7 @@ under `-fsanitize=thread` on Linux.
 
 | Phase | Relies on this doc for |
 |-------|------------------------|
-| Phase 20 (Checked Pointer Types) | `*T` / `*var T` codegen against `Iron_FatPtr` ABI; `&` operator captures generation; auto-deref calls `iron_check_pointer_gen`; stack-frame pointer tracker (TLS slot) added alongside |
+| Phase 20 (Checked Pointer Types) | `*T` codegen against `Iron_FatPtr` ABI; taking an address captures the generation; auto-deref calls `iron_check_pointer_gen`; stack-frame pointer tracker (TLS slot) added alongside |
 | Phase 21 (Heap policy + free) | `heap T(...)` codegen calls `iron_heap_alloc(__FILE__, __LINE__, sizeof(T))`; `free <binding>` calls `iron_heap_free` |
 | Phase 25 (Box[T] + *unchecked T) | Box's underlying allocation does NOT register with this tracker; Box.unwrap() returns `*unchecked T` which bypasses `iron_check_pointer_gen` entirely |
 | Phase 28 (Arena allocation) | Arena allocations slot into the same 16B `Iron_FatPtr` layout; generation comes from the arena's counter, not a per-allocation header; ABI compatible |
@@ -410,18 +410,14 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 
 ### User-visible surface
 
-- **Type annotations:** `*T`, `*var T`, `?*T`, `?*var T`. Multi-level
+- **Type annotations:** `*T`, `?*T`. Multi-level
   (`**T`) parses but is rejected at typecheck time (auto-deref is
   single-level only).
-- **Operators:** `&` (unary address-of, expression-position prefix at
-  PREC_UNARY). `*` in expression-position is RESERVED for Phase 25
-  (`*unchecked T` regime); attempting `*p = value` emits
-  `IRON_ERR_UNEXPECTED_TOKEN`.
-- **Auto-deref:** `p.field` and `p.method()` for `p: *T`/`*var T`
+- **Auto-deref:** `p.field` and `p.method()` for `p: *T`
   auto-deref through one level. Compile error on `pp.field` for
   `pp: **T`.
 - **Auto-address:** `f(my_local)`, `f(obj.field)`, `f(arr[i])`
-  auto-address when the parameter is `*T`/`*var T`. Rvalues (literals,
+  auto-address when the parameter is `*T`. Rvalues (literals,
   function-call results) are rejected with E0270.
 - **Nullability:** `?*T` encodes null as `addr=NULL` (Phase 19 reserved
   `gen=0` as freed-sentinel; `addr==NULL` is the additional null
@@ -429,8 +425,7 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 - **Casting:** `Ptr.cast[T](p)` is a compiler builtin; same-size types
   only; size mismatch is E0269. Phase 25's `Ptr.offset` / `Ptr.diff`
   work on `*unchecked T` only.
-- **Closure capture (OQ-02 RESOLVED Plan 20-03):** closures over `*T`
-  and `*var T` are LEGAL; closure captures the 16B `Iron_FatPtr` by
+- **Closure capture (OQ-02 RESOLVED Plan 20-03):** a closure can capture a checked pointer; closure captures the 16B `Iron_FatPtr` by
   value into its captured-state struct (existing
   `emit_capture_rhs` + C struct-copy semantics handle 16B value-type
   captures unchanged); closure-body deref panics on stale gen at
@@ -443,8 +438,7 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 
 - **`extern _Thread_local uint64_t iron_stack_gen;`** — per-thread
   stack-frame generation counter. Initial value 1 (`gen=0` reserved).
-  Bumped on entry/exit of every function body containing `&local_var`
-  syntactically (whole-function pessimistic detection per OQ-E).
+  Bumped on entry/exit of every function body that takes the address of a local variable (whole-function pessimistic detection per OQ-E).
 - **`static inline void iron_check_stack_pointer_gen(Iron_FatPtr fp,
   const char *deref_file, int deref_line);`** — separate deref-check
   path for stack-source pointers (OQ-B Option C). Compares `fp.gen` to
@@ -462,7 +456,7 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 
 ### Codegen behavior (informative)
 
-- `&x` lowers to
+- An implicit address of `x` lowers to
   `(Iron_FatPtr){ .addr = (void *)&x, .gen = source_gen }` where
   `source_gen` is `iron_stack_gen` (stack-rooted) or `hdr->gen`
   (heap-rooted). The LIR opcode `IRON_LIR_ADDR_OF` carries an
@@ -471,9 +465,9 @@ unchanged, `iron_check_pointer_gen` is unchanged. Phase 20 ADDS:
 - Auto-deref `p.field` lowers to
   `iron_check_pointer_gen(p, file, line); ((PointeeT *)p.addr)->field`
   — or `iron_check_stack_pointer_gen` for stack-source.
-- Field-pointer `&x.field` carries the parent `x`'s outermost-allocation
-  generation (PTR-08); element-pointer `&arr[i]` carries `arr`'s
-  generation (PTR-09). For `&heap_obj.field_pointing_to_local`, gen =
+- A pointer to `x.field` carries the parent `x`'s outermost-allocation
+  generation (PTR-08); a pointer to `arr[i]` carries `arr`'s
+  generation (PTR-09). For a pointer to `heap_obj.field_pointing_to_local`, gen =
   `heap_obj.hdr->gen` (the field's value, even if itself a pointer, is
   just data — OQ-C).
 - Functions with `takes_local_addr=true` emit `iron_stack_gen += 1;` on
@@ -498,9 +492,7 @@ major-or-minor bump discipline as the Phase 19 ABI items above.
 
 ### Forward references (Phase 20 additions)
 
-- Phase 21 (Heap Policy + Free): `heap T(...)` syntax provides the heap
-  allocation expression that Phase 20's `&` consumes; PTR-04's
-  `&heap_alloc` requires Phase 21 syntax to materialize.
+- A pointer to a heap binding uses the generation of its allocation.
 - Phase 25 (Unchecked Pointers + Box[T]): hosts `*unchecked T`,
   `Box[T]`, `Ptr.offset`, `Ptr.diff`, `Ptr.set`. Phase 20
   forward-references via diagnostic codes 268 + 269 hint strings.
@@ -578,7 +570,7 @@ first time:
 - `defer free p` is registered on the existing per-function `defer_stack`
   during HIR lowering; `emit_defer_cleanup` at hir_to_lir.c:~1730 emits LIFO
   `iron_heap_free` calls before every IRON_LIR_RETURN.
-- `&p` for heap-rooted `p` (Phase 20 ADDR_OF) uses gen_source=HEAP path:
+- Taking the address of heap-rooted `p` (Phase 20 ADDR_OF) uses gen_source=HEAP path:
   `(Iron_FatPtr){ .addr = (void*)((T *)_vN.addr), .gen = _vN.gen }`. The
   `.gen` field reads directly from the Iron_FatPtr local — the legacy
   IronAllocHdr arithmetic gen-recovery is no longer applicable post-Phase-21

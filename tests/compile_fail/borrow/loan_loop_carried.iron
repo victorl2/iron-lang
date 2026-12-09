@@ -12,7 +12,7 @@ func main() {
             total += last.hp
         }
         val cur = P(i)
-        last = &cur
+        last = cur
     }
     println("{total}")
 }

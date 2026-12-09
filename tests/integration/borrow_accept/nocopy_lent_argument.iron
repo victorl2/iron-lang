@@ -11,7 +11,10 @@ object Meter impl Reader {
     readonly func read(t: Token) -> Int { return self.offset + t.read() }
 }
 func read(t: Token) -> Int { return t.read() }
-func same(t: Token, p: *Token) -> Bool { return &t == p }
+func same(t: Token, p: *Token) -> Bool {
+    val address: *Token = t
+    return address == p
+}
 func invoke(f: func() -> Bool) -> Bool { return f() }
 func captured_same(t: Token, p: *Token) -> Bool {
     return invoke(func() -> Bool { return same(t, p) })
@@ -21,8 +24,8 @@ func apply[T](t: T, f: func(T) -> Int) -> Int { return f(t) }
 func bump(var t: Token) { t.n += 1 }
 func main() {
     var t = Token(1)
-    println("same {same(t, &t)}")
-    println("borrowed capture {captured_same(t, &t)}")
+    println("same {same(t, t)}")
+    println("borrowed capture {captured_same(t, t)}")
     val meter = Meter(10)
     println("method {meter.read(t)}")
     val r: Reader = meter

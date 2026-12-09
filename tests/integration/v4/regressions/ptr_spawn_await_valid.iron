@@ -8,7 +8,7 @@ object P {
 }
 func main() {
     val x = P(9)
-    val p = &x
+    val p: *P = x
     val h = spawn("t") {
         return p.hp
     }

@@ -16,11 +16,11 @@ object V {
     }
 }
 
-func down(n: Int, v: *var V, set: Bool) -> Int {
+func down(n: Int, var v: V, set: Bool) -> Int {
     val x = P(n + 100)
     if n == 0 {
         if set {
-            v.p = &x
+            v.p = x
         } else {
             val q = v.p
             if q != null {
@@ -34,6 +34,6 @@ func down(n: Int, v: *var V, set: Bool) -> Int {
 
 func main() {
     var v = V()
-    println("{down(1500, &v, true)}")
-    down(1500, &v, false)
+    println("{down(1500, v, true)}")
+    down(1500, v, false)
 }

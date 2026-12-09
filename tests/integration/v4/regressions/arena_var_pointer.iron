@@ -20,7 +20,7 @@ func main() {
     val q = heap(in: a) Pt(3, 3)
     println("q {q.x}")
     a.restore(mark)
-    val ptr: *Pt = &p
+    val ptr: *Pt = p
     println("after restore {p.x} {ptr.x} {ptr.y}")
     val r = heap(in: a) Pt(7, 8)
     println("new {r.x} {p.y}")

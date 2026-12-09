@@ -12,7 +12,7 @@ object H {
         self.r = shared N(5)
     }
 }
-func touch(var x: Int, h: *var H) {
+func touch(var x: Int, var h: H) {
     h.r = shared N(100)
     x += 1
     println("{x}")
@@ -20,6 +20,6 @@ func touch(var x: Int, h: *var H) {
 func main() {
     var h = H()
     val keep = h.r
-    touch(h.r.v, &h)
+    touch(h.r.v, h)
     println("{keep.v}")
 }

@@ -5,7 +5,7 @@ object P {
         self.hp = hp
     }
     func view() -> V {
-        return V(&self.hp)
+        return V(self.hp)
     }
 }
 

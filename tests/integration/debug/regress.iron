@@ -120,7 +120,7 @@ func stepping() {
     println("x {x}")
 }
 
-func bump(wk: *var Counter) -> Int {
+func bump(var wk: Counter) -> Int {
     wk.n = wk.n + 1
     return wk.n -- @pointer
 }
@@ -129,7 +129,7 @@ func bump(wk: *var Counter) -> Int {
 -- native handles (nothing listens on port 9: no server is needed).
 func services() {
     var ctr = Counter(3)
-    val bumped = bump(&ctr)
+    val bumped = bump(ctr)
     val lk = Mutex(5)
     val hc = HttpClient.open("http://127.0.0.1:9", "", false, 4, 0)
     var conn = Mysql.connect_url("mysql://root@127.0.0.1:9/db")

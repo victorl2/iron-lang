@@ -283,7 +283,7 @@ nested IRON and 3 and 7
 +    -    *    /    %    ==   !=   <    >    <=   >=
 and  or   not  &    |    ^    ~    <<   >>   is
 =    +=   -=   *=   /=   &=   |=   ^=   <<=  >>=
-.    ..   ,    :    ;    ->   ?    @    &(address-of)
+.    ..   ,    :    ;    ->   ?    @
 (    )    [    ]    {    }
 ```
 
@@ -577,19 +577,16 @@ changes is where the bytes are:
 
 - `ps[i].x` reads or writes one value of the `x` column and touches no
   other field, so a loop over one or two fields of a long list reads
-  contiguous memory and can be vectorized. `&ps[i].x` passed to a pointer
+  contiguous memory and can be vectorized. `ps[i].x` passed to a pointer
   parameter points into the column.
 - A whole element (`ps[i]`, `for p in ps`, `pop`, `remove`) is gathered
   from the columns into a value; `push`, `insert` and `ps[i] = v` scatter
   one. `insert` and `remove` move the tail of every column.
-- A whole element has no address. A method called on `ps[i]`, `&ps[i]`
-  passed to a pointer parameter and `ps[i]` passed to a `var` parameter
-  lend a gathered copy for the duration of the call; when the call
-  returns, what it may have changed is stored back (for a method, the
-  fields its body can write; nothing for a `readonly` method or a `*T`
-  parameter). During such a call the element read again through the list
-  itself still has its value from before the call. The pointer rules of
-  section 6.4 are those of the default layout: the pointer lives for the
+- When a method, pointer parameter, or `var` parameter borrows a whole
+  element, field access refers directly to the corresponding column.
+  A whole-value read gathers the current fields and assignment updates all
+  columns immediately. Other references to the same row observe those writes.
+  The lifetime rules are the same as for the default layout. The pointer lives for the
   call (a copy the callee keeps is stale afterwards), the list is pinned
   while the call runs, and the address cannot be kept (`E0330`).
 - The layout belongs to the list value and is chosen where the list is
@@ -787,9 +784,9 @@ These types are part of the memory model and are described in section 6:
 
 | Type | Meaning |
 |---|---|
-| `*T`, `*var T` | a checked pointer to a `T` (writable through `*var T`) |
+| `*T` | a read-only checked pointer to a `T` |
 | `?*T` | a nullable checked pointer |
-| `*unchecked T`, `*var unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
+| `*unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
 | `shared T` | a strong reference-counted handle to a shared `T` |
 | `weak T`, `weak T?` | a weak handle that does not keep the `T` alive |
 | `shared [T]` | a shared, reference-counted list |
@@ -978,7 +975,7 @@ Binary operators are left associative. From lowest to highest precedence:
 | 9 | `<<` `>>` |
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
-| 12 | unary `-` `not` `~` `&` `heap` `shared` `weak` `comptime` `await` |
+| 12 | unary `-` `not` `~` `heap` `shared` `weak` `comptime` `await` |
 | 13 | postfix `.name` `[i]` `[a..b]` `(args)` |
 
 `is` binds loosest of all: `not s is Circle` parses as `(not s) is Circle`
@@ -1608,21 +1605,19 @@ func name[T, U](p1: T1, var p2: T2) -> R { body }
 ```
 
 Parameters are `val` by default: a parameter cannot be reassigned or
-mutated (`E0266`, `E0234`). A parameter declared `var` is a copy that the
-body may assign to and mutate; when the function returns, the final value
-is written back to the caller's `var` binding, so `var` parameters behave
-like in-out arguments; the same holds for a `var` parameter of a method or
-an `init`. The argument is a local, captured or module-level `var`
-binding, or a mutable field or list element of one (`E0267` for anything
-read-only). The original place stays where it is for the call and
-receives the final value: the list it is in is
-pinned and the heap, arena or pointed-to value it is in is kept alive, so
-changing that list, or freeing or resetting that value, aborts while the
+mutated (`E0266`, `E0234`). A function, method or initializer that declares
+`var p: T` receives the caller's place by reference. Every write through
+`p` is immediately visible through other references to that place. A closure
+or task that outlives the call cannot capture the parameter.
+The argument must be a local, captured or module-level `var` binding,
+or a mutable field or element of one (E0267). Its storage stays alive
+for the call. The compiler pins an enclosing list or allocation, so
+changing that list, or freeing or resetting that allocation, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
 list parameter lets the body grow or shrink the caller's list. An object
 parameter is lent for the call; it is not copied and its `copy` or `drop`
 block does not run in the callee. A `nocopy` parameter borrows the caller's storage
-(6.7). A `var` parameter still writes back to its mutable argument. The result type follows
+(6.7). The result type follows
 `->`; omit it for a function that
 returns nothing. Argument count and types must match exactly (`E0216`,
 `E0217`). Functions cannot be overloaded (`E0201`) and there are no default
@@ -2290,7 +2285,7 @@ value, dereferencing a stale checked pointer.
 A binding initialized with a plain expression holds its value directly.
 Objects are copied on assignment and when stored in lists or fields; each
 copy is destroyed independently. Passing an object to an ordinary parameter
-lends it for the call, while a `var` parameter writes back to its original
+lends it for the call, while a `var` parameter can change the original
 place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
@@ -2483,39 +2478,34 @@ drop Alice
 
 ### 6.4 Checked pointers
 
-`&x` takes the address of a binding, field or fixed array element and
-yields a checked pointer: `*T` when `x` is a `val` and `*var T` when `x`
-is a `var`. `?*T` is a nullable pointer that may hold `null`. Fields are
-read and, through `*var T`, written with `p.field`, and methods are called
-with `p.m()`, also a `String` or number method on a pointer to one and a
-method of an interface value through a pointer to it; a
-pointer to a primitive prints its pointee when interpolated into a string,
-but there is no prefix `*` operator, so it cannot be assigned through. A
-pointer to a list, a fixed array, a `Map` or a `Set` can be stored and
-passed on, but the collection's methods, indexing and iteration are not
-available through it (`E0220`, `E0202`): reach the collection through a
-field of the value a pointer refers to (`p.items.push(x)`) or pass it to a
-`var` parameter. Inside a mutating method `self` may be passed to a
-pointer parameter, and `&self` is a pointer to the receiver.
-When a parameter expects `*T`, `*var T` or `?*T`, a binding, field
-(including one reached through a pointer), array or list element, or
-`self` of type `T` supplies its address automatically. A pointer argument
-passes through directly. The same lifetime and mutability checks apply as
-for an explicit address. A temporary has no address to lend, and a
-`*var T` requires a mutable place. A generic parameter written `*T`
-infers `T` from its argument.
+Where a checked pointer `*T` or `?*T` is expected, a place of type
+`T` supplies its address. This includes arguments and method receivers,
+typed bindings, field and list stores, and return values. A place may be
+a binding, `self`, a field (including one reached through a pointer), or
+an array element. Growable list elements can only be lent for one call.
+An expression already of the expected pointer type supplies the pointer
+it holds. A binding without an annotation follows ordinary value semantics.
+
+Checked pointers are read-only. Read fields with `p.field` and call
+readonly methods with `p.m()`. Interpolating a pointer to a primitive
+prints its pointee. A pointer to a collection can be stored and passed
+on. To mutate an object during a call, use a `var` parameter. To share
+mutable access across calls or store it in a field or list, use `shared T`.
+A nullable pointer may hold `null`. A generic pointer parameter infers
+its pointee type from its argument.
 
 **Lifetimes.** Every pointer refers to storage with a lifetime, and every
-dereference (a field read or write, a method called through the pointer,
-a value read out of it, `&p.field`) checks that the storage is still
-alive, whatever produced the pointer: an `&` in the same function, a
+dereference (a field read, a method called through the pointer,
+a value read out of it, `p.field`) checks that the storage is still
+alive, whatever produced the pointer: a typed binding in the same function, a
 parameter, a field, a list element, a call result, a capture. A
 dereference of dead storage aborts the program with a message naming the
 kind of storage:
 
 | The pointer was taken from | It stays valid while | Message after that |
 |---|---|---|
-| a local (`val`, `var`, a parameter, a pattern binding) | the local has not been destroyed: its block has not ended, see below | `dangling stack pointer to frame` |
+| a local (`val`, `var`, a value parameter, a pattern binding) | the local has not been destroyed: its block has not ended, see below | `dangling stack pointer to frame` |
+| a `var` parameter or its field | the caller’s place is live | as for the caller’s place |
 | a `var` that a closure captured (section 3.7) | the variable's cell exists: the declaring block has not ended, or a closure that captured it is alive | `stale pointer dereference` |
 | a global | always | |
 | a `heap` value or a field of one | the value has not been freed | `stale pointer dereference` |
@@ -2523,7 +2513,7 @@ kind of storage:
 | a field of a `shared` object | some strong handle to the object exists | `stale pointer dereference` |
 | a field of `self` in a method | the receiver is valid (the rules above, for the value the method was called on) | as for the receiver |
 | a list element (only as a call argument, below) | the call has not returned | `stale pointer dereference` |
-| through another pointer (`&p.field`) | `p`'s storage is valid | as for `p` |
+| through another pointer (`p.field`) | `p`'s storage is valid | as for `p` |
 
 The block of a local is its innermost `{ ... }`: a function body, the body
 of an `if` or `else`, a loop body (each iteration has its own locals), a
@@ -2549,7 +2539,7 @@ type, the `cause` (one of the messages above) and the site.
 The variable of a `for` loop is a local of the iteration. A `var` narrowed
 from `T?` by a null check, or to one implementor of an interface by `is`,
 holds a value that the next assignment destroys or replaces: its address
-(explicit, or taken automatically for a `*T` parameter) can only be a call
+can only be a call
 argument (`E0270` otherwise), the pointer lives for that call, and so does
 a pointer a method called on the narrowed `var` takes from `self`. A `var`
 that is never assigned again and a narrowed `val` have no such limit.
@@ -2559,8 +2549,8 @@ it taken in the lambda ends when the lambda returns. A captured `var` is
 the variable itself (the table above).
 
 **List elements.** The address of an element of a growable list, or of
-anything stored inside one (`&xs[i]`, `&xs[i].field`,
-`&xs[i].inner.field`, `&xs[i].fixed[0]`), is only allowed directly as a
+anything stored inside one (`xs[i]`, `xs[i].field`,
+`xs[i].inner.field`, `xs[i].fixed[0]`), is only allowed directly as a
 call argument (`E0330`), in either list layout (section 2.3), and so is
 passing an element to a `*T` parameter. The pointer lives for that call: a copy the
 callee keeps is stale once the call returns. While the call runs the list
@@ -2574,13 +2564,12 @@ the same way when it might change a list.
 a list or a global keeps the object alive until the method returns, even
 if the method drops the last other handle.
 
-**Compile-time rules.** Checked pointers support no arithmetic (`E0268`,
-`E0295`); `&` cannot be applied to a temporary or to a place inside one,
-such as `&make().field` (`E0270`); a pointer to a local cannot be returned
-directly (`E0271`; returning the address of a global or of a place reached
-through a pointer is fine); `&` on a `shared` handle is rejected (`E0296`;
-`&r.field` is allowed and checked as above); and `&list[i]` is restricted
-as described above (`E0330`). A checked pointer that is not `?*T` is never
+**Compile-time rules.** Pointer arithmetic is rejected (E0268, E0295).
+A temporary or a field inside a temporary lacks stable storage (E0270).
+Returning the address of a local would let it escape its frame (E0271).
+A shared handle cannot supply a checked pointer (E0296), though a field
+of its object can. Keeping the address of a growable list element would
+allow the list to invalidate it by reallocating (E0330). A checked pointer that is not `?*T` is never
 null: comparing it with `null` is a constant (`W0616`).
 
 **Limits.** A program can have 2^30 heap values, `shared` objects with a
@@ -2602,7 +2591,7 @@ func observe(p: *Player) -> Int {
     return p.hp
 }
 
-func heal(p: *var Player) {
+func heal(var p: Player) {
     p.hp += 10
 }
 
@@ -2612,9 +2601,9 @@ func maybe(p: ?*Player) -> Bool {
 
 func main() {
     var player = Player(80)
-    val view: *Player = &player
-    heal(&player)
-    println("{observe(player)} {view.hp} {maybe(&player)}")
+    val view: *Player = player
+    heal(player)
+    println("{observe(player)} {view.hp} {maybe(player)}")
 }
 ```
 
@@ -2632,8 +2621,8 @@ object Counter {
     init(n: Int) {
         self.n = n
     }
-    func handle() -> *var Int {
-        return &self.n
+    func handle() -> *Int {
+        return self.n
     }
 }
 
@@ -2655,14 +2644,14 @@ func main() {
     println("{h}")
 
     var xs = [10, 20, 30]
-    println(show(&xs[1]))
+    println(show(xs[1]))
     xs.push(40)
 
     var slot = Slot()
     val outer = 7
     {
         val inner = 8
-        slot.p = &outer
+        slot.p = outer
         println("inner {inner}")
     }
     val q = slot.p
@@ -2687,7 +2676,7 @@ object Res {
 
 func escape() -> *Res {
     val local = Res(1)
-    return &local
+    return local
 }
 
 func main() {
@@ -2701,14 +2690,14 @@ storage it points to is gone is `E0376`.
 
 ### 6.5 Unchecked pointers, `Box` and `RawPtr`
 
-`*unchecked T` and `*var unchecked T` are plain C pointers with no
-generation check; they exist for the FFI boundary and for `Box`. Iron code
+`*unchecked T` is a writable C pointer with no
+generation check; it exists for the FFI boundary and for `Box`. Iron code
 obtains them from `Box[T]`: `Box(value)` moves a value into an owned
 heap cell (`Box` is `nocopy`), `b.unwrap()` returns a
-`*var unchecked T` to the contents, `b.is_null()` tests the cell,
+`*unchecked T` to the contents, `b.is_null()` tests the cell,
 `b.free()` releases it, and `Box.null()` is an empty cell. Fields are
 accessed through the pointer with `.` as usual. Checked and unchecked
-pointers are distinct types (`E0289`, `E0294`) and `&` never produces an
+pointers are distinct types (`E0289`, `E0294`) and implicit addressing never produces an
 unchecked pointer. `RawPtr.of(x)` produces a type-erased `RawPtr` and
 `Ptr.cast[T](raw)` turns it back into a `*unchecked T`.
 
@@ -2728,7 +2717,7 @@ object Config {
 
 func main() {
     val boxed = Box(Config(640, "Iron App"))
-    val cfg: *var unchecked Config = boxed.unwrap()
+    val cfg: *unchecked Config = boxed.unwrap()
     cfg.width = 800
     println("{cfg.width} {cfg.title} {boxed.is_null()}")
     boxed.free()
@@ -3166,7 +3155,8 @@ a result, a field or an element whose type holds `*unchecked T` or
 `RawPtr`, or a call that yields one such as `Box.unwrap()`, `RawPtr.of(x)`
 or `Ptr.cast[T](raw)` (section 6.5). It may not call an `extern func`
 (section 5.8) or use one as a value either (`E0374`). The checker cannot
-follow such memory, so it has to stay in functions it does not check.
+follow such memory. Reading or writing through an unchecked pointer belongs in
+a function marked `//iron:noborrow`.
 
 <!-- doctest-expect-error: E0374 -->
 ```iron
@@ -3287,7 +3277,7 @@ The same rule covers the other ways a binding is used up:
   user-defined method, including `len()`, can reorder a caller-owned list.
   A deferred await uses the index at block exit, including when a return,
   break or continue exits the block. Passing an integer index by value
-  preserves its position. A `var` parameter can write a new index back,
+  preserves its position. A `var` parameter can change the index,
   including from a closure.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the
@@ -3344,7 +3334,7 @@ func main() {
     var pointer: ?*Item = null
     {
         val inner = Item(5)
-        pointer = &inner
+        pointer = inner
     }
     if pointer != null {
         println("{pointer.value}")
@@ -3364,7 +3354,7 @@ object Item {
 func main() {
     val item = Item(5)
     var pointer: ?*Item = null
-    pointer = &item
+    pointer = item
     if pointer != null {
         println("{pointer.value}")
     }
@@ -3386,7 +3376,7 @@ closure that shares the cell is a local of the `var`'s block or a lambda
 that ends with its call, so the cell ends with that block: a pointer to
 the `var` may not be used after the block, left in storage of the caller
 or returned. A `val` is captured by value. It stays
-an ordinary local, and `&x` inside the lambda is the address of the
+an ordinary local, and `x` inside the lambda is the address of the
 lambda's own copy, which is gone when the lambda returns: it may not be
 stored where it outlives that.
 
@@ -3422,7 +3412,7 @@ func read_twice(p: *P, f: func()) -> Int {
 func main() {
     val a = Arena(4096)
     val h = heap(in: a) P(3)
-    println("{read_twice(&h, func() { a.reset() })}")
+    println("{read_twice(h, func() { a.reset() })}")
 }
 ```
 
@@ -3451,7 +3441,7 @@ func main() {
     var slot = Slot()
     {
         val inner = P(8)
-        slot.set(&inner)
+        slot.set(inner)
     }
     val q = slot.p
     if q != null {
@@ -3462,17 +3452,17 @@ func main() {
 
 The message names the callee and the line of it that makes it so
 (`` `Slot.set` keeps `x` in `self`, slot.iron:11 ``). In the same way the
-result of `wrap(&local)` borrows from `local` when `wrap` may return what it
+result of `wrap(local)` borrows from `local` when `wrap` may return what it
 is given, and a function that resets the arena it is handed ends what was
 allocated in it. A function value that is a parameter is taken only to use
 what it is given; any other function value that is called (one read from a
 field, say) is assumed to return or keep it.
 
 What a call stores is added to what the destination held: after
-`pair.set_b(&inner)` and `pair.set_a(&outer)` the pair still borrows from
+`pair.set_b(inner)` and `pair.set_a(outer)` the pair still borrows from
 `inner`. A setter that provably replaces everything its receiver held is
 the exception, and a local it is called on borrows from the new argument
-alone, as after an assignment: `slot.set(&inner)` then `slot.set(&outer)`
+alone, as after an assignment: `slot.set(inner)` then `slot.set(outer)`
 leaves `slot` borrowing from `outer` only. The compiler finds this for a
 method that ends, on every path, by assigning a parameter to the only field
 of its object that can hold a pointer, without reading that field or using
@@ -3482,7 +3472,7 @@ any other shape, or one called through a pointer or a `shared` handle, adds.
 Storage of the caller outlives every local of the function, so a value
 that borrows from a local may not be left there either (`E0376`): in what a
 pointer parameter points to, or in `self`, whether the function stores it
-itself (`h.p = &x` with `h` a `*var Hub` parameter and `x` a local) or
+itself (`h.p = x` with `var h: Hub` a parameter and `x` a local) or
 calls a function that does. What a function does with a pointer it
 received as a parameter is its caller's to answer for.
 
@@ -3497,9 +3487,9 @@ only writes the field.
 **List elements.** The address of an element of a growable list is lent to
 one call (section 6.4). What that call leaves behind is stale as soon as it
 returns, so it is reported where it is next used: a value the callee kept
-the pointer in (`keep(&hub, &xs[0])`, then a read of `hub`), the call's own
-result (`val q = xs[0].handle()` where `handle` returns `&self.x`), and a
-result passed straight on to another call (`show(pass(&xs[0]))`). Keeping
+the pointer in (`keep(hub, xs[0])`, then a read of `hub`), the call's own
+result (`val q = xs[0].handle()` where `handle` returns `self.x`), and a
+result passed straight on to another call (`show(pass(xs[0]))`). Keeping
 such a pointer in storage of the caller, in a global or in a `shared` object
 is reported where it is stored. A function that does so in storage it was
 given says so in its summary (`stale(a)`, 6.9.9), so that a caller that is
@@ -3516,7 +3506,7 @@ and the function only ever reaches the handle to read or write inside the
 object, to call a method of the object, or to assign the field. Then
 assigning the field (`h.r = shared P(9)`), or the end of the local's block,
 frees the object, and whatever points into it is not used afterwards. A
-call that is given `&h` keeps this knowledge when it has nowhere to put a
+call that is given `h` keeps this knowledge when it has nowhere to put a
 second handle (it reads and writes no global, starts no task, and neither
 its result nor its other arguments can hold one); if it may assign the
 field, what points into the object is stale after the call, and an argument
@@ -3552,14 +3542,14 @@ object Hub {
 }
 
 //iron:borrow
-func fill_hub(h: *var Hub) {
+func fill_hub(var h: Hub) {
     val x = P(1)
-    h.p = &x
+    h.p = x
 }
 
 func main() {
     var hub = Hub()
-    fill_hub(&hub)
+    fill_hub(hub)
 }
 ```
 
@@ -3573,8 +3563,8 @@ Some places the checker cannot follow at all, because anything may read
 them at any later time: a global, and a `shared` object, reached through any
 handle or just being built. Such a place may not be given a value that
 borrows from a local (`E0378`): by assignment to it or to a field of it, by
-`push` to a list in it (`all.push(&x)`), by building the object (`shared
-Ref(&x)`), or by a call to a function whose summary says it keeps its
+`push` to a list in it (`all.push(x)`), by building the object (`shared
+Ref(x)`), or by a call to a function whose summary says it keeps its
 argument there (`escapes`, 6.9.9); the message then names the function and
 the line that stores it. A closure that holds such a pointer counts as the
 pointer does.
@@ -3590,7 +3580,7 @@ var saved: ?*P = null
 //iron:borrow
 func remember() {
     val x = P(1)
-    saved = &x
+    saved = x
 }
 
 func main() {
@@ -3611,7 +3601,7 @@ var saved: ?*P = null
 
 //iron:borrow
 func remember() {
-    saved = &origin
+    saved = origin
 }
 
 func main() {
@@ -3639,7 +3629,7 @@ outlives the local: the send is reported once, as `E0379`.
 
 A growable list is not added to, removed from or replaced while its
 elements are borrowed (`E0377`): while a `for` loop over it runs (section
-4.6), and while a call holds a pointer to one of its elements (`f(&xs[i])`,
+4.6), and while a call holds a pointer to one of its elements (`f(xs[i])`,
 an element passed to a `*T` or `var` parameter, a method called on an
 element; section 6.8). `push`, `pop`, `insert`, `remove`, `clear` and
 `take` change a list in this sense, and so does assigning to it or to the
@@ -3737,7 +3727,7 @@ borrowed; the message then says `may change`.
 A map or a set iterated by a `for` may not lose entries in the same way:
 `remove`, `clear`, `take` and replacing it are reported. `put` and `add`
 are not, since they change no entry when the key is present. And a pointer
-into the value a nullable `var` holds (`&opt.field`) is not used after
+into the value a nullable `var` holds (`opt.field`) is not used after
 `opt` was assigned `null` or another nullable value.
 
 The same holds when the pointer is made by a call. Under `if o != null`, a
@@ -3860,7 +3850,7 @@ func main() {
 A task may not write a global, and may not read a global that some
 function writes, unless the global is a lock, a channel or an atomic
 (`E0380`). Passing a global to a `var` parameter counts as a write
-because the call writes its final value back. A global only its
+because the callee can mutate its storage. A global only its
 initializer writes is free to read.
 
 A call from a task counts as what the called function does. Its summary
@@ -4204,7 +4194,7 @@ body. It is not a proof about the program, for these reasons:
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list
     of it or stores an argument in it is followed, and so is a function
-    given `&global`.
+    given `global`.
 - **Some values count as safe.** In the thread rule a closure, an interface
   value and a value of a generic type count as safe to share.
 - **There is no "shared or mutable" rule.** Two pointers to the same
@@ -5232,7 +5222,7 @@ no argument carries the element type and no expected type gives it
 
 | Type | API |
 |---|---|
-| `Box[T]` (nocopy) | `Box(v)` or `Box[T](v) -> Box[T]`, `Box.null() -> Box[T]`, `b.unwrap() -> *var unchecked T`, `b.is_null() -> Bool`, `b.free()` |
+| `Box[T]` (nocopy) | `Box(v)` or `Box[T](v) -> Box[T]`, `Box.null() -> Box[T]`, `b.unwrap() -> *unchecked T`, `b.is_null() -> Bool`, `b.free()` |
 | `Arena` | `Arena(bytes)`, `Arena.threadsafe(bytes)`, `a.save() -> ArenaSave`, `a.restore(p: ArenaSave)`, `a.reset()`, `a.used() -> Int`, `a.capacity() -> Int` |
 | `RawPtr` | `RawPtr.of(x) -> RawPtr`, `Ptr.cast[T](raw) -> *unchecked T` |
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
@@ -5812,7 +5802,7 @@ codes cited in this manual:
 | E0253, E0254, E0255 | patch adds a field; patch target not found; patch redefines a method |
 | E0256, E0257 | `init` in an interface; tier mismatch with the interface |
 | E0262, E0264, E0265 | inline field default; `var` fields without an `init`; assigning a `val` field after its init |
-| E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; `&` on a `shared` |
+| E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; address of a `shared` handle |
 | E0273, E0274, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
@@ -5988,7 +5978,7 @@ assign_op      ::= '=' | '+=' | '-=' | '*=' | '/=' | '<<=' | '>>=' | '&=' | '|='
 expr           ::= unary { binary_op unary | 'is' IDENT }
 binary_op      ::= 'or' | 'and' | '|' | '^' | '&' | '==' | '!=' | '<' | '>' | '<=' | '>='
                  | '<<' | '>>' | '+' | '-' | '*' | '/' | '%'
-unary          ::= '-' unary | 'not' unary | '~' unary | '&' unary
+unary          ::= '-' unary | 'not' unary | '~' unary
                  | 'heap' [ heap_opts ] unary | 'shared' unary | 'weak' ( 'null' | unary )
                  | 'comptime' unary | 'await' unary | postfix
 heap_opts      ::= '(' heap_opt { ',' heap_opt } ')'
@@ -6019,7 +6009,7 @@ type           ::= 'weak' type
                  | reflected_type
                  | named_type
 reflected_type ::= IDENT '.' 'type'
-ptr_type       ::= '*' [ 'var' ] [ 'unchecked' ] type
+ptr_type       ::= '*' [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type

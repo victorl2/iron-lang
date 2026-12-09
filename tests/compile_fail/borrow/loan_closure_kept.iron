@@ -8,7 +8,7 @@ func main() {
     var read: func() -> Int = func() -> Int { return 0 }
     {
         val x = P(5)
-        val p = &x
+        val p: *P = x
         read = func() -> Int { return p.hp }
     }
     println("{read()}")

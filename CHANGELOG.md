@@ -167,8 +167,8 @@ This file is generated from those release notes automatically on each publish.
   `-> Self` in interfaces; objects with both `init` and `copy`; `shared T?`;
   `[T; N]` literals; `shared [Iface]` literals typed by the annotation.
 - **Pointers:** heap and shared generations come from a process wide counter
-  (a stale pointer stayed valid after address reuse); `&list[i]` on a
-  growable list is E0330 unless a direct call argument; checked scalar
+  (a stale pointer stayed valid after address reuse); taking the address of
+  a growable list element outside a direct call argument gives E0330; checked scalar
   pointers print their pointee; `Ptr.offset` / `Ptr.diff` compile.
 - **Diagnostics:** duplicate integer match arms (E0226), refutable nested
   patterns (E0332), list extension methods with a body (E0331), a field of
@@ -236,8 +236,7 @@ This file is generated from those release notes automatically on each publish.
 - **W0613 no longer suggests `val` for bindings `val` rejects:** the
   "var binding never reassigned; declare as 'val'" warning (and W0614 for
   parameters) now stays quiet when the binding is used through a mutating
-  method call, a field write, a `var` / `*var` argument, or `&` producing
-  `*var T`. Following the old suggestion failed with E0235, E0234, or
+  method call, a field write, a `var` argument. Following the old suggestion failed with E0235, E0234, or
   E0267.
 - **`val xs: [T] = []` compiles:** an annotated `val` now passes its type
   to an empty list literal, as `var` already did, instead of failing E0229.
@@ -273,19 +272,16 @@ This file is generated from those release notes automatically on each publish.
   on a `var` shared / heap binding mutates the caller's object, matching what a
   direct field assignment on the same binding already did. The receiver was
   previously copied into a temporary before the call, so the mutation landed
-  in dead storage (the var-param write-back then carried the stale entry
-  value, and lambdas mutated a copy of `*env->x`); shared / heap receivers were
-  passed as `&ptr`, handing the callee a pointer to the pointer variable.
+  in dead storage and the caller retained the stale value. Shared / heap
+  receivers incorrectly handed the callee a pointer to the pointer variable.
   The same fix covers a field reached through `self` (`self.ball.move()`),
   which used to mutate a temporary copy of the field.
 - **Interfaces: `var` bindings mutate in place:** a `var` binding of
   interface type now behaves like a `var` binding of the concrete type.
   Mutating interface methods dispatch through a pointer to the binding's
-  storage (local, field, lambda capture), and `var <Interface>` parameters
-  follow the copy-in / write-back contract of every other `var` parameter,
-  wrapping a concrete source at the call site and writing its payload back
-  on return (a callee that rebinds the parameter to another implementor
-  panics at the call site). Objects with interface-typed fields, method
+  storage (local, field, lambda capture). A function can accept a concrete
+  binding through a `var` parameter of interface type and change its fields.
+  Rebinding it to another implementor causes a panic. Objects with interface-typed fields, method
   calls on interface-typed fields, and passing a concrete object to a
   user function's interface parameter now compile correctly.
 - **Interface default bodies:** an interface method with a body is
@@ -332,7 +328,7 @@ This file is generated from those release notes automatically on each publish.
 
 > Tagged from `main` at SHA `982f6c04`. Acceptance corpus pass-rate at milestone close: see [Acceptance corpus pass-rate](#acceptance-corpus-pass-rate) below (measured on silvaserver, `iron-lsp-build:latest` 8 GB podman). Full reproducer in `docs/dev/PHASE-36-CLOSEOUT.md`.
 
-Iron v4 is a ground-up rework of the language's memory model. The compiler now distinguishes binding tiers (`val` / `var`), parameter modifiers, reference-counted lifetimes (`shared` / `weak`), arena allocation, checked pointer types (`*T` / `*var T`), and resource discipline (`drop` / `copy` / `nocopy`) at the type level. The LSP, the three editor extensions, and the stdlib have been adapted to the new surface. This is an **alpha** release; the surface may change before GA.
+Iron v4 is a ground-up rework of the language's memory model. The compiler now distinguishes binding tiers (`val` / `var`), parameter modifiers, reference-counted lifetimes (`shared` / `weak`), arena allocation, checked pointer types (`*T`), and resource discipline (`drop` / `copy` / `nocopy`) at the type level. The LSP, the three editor extensions, and the stdlib have been adapted to the new surface. This is an **alpha** release; the surface may change before GA.
 
 ### What's new
 
@@ -346,7 +342,7 @@ The §12 memory-model overhaul shipped in 17 sequential phases (17–33), follow
 #### Pointers and policies (Phases 19–21, 25–28)
 
 - **Generational pointers (Phase 19)** — every heap allocation carries a generation counter; use-after-free is caught at every dereference. Foundation for everything below.
-- **Checked pointer types `*T` / `*var T` (Phase 20)** — pointer mutability is part of the type. `*T` is a read-only checked pointer; `*var T` permits writes through the pointer.
+- **Checked pointers** provide a read-only view of a place. Mutation through a call uses a `var` parameter.
 - **`heap` policy + `free` (Phase 21)** — explicit `heap` allocation policy returns a fat pointer; the matched `free` releases it and invalidates outstanding pointers (caught at next dereference via the Phase 19 generation guard).
 - **`*unchecked T` + `Box[T]` (Phase 25)** — escape hatch for FFI and zero-overhead interop. `*unchecked T` skips the generation check; `Box[T]` is a checked single-owner heap box.
 - **`shared` policy (Phase 26)** — reference-counted shared ownership. Atomic refcount with a 24 B header (`refcount` + `drop_fn` + `weak_count`).
@@ -390,7 +386,7 @@ Breakdown by family (counts derived from REQUIREMENTS.md milestone-v3.0 section)
 | `VAL-NN`  |      6 | val/var binding discipline                         |
 | `PARM-NN` |      4 | Parameter modifiers                                |
 | `POL-NN`  |     11 | Closed-set lifecycle policies                      |
-| `PTR-NN`  |     15 | Checked pointer system (`*T`, `*var T`, `&`, etc.) |
+| `PTR-NN`  |     15 | Checked pointer system (`*T`, `?*T`) |
 | `SAFE-NN` |      6 | Generation tracking + runtime safety               |
 | `UNCK-NN` |      6 | `*unchecked T` + `Box[T]`                          |
 | `READ-NN` |      9 | `readonly` purity tightening                       |

@@ -18,7 +18,7 @@ func observe(s: *Sample) {
 
 func main() {
     val sample = Sample(7)
-    val ptr: *Sample = &sample
+    val ptr: *Sample = sample
     -- first deref before the spawn
     println("before: {ptr.value}")
     val t = spawn("observer") { observe(ptr) }

@@ -7,7 +7,7 @@ object P {
 //iron:borrow
 func held() -> *P {
     val p = P(8)
-    val m = Mutex(&p)
+    val m = Mutex[*P](p)
     val g = m.lock()
     val out: *P = g.get()
     return out

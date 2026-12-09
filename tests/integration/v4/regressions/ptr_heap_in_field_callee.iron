@@ -18,7 +18,7 @@ func rd(v: V) -> Int {
 
 func main() {
     var h = heap P(7)
-    val v = V(&h)
+    val v = V(h)
     println("live {rd(v)}")
     free h
     println("{rd(v)}")

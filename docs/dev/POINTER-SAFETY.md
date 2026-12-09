@@ -1,7 +1,7 @@
 # Pointer safety: invariants
 
 What the compiler and the runtime guarantee for checked pointers (`*T`,
-`*var T`, `?*T`; manual 6.4), and why each part of the implementation
+`*T`, `?*T`; manual 6.4), and why each part of the implementation
 keeps it. `POINTER-LAYOUT.md` and `POINTER-CHECK-ELISION.md` describe the
 older header-based checks and the elision pass in more detail; where they
 disagree with this file, this file is right.
@@ -63,7 +63,7 @@ pointer can be copied anywhere without losing its check.
 Consequence: "the table holds this gen" is equivalent to "the storage this
 pointer was taken from has not ended".
 
-## I3. `&place` takes the generation of the storage that holds the place
+## I3. An implicit address takes the generation of the storage that holds the place
 
 `emit_place_gen` / `emit_container_gen` (emit_c.c):
 
@@ -110,9 +110,9 @@ anything but a dereference, a comparison or a private local slot:
   parameter (of type `*T` or `?*T`) does not escape by the same rules
   (least fixpoint over the module), or whose parameter is not a pointer
   (the callee receives the pointee);
-- a pointer made from a place reached through it (`&p.f`, `&p.a[i]`) is
+- a pointer made from a place reached through it (`p.f`, `p.a[i]`) is
   followed like the pointer itself;
-- a pointer-receiver method that takes `&self...` called on the pointee or
+- a pointer-receiver method that takes the address of a field of `self` called on the pointee or
   on a place inside it (the method can keep a pointer with this
   generation anywhere).
 
@@ -141,7 +141,7 @@ only when one of these holds:
   that is not proven free of all of these. A pointer read from a field, a
   list element or a pointer variable is its own root, since what it holds
   can change between two reads.
-- **Own frame.** The pointer is `&x` computed in this function for a local
+- **Own frame.** The pointer is the address of `x` taken in this function for a local
   of the function's own scope (or of a scope that ends with it, I5) or a
   global. That storage outlives every instruction of the function.
 - **Hoisted.** A check of a loop-invariant root moves to the preheader of
@@ -171,12 +171,9 @@ A `layout: soa` list keeps a column per field in one block. The rules for
 element pointers are the same in both layouts, and the fixtures
 `ptr_list_aos_*` / `ptr_list_soa_*` run the same programs in each:
 
-- `&ps[i].x` as a call argument points into the list's buffer (the element
-  in the default layout, the column block in soa); `&ps[i]` in soa points at
-  a gathered copy in the caller's frame that is stored back after the call.
-  Either way the pointer carries the generation of the pin made for the
-  call and is stale once the call returns, so a copy the callee keeps
-  never reads the buffer, or the frame, later.
+- A field passed to a pointer parameter points directly into its column.
+  A whole-row loan also accesses those columns in place. Both carry the
+  generation of the call's pin, so a retained pointer is stale after the call.
 - The pin is on the list's buffer (`items`: the element array or the column
   block). Growth past the capacity, `pop`, `remove`, `insert`, `clear` and
   the free of a pinned list panic in both layouts (the list methods of

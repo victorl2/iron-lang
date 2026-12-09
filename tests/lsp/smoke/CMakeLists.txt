@@ -308,7 +308,7 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         # UNCK-06 (E0295) publishDiagnostics regression-anchor smoke. NOT a
         # Wave 0 RED gate — by the time this test runs, Plans 25-01/02 have
         # already committed IRON_ERR_PTR_REGIME_MISMATCH=289,
-        # IRON_ERR_PTR_AMP_NOT_UNCHECKED=294, IRON_ERR_PTR_ARITH_CHECKED=295.
+        # IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED=294, IRON_ERR_PTR_ARITH_CHECKED=295.
         # Verifies CORE-22 facade flows new PTR + UNCK codes through
         # publishDiagnostics with zero LSP-side change.
         # Phase 34 LSP-06 leans on this assertion shape when wiring quickfix

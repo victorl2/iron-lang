@@ -95,11 +95,11 @@ grep -q 'E0379' out.txt || { tail -5 out.txt; fail "deep: no E0379"; }
 # ── 24 nested loops: the innermost body is not walked 2^24 times ──────────
 python3 - > "${WORK}/gen.iron" <<'PY'
 depth = 24
-print("func main() {\n    var safe = 1\n    var p: *Int = &safe\n    var k = 0")
+print("func main() {\n    var safe = 1\n    var p: *Int = safe\n    var k = 0")
 for i in range(depth):
     print("    " * (i + 1) + f"while k < {i + 1} {{")
 pad = "    " * (depth + 1)
-print(f"{pad}var t = 5\n{pad}p = &t\n{pad}k = k + 1")
+print(f"{pad}var t = 5\n{pad}p = t\n{pad}k = k + 1")
 for i in range(depth - 1, -1, -1):
     print("    " * (i + 1) + "}")
 print('    println("{p}")\n}')

@@ -13,13 +13,13 @@ object Holder { var xs: [P, layout: soa]
 }
 object Boxed[T] { val value: T }
 func observe(p: *P) -> Int { return p.x }
-func edit(p: *var P) { p.x += 10 }
+func edit(var p: P) { p.x += 10 }
 func field(p: *Int) -> String { return "{p}" }
 func length[T](xs: [T]) -> Int { return xs.len() }
 func main() {
     var ps: [P, layout: soa] = [P(1), P(2)]
-    println("{observe(&ps[0])} {field(&ps[1].x)}")
-    edit(&ps[0])
+    println("{observe(ps[0])} {field(ps[1].x)}")
+    edit(ps[0])
     ps.push(P(3))
     println("{ps[0].x} {ps[2].x} {length(ps)}")
     var h = Holder()

@@ -1,4 +1,4 @@
--- &make().field addresses a place inside a temporary that is destroyed at
+-- make().field addresses a place inside a temporary that is destroyed at
 -- the end of the statement (E0270); the pointer read the dead temporary.
 object P {
     val hp: Int
@@ -13,6 +13,6 @@ func make() -> P {
 }
 
 func main() {
-    val v = V(&make().hp)
+    val v = V(make().hp)
     println("{v.p}")
 }

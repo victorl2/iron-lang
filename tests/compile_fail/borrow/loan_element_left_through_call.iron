@@ -5,8 +5,8 @@ object P {
     init(x: Int) {
         self.x = x
     }
-    func handle() -> *var Int {
-        return &self.x
+    func handle() -> *Int {
+        return self.x
     }
 }
 
@@ -28,13 +28,13 @@ object Team {
     }
 }
 
-func relay(t: *var Team) {
+func relay(var t: Team) {
     t.choose()
 }
 
 //iron:borrow
 func main() {
     var t = Team()
-    relay(&t)
+    relay(t)
     t.show()
 }

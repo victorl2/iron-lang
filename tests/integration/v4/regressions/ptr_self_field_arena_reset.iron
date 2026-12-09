@@ -11,7 +11,7 @@ object Q {
         self.n = n
     }
     func view() -> V {
-        return V(&self.n)
+        return V(self.n)
     }
     func view2() -> V {
         return self.view()

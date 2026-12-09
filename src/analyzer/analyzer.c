@@ -27,19 +27,7 @@
 #include <stdio.h>
 #include <stdatomic.h>
 
-/* Phase 20 PTR-10 (Plan 20-02a): mark_takes_local_addr_pass — pure
- * syntactic AST walk that sets Iron_FuncDecl.takes_local_addr (and
- * Iron_MethodDecl.takes_local_addr) on every declaration whose body
- * contains either:
- *   (A) an explicit `&` unary expression rooted at a stack-local symbol,
- *   (B) an is_auto_address_target flag (set by typecheck.c during
- *       PTR-07 auto-address insertion) rooted at a stack-local.
- *
- * Plan 20-02b's emit_c.c reads this bit to inject the iron_stack_gen
- * prologue/epilogue around the function body. CONTEXT.md OQ-E lock:
- * per-function flag, not per-call-site; runtime TLS bump in 20-02b is
- * per-call. RESEARCH Pitfall 6 lock: PURE SYNTACTIC walk, NO transitive
- * analysis — whole-function pessimistic detection only. */
+/* Mark functions that need a generation counter for addressed stack storage. */
 typedef struct {
     bool found;
 } MarkLocalAddrCtx;
@@ -64,33 +52,12 @@ static bool mlaa_visit(Iron_Visitor *v, Iron_Node *n) {
     /* Case A: explicit & operator on a stack-local. */
     if (n->kind == IRON_NODE_UNARY) {
         Iron_UnaryExpr *ue = (Iron_UnaryExpr *)n;
-        if ((int)ue->op == (int)IRON_TOK_AMP) {
+        if ((int)ue->op == (int)IRON_OP_IMPLICIT_ADDRESS) {
             Iron_Symbol *root = iron_walk_to_root_binding(ue->operand);
             if (mlaa_sym_is_stack_local(root)) {
                 ctx->found = true;
                 return false;
             }
-        }
-    }
-
-    /* Case B: is_auto_address_target flag rooted at a stack-local. */
-    bool is_auto = false;
-    Iron_Node *root_node = NULL;
-    if (n->kind == IRON_NODE_IDENT) {
-        is_auto = ((Iron_Ident *)n)->is_auto_address_target;
-        root_node = n;
-    } else if (n->kind == IRON_NODE_FIELD_ACCESS) {
-        is_auto = ((Iron_FieldAccess *)n)->is_auto_address_target;
-        root_node = n;
-    } else if (n->kind == IRON_NODE_INDEX) {
-        is_auto = ((Iron_IndexExpr *)n)->is_auto_address_target;
-        root_node = n;
-    }
-    if (is_auto && root_node) {
-        Iron_Symbol *root = iron_walk_to_root_binding(root_node);
-        if (mlaa_sym_is_stack_local(root)) {
-            ctx->found = true;
-            return false;
         }
     }
 
@@ -290,12 +257,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
                                               Iron_AnalyzeResult result) {
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
-    /* Step 3a: Phase 20 PTR-10 (Plan 20-02a) — mark every function/method
-     * decl whose body contains `&local` (or auto-address-target rooted at
-     * a stack-local) with takes_local_addr=true. Plan 20-02b's emit_c.c
-     * reads this bit to inject iron_stack_gen prologue/epilogue around
-     * the body. Pure syntactic walk; no transitive analysis. Runs after
-     * typecheck so is_auto_address_target flags are populated. */
+    /* Mark functions that take the address of local storage after type checking. */
     mark_takes_local_addr_pass(program);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }

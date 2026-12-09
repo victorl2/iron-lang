@@ -17,7 +17,7 @@ object Hub {
 //iron:borrow
 func attach(h: shared Hub) {
     val x = P(1)
-    h.p = &x
+    h.p = x
 }
 
 func main() {

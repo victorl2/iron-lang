@@ -11,7 +11,7 @@ var saved: ?*P = null
 //iron:borrow
 func remember() {
     val x = P(1)
-    saved = &x
+    saved = x
 }
 
 func main() {

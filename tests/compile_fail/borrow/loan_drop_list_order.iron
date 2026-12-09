@@ -24,6 +24,6 @@ func main() {
     var gs: [Guard] = []
     gs.push(Guard())
     var c = Cnt(4)
-    gs[0].c = &c
+    gs[0].c = c
     println("end")
 }

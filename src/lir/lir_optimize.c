@@ -516,7 +516,7 @@ static bool lir_vid_is_global_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
     /* An over-aligned local (`//iron:align=N`) is storage with a stated
      * address property: keep it, and every access to it, real. */
     return in && in->kind == IRON_LIR_ALLOCA &&
-           (in->alloca.global_name != NULL || in->alloca.align != 0);
+           (in->alloca.global_name || in->alloca.reference_param || in->alloca.align != 0);
 }
 
 /* ── Stack-array optimization pre-pass (ARR-01) ─────────────────────────── */
@@ -1422,12 +1422,8 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                             hmdel(store_info, cap);
                     }
                 }
-                /* PARM-02 (callee side): a var param's entry copy-in store
-                 * (`store alloca, <var-param vid>`) must never be forwarded —
-                 * the vid names the `T *` pointer slot, not the value. Ban
-                 * the whole alloca: with the copy-in hidden it would look
-                 * single-store despite pre-assignment loads needing the
-                 * entry copy. */
+                /* A var parameter ID denotes a pointer. A store through its alias
+                 * invalidates value propagation for the entire slot. */
                 if (in->kind == IRON_LIR_STORE &&
                     lir_vid_is_var_param(fn, in->store.value)) {
                     if (store_info) hmdel(store_info, in->store.ptr);
@@ -1788,7 +1784,7 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
             if (in->kind == IRON_LIR_ALLOCA) {
                 /* A global slot aliases the module static, which any
                  * callee may write: it is escaped from the start. */
-                hmput(escaped, in->id, in->alloca.global_name != NULL ||
+                hmput(escaped, in->id, in->alloca.global_name || in->alloca.reference_param ||
                                        in->alloca.align != 0);
             }
         }
@@ -1995,7 +1991,7 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
                     /* Module-global slot (2026-07 remediation): a STORE
                      * through the slot IS the observable global write —
                      * never delete the slot or its stores. */
-                    if (in->alloca.global_name || in->alloca.align) continue;
+                    if (in->alloca.global_name || in->alloca.reference_param || in->alloca.align) continue;
                     if (hmgeti(loaded, in->id) < 0) {
                         hmput(dead_alloca, in->id, true);
                     }
@@ -2324,12 +2320,8 @@ static bool run_store_load_elim(IronLIR_Module *module) {
 
                 switch ((int)(in->kind)) {
                 case IRON_LIR_STORE:
-                    /* PARM-02: never forward a var param's entry copy-in
-                     * store — its value operand is the synthetic param vid,
-                     * which the by-ref ABI renders as a POINTER (`T *_vN`).
-                     * Forwarding would substitute the pointer where the
-                     * pointee value is required. Invalidate any prior
-                     * tracking for the slot instead. */
+                    /* The parameter ID denotes the caller’s address. Only its
+                     * pointee can be used as the loaded value. */
                     if (lir_vid_is_var_param(fn, in->store.value)) {
                         if (last_store) hmdel(last_store, in->store.ptr);
                         break;
@@ -2911,7 +2903,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 if (local >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
                 IronLIR_Instr *slot = fn->value_table[local];
                 if (!slot || slot->kind != IRON_LIR_ALLOCA ||
-                    slot->alloca.global_name || slot->alloca.is_boxed)
+                    slot->alloca.global_name || slot->alloca.reference_param || slot->alloca.is_boxed)
                     continue;
                 indexed_bvec_load = true;
             }
@@ -5008,7 +5000,7 @@ static bool gencheck_place_is_frame_local(IronLIR_Func *fn, IronLIR_ValueId v, i
     if (!d) return false;
     switch ((int)d->kind) {
     case IRON_LIR_ALLOCA: {
-        if (d->alloca.global_name) return true;
+        if (d->alloca.global_name || d->alloca.reference_param) return true;
         Iron_Type *at = d->alloca.alloc_type;
         if (!at || at->kind == IRON_TYPE_PTR || at->kind == IRON_TYPE_RC ||
             at->kind == IRON_TYPE_WEAK_RC) return false;
@@ -5650,7 +5642,7 @@ static bool t2_const(IronLIR_Func *fn, IronLIR_ValueId vid, int64_t *out) {
 /* `var` alloca used as a value (the variable's current value). */
 static bool t2_is_var(IronLIR_Func *fn, IronLIR_ValueId vid) {
     IronLIR_Instr *d = t2_def(fn, vid);
-    return d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name && !d->alloca.is_boxed;
+    return d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name && !d->alloca.reference_param && !d->alloca.is_boxed;
 }
 
 /* The induction variable starts at a nonnegative constant that cannot make
@@ -6916,7 +6908,7 @@ static IronLIR_ValueId scope_place_root(IronLIR_Func *fn, IronLIR_ValueId v, int
     if (!d) return IRON_LIR_VALUE_INVALID;
     switch ((int)d->kind) {
     case IRON_LIR_ALLOCA:
-        return d->alloca.global_name ? IRON_LIR_VALUE_INVALID : v;
+        return (d->alloca.global_name || d->alloca.reference_param) ? IRON_LIR_VALUE_INVALID : v;
     case IRON_LIR_LOAD: {
         IronLIR_Instr *a = (d->load.ptr < (IronLIR_ValueId)arrlen(fn->value_table))
                            ? fn->value_table[d->load.ptr] : NULL;
@@ -7196,7 +7188,7 @@ static IronLIR_Func *esc_callee(IronLIR_Module *module, IronLIR_Func *fn, IronLI
 static bool esc_private_slot(IronLIR_Func *fn, IronLIR_ValueId slot) {
     if (slot == IRON_LIR_VALUE_INVALID || slot >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
     IronLIR_Instr *a = fn->value_table[slot];
-    if (!a || a->kind != IRON_LIR_ALLOCA || a->alloca.global_name || a->alloca.is_boxed ||
+    if (!a || a->kind != IRON_LIR_ALLOCA || a->alloca.global_name || a->alloca.reference_param || a->alloca.is_boxed ||
         a->alloca.addr_taken)
         return false;
     if (fn->capture_count > 0 && alloca_is_capture_alias(fn, slot)) return false;
@@ -7531,6 +7523,16 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 if (in->kind == IRON_LIR_SCOPE_ENTER) any_scope = true;
+                if (in->kind == IRON_LIR_CALL && in->call.var_scopes) {
+                    for (int i = 0; i < in->call.arg_count; i++) {
+                        if (in->call.var_scopes[i] < 0) continue;
+                        int sid = scope_of_place(fn, in->call.args[i]);
+                        in->call.var_scopes[i] = sid;
+                        fn->has_addr_of = true;
+                        if (sid > 0) hmput(used, sid, true);
+                        else any_addr = true;
+                    }
+                }
                 if (in->kind == IRON_LIR_CALL && in->call.pass_self_gen) {
                     int rs = scope_of_place(fn, in->call.args[0]);
                     in->call.recv_scope = rs;

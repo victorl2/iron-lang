@@ -2,7 +2,7 @@
 diagnostics surface through publishDiagnostics.
 
 NOT a Wave 0 RED gate -- by the time this fixture runs, Plans 26-01/02/03 have
-already committed IRON_ERR_PTR_AMP_ON_RC=296 (POL-07), IRON_ERR_RC_BAD_POSITION=297
+already committed IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 (POL-07), IRON_ERR_RC_BAD_POSITION=297
 (POL-11 bad-position), and IRON_ERR_CLOSED_POLICY_KEYWORD=298 (POL-11 closed-set).
 This smoke test is a regression anchor verifying the CORE-22 facade still flows
 the new shared-policy diagnostic codes through publishDiagnostics, locking in the
@@ -10,7 +10,7 @@ the new shared-policy diagnostic codes through publishDiagnostics, locking in th
 
 Three scenarios:
 - POL-07 `&` on shared value: takes address of a shared-allocated binding, triggering
-  IRON_ERR_PTR_AMP_ON_RC=296. Confirms code 296 surfaces via publishDiagnostics
+  IRON_ERR_PTR_ADDRESS_OF_HANDLE=296. Confirms code 296 surfaces via publishDiagnostics
   with the hint substring "weak" (Phase 27 forward reference).
 - POL-11 `shared` in parameter declaration: uses `shared T` in a parameter position
   (not at allocation expression), triggering IRON_ERR_RC_BAD_POSITION=297.
@@ -40,7 +40,7 @@ from lsprotocol import types
 
 # POL-07 trigger: `&` on a shared value.
 # Takes the address of `p` where p: shared Point.
-# Triggers IRON_ERR_PTR_AMP_ON_RC=296 from src/analyzer/typecheck.c
+# Triggers IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 from src/analyzer/typecheck.c
 # IRON_NODE_UNARY-AMP arm with shared-value short-circuit.
 # Spec POL-07: shared values are non-addressable; use `weak T` (Phase 27)
 # for non-owning references.
@@ -51,7 +51,7 @@ _AMP_ON_RC_SOURCE = (
     "}\n"
     "func main() {\n"
     "    val p = shared Point(1, 2)\n"
-    "    val r = &p\n"
+    "    val r: *Point = p\n"
     "}\n"
 )
 
@@ -113,7 +113,7 @@ def _matches_code(diag_code, numeric_tail: str) -> bool:
 async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     """End-to-end POL-07 -> publishDiagnostics regression-anchor smoke.
 
-    Verifies IRON_ERR_PTR_AMP_ON_RC=296 surfaces through the CORE-22
+    Verifies IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 surfaces through the CORE-22
     facade. Locks the shared-AMP rejection at IRON_NODE_UNARY arm in
     typecheck.c (Spec POL-07: `&` on shared value is a compile error;
     diagnostic message names `weak` as the Phase 27 alternative).
@@ -139,12 +139,12 @@ async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     )
     matching = [d for d in diags if _matches_code(d.code, "296")]
     assert matching, (
-        f"expected diagnostic code 296 (IRON_ERR_PTR_AMP_ON_RC), "
+        f"expected diagnostic code 296 (IRON_ERR_PTR_ADDRESS_OF_HANDLE), "
         f"got {[d.code for d in diags]!r}"
     )
     messages = [d.message for d in matching]
     assert any(
-        "shared/weak" in m.lower()
+        "shared handle" in m.lower()
         for m in messages
     ), (
         f"expected substring 'shared/weak' in diag messages, "

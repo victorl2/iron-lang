@@ -8,7 +8,7 @@ func main() {
     val ch = Channel[*P](1)
     {
         val inner = P(8)
-        ch.send(&inner)
+        ch.send(inner)
     }
     val back: *P = ch.recv()
     println("{back.hp}")

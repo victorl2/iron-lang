@@ -1,6 +1,5 @@
--- #731: a field or an element holding a concrete object, given to a `var`
--- parameter of an interface type: wrapped into the interface for the call and
--- written back into the field or element afterwards, as a binding is.
+-- A concrete field or list element given to a var interface parameter
+-- is mutated in its original storage.
 interface Game {
     func tick()
     readonly func score() -> Int

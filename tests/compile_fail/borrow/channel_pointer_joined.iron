@@ -7,6 +7,6 @@ func main() {
         val p: *Item = ch.recv()
         return p.n + 1
     }
-    ch.send(&item)
+    ch.send(item)
     println("{await t}")
 }

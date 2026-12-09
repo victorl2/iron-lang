@@ -27,7 +27,6 @@ func touch(var x: Int) {
 }
 func main() {
     var o = P(5)
-    val p = &o
-    touch(p.hp)
+    touch(o.hp)
     println("{o.hp}")
 }

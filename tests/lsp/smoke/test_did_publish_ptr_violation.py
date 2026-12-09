@@ -11,7 +11,7 @@ diagnostics.
 
 Two scenarios:
 - PTR-11 pointer arithmetic: opens a buffer with
-  `func main() { val x = 1; val p: *Int = &x; val r = p + 1 }` and
+  `func main() { val x = 1; val p: *Int = x; val r = p + 1 }` and
   confirms the LSP server emits a Diagnostic carrying code 268
   (IRON_ERR_PTR_NO_ARITH) with the spec-locked message substring
   "no pointer arithmetic in checked regime".
@@ -42,7 +42,7 @@ from lsprotocol import types
 _PTR_11_SOURCE = (
     "func main() {\n"
     "    val x: Int = 1\n"
-    "    val p: *Int = &x\n"
+    "    val p: *Int = x\n"
     "    val r = p + 1\n"
     "}\n"
 )

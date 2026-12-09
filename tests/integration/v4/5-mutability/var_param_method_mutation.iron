@@ -1,9 +1,6 @@
 -- section: 5-mutability
 -- @req: PARM-02, MUT-07
--- extends-spec: a mutating method called on a `var` parameter writes through to the
--- caller's binding, exactly like a direct field assignment on that parameter does.
--- Regression: the receiver was copied into a temporary before the call, so the
--- write-back at return carried the stale entry value.
+-- A mutating method on a var parameter updates the caller’s binding.
 
 object Player {
     var hp: Int

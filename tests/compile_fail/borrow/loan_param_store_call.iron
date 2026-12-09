@@ -14,17 +14,17 @@ object Hub {
     }
 }
 
-func keep(h: *var Hub, p: ?*P) {
+func keep(var h: Hub, p: ?*P) {
     h.p = p
 }
 
 //iron:borrow
-func fill_hub(h: *var Hub) {
+func fill_hub(var h: Hub) {
     val x = P(1)
-    keep(h, &x)
+    keep(h, x)
 }
 
 func main() {
     var hub = Hub()
-    fill_hub(&hub)
+    fill_hub(hub)
 }

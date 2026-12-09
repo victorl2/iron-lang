@@ -11,7 +11,7 @@ func main() {
         val frame = Arena(4096)
         in frame {
             val p = heap Pt(1, 2)
-            last = &p
+            last = p
         }
     }
     if last != null {

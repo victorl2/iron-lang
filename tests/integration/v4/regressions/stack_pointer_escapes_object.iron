@@ -19,7 +19,7 @@ func wrap(p: *P) -> View {
 
 func make() -> View {
     val local = P(5)
-    return wrap(&local)
+    return wrap(local)
 }
 
 func main() {

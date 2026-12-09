@@ -1,0 +1,19 @@
+object Cell {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Payload {
+    var cell: Cell
+    init(n: Int) { self.cell = Cell(n) }
+}
+//iron:noborrow
+func changed(n: Int) -> Int {
+    val b = Box(Payload(n))
+    val p: *unchecked Payload = b.unwrap()
+    p.cell.n += 1
+    val result = p.cell.n
+    b.free()
+    return result
+}
+//iron:borrow
+func main() { println("{changed(8)}") }

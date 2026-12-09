@@ -16,6 +16,6 @@ object Big {
 
 func main() {
     val s = Small()
-    val p: *Small = &s
+    val p: *Small = s
     val q: *Big = Ptr.cast[Big](p)
 }

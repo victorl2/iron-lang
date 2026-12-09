@@ -10,11 +10,11 @@ object P {
 }
 func main() {
     val a = P(1)
-    var p: *P = &a
+    var p: *P = a
     var s = p.hp
     {
         val b = P(2)
-        p = &b
+        p = b
         s += p.hp
     }
     s += p.hp

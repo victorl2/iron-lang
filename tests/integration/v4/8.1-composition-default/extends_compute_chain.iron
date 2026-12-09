@@ -33,6 +33,6 @@ object Fighter {
 func main() {
     val a = Fighter(30, Armor(5))
     val b = Fighter(10, Armor(8))
-    val dmg = a.net_damage_against(&b)
+    val dmg = a.net_damage_against(b)
     println("damage: {dmg}")
 }

@@ -1,8 +1,7 @@
-"""Pointer programs (manual 6.2, 6.4, 6.5): checked pointers `*P` and
-`*var P` to bindings, object fields, list elements (as call arguments) and
-fixed array elements, pointers to Int, nullable `?*P`, the automatic `&`
+"""Pointer programs (manual 6.2, 6.4, 6.5): checked pointers `*P` to bindings, object fields, list elements (as call arguments) and
+fixed array elements, pointers to Int, nullable `?*P`, implicit addressing
 when a binding is passed to a pointer parameter, writes and mutating calls
-through `*var` pointers, `heap` values with `defer free` and pointers to
+through `var` parameters, `heap` values with `defer free` and pointers to
 them, and `Box` cells (`Box(v)`, `unwrap`, `is_null`, `free`, `Box.null()`)
 with unchecked pointers into them. Objects with a drop block print when a
 heap value or a box is released.
@@ -10,7 +9,7 @@ heap value or a box is released.
 Some programs free a heap value and then read it through a pointer (or
 free it twice): the manual defines that as a "stale pointer dereference"
 abort, which the model predicts with the output before it. Others carry
-one statement the manual rejects: `&` of a growable list element kept in a
+one statement the manual rejects: an address into a growable list kept in a
 binding (E0330), of a temporary (E0270), of an rc handle (E0296),
 returning a pointer to a local (E0271), a checked pointer bound to an
 unchecked one (E0289 / E0294), pointer arithmetic (E0268 / E0295), `free`
@@ -149,7 +148,7 @@ func rd(p: *P) -> Int {
     return p.get()
 }
 
-func wr(p: *var P, k: Int) {
+func wr(var p: P, k: Int) {
     p.hp += k
     p.bump(1)
 }
@@ -169,12 +168,12 @@ func rdd(p: *D) -> Int {
     return p.hp * 10 + p.tag
 }
 
-func wrd(p: *var D, k: Int) {
+func wrd(var p: D, k: Int) {
     p.hp += k
     p.bump(2)
 }
 
-func wru(p: *var unchecked D, k: Int) {
+func wru(p: *unchecked D, k: Int) {
     p.hp += k
 }
 '''
@@ -218,8 +217,6 @@ class PtrGen(Gen):
         w = [('newp', 4), ('newh', 1), ('newptr', 3), ('pcall', 4), ('pprint', 4),
              ('newheap', 1 if not ctx.in_defer else 0), ('newbox', 1 if not ctx.in_defer else 0),
              ('pint', 1), ('fixed', 1), ('list', 1), ('nullable', 1)]
-        if self.objs('*var P') or self.objs('*var D'):
-            w.append(('ptrwrite', 5))
         if self.objs('P', True) or self.objs('H', True):
             w.append(('objwrite', 3))
         return w
@@ -280,19 +277,19 @@ class PtrGen(Gen):
 
     # ------------------------------------------------------------ pointers
     def place(self, want_var):
-        """(source text of `&place`, getter, heap, decl depth) of an object
+        """(source text of `place`, getter, heap, decl depth) of an object
         P to point at; want_var: the place must be writable."""
         r = self.r
         cands = []
         for n, u in self.objs('P', True if want_var else None):
-            cands.append((f'&{n}', (lambda u: lambda m, f: f.look(u).v)(u), None,
+            cands.append((f'{n}', (lambda u: lambda m, f: f.look(u).v)(u), None,
                           self.depth[u], n))
         for n, u in self.objs('H', True):
-            cands.append((f'&{n}.inner', (lambda u: lambda m, f: f.look(u).v.f['inner'])(u),
+            cands.append((f'{n}.inner', (lambda u: lambda m, f: f.look(u).v.f['inner'])(u),
                           None, self.depth[u], n))
         for n, u in self.objs('[P; 2]', True if want_var else None):
             k = r.randint(0, 1)
-            cands.append((f'&{n}[{k}]', (lambda u, k: lambda m, f: f.look(u).v.items[k])(u, k),
+            cands.append((f'{n}[{k}]', (lambda u, k: lambda m, f: f.look(u).v.items[k])(u, k),
                           None, self.depth[u], n))
         if not cands:
             return None
@@ -306,34 +303,10 @@ class PtrGen(Gen):
             return self.s_newp(ctx, depth)
         text, get, heap, d, root = pl
         name = self.fresh('p')
-        typ = '*var P' if self.visible()[root][1] else '*P'
-        ann = '' if r.random() < 0.7 else f': {typ}'
-        if not want_var and r.random() < 0.3:
-            typ, ann = '*P', ': *P'       # a writable place seen read-only
-        uid = self.bind2(name, typ, False)
+        uid = self.bind2(name, '*P', False)
         self.depth[uid] = d
-        return [Do(f'val {name}{ann} = {text}',
+        return [Do(f'val {name}: *P = {text}',
                    lambda m, f, uid=uid: f.vars.__setitem__(uid, Cell(PtrV(lambda: get(m, f)))))]
-
-    def s_ptrwrite(self, ctx, depth):
-        r = self.r
-        cands = [(n, u, 'P') for n, u in self.objs('*var P')] + \
-                [(n, u, 'D') for n, u in self.objs('*var D')]
-        n, u, t = r.choice(cands)
-        e = self.iexpr(ctx)
-        c = r.random()
-        if c < 0.35:
-            return [Do(f'{n}.hp = {e.src()}',
-                       lambda m, f: f.look(u).v.deref().f.__setitem__('hp', e.ev(m, f)))]
-        if c < 0.6:
-            return [Do(f'{n}.bump({e.src()})',
-                       lambda m, f: _add(f.look(u).v.deref(), e.ev(m, f)))]
-        if c < 0.8:
-            return [Do(f'{n}.hp += {e.src()}',
-                       lambda m, f: _add(f.look(u).v.deref(), e.ev(m, f)))]
-        if t == 'P':
-            return [Do(f'wr({n}, {e.src()})', lambda m, f: _wr(f.look(u).v.deref(), e.ev(m, f)))]
-        return [Do(f'wrd({n}, {e.src()})', lambda m, f: _wrd(f.look(u).v.deref(), e.ev(m, f)))]
 
     def s_pcall(self, ctx, depth):
         """wr / rd / opt on a place, a pointer binding or a binding (the
@@ -346,33 +319,26 @@ class PtrGen(Gen):
             if pl is None:
                 return self.s_newp(ctx, depth)
             text, get, heap, d, root = pl
-            if r.random() < 0.3 and text.startswith('&') and '.' not in text and '[' not in text:
-                text = text[1:]       # automatic &
             ls = self.objs('[P]', True)
             if ls and r.random() < 0.3:
                 ln, lu = r.choice(ls)
                 k = r.randint(0, 1)
-                text = f'&{ln}[{k}]'
+                text = f'{ln}[{k}]'
                 get = (lambda lu, k: lambda m, f: f.look(lu).v.items[k])(lu, k)
             return [Do(f'wr({text}, {e.src()})', lambda m, f: _wr(get(m, f), e.ev(m, f)))]
         tag = self.next_tag()
         srcs = []
-        for n, u in self.objs('*P') + self.objs('*var P'):
+        for n, u in self.objs('*P'):
             srcs.append((n, (lambda u: lambda m, f: f.look(u).v.deref())(u)))
         pl = self.place(False)
         if pl:
             srcs.append((pl[0], (lambda g: lambda m, f: g(m, f))(pl[1])))
-            if '.' not in pl[0] and '[' not in pl[0]:
-                srcs.append((pl[0][1:], (lambda g: lambda m, f: g(m, f))(pl[1])))
         for n, u in self.objs('[P]'):
             k = r.randint(0, 1)
-            srcs.append((f'&{n}[{k}]', (lambda u, k: lambda m, f: f.look(u).v.items[k])(u, k)))
+            srcs.append((f'{n}[{k}]', (lambda u, k: lambda m, f: f.look(u).v.items[k])(u, k)))
         if not srcs:
             return self.s_newp(ctx, depth)
         s, g = r.choice(srcs)
-        if c >= 0.75 and not s.startswith('&') and s not in [n for n, u in
-                                                             self.objs('*P') + self.objs('*var P')]:
-            s = '&' + s       # the automatic & is for a `*T` parameter (manual 6.4)
         if c < 0.75:
             return [Do(f'println("{tag} {{rd({s})}}")',
                        lambda m, f: m.emit(f'{tag} {get_val(g(m, f))}'))]
@@ -384,8 +350,8 @@ class PtrGen(Gen):
         tag = self.next_tag()
         parts = []
         fns = []
-        for n, u in r.sample(self.objs('*P') + self.objs('*var P'),
-                             min(2, len(self.objs('*P') + self.objs('*var P')))):
+        for n, u in r.sample(self.objs('*P'),
+                             min(2, len(self.objs('*P')))):
             if r.random() < 0.5:
                 parts.append(f'{{{n}.hp}}')
                 fns.append((lambda u: lambda m, f: str(f.look(u).v.deref().f['hp']))(u))
@@ -401,7 +367,7 @@ class PtrGen(Gen):
         for n, u in self.objs('*Int')[:2]:
             parts.append(f'{{{n}}} {{showi({n})}}')
             fns.append((lambda u: lambda m, f: '%d <%d>' % ((f.look(u).v.deref(),) * 2))(u))
-        for n, u in self.objs('*var D') + self.objs('*D'):
+        for n, u in self.objs('*D'):
             parts.append(f'{{rdd({n})}}')
             fns.append((lambda u: lambda m, f: str(get_val(f.look(u).v.deref())))(u))
             break
@@ -422,7 +388,7 @@ class PtrGen(Gen):
         name = self.fresh('q')
         uid = self.bind2(name, '*Int', False)
         self.depth[uid] = self.depth.get(u, 0)
-        return [Do(f'val {name} = &{n}',
+        return [Do(f'val {name}: *Int = {n}',
                    lambda m, f: f.vars.__setitem__(uid, Cell(PtrV(lambda: f.look(u).v))))]
 
     def s_fixed(self, ctx, depth):
@@ -475,12 +441,12 @@ class PtrGen(Gen):
                                                                             'tag': t})))))]
         out.append(Defer(Do(f'free {name}', lambda m, f: _free(m, f.look(uid).v)), single=True))
         e = self.iexpr(ctx)
-        out.append(Do(f'wrd(&{name}, {e.src()})',
+        out.append(Do(f'wrd({name}, {e.src()})',
                       lambda m, f: _wrd(deref(f.look(uid).v), e.ev(m, f))))
         if r.random() < 0.7:
             pn = self.fresh('pd')
-            pu = self.bind2(pn, '*var D', False)
-            out.append(Do(f'val {pn} = &{name}',
+            pu = self.bind2(pn, '*D', False)
+            out.append(Do(f'val {pn}: *D = {name}',
                           lambda m, f: f.vars.__setitem__(
                               pu, Cell(PtrV(lambda: f.look(uid).v.obj, f.look(uid).v)))))
         return out
@@ -509,8 +475,8 @@ class PtrGen(Gen):
             f.drops.append(lambda m, b=b: _box_drop(m, b))
         out = [Do(f'val {name} = Box(D({hp.src()}, {t}))', make)]
         un = self.fresh('u')
-        uu = self.bind2(un, '*var unchecked D', False)
-        ann = ': *var unchecked D' if r.random() < 0.4 else ''
+        uu = self.bind2(un, '*unchecked D', False)
+        ann = ': *unchecked D' if r.random() < 0.4 else ''
         out.append(Do(f'val {un}{ann} = {name}.unwrap()',
                       lambda m, f: f.vars.__setitem__(uu, Cell(f.look(uid).v.obj))))
         tag = self.next_tag()
@@ -561,12 +527,12 @@ class PtrGen(Gen):
         hp, t = r.randint(1, 50), self.newtag()
         k = r.random()
         if k < 0.4:
-            text = [f'var {name} = heap D({hp}, {t})', f'val {pn} = &{name}', f'free {name}',
+            text = [f'var {name} = heap D({hp}, {t})', f'val {pn}: *D = {name}', f'free {name}',
                     f'println("{{{pn}.hp}}")']
         elif k < 0.7:
             text = [f'var {name} = heap D({hp}, {t})', f'free {name}', f'println("{{{name}.hp}}")']
         else:
-            text = [f'var {name} = heap D({hp}, {t})', f'val {pn} = &{name}', f'free {name}',
+            text = [f'var {name} = heap D({hp}, {t})', f'val {pn}: *D = {name}', f'free {name}',
                     f'println("{{rdd({pn})}}")']
 
         def run(m, f):
@@ -584,22 +550,22 @@ class PtrGen(Gen):
                       'rowrite', 'rowrite_opt'])
         x, y = self.fresh('bad'), self.fresh('bad')
         lines, codes, top = {
-            'listelem': ([f'var {x} = [P(1, 1), P(2, 2)]', f'val {y} = &{x}[0]',
+            'listelem': ([f'var {x} = [P(1, 1), P(2, 2)]', f'val {y}: *P = {x}[0]',
                           f'println("{{{y}.hp}}")'], {'E0330'}, []),
-            'temp': ([f'val {y} = &P(1, 2)', f'println("{{{y}.hp}}")'], {'E0270'}, []),
-            'rc': ([f'val {x} = shared P(1, 2)', f'val {y} = &{x}', f'println("{{{y}.hp}}")'],
+            'temp': ([f'val {y}: *P = P(1, 2)', f'println("{{{y}.hp}}")'], {'E0270'}, []),
+            'rc': ([f'val {x} = shared P(1, 2)', f'val {y}: *P = {x}', f'println("{{{y}.hp}}")'],
                    {'E0296'}, []),
             'escape': ([f'println("{{bad_escape().hp}}")'], {'E0271'},
                        ['func bad_escape() -> *P {', '    val local = P(1, 2)',
-                        '    return &local', '}', '']),
+                        '    return local', '}', '']),
             'unchecked': ([f'val {x} = Box(D(1, 99))', f'val {y}: *D = {x}.unwrap()',
                            f'println("{{{y}.hp}}")'], {'E0289', 'E0294'}, []),
-            'arith': ([f'var {x} = P(1, 2)', f'val {y} = &{x}', f'val z{y} = {y} + 1'],
+            'arith': ([f'var {x} = P(1, 2)', f'val {y}: *P = {x}', f'val z{y} = {y} + 1'],
                       {'E0268', 'E0295'}, []),
             'freestack': ([f'var {x} = P(1, 2)', f'free {x}'], {'E0212', 'E0274'}, []),
-            'rowrite': ([f'var {x} = P(1, 2)', f'var {y}: *P = &{x}', f'{y}.hp = 5'],
+            'rowrite': ([f'var {x} = P(1, 2)', f'var {y}: *P = {x}', f'{y}.hp = 5'],
                         {'E0234'}, []),
-            'rowrite_opt': ([f'val {x} = P(1, 2)', f'var {y}: ?*P = &{x}',
+            'rowrite_opt': ([f'val {x} = P(1, 2)', f'var {y}: ?*P = {x}',
                              f'if {y} != null {{', f'    {y}.hp = 5', '}'], {'E0234'}, []),
         }[k]
         pos = r.randint(0, len(self.mainblock.stmts))

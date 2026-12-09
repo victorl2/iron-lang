@@ -1,0 +1,35 @@
+object Node {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func address() -> *Self { return self }
+}
+object Branch {
+    var child: Node
+    init(child: Node) { self.child = child }
+    func leaf() -> *Node { return self.child }
+}
+object Link {
+    var parent: ?*Node
+    init() { self.parent = null }
+}
+func read(p: *Node) -> Int { return p.n }
+func mutate(var n: Node, view: *Node) -> Int {
+    n.n += 7
+    return view.n
+}
+func main() {
+    var b = Branch(Node(1))
+    val parent: *Branch = b
+    val p: *Node = parent.child
+    val existing: ?*Node = p
+    var link = Link()
+    link.parent = b.child
+    var ptrs: [*Node] = []
+    ptrs.push(b.child)
+    val leaf = b.leaf()
+    val addr = b.child.address()
+    var nodes: [Node; 2] = [Node(3), Node(4)]
+    println("{mutate(b.child, b.child)} {read(p)} {ptrs[0].n} {leaf.n} {addr.n} {read(nodes[1])}")
+    val link_parent = link.parent
+    if link_parent != null and existing != null { println("{link_parent.n} {existing.n}") }
+}

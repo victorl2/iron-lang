@@ -136,7 +136,7 @@ class Schema:
               f'    for c in xs {{ println(row{self.k}(c)) }}',
               '}',
               f'func peek{self.k}(p: *{t}) -> Int {{ return p.x + 1 }}',
-              f'func edit{self.k}(p: *var {t}, d: Int) {{',
+              f'func edit{self.k}(var p: {t}, d: Int) {{',
               '    p.x += d']
         if self.has('s'):
             o.append('    p.s = "e{d}%s"' % PAD)
@@ -400,10 +400,10 @@ class SoaGen(ProbeGen):
                 code.append(f'println("total {{{n}[{i}].total()}}")')
                 out.append(f'total {sc.total(xs[i])}')
             elif op == 'peek' and xs:
-                code.append(f'println("peek {{peek{k}(&{n}[{i}])}}")')
+                code.append(f'println("peek {{peek{k}({n}[{i}])}}")')
                 out.append(f'peek {xs[i]["x"] + 1}')
             elif op == 'edit' and xs:
-                code.append(f'edit{k}(&{n}[{i}], {v})')
+                code.append(f'edit{k}({n}[{i}], {v})')
                 xs[i]['x'] += v
                 if sc.has('s'):
                     xs[i]['s'] = f'e{v}{PAD}'
@@ -515,7 +515,7 @@ class SoaGen(ProbeGen):
         xs.append(sc.new(v))
         code.append(f'{h}.xs[{len(xs) - 1}].bump(3)')
         xs[-1]['x'] += 3
-        code.append(f'edit{sc.k}(&{h}.xs[0], 2)')
+        code.append(f'edit{sc.k}({h}.xs[0], 2)')
         xs[0]['x'] += 2
         if sc.has('s'):
             xs[0]['s'] = f'e2{PAD}'
@@ -598,7 +598,7 @@ class SoaGen(ProbeGen):
         elif kind == 'method':
             code.append(r.choice((f'ps[{bad}].bump(1)', f'println("{{ps[{bad}].total()}}")')))
         elif kind == 'ptr':
-            code.append(r.choice((f'println("{{peek{sc.k}(&ps[{bad}])}}")', f'edit{sc.k}(&ps[{bad}], 1)')))
+            code.append(r.choice((f'println("{{peek{sc.k}(ps[{bad}])}}")', f'edit{sc.k}(ps[{bad}], 1)')))
         elif kind == 'var':
             code.append(f'tweak{sc.k}(ps[{bad}], 1)')
         elif kind == 'remove':

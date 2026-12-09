@@ -50,9 +50,9 @@ func tick_combat(players: [Player], var enemies: [Enemy]) {
     for i in range(players.len()) {
         val player = players[i]
         for j in range(enemies.len()) {
-            val distance_sq = player.pos.distance_sq_to(&enemies[j].pos)
+            val distance_sq = player.pos.distance_sq_to(enemies[j].pos)
             if distance_sq < player.attack_range * player.attack_range {
-                val damage = player.compute_damage(&enemies[j])
+                val damage = player.compute_damage(enemies[j])
                 enemies[j].hp -= damage
             }
         }

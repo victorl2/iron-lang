@@ -2439,16 +2439,6 @@
     "type": "pointer_type",
     "named": true,
     "fields": {
-      "mutable": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "var",
-            "named": false
-          }
-        ]
-      },
       "nullable": {
         "multiple": false,
         "required": false,
@@ -2815,10 +2805,6 @@
         "multiple": false,
         "required": true,
         "types": [
-          {
-            "type": "&",
-            "named": false
-          },
           {
             "type": "-",
             "named": false

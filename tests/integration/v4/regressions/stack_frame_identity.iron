@@ -17,19 +17,19 @@ object View {
 
 var G = P(100)
 
-func own(p: *var P) -> Int {
+func own(var p: P) -> Int {
     var mine = P(1)
-    val q = &mine
+    val q: *P = mine
     p.hp += q.hp
     return q.hp
 }
 
-func depth(p: *var P, k: Int) -> Int {
+func depth(var p: P, k: Int) -> Int {
     if k == 0 {
         return p.hp
     }
     var local = P(k)
-    val q = &local
+    val q: *P = local
     return depth(p, k - 1) + q.hp
 }
 
@@ -39,19 +39,19 @@ func show(p: *Int) -> String {
 
 func global_view() -> View {
     var tmp = P(1)
-    val t = &tmp
-    return View(&G)
+    val t: *P = tmp
+    return View(G)
 }
 
 func main() {
     var a = P(2)
-    val p = &a
-    println("{own(p)} {p.hp} {depth(p, 4)} {p.hp}")
+    val p: *P = a
+    println("{own(a)} {p.hp} {depth(a, 4)} {p.hp}")
     val h = heap P(3)
     defer free h
-    println("{show(&h.hp)}")
+    println("{show(h.hp)}")
     val g = global_view()
     println("{g.p.hp}")
     val f = func() -> Int { return p.hp * 10 }
-    println("{f()} {own(p)} {f()}")
+    println("{f()} {own(a)} {f()}")
 }

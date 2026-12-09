@@ -3,7 +3,7 @@ object Point { var x: Int
 }
 func main() {
     var ps: [Point, layout: soa] = [Point(7)]
-    val p = &ps[0].x
+    val p: *Int = ps[0].x
     ps.push(Point(8))
     println("{p}")
 }

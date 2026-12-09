@@ -40,11 +40,11 @@ func total(xs: [Int]) -> Int {
     return n
 }
 
-func empty(s: *var Sack) {
+func empty(var s: Sack) {
     s.wipe()
 }
 
-func bump(var x: Int, s: *var Sack) {
+func bump(var x: Int, var s: Sack) {
     s.note(x)
     x += 1
 }
@@ -74,7 +74,7 @@ func main() {
     for x in s.ys {
         -- The same list of another object, and a list passed by value.
         t.wipe()
-        empty(&t)
+        empty(t)
         grow(s.xs)
         println("{x} {total(s.ys)}")
     }
@@ -88,7 +88,7 @@ func main() {
     }
     grow(xs)
     -- The callee changes another list of the object than the element's.
-    bump(s.xs[0], &s)
+    bump(s.xs[0], s)
     -- Two `shared` lists.
     val r: shared [Int] = shared [1, 2, 3]
     val other: shared [Int] = shared [4]

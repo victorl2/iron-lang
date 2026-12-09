@@ -1,21 +1,21 @@
 -- output: 3
 object Item { val n: Int }
 
-func checkpoint(a: *var Arena) {
+func checkpoint(var a: Arena) {
     val mark = a.save()
     a.restore(mark)
 }
 
-func rewind(a: *var Arena, mark: ArenaSave) { a.restore(mark) }
+func rewind(var a: Arena, mark: ArenaSave) { a.restore(mark) }
 func main() {
     var a = Arena(4096)
     var changed = a.save()
     val item = heap(in: a) Item(3)
-    val p: *Item = &item
+    val p: *Item = item
     changed = a.save()
-    rewind(&a, changed)
-    checkpoint(&a)
+    rewind(a, changed)
+    checkpoint(a)
     val newer = a.save()
-    rewind(&a, newer)
+    rewind(a, newer)
     println("{p.n}")
 }

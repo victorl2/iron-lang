@@ -143,13 +143,12 @@ Iron_Type *iron_type_make_weak_rc(Iron_Arena *a, Iron_Type *inner) {
  * pointer, no generation tracking) from *T (Iron_FatPtr 16B checked pointer).
  * All existing call sites for checked-regime pointers pass is_unchecked=false.
  * RESEARCH Pitfall 3: C compiler flags any missed call site immediately. */
-Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_var, bool is_unchecked) {
+Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_unchecked) {
     Iron_Type *t = ARENA_ALLOC(a, Iron_Type);
     if (!t) return NULL;
     memset(t, 0, sizeof(*t));
     t->kind             = IRON_TYPE_PTR;
     t->ptr.pointee      = pointee;
-    t->ptr.is_var       = is_var;
     t->ptr.is_unchecked = is_unchecked; /* Phase 25 PTR-02 (Plan 25-01) */
     return t;
 }
@@ -431,8 +430,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
          * MUST be included so `*T` and `*unchecked T` are NOT equal. Without
          * this, regime isolation in types_assignable would be silently broken. */
         case IRON_TYPE_PTR:
-            return a->ptr.is_var == b->ptr.is_var &&
-                   a->ptr.is_unchecked == b->ptr.is_unchecked &&
+            return a->ptr.is_unchecked == b->ptr.is_unchecked &&
                    iron_type_equals(a->ptr.pointee, b->ptr.pointee);
 
         case IRON_TYPE_SIMD:
@@ -577,17 +575,14 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             return buf;
         }
 
-        /* Phase 20 PTR-01 + Phase 25 PTR-02: render as `*T`, `*var T`,
-         * `*unchecked T`, or `*var unchecked T`. Composes with
-         * IRON_TYPE_NULLABLE outer wrap for `?*T` rendering. */
+        /* The enclosing nullable type supplies the optional prefix. */
         case IRON_TYPE_PTR: {
             const char *inner = type_spelling(t->ptr.pointee, a, abi);
-            /* "*var unchecked " + inner + '\0' = 17 + strlen(inner) */
+            /* Reserve space for the unchecked qualifier and the terminator. */
             size_t len = strlen(inner) + 20;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             if (!buf) return "<oom ptr>";
-            snprintf(buf, len, "*%s%s%s",
-                     t->ptr.is_var       ? "var "       : "",
+            snprintf(buf, len, "*%s%s",
                      t->ptr.is_unchecked ? "unchecked " : "",
                      inner);
             return buf;

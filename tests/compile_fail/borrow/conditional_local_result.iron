@@ -2,12 +2,12 @@ object Item { val n: Int }
 //iron:borrow
 func select_pointer(var out: ?*Item, stable: *Item, keep: Bool) {
     val temporary = Item(2)
-    if keep { out = stable } else { out = &temporary }
+    if keep { out = stable } else { out = temporary }
 }
 func main() {
     val stable = Item(8)
     var out: ?*Item = null
-    select_pointer(out, &stable, true)
+    select_pointer(out, stable, true)
     val p = out
     if p != null { println("{p.n}") }
 }

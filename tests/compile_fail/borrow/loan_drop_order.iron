@@ -23,5 +23,5 @@ object A {
 func main() {
     var a = A()
     val b = B("a string")
-    a.p = &b
+    a.p = b
 }

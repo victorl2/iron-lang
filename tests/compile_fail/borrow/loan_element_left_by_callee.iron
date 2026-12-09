@@ -6,8 +6,8 @@ object P {
     init(x: Int) {
         self.x = x
     }
-    func handle() -> *var Int {
-        return &self.x
+    func handle() -> *Int {
+        return self.x
     }
 }
 
@@ -20,14 +20,14 @@ object Team {
     }
 }
 
-func pick(t: *var Team) {
+func pick(var t: Team) {
     t.best = t.members[0].handle()
 }
 
 //iron:borrow
 func main() {
     var t = Team()
-    pick(&t)
+    pick(t)
     val q = t.best
     if q != null {
         println("{q}")
