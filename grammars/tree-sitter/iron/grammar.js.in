@@ -82,7 +82,7 @@ module.exports = grammar({
     [$._expression, $.type_identifier],
     [$._expression, $.generic_expression, $.type_identifier],
     [$.parameter, $.type_identifier],
-    [$._handle_type_arguments, $._type],
+    [$._handle_type_arguments, $._non_function_type],
     [$._expression, $.reflected_field_type],
     [$.type_identifier, $.reflected_field_type],
   ],
@@ -148,6 +148,7 @@ module.exports = grammar({
     // (`pub nocopy object`).
     object_declaration: $ => seq(
       optional($.visibility_modifier),
+      optional('threadsafe'),
       optional(field('marker', $.nocopy_modifier)),
       'object',
       field('name', $.identifier),
@@ -182,13 +183,14 @@ module.exports = grammar({
       optional($.visibility_modifier),
       field('qualifier', choice('val', 'var')),
       field('name', $.identifier),
-      optional(seq(':', field('type', $._type))),
+      optional(seq(':', choice(field('type', $._type), seq('threadsafe', field('type', $._non_function_type))))),
       optional(','),
     ),
 
     // interface Name { func sig() -> T  func other(p: T) }
     interface_declaration: $ => seq(
       optional($.visibility_modifier),
+      optional('threadsafe'),
       'interface',
       field('name', $.identifier),
       '{',
@@ -809,10 +811,11 @@ module.exports = grammar({
 
     // ── Types ──────────────────────────────────────────────────────────
 
-    _type: $ => choice(
+    _type: $ => choice($.function_type, $._non_function_type),
+
+    _non_function_type: $ => choice(
       $.array_type,
       $.bounded_vector_type,
-      $.function_type,
       $.tuple_type,
       $.pointer_type,
       $.rc_type,
@@ -903,7 +906,7 @@ module.exports = grammar({
 
     // func(T, U) -> R
     function_type: $ => prec.right(4, seq(
-      'func', optional(seq('(',
+      optional('threadsafe'), 'func', optional(seq('(',
         optional(seq($._type, repeat(seq(',', $._type)))),
       ')')),
       optional(seq('->', $._type)),

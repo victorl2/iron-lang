@@ -52,7 +52,7 @@
 //   13 UNARY           - ! ~ not  (right-associative, prefix)
 //   14 CALL            . [] ()    (left-associative, suffix/member/call)
 //
-// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
+// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
 // to the kw_table keywords at configure time; the _keyword rule below
 // still carries it so test_grammar_keyword_drift_tree_sitter remains
 // meaningful.
@@ -82,7 +82,7 @@ module.exports = grammar({
     [$._expression, $.type_identifier],
     [$._expression, $.generic_expression, $.type_identifier],
     [$.parameter, $.type_identifier],
-    [$._handle_type_arguments, $._type],
+    [$._handle_type_arguments, $._non_function_type],
     [$._expression, $.reflected_field_type],
     [$.type_identifier, $.reflected_field_type],
   ],
@@ -127,11 +127,11 @@ module.exports = grammar({
     ),
 
     // Keywords generated from src/lexer/lexer.c kw_table at configure time.
-    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
+    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
     // Present so test_grammar_keyword_drift_tree_sitter has a substitution
     // target even though the full grammar inlines keyword literals in
     // concrete rules.
-    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
+    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'threadsafe', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
 
     // ── Declarations ───────────────────────────────────────────────────
 
@@ -148,6 +148,7 @@ module.exports = grammar({
     // (`pub nocopy object`).
     object_declaration: $ => seq(
       optional($.visibility_modifier),
+      optional('threadsafe'),
       optional(field('marker', $.nocopy_modifier)),
       'object',
       field('name', $.identifier),
@@ -182,13 +183,14 @@ module.exports = grammar({
       optional($.visibility_modifier),
       field('qualifier', choice('val', 'var')),
       field('name', $.identifier),
-      optional(seq(':', field('type', $._type))),
+      optional(seq(':', choice(field('type', $._type), seq('threadsafe', field('type', $._non_function_type))))),
       optional(','),
     ),
 
     // interface Name { func sig() -> T  func other(p: T) }
     interface_declaration: $ => seq(
       optional($.visibility_modifier),
+      optional('threadsafe'),
       'interface',
       field('name', $.identifier),
       '{',
@@ -809,10 +811,11 @@ module.exports = grammar({
 
     // ── Types ──────────────────────────────────────────────────────────
 
-    _type: $ => choice(
+    _type: $ => choice($.function_type, $._non_function_type),
+
+    _non_function_type: $ => choice(
       $.array_type,
       $.bounded_vector_type,
-      $.function_type,
       $.tuple_type,
       $.pointer_type,
       $.rc_type,
@@ -903,7 +906,7 @@ module.exports = grammar({
 
     // func(T, U) -> R
     function_type: $ => prec.right(4, seq(
-      'func', optional(seq('(',
+      optional('threadsafe'), 'func', optional(seq('(',
         optional(seq($._type, repeat(seq(',', $._type)))),
       ')')),
       optional(seq('->', $._type)),
