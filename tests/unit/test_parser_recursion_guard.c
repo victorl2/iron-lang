@@ -144,10 +144,42 @@ void test_pathological_block_nesting_emits_depth_exceeded(void) {
     free(buf);
 }
 
+/* Nested type annotations go through the same ceiling: `[[[...Int...]]]`
+ * nested 2000 deep reports the depth error instead of overflowing the
+ * stack (found by the nightly parser fuzz run). */
+void test_pathological_type_nesting_emits_depth_exceeded(void) {
+    const int N = 2000;
+    size_t cap = (size_t)N * 2 + 256;
+    char *buf = (char *)malloc(cap);
+    TEST_ASSERT_NOT_NULL(buf);
+    size_t pos = 0;
+    int w = snprintf(buf + pos, cap - pos, "func f(x: ");
+    pos += (size_t)w;
+    for (int i = 0; i < N; i++) buf[pos++] = '[';
+    w = snprintf(buf + pos, cap - pos, "Int");
+    pos += (size_t)w;
+    for (int i = 0; i < N; i++) buf[pos++] = ']';
+    w = snprintf(buf + pos, cap - pos, ") {}\n");
+    pos += (size_t)w;
+    buf[pos] = '\0';
+
+    iron_analyze_buffer(buf, pos, "nested_type.iron", IRON_ANALYSIS_MODE_CLI,
+                        &arena, &diags, NULL, 0);
+
+    int saw = 0;
+    for (int i = 0; i < diags.count; i++) {
+        if (diags.items[i].code == IRON_ERR_PARSE_DEPTH_EXCEEDED) { saw = 1; break; }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(saw,
+        "expected IRON_ERR_PARSE_DEPTH_EXCEEDED diagnostic on a 2000-deep type");
+    free(buf);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pathological_nesting_emits_depth_exceeded_diagnostic);
     RUN_TEST(test_moderate_nesting_parses_cleanly);
     RUN_TEST(test_pathological_block_nesting_emits_depth_exceeded);
+    RUN_TEST(test_pathological_type_nesting_emits_depth_exceeded);
     return UNITY_END();
 }

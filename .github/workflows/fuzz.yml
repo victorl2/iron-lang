@@ -203,6 +203,12 @@ jobs:
           RUN_ID:   ${{ github.run_id }}
           SHA:      ${{ github.sha }}
         run: |
+          # The self-hosted runner image has no gh; fetch a pinned release.
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
+              | tar -xz -C "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/gh_2.63.2_linux_amd64/bin:$PATH"
+          fi
           chmod +x scripts/fuzz_crash_to_fixture.sh
           scripts/fuzz_crash_to_fixture.sh \
             --crash-dir crashes \
