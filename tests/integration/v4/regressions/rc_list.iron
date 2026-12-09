@@ -1,4 +1,4 @@
--- `rc [T]` (#174): a shared, counted list. Every copy of the handle reaches
+-- `shared [T]` (#174): a shared, counted list. Every copy of the handle reaches
 -- the same list (a binding, a parameter, an object field, a closure or
 -- spawn capture), it can be grown through any handle, list methods,
 -- indexing, `len` and `for` work on the handle, and the list is freed with

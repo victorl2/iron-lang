@@ -1,4 +1,4 @@
--- A tuple owns its elements: `return (local, n)` of an rc handle or a String
+-- A tuple owns its elements: `return (local, n)` of a shared handle or a String
 -- local used to hand out a value the local's scope exit then released (a
 -- use after free), and destructuring retained the elements again; a `_`
 -- position now drops its element instead of leaking it.

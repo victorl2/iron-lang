@@ -2,7 +2,7 @@
 -- vector (issue 245): they are dropped when the binding ends (or when the
 -- object or list holding the vector is dropped), a copy of the vector
 -- fixes up each element for its new owner, and push moves its argument in.
--- They used to be neither dropped nor copied (rc elements leaked, drop
+-- They used to be neither dropped nor copied (shared elements leaked, drop
 -- blocks never ran).
 object Tracked {
     val name: String

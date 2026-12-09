@@ -38,7 +38,6 @@
 #include "diagnostics/diagnostics.h"
 #include "fmt/options.h"
 #include "fmt/layout.h"
-#include "fmt/migrate.h"
 #include "lsp/facade/types.h"
 #include "lsp/store/document.h"
 #include "lsp/store/workspace_index.h"
@@ -266,15 +265,6 @@ IronLsp_TextEditList ilsp_facade_format_range(
     const char *first_nl = memchr(doc->text, '\n', doc->text_len);
     bool crlf = first_nl && first_nl > doc->text && first_nl[-1] == '\r';
 
-    /* Canonical handle spellings preserve line breaks. Render from the
-     * canonical text, but address each edit in the original document. */
-    IronMigrateResult spelling = iron_migrate_shared(doc->text, doc->text_len, doc->uri,
-                                                     arena, NULL);
-    if (!spelling.ok) {
-        arrfree(spans);
-        iron_diaglist_free(&diags);
-        return empty;
-    }
     IronLsp_TextEdit *edits = NULL;
     for (int a = 0; a < (int)arrlen(spans); a++) {
         LineSpan m = spans[a];
@@ -284,7 +274,7 @@ IronLsp_TextEditList ilsp_facade_format_range(
         }
         /* The same whitespace layout as a whole-document format, cut to
          * these lines: indentation comes from the whole file. */
-        char *rendered = iron_fmt_layout(spelling.text, &opts, arena, m.first, m.last);
+        char *rendered = iron_fmt_layout(doc->text, &opts, arena, m.first, m.last);
         if (!rendered) continue;
         /* The layout writes '\n'; the lines around the edit keep theirs, so
          * a CRLF document got lines of both kinds. */

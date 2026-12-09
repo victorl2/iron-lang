@@ -1,6 +1,6 @@
 -- More syntax forms of section 13 no other test used: @fusible, a tuple of
--- three with trailing commas, a list literal's trailing comma, lists of rc
--- and weak rc handles, an unordered list, a nullable Map, heap options.
+-- three with trailing commas, a list literal's trailing comma, lists of shared
+-- and weak handles, an unordered list, a nullable Map, heap options.
 object Node {
     val v: Int
 }

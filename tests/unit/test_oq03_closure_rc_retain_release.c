@@ -1,8 +1,8 @@
-/* Phase 26 OQ-03 (Plan 26-03): closure capture rc retain/release balance.
+/* Phase 26 OQ-03 (Plan 26-03): closure capture shared retain/release balance.
  *
  * Verifies the Plan 26-03 closure-capture wiring:
  *
- *   1. Compiling a program that closes over a rc T value produces
+ *   1. Compiling a program that closes over a shared T value produces
  *      generated C containing AT LEAST ONE iron_rc_retain call
  *      (construct-time retain at IRON_HIR_EXPR_CLOSURE arm — Major #5
  *      hardening: catches the "0 retains slipped through" false-positive
@@ -18,9 +18,9 @@
  *
  * Source code path proved by tests:
  *   - hir_to_lir.c IRON_HIR_EXPR_CLOSURE arm emits IRON_LIR_RC_RETAIN
- *     per rc-typed val capture BEFORE iron_lir_make_closure.
+ *     per shared-typed val capture BEFORE iron_lir_make_closure.
  *   - emit_c.c IRON_LIR_MAKE_CLOSURE arm emits <func_name>_env_drop
- *     companion that calls iron_rc_release on each rc-typed env field.
+ *     companion that calls iron_rc_release on each shared-typed env field.
  *
  * Note on counting: the helpers iron_rc_retain / iron_rc_release are
  * implemented in src/runtime/iron_rc.c which IS prepended into generated
@@ -119,10 +119,10 @@ static int count_occurrences(const char *haystack, const char *needle) {
     return count;
 }
 
-/* Closure captures an rc Counter value.
- * - rc Counter allocation: 1 retain (initial alloc, refcount=1 — NOT a retain emit)
+/* Closure captures a shared Counter value.
+ * - shared Counter allocation: 1 retain (initial alloc, refcount=1 — NOT a retain emit)
  * - closure construct: 1 explicit IRON_LIR_RC_RETAIN at IRON_HIR_EXPR_CLOSURE arm
- * - env_drop companion: 1 iron_rc_release per rc-typed env field
+ * - env_drop companion: 1 iron_rc_release per shared-typed env field
  * - scope exit on `original`: 1 IRON_LIR_RC_RELEASE
  *
  * Construction-time retain (closure capture) is the load-bearing assertion:
@@ -132,7 +132,7 @@ static const char *kSrc =
     "    val tag: Int\n"
     "}\n"
     "func main() -> Int {\n"
-    "    val original = rc Counter(99)\n"
+    "    val original = shared Counter(99)\n"
     "    val show = func() -> Int { return original.tag }\n"
     "    return show()\n"
     "}\n";
@@ -158,14 +158,14 @@ void test_oq03_retain_count_at_least_one(void) {
 /*
  * Counting model (OQ-03 1:1 invariant):
  *
- *   N_alloc   = count of rc allocations (each contributes refcount=1
+ *   N_alloc   = count of shared allocations (each contributes refcount=1
  *               WITHOUT an explicit iron_rc_retain emit -- alloc is the
  *               ground-truth +1 reference)
  *   N_retain  = count of iron_rc_retain( emits (explicit refcount bumps:
  *               closure capture, store alias, return, call-arg copy)
  *   N_release = count of iron_rc_release( emits (every scope-exit release
  *               on an IRON_TYPE_RC binding, plus env_drop releases per
- *               captured rc field)
+ *               captured shared field)
  *
  *   Invariant: N_release == N_retain + N_alloc
  *   Rearranged: N_release - N_alloc == N_retain
@@ -215,10 +215,10 @@ void test_oq03_env_drop_companion_emitted(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "_env_drop(void *env_void)"),
         "<func_name>_env_drop(void *env_void) companion must be synthesized");
 
-    /* env-drop body releases at least one rc capture field */
+    /* env-drop body releases at least one shared capture field */
     TEST_ASSERT_NOT_NULL_MESSAGE(
         strstr(c_src, "iron_rc_release((void *)_env->"),
-        "env-drop body must call iron_rc_release on rc env fields");
+        "env-drop body must call iron_rc_release on shared env fields");
 
     iron_lir_optimize_info_free(&opt);
 }

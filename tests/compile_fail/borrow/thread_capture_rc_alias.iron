@@ -1,4 +1,4 @@
--- B7: the task and the code around it use one rc object through two
+-- B7: the task and the code around it use one shared object through two
 -- bindings.
 object Counter {
     var n: Int

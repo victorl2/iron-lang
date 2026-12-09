@@ -1,4 +1,4 @@
--- section 3.4 weak rc: cycle breaking with weak rc
+-- section 3.4 weak: cycle breaking with weak
 -- @req: POL-08, POL-09
 -- drop probes verify both A and B freed (with a strong back link both would leak)
 
@@ -12,13 +12,13 @@ object NodeB {
 
 object NodeA {
     val id: Int
-    val b_link: rc NodeB
-    var back: weak rc NodeA
+    val b_link: shared NodeB
+    var back: weak NodeA
 
-    init(id: Int, b: rc NodeB) {
+    init(id: Int, b: shared NodeB) {
         self.id = id
         self.b_link = b
-        self.back = weak rc null
+        self.back = weak null
     }
 
     drop {
@@ -27,7 +27,7 @@ object NodeA {
 }
 
 func main() {
-    var node_a = rc NodeA(1, rc NodeB(2))
-    node_a.back = node_a.downgrade()
+    var node_a = shared NodeA(1, shared NodeB(2))
+    node_a.back = node_a.weak()
     println("cycle set up")
 }

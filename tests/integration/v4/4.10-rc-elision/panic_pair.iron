@@ -1,4 +1,4 @@
--- section 4.10 rc elision: panic-unwind soundness trap
+-- section 4.10 shared elision: panic-unwind soundness trap
 -- @req: OPT-01
 -- A retain/release pair straddles a call that CAN reach a panic path (an index
 -- op into a list). When no panic occurs the value is printed; the pair must be

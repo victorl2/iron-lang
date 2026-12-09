@@ -100,7 +100,7 @@ object Fetched {
     val error: String
 }
 
-pub func rates_snapshot(svc: rc RateService) -> RateSnapshot {
+pub func rates_snapshot(svc: shared RateService) -> RateSnapshot {
     val g = RATES_RW.read()
     val now = Time.now_ms()
     var age = -1
@@ -112,7 +112,7 @@ pub func rates_snapshot(svc: rc RateService) -> RateSnapshot {
 
 -- Seed the table from the stored snapshot (startup, before serving). The
 -- age is taken from the stored fetch time, so an old snapshot is stale.
-pub func seed_rates(svc: rc RateService, stored: [StoredRate]) -> Int {
+pub func seed_rates(svc: shared RateService, stored: [StoredRate]) -> Int {
     if stored.len() == 0 {
         return 0
     }
@@ -168,7 +168,7 @@ func parse_rates(body: String, base: String) -> Fetched {
 
 -- One refresh: up to 1 + retries attempts with exponential backoff and
 -- jitter. Runs without the lock.
-func fetch_with_retries(svc: rc RateService, metrics: rc Metrics) -> Fetched {
+func fetch_with_retries(svc: shared RateService, metrics: shared Metrics) -> Fetched {
     var attempt = 0
     var last_outcome = 2
     var last_error = "no attempt"
@@ -208,7 +208,7 @@ func fetch_with_retries(svc: rc RateService, metrics: rc Metrics) -> Fetched {
 
 -- Refresh the table if this caller wins the single-flight slot. Returns
 -- whether a refresh ran (successfully or not).
-pub func refresh_rates(svc: rc RateService, metrics: rc Metrics, db: rc MysqlPool) -> Bool {
+pub func refresh_rates(svc: shared RateService, metrics: shared Metrics, db: shared MysqlPool) -> Bool {
     if true {
         val g = RATES_RW.write()
         if svc.refreshing {
@@ -258,7 +258,7 @@ pub func refresh_rates(svc: rc RateService, metrics: rc Metrics, db: rc MysqlPoo
 }
 
 -- Read the rate of `currency` (units of currency per unit of base).
-pub func lookup_rate(svc: rc RateService, metrics: rc Metrics, db: rc MysqlPool, currency: String) -> RateLookup {
+pub func lookup_rate(svc: shared RateService, metrics: shared Metrics, db: shared MysqlPool, currency: String) -> RateLookup {
     val code = currency.upper()
     if code.len() != 3 {
         return RateLookup(0.0, false, "", 0, 400, "currency must be a three letter code")
@@ -318,7 +318,7 @@ pub func lookup_rate(svc: rc RateService, metrics: rc Metrics, db: rc MysqlPool,
 
 -- Background refresh: keep the table younger than half the TTL. Returns
 -- when `stop` says so.
-pub func refresh_due(svc: rc RateService) -> Bool {
+pub func refresh_due(svc: shared RateService) -> Bool {
     val g = RATES_RW.read()
     if svc.refreshing or Time.now_ms() < svc.open_until {
         return false

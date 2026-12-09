@@ -25,11 +25,11 @@ func main() {
         (identifier)))))
 
 ==========
-leak statement form on rc binding
+leak statement form on shared binding
 ==========
 
 func main() {
-  val r = rc Foo(1)
+  val r = shared Foo(1)
   leak r
 }
 

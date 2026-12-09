@@ -251,8 +251,7 @@ int iron_fmt_check(const char *source_path) {
 /* ── iron_fmt_migrate_comments ────────────────────────────────────────────── */
 
 typedef struct {
-    bool check, shared, collect_names;
-    IronSharedNames names;
+    bool check;
     int  files, changed, failed, comments, hints;
 } MigrateStats;
 
@@ -278,16 +277,10 @@ static void migrate_file(const char *path, MigrateStats *st) {
     }
     fclose(f);
     src[len] = '\0';
-    Iron_Arena arena = iron_arena_create(64 * 1024);
-    if (st->collect_names) {
-        iron_collect_shared_names(src, path, &arena, &st->names);
-        iron_arena_free(&arena);
-        free(src);
-        return;
-    }
     st->files++;
-    IronMigrateResult r = st->shared ? iron_migrate_shared(src, len, path, &arena, &st->names)
-                                     : iron_migrate_comments(src, len, path, &arena);
+
+    Iron_Arena arena = iron_arena_create(64 * 1024);
+    IronMigrateResult r = iron_migrate_comments(src, len, path, &arena);
     if (!r.ok) {
         fprintf(stderr, "iron fmt: %s: not migrated: %s\n", path, r.error ? r.error : "error");
         st->failed++;
@@ -367,21 +360,12 @@ static void migrate_path(const char *path, MigrateStats *st, int depth) {
     arrfree(names);
 }
 
-int iron_fmt_migrate(const char *const *paths, int count, bool check, bool shared) {
-    MigrateStats st = { .check = check, .shared = shared };
+int iron_fmt_migrate_comments(const char *const *paths, int count, bool check) {
+    MigrateStats st = { check, 0, 0, 0, 0, 0 };
     static const char *const here[] = { "." };
     if (count <= 0) { paths = here; count = 1; }
-    if (shared) {
-        st.collect_names = true;
-        for (int i = 0; i < count; i++) migrate_path(paths[i], &st, 0);
-        if (st.failed) return 1;
-        st.collect_names = false;
-    }
     for (int i = 0; i < count; i++) migrate_path(paths[i], &st, 0);
-    if (shared) {
-        fprintf(stderr, "iron fmt: %d files checked, %d %s, %d failed\n",
-                st.files, st.changed, check ? "to migrate" : "migrated", st.failed);
-    } else fprintf(stderr, "iron fmt: %d file%s checked, %d %s (%d comment%s, %d hint%s), %d failed\n",
+    fprintf(stderr, "iron fmt: %d file%s checked, %d %s (%d comment%s, %d hint%s), %d failed\n",
             st.files, st.files == 1 ? "" : "s", st.changed,
             check ? "to migrate" : "migrated",
             st.comments, st.comments == 1 ? "" : "s",

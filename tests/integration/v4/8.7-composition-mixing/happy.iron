@@ -1,6 +1,6 @@
 -- section 8.7 mixing all policies
 -- @req: POL-01, POL-02, POL-06, POL-08, ARENA-01
--- stack values, an owned list, rc + weak rc, a heap binding, a Box and an arena in one program
+-- stack values, an owned list, shared + weak, a heap binding, a Box and an arena in one program
 
 object InputState {
     var quit: Bool

@@ -1,4 +1,4 @@
--- rc, weak rc, pointer and nullable pointer types written as type
+-- shared, weak, pointer and nullable pointer types written as type
 -- arguments (#506): channels, maps, boxes and generic calls.
 object Pt impl Hashable {
     val x: Int
@@ -38,7 +38,7 @@ func main() {
     chs.send(a)
     chs.send(shared Node(2))
     val got: shared Node = chs.recv()
-    println("rc {got.id}")
+    println("shared {got.id}")
 
     val weaks_ch = Channel[weak Node](1)
     weaks_ch.send(a.weak())

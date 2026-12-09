@@ -1,5 +1,5 @@
 -- rc_patterns.iron: RC (reference counted) allocation patterns
--- Tests THARD-06: rc objects survive scope transitions and field access works
+-- Tests THARD-06: shared objects survive scope transitions and field access works
 
 object Config {
   var name: String
@@ -20,7 +20,7 @@ object Node {
 }
 
 func main() {
-  -- Create rc objects and access fields
+  -- Create shared objects and access fields
   val cfg1 = shared Config("alpha", 1)
   val cfg2 = shared Config("beta", 2)
   val cfg3 = shared Config("gamma", 42)
@@ -28,7 +28,7 @@ func main() {
   println("name: {cfg2.name} val: {cfg2.value}")
   println("name: {cfg3.name} val: {cfg3.value}")
 
-  -- Multiple rc objects with numeric fields
+  -- Multiple shared objects with numeric fields
   var total = 0
   val a = shared Config("a", 10)
   val b = shared Config("b", 20)

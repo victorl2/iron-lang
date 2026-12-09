@@ -90,16 +90,16 @@ func main(args: [String]) {
         OS.exit(1)
     }
 
-    val metrics_set = rc MetricsSet(Time.now_ms())
+    val metrics_set = shared MetricsSet(Time.now_ms())
     val metrics = metrics_set.new_shard()
-    val rates = rc RateService(cfg.rates_url, cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
+    val rates = shared RateService(cfg.rates_url, cfg.rates_base, cfg.rates_ttl_ms, cfg.rates_timeout_ms,
         cfg.rates_retries, cfg.rates_backoff_ms, cfg.breaker_threshold, cfg.breaker_cooldown_ms)
     if not rates.client_ok {
         logger_error("invalid rates_url").str("error", rates.client_error).emit()
         OS.exit(2)
     }
-    val state = rc ServiceState()
-    val app = rc App(cfg, db, rates, metrics_set, metrics, state, poller, rc ReportCache(cfg.report_cache_ms))
+    val state = shared ServiceState()
+    val app = shared App(cfg, db, rates, metrics_set, metrics, state, poller, shared ReportCache(cfg.report_cache_ms))
 
     logger_info("listening").str("host", cfg.host).int("port", HttpServer.port(server))
         .str("version", VERSION).str("config", cfg.source).int("pid", OS.pid()).emit()

@@ -1,4 +1,4 @@
--- Near misses of the later extensions: a local `rc` handle, a lambda held
+-- Near misses of the later extensions: a local `shared` handle, a lambda held
 -- by a `var`, a `drop` value in a field, a lock guard, a method that
 -- assigns a field of a local.
 object P {

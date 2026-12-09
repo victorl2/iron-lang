@@ -1,4 +1,4 @@
--- An rc handle that upgrade() hands over and only a null check uses was
+-- A shared handle that shared() hands over and only a null check uses was
 -- never released: the object leaked and its drop never ran.
 object Res {
     val id: Int

@@ -35,7 +35,7 @@ static void test_lsp_09_amp_rc(void) {
     Iron_Diagnostic d = qf34_mk_diag(IRON_ERR_PTR_AMP_ON_RC,
                                        7, 13, 7, 15,
                                        "lsp_09.iron",
-                                       "cannot take address of rc value");
+                                       "cannot take address of shared value");
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;

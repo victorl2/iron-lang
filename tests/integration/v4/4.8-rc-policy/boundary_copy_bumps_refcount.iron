@@ -1,4 +1,4 @@
--- section 4.8 rc policy: copy bumps refcount
+-- section 4.8 shared policy: copy bumps refcount
 -- @req: POL-06, POL-07
 -- extends-spec: destructor fires exactly once at last drop after nested copy
 

@@ -58,7 +58,7 @@ func main() {
     xs.map(inc).forEach(func(x: Int) { side += x })
     println("side {side}")
 
-    // A write through an rc handle, read by the next stage.
+    // A write through a shared handle, read by the next stage.
     val cell = shared Cell(0)
     val kept = xs.map(func(x: Int) -> Int {
         cell.n = cell.n * 10 + x

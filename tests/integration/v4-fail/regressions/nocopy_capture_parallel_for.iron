@@ -1,5 +1,5 @@
 -- A parallel for has several workers and is not one of the two permitted
--- nocopy borrows. Share through rc and guard access with a Mutex. (#703)
+-- nocopy borrows. Share through shared and guard access with a Mutex. (#703)
 nocopy object Res {
     val id: Int
 }

@@ -1,8 +1,8 @@
 -- section 3.6 policies are non-transitive
 -- @req: POL-02, POL-06, POL-10
 -- @expected-pass-after: phase-28
--- extends-spec: rc container holding a heap-originated field. Non-transitive (POL-10):
--- the container's rc policy does not manage the heap original — it is freed by the
+-- extends-spec: shared container holding a heap-originated field. Non-transitive (POL-10):
+-- the container's shared policy does not manage the heap original — it is freed by the
 -- explicit `defer free` (DEFER-04: defers run before local destructors, hence the first
 -- "drop world"). The field holds a by-value copy, destroyed via the DROP-02 field
 -- cascade after the holder's drop body (hence the second "drop world").

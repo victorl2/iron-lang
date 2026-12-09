@@ -10,14 +10,14 @@
 
 ## 0. Executive summary
 
-Iron v4.0.0-alpha has a **solid, working core** — primitives, control flow, objects/methods/tiers, inheritance, interfaces, enums+ADTs+`match`, generic *enums*, `comptime`, `heap`/`defer free`/`drop`, `rc`, bounded vectors, and the runtime safety guards (use-after-free trap, bounded-vector OOB panic) all execute correctly. The memory-model machinery that is the headline of v4 genuinely functions for the straight-line cases.
+Iron v4.0.0-alpha has a **solid, working core** — primitives, control flow, objects/methods/tiers, inheritance, interfaces, enums+ADTs+`match`, generic *enums*, `comptime`, `heap`/`defer free`/`drop`, `shared`, bounded vectors, and the runtime safety guards (use-after-free trap, bounded-vector OOB panic) all execute correctly. The memory-model machinery that is the headline of v4 genuinely functions for the straight-line cases.
 
 However, the audit surfaced **serious correctness and safety defects**, **broken documented features**, and **documentation that is a full major version out of date**. The most important issues:
 
 | # | Severity | Area | One-line |
 |---|----------|------|----------|
 | F1 | **Critical** | Runtime safety | Integer `/` and `%` by zero are unguarded → silent UB, wrong result, exit 0 |
-| F2 | **Critical** | Codegen (HIR) | `return` runs `defer`/`drop`/`rc_release` **before** evaluating the return expression → use-after-free / use-after-destruct on `return rc x` and `return <droppable>` |
+| F2 | **Critical** | Codegen (HIR) | `return` runs `defer`/`drop`/`rc_release` **before** evaluating the return expression → use-after-free / use-after-destruct on `return shared x` and `return <droppable>` |
 | F3 | **Critical** | Codegen (HIR) | `match`-arm `defer`/`drop` register in the *enclosing* scope → cleanup runs unconditionally, destructors fire on uninitialized memory |
 | F4 | **Critical** | Codegen (HIR) | Reference-count retain/release is imbalanced across calls/returns/reassignment → leaks and destructors that never run |
 | F5 | **Critical** | Frontend robustness | `import <256-char-segment>` stack-overflows; self-referential `object A { val x: A }` stack-overflows the compiler (no cycle detection) |
@@ -27,7 +27,7 @@ However, the audit surfaced **serious correctness and safety defects**, **broken
 | F9 | **High** | Tests | `IRON_CURRENT_PHASE=15` freezes ~194 v4 fixtures as permanent XFAIL; the "sanitizer" CI job runs no sanitizers; `compile_fail/` is never executed |
 | F10 | **High** | Docs | `language_definition.md` + entire website describe v3 (deny pointers exist, promise auto-free, omit `drop`/`nocopy`/`weak`/`arena`/`Box`); INSTALL tells v4 users their checkout is stale |
 
-**Bottom line for action:** the language is a promising alpha with a working spine, but (1) a handful of codegen-ordering and RC-balance bugs make `rc`/`drop`/`return` unsound for real programs, (2) several flagship documented features don't work, and (3) the docs must not ship as-is. None of these are architectural dead-ends; they are concrete, localized, and fixable.
+**Bottom line for action:** the language is a promising alpha with a working spine, but (1) a handful of codegen-ordering and RC-balance bugs make `shared`/`drop`/`return` unsound for real programs, (2) several flagship documented features don't work, and (3) the docs must not ship as-is. None of these are architectural dead-ends; they are concrete, localized, and fixable.
 
 ---
 
@@ -61,7 +61,7 @@ All programs were run with `iron run` (and `--no-optimize` / default `-O3` for A
 - Interfaces via **`impl`** (not `implements`) + polymorphism
 - `enum` plain + ADT payloads + `match ... ->` + exhaustiveness; **generic enums** (`Option[T]`)
 - `comptime fib(20)` baked at compile time
-- `heap` + `defer free` + `drop` (correct LIFO teardown), `rc` + `drop` (correct single drop at refcount 0)
+- `heap` + `defer free` + `drop` (correct LIFO teardown), `shared` + `drop` (correct single drop at refcount 0)
 - Bounded vector `[Int; <=N]` incl. **runtime OOB panic**; **use-after-free runtime trap** fires on `free` then deref
 - `nocopy` rejects aliasing (E0286); `readonly` rejects mutation (E0238/E0266)
 - `Mutex[T]` scoped guard, bounded `Channel[T]`
@@ -102,7 +102,7 @@ The 53 parallel failures are therefore **not** real regressions: run serially (o
 ### 3.2 Structural gaps (from test-coverage review)
 - **`IRON_CURRENT_PHASE=15` is frozen.** ~194 of ~218 hand-written v4 memory-model fixtures carry `@expected-pass-after: phase-16..37`, so every failure mode is classified **XFAIL** and cannot fail CI — even though those phases shipped. The "v4-acceptance gate" effectively guards only the migrated-v3 corpus. **Highest-ROI fix in the repo: advance the baseline or strip stale markers.**
 - **`tests/compile_fail/` is never executed** by any runner/CMake/workflow, yet still receives new fixtures.
-- **The PR "sanitizer" job runs no sanitizers** (`ci.yml` names the step "Debug with ASan/UBSan" but passes only `-DCMAKE_BUILD_TYPE=Debug`; `IRON_ENABLE_SANITIZERS` defaults OFF). The compiled Iron runtime (rc atomics, channels, thread pool, arena) **never** runs under ASan/UBSan/TSan.
+- **The PR "sanitizer" job runs no sanitizers** (`ci.yml` names the step "Debug with ASan/UBSan" but passes only `-DCMAKE_BUILD_TYPE=Debug`; `IRON_ENABLE_SANITIZERS` defaults OFF). The compiled Iron runtime (shared atomics, channels, thread pool, arena) **never** runs under ASan/UBSan/TSan.
 - Diagnostics asserted mostly by **error code only** (no span/message/line checks). Web target verified to **"artifact exists,"** never executed. No runtime overflow / div-zero / Unicode-iteration / generics-negative fixtures in any runnable corpus.
 
 ---
@@ -112,9 +112,9 @@ The 53 parallel failures are therefore **not** real regressions: run serially (o
 Independent reviewers covered the frontend (lexer/parser/analyzer/comptime/diagnostics/util), the HIR lowering layer, and the runtime + stdlib C. The LIR/codegen-optimizer layer was only partially covered (review interrupted) — **see §7 open items.**
 
 ### 4.1 Critical — codegen / lowering (HIR)
-- **F2 — return-before-cleanup ordering.** `hir_to_lir.c` (`IRON_HIR_STMT_RETURN`) emits scope cleanup (`defer`, `rc_release`, `drop`) and *then* lowers the return expression. `return rc x` releases `x` (refcount → 0, freed) and returns the freed pointer; `return <droppable>` destructs before the caller reads it; `defer { x = 99 }; return x` returns 99. **Use-after-free / wrong value. Certain.**
+- **F2 — return-before-cleanup ordering.** `hir_to_lir.c` (`IRON_HIR_STMT_RETURN`) emits scope cleanup (`defer`, `rc_release`, `drop`) and *then* lowers the return expression. `return shared x` releases `x` (refcount → 0, freed) and returns the freed pointer; `return <droppable>` destructs before the caller reads it; `defer { x = 99 }; return x` returns 99. **Use-after-free / wrong value. Certain.**
 - **F3 — match-arm cleanup leaks into the enclosing scope.** `MATCH` arms are lowered without a defer/scope push, so a `defer` or droppable `val` inside one arm registers on the enclosing scope and runs **regardless of which arm executed** — including running a destructor on a never-initialized alloca. **Certain.**
-- **F4 — RC retain/release imbalance.** Multiple paths: rc call-arguments are retained but callee params never released (+1/call); rc return values double-retained; `var r = rc T()` never released at scope exit; rc reassignment never releases the old value. **Long-running programs leak unboundedly and `drop` side effects (files/locks) never finalize. Certain.**
+- **F4 — RC retain/release imbalance.** Multiple paths: shared call-arguments are retained but callee params never released (+1/call); shared return values double-retained; `var r = shared T()` never released at scope exit; shared reassignment never releases the old value. **Long-running programs leak unboundedly and `drop` side effects (files/locks) never finalize. Certain.**
 - **Wrong-result lowering (High):** match scrutinee re-evaluated once per binding (side effects duplicated, payloads read from a different value); **bool/string `match` collapses to the switch default so the last arm always wins**; compound assignment (`a[f()] += 1`) evaluates the target twice; range-for end bound re-evaluated every iteration (side-effecting/`len()` bounds → wrong count or infinite loop); lazy global lowering makes multi-function programs that share a global fail to compile or silently reinitialize the global each loop iteration.
 
 ### 4.2 Critical/High — frontend robustness
@@ -135,7 +135,7 @@ Independent reviewers covered the frontend (lexer/parser/analyzer/comptime/diagn
 
 **The user-facing documentation is a full major version behind the compiler.**
 
-- **`docs/language_definition.md` is the v3 spec, unchanged for v4.** It states *"There are no pointer types in the language"* (v4 has `*T`/`*var T`/`*unchecked T`), promises *"heap values … are automatically freed at block exit"* (v4 requires explicit `free`/`defer free`), and **omits every headline v4 feature**: `drop`/`copy`/`nocopy`, `weak rc`, `arena`, `Box[T]`, `*unchecked`, bounded vectors. It uses **`implements`** (real keyword is `impl`), documents removed brace-arm `match`, and cites non-existent error codes `E03F1`/`E03F2`. 10 implemented keywords (`copy`, `drop`, `nocopy`, `unchecked`, `weak`, `impl`, `extern`, `in`, `mut`, `private`) are undocumented.
+- **`docs/language_definition.md` is the v3 spec, unchanged for v4.** It states *"There are no pointer types in the language"* (v4 has `*T`/`*var T`/`*unchecked T`), promises *"heap values … are automatically freed at block exit"* (v4 requires explicit `free`/`defer free`), and **omits every headline v4 feature**: `drop`/`copy`/`nocopy`, `weak`, `arena`, `Box[T]`, `*unchecked`, bounded vectors. It uses **`implements`** (real keyword is `impl`), documents removed brace-arm `match`, and cites non-existent error codes `E03F1`/`E03F2`. 10 implemented keywords (`copy`, `drop`, `nocopy`, `unchecked`, `weak`, `impl`, `extern`, `in`, `mut`, `private`) are undocumented.
 - **`INSTALL.md` actively misleads:** it claims `iron --version` prints `3.1.1-alpha` and that "if the version does not start with `3.1.`, your checkout is out of date" — so it tells every current (4.0.0) user their checkout is stale.
 - **The website (`docs/site/`) has zero v4 content.** Hero says "Latest: v3.2.0-alpha" (and the pages.yml version-injection is a silent no-op — the placeholder is absent from the HTML). The site's language reference still teaches `implements`, "No Pointers," and auto-free.
 - **The flagship v4 migration guide is self-defeating:** it invents a v3 that never existed (`let`, `let mut`, `try/finally` — none are Iron keywords in any version) and demonstrates v4 with `Type(field: value)` **named-argument construction that the release notes themselves call a compile error**. It is also unreachable from the site nav.
@@ -154,7 +154,7 @@ Orphaned/internal docs shipping in-repo: `docs/v005-ir-optimization-spec.md`, `b
 1. **Guard integer `/` and `%` by zero** (runtime trap or defined behavior); add `-fwrapv` to the clang invocation. *(F1, §4.4)*
 2. **Fix `return` cleanup ordering** — evaluate the return expression, retain/copy out, *then* run `defer`/`drop`/`rc_release`. *(F2)*
 3. **Scope `match`-arm `defer`/`drop`** like `if`/`while`/`for` bodies. *(F3)*
-4. **Audit and balance rc retain/release** across call args, returns, `var` bindings, and reassignment; add a leak/`drop`-count test that runs under a sanitizer. *(F4)*
+4. **Audit and balance shared retain/release** across call args, returns, `var` bindings, and reassignment; add a leak/`drop`-count test that runs under a sanitizer. *(F4)*
 5. **Bound the parser `import` buffer; add recursive-type cycle detection (emit E223); NULL-guard tuple-destructure names; fix `snprintf` accumulation.** *(F5)*
 6. **Bounds-check dynamic `List` index/`set`/`pop`.** *(§4.3)*
 

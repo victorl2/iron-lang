@@ -1,4 +1,4 @@
--- B7: an rc handle sent to another thread while the sender keeps a second
+-- B7: a shared handle sent to another thread while the sender keeps a second
 -- binding of it.
 object Job {
     var done: Bool

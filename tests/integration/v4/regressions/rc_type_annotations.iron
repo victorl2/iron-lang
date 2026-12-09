@@ -1,4 +1,4 @@
--- `rc T` in field, parameter and return types: every holder retains, the
+-- `shared T` in field, parameter and return types: every holder retains, the
 -- last release destroys the value exactly once.
 object Tex {
     val name: String

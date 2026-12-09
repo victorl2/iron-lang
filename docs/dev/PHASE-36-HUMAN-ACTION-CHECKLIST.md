@@ -143,7 +143,7 @@ If GPG signing is unavailable, use `git tag -a v4.0.0-alpha -F docs/release/v4.0
 code --profile temp-test --install-extension iron-lang.iron-lsp@4.0.0-alpha --pre-release
 
 # In the new VSCode profile, open any fixture from tests/integration/v4/ and confirm:
-# - Syntax highlighting renders for v4 keywords (val, var, heap, rc, weak rc, defer, drop, etc.)
+# - Syntax highlighting renders for v4 keywords (val, var, heap, shared, weak, defer, drop, etc.)
 # - Hover on a binding shows the memory-model annotation block (regime + readonly status)
 # - Completion of v4 keywords gates correctly by context
 # - Saving the file produces no spurious diagnostics

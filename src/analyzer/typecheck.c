@@ -852,8 +852,8 @@ static bool auto_address_argument(TypeCtx *ctx, Iron_Type *pt, Iron_Node *arg, I
     if (!iron_type_equals(pt->ptr.pointee, at) &&
         !(inner && iron_type_equals(pt->ptr.pointee, inner))) return false;
     if (at->kind == IRON_TYPE_RC || at->kind == IRON_TYPE_WEAK_RC)
-        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RC, arg->span, "cannot take the address of an rc handle",
-                   "use a weak rc handle for a non-owning reference");
+        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RC, arg->span, "cannot take the address of a shared handle",
+                   "use a weak handle for a non-owning reference");
     else if (!addressable_place(arg))
         emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, arg->span, "cannot take address of rvalue (temporary or place without storage)",
                    "bind the value to a local before passing its address");
@@ -8282,25 +8282,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
 
-            /* Phase 27 POL-08 / POL-09 (Plan 27-02): dispatch .downgrade()
-             * and .upgrade() built-in method calls.
-             *   - .downgrade() requires receiver of kind IRON_TYPE_RC;
-             *     E0300 fires when the receiver is anything else. Result is
-             *     IRON_TYPE_WEAK_RC of the receiver's inner.
-             *   - .upgrade() requires receiver of kind IRON_TYPE_WEAK_RC;
-             *     result is IRON_TYPE_NULLABLE(IRON_TYPE_RC(inner)) — i.e.,
-             *     T?. Call on non-weak-rc receiver: emit E0299 (cannot deref
-             *     weak rc directly OR equivalent "no upgrade on rc T" path).
-             *   - Per CONTEXT.md GA4 .upgrade() does NOT trip E0279 in
-             *     readonly methods; we deliberately do NOT extend the
-             *     readonly check here.
-             *
-             * Placed BEFORE the auto-deref + method-lookup path below so
-             * .downgrade()/.upgrade() short-circuit cleanly even when the
-             * existing object-method-table machinery doesn't recognize
-             * "downgrade" or "upgrade" as user-defined methods. */
+            /* Resolve handle conversions before looking up object methods. */
             if (mc->method && obj_type_mc) {
-                if (strcmp(mc->method, "downgrade") == 0 || strcmp(mc->method, "weak") == 0) {
+                if (strcmp(mc->method, "weak") == 0) {
                     if (obj_type_mc->kind != IRON_TYPE_RC) {
                         emit_error(ctx, IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC,
                                    mc->span,
@@ -8325,7 +8309,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
-                if (strcmp(mc->method, "upgrade") == 0 || strcmp(mc->method, "shared") == 0) {
+                if (strcmp(mc->method, "shared") == 0) {
                     if (obj_type_mc->kind != IRON_TYPE_WEAK_RC) {
                         emit_error(ctx, IRON_ERR_WEAK_RC_DEREF, mc->span,
                                    "`.shared()` is only available on weak T",

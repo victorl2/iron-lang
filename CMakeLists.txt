@@ -373,7 +373,6 @@ add_library(iron_compiler STATIC
     src/fmt/format.c
     src/fmt/layout.c
     src/fmt/migrate.c
-    src/fmt/migrate_shared.c
     src/fmt/options.c
     src/fmt/config_load.c
 )
@@ -2217,9 +2216,6 @@ endif()
 # `ironc fmt --migrate-comments` golden files: rewrite, idempotence, same
 # program output, refusals (tests/fmt/migrate/run.sh).
 if(UNIX)
-    add_test(NAME test_fmt_migrate_shared
-        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/fmt/migrate/shared.sh $<TARGET_FILE:iron> $<TARGET_FILE:ironc>)
-    set_tests_properties(test_fmt_migrate_shared PROPERTIES LABELS "unit" TIMEOUT 120)
     add_test(NAME test_fmt_migrate_comments
         COMMAND ${CMAKE_SOURCE_DIR}/tests/fmt/migrate/run.sh $<TARGET_FILE:ironc>)
     set_tests_properties(test_fmt_migrate_comments PROPERTIES LABELS "unit" TIMEOUT 600)

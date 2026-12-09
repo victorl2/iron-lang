@@ -32,7 +32,7 @@
 "parallel"
 "defer"
 "heap"
-"rc"
+"shared"
 "leak"
 "free"
 "super"

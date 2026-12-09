@@ -1,8 +1,8 @@
--- section 4.9 weak rc policy: non-owning reference via weak rc
+-- section 4.9 weak policy: non-owning reference via weak
 -- @req: POL-08, POL-09
 -- @expected-pass-after: phase-37
--- canonical downgrade + upgrade probe; upgrade observes payload alive
--- while strong is in scope; T? returned by upgrade.
+-- canonical .weak() and .shared() probe; shared() observes payload alive
+-- while strong is in scope; T? returned by shared().
 
 object Texture {
     val path: String

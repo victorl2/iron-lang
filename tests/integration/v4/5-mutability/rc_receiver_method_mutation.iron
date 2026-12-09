@@ -1,6 +1,6 @@
 -- section: 5-mutability
 -- @req: MUT-07
--- extends-spec: a mutating method called on a `var` rc binding mutates the shared
+-- extends-spec: a mutating method called on a `var` shared binding mutates the shared
 -- object; the slot already holds a pointer, so the call must not take its address.
 
 object Counter {
@@ -13,7 +13,7 @@ func main() {
     var r = shared Counter()
     r.bump()
     r.bump()
-    println("rc: {r.n}")
+    println("shared: {r.n}")
     var optional: shared Counter? = r
     if optional != null { optional.bump() }
     println("shared: {r.n}")

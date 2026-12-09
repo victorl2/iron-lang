@@ -1,4 +1,4 @@
--- layout: soa lists: payload enums, rc and weak rc, generic, one-field and no-field (#716) elements, 20000 elements.
+-- layout: soa lists: payload enums, shared and weak, generic, one-field and no-field (#716) elements, 20000 elements.
 -- The same program with the layout annotations removed prints the same
 -- (tests/integration/soa_parity.sh).
 enum Token { Number(Int), Text(String), Pair(Int, String), Nothing }

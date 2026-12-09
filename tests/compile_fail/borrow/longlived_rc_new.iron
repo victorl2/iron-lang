@@ -1,4 +1,4 @@
--- B4: an `rc` object built around a pointer to a local.
+-- B4: a `shared` object built around a pointer to a local.
 object P {
     var hp: Int
     init(hp: Int) {

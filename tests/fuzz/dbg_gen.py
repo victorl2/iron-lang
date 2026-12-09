@@ -155,7 +155,7 @@ class T:
         if k == "rc":
             return "shared " + self.args[0].src()
         if k == "weak":
-            return "weak rc " + self.args[0].src()
+            return "weak " + self.args[0].src()
         return self.name     # enum, obj, iface, generic instance
 
     def __eq__(self, o):

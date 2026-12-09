@@ -228,7 +228,7 @@ static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
         /* Minimal Path-style rendering: name + optional ? and array brackets. */
         SB tmp; sb_init(&tmp, arena);
         /* Wrappers hold their type in an inner annotation and have no
-         * name of their own: `rc T`, `weak rc T`, `*T`, `[rc T]`. */
+         * name of their own: `shared T`, `weak T`, `*T`, `[shared T]`. */
         if (ta->is_pointer && ta->pointer_pointee) {
             if (ta->is_nullable) sb_append(&tmp, "?");
             sb_append(&tmp, ta->is_var_pointer ? "*var " : "*");
@@ -474,9 +474,9 @@ static const char *signature_enum(Iron_EnumDecl *ed, Iron_Arena *arena) {
  * source-level type_ann as last resort. The flip-from-source-first is
  * deliberate: render_type_ann only knows the AST shapes ("Path style":
  * name + ? + array brackets) per its inline doc, which means it
- * silently truncates `*unchecked Int` to `*` and `rc Point` to `Point`.
+ * silently truncates `*unchecked Int` to `*` and `shared Point` to `Point`.
  * iron_type_to_string in analyzer/types.c handles every Iron_TypeKind
- * including pointers, rc, weak rc, arrays, tuples, generic enum
+ * including pointers, shared, weak, arrays, tuples, generic enum
  * mangling, and is what `ironc` already uses for diagnostic
  * formatting -- so HARD-24 parity intent is preserved.
  *
@@ -563,7 +563,7 @@ static const Iron_Type *effective_type(const Iron_Node *decl,
 }
 
 /* Derive lifecycle policy from val/var init shape + type kind.
- * Returns "heap" | "rc" | "weak rc" | NULL (= stack, default, omit). */
+ * Returns "heap" | "shared" | "weak" | NULL (= stack, default, omit). */
 static const char *derive_policy(const Iron_Node *decl,
                                     const Iron_Symbol *sym) {
     /* Step 1: inspect val/var init expression shape. The init kind is the
@@ -582,8 +582,8 @@ static const char *derive_policy(const Iron_Node *decl,
         }
     }
     /* Step 2: fall back to the resolved type kind. Catches bindings whose
-     * initializer hides the policy behind a method call (`.downgrade()`
-     * yields IRON_TYPE_WEAK_RC; rc-typed parameters; etc.). */
+     * initializer hides the policy behind a method call (`.weak()`
+     * yields IRON_TYPE_WEAK_RC; shared-typed parameters; etc.). */
     const Iron_Type *t = effective_type(decl, sym);
     if (t) {
         if (t->kind == IRON_TYPE_RC)      return "shared";

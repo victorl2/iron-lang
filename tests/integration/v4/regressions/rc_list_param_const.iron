@@ -1,4 +1,4 @@
--- A read-only list parameter of rc elements: the C element pointer is
+-- A read-only list parameter of shared elements: the C element pointer is
 -- const, not the object it points to (warning free C, #596).
 object Pt {
     val x: Int

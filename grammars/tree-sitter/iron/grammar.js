@@ -52,7 +52,7 @@
 //   13 UNARY           - ! ~ not  (right-associative, prefix)
 //   14 CALL            . [] ()    (left-associative, suffix/member/call)
 //
-// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
+// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
 // to the kw_table keywords at configure time; the _keyword rule below
 // still carries it so test_grammar_keyword_drift_tree_sitter remains
 // meaningful.
@@ -127,11 +127,11 @@ module.exports = grammar({
     ),
 
     // Keywords generated from src/lexer/lexer.c kw_table at configure time.
-    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
+    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
     // Present so test_grammar_keyword_drift_tree_sitter has a substitution
     // target even though the full grammar inlines keyword literals in
     // concrete rules.
-    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
+    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
 
     // ── Declarations ───────────────────────────────────────────────────
 
@@ -657,8 +657,8 @@ module.exports = grammar({
         field('name', choice($.identifier, $.member_expression)),
         field('type_arguments', $.type_arguments),
       )),
-      // Nothing is indexed by an rc or weak rc handle, so brackets that
-      // start with one hold a type (`Box[rc T](v)`), not an rc expression.
+      // Nothing is indexed by a shared or weak handle, so brackets that
+      // start with one hold a type (`Box[shared T](v)`), not a shared expression.
       prec.dynamic(1, seq(
         field('name', choice($.identifier, $.member_expression)),
         field('type_arguments', alias($._handle_type_arguments, $.type_arguments)),
@@ -729,12 +729,12 @@ module.exports = grammar({
       seq(field('key', 'allow_drop_skip'), ':',
           field('value', $.boolean_literal)),
     ),
-    rc_expression:       $ => prec.right(13, seq(choice('shared', 'rc'),       $._expression)),
+    rc_expression:       $ => prec.right(13, seq('shared',       $._expression)),
     // Phase 35 GRM-06 (Plan 35-01): weak_rc_expression covers both the
-    // null form (`weak rc null`) and the bound form (`weak rc Foo(...)`);
+    // null form (`weak null`) and the bound form (`weak Foo(...)`);
     // `weak` is a keyword (lexer.c:76 IRON_TOK_WEAK).
     weak_rc_expression:  $ => prec.right(14, seq(
-      'weak', optional('rc'), $._expression,
+      'weak', $._expression,
     )),
     // NOTE: `leak` lives ONLY at statement position (see leak_statement in
     // _statement choice). Parser.c:3018 IRON_TOK_LEAK is reached exclusively
@@ -889,12 +889,12 @@ module.exports = grammar({
 
     // Phase 35 GRM-06 (Plan 35-01) [Rule 2 - Missing Critical]: rc_type and
     // weak_rc_type — type-position counterparts to rc_expression /
-    // weak_rc_expression. Real v4 fixtures bind `weak rc Foo` as a type
-    // (`var observer: weak rc Foo = weak rc null`); without these rules the
-    // type annotation would surface as an ERROR node. `rc T` and `weak rc T`
+    // weak_rc_expression. Real v4 fixtures bind `weak Foo` as a type
+    // (`var observer: weak Foo = weak null`); without these rules the
+    // type annotation would surface as an ERROR node. `shared T` and `weak T`
     // are surface aliases for ownership-flavored references to T.
-    rc_type:      $ => prec.right(seq(choice('shared', 'rc'),   $._type)),
-    weak_rc_type: $ => prec.right(1, seq('weak', optional('rc'), $._type)),
+    rc_type:      $ => prec.right(seq('shared',   $._type)),
+    weak_rc_type: $ => prec.right(1, seq('weak', $._type)),
 
     // Phase 35 GRM-06 (Plan 35-01): nocopy_modifier — a one-token marker
     // that may prefix an object_declaration or patch_declaration (`nocopy

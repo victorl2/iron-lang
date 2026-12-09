@@ -58,7 +58,7 @@ func crlf() -> String {
 }
 
 -- Decide what this rate request gets, consuming one unit of `count`.
-func take_plan(st: rc StubState) -> Plan {
+func take_plan(st: shared StubState) -> Plan {
     val g = STATE_LOCK.lock()
     st.requests += 1
     var mode = st.mode
@@ -180,7 +180,7 @@ func serve_rates(connection: HttpConnection, request: HttpRequest, plan: Plan) -
     return sent == 0 and request.keep_alive
 }
 
-func control(st: rc StubState, body: String) -> String {
+func control(st: shared StubState, body: String) -> String {
     val parsed = Json.parse(body)
     if parsed.error != 0 or not parsed.value.is_object() {
         return ""
@@ -205,7 +205,7 @@ func control(st: rc StubState, body: String) -> String {
 }
 
 -- Caller holds STATE_LOCK.
-func stats_json(st: rc StubState) -> String {
+func stats_json(st: shared StubState) -> String {
     val w = JsonWriter.compact()
     w.begin_object()
     w.field_int("requests", st.requests)
@@ -218,7 +218,7 @@ func stats_json(st: rc StubState) -> String {
     return w.finish()
 }
 
-func reset(st: rc StubState) {
+func reset(st: shared StubState) {
     val g = STATE_LOCK.lock()
     st.mode = "ok"
     st.remaining = -1
@@ -228,7 +228,7 @@ func reset(st: rc StubState) {
     st.faults = 0
 }
 
-func serve_one(st: rc StubState, poller: HttpPoller, connection: HttpConnection) -> Int {
+func serve_one(st: shared StubState, poller: HttpPoller, connection: HttpConnection) -> Int {
     val request = HttpConnection.read_request(connection, 16384, 65536, 5000)
     if request.error != 0 {
         poller.discard(connection)
@@ -279,7 +279,7 @@ func main(args: [String]) {
     }
     val server = listening.server
     IO.write_stdout("listening {HttpServer.port(server)}\n")
-    val st = rc StubState()
+    val st = shared StubState()
     val poller = Http.poller(server, 30000)
     while OS.shutdown_signal() == 0 {
         val ready = poller.next(250)

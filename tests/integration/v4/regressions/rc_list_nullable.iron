@@ -1,5 +1,5 @@
--- `rc [T]?` is a nullable shared list: the annotation resolved to no type
--- and the C did not compile (#826). An `rc` expression where an `rc T?` is
+-- `shared [T]?` is a nullable shared list: the annotation resolved to no type
+-- and the C did not compile (#826). A `shared` expression where a `shared T?` is
 -- expected takes the type arguments and the element type from it (#829).
 object Cell[T] {
     var n: Int

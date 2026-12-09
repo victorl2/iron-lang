@@ -514,9 +514,9 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_RC:
             /* a lent parameter is reported as such; any other second owner
              * of a nocopy value is a refused copy */
-            if (!iron_report_lent_use(c->arena, c->diags, ((Iron_RcExpr *)n)->inner, "storing it in rc", "copy"))
-                require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "rc allocation",
-                                    "construct the value inside the rc allocation, or share the existing rc reference");
+            if (!iron_report_lent_use(c->arena, c->diags, ((Iron_RcExpr *)n)->inner, "storing it in a shared handle", "copy"))
+                require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "shared allocation",
+                                    "construct the value inside the shared allocation, or use the existing shared handle");
             break;
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)n;

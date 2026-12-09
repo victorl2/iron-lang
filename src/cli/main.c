@@ -192,28 +192,22 @@ static int ironc_main(int argc, char **argv) {
      * the existing -lm. */
     const char *extra_link_flags_buf[32];
     int extra_link_flag_count = 0;
-    bool migrate_comments = false, migrate_shared = false;
+    bool fmt_migrate = false;
 
     /* fmt takes a file and --check; the build flags meant nothing to it
      * (`fmt -o x f.iron` formatted a file named -o). */
     if (strcmp(cmd, "fmt") == 0) {
         for (int i = 2; i < argc; i++) {
-            if (strcmp(argv[i], "--migrate-comments") == 0) migrate_comments = true;
-            if (strcmp(argv[i], "--migrate-shared") == 0) migrate_shared = true;
-            if (migrate_comments && migrate_shared) {
-                fprintf(stderr, "error: choose one migration at a time\n");
-                return 1;
-            }
+            if (strcmp(argv[i], "--migrate-comments") == 0) fmt_migrate = true;
             if (argv[i][0] == '-' && argv[i][1] != '\0' &&
                 strcmp(argv[i], "--check") != 0 &&
-                strcmp(argv[i], "--migrate-comments") != 0 && strcmp(argv[i], "--migrate-shared") != 0) {
+                strcmp(argv[i], "--migrate-comments") != 0) {
                 fprintf(stderr, "error: unknown flag '%s' for command 'fmt'\n", argv[i]);
                 return 1;
             }
         }
     }
 
-    bool fmt_migrate = migrate_comments || migrate_shared;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--verbose") == 0) {
             verbose = true;
@@ -373,8 +367,7 @@ static int ironc_main(int argc, char **argv) {
             break;
         } else if (argv[i][0] == '-' && argv[i][1] != '\0' &&
                    !(strcmp(cmd, "fmt") == 0 && (strcmp(argv[i], "--check") == 0 ||
-                                                strcmp(argv[i], "--migrate-comments") == 0 ||
-                    strcmp(argv[i], "--migrate-shared") == 0))) {
+                                                strcmp(argv[i], "--migrate-comments") == 0))) {
             /* Unknown flags were taken as the source path (before it) or
              * silently ignored (after it). */
             fprintf(stderr, "error: unknown flag '%s' for command '%s'\n",
@@ -382,8 +375,7 @@ static int ironc_main(int argc, char **argv) {
             return 1;
         } else if (strcmp(cmd, "fmt") == 0 &&
                    (strcmp(argv[i], "--check") == 0 ||
-                    strcmp(argv[i], "--migrate-comments") == 0 ||
-                    strcmp(argv[i], "--migrate-shared") == 0)) {
+                    strcmp(argv[i], "--migrate-comments") == 0)) {
             /* fmt's own flag, read by the fmt branch below */
         } else if (strcmp(argv[i], "-") == 0) {
             fprintf(stderr, "error: %s %s does not read source from standard input; "
@@ -540,7 +532,7 @@ static int ironc_main(int argc, char **argv) {
                 if (strcmp(argv[i], "--check") == 0) check_mode = true;
                 else if (strncmp(argv[i], "--", 2) != 0 && paths) paths[np++] = argv[i];
             }
-            int rc = iron_fmt_migrate(paths, np, check_mode, migrate_shared);
+            int rc = iron_fmt_migrate_comments(paths, np, check_mode);
             free(paths);
             return rc;
         }

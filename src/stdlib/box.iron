@@ -9,8 +9,8 @@
 -- Box.unwrap() returns *var unchecked T (bare C T*, 8B, no generation tracking).
 -- Pre-free deref of the returned pointer is UNDEFINED BEHAVIOR (DROP-07 reference;
 -- see docs/dev/UNCHECKED-LAYOUT.md §4 for the UB contract).
--- PHASE-26 HOOK: rc Box[T] interaction TBD — rc + nocopy may be forbidden.
---   Phase 26 (rc Policy) decides whether `rc Box[T]` is a compile error.
+-- PHASE-26 HOOK: shared Box[T] interaction TBD — shared + nocopy may be forbidden.
+--   Phase 26 (shared Policy) decides whether `shared Box[T]` is a compile error.
 --   Locations: src/analyzer/typecheck.c regime-mismatch emission site +
 --              src/lir/emit_helpers.c emit_ensure_box function.
 --

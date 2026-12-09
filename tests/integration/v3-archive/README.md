@@ -8,7 +8,7 @@ reveals the pre-archive history (R100 rename detection succeeds).
 
 ## Why archived?
 
-The v4 memory model (val/var discipline, heap/rc/weak rc policies,
+The v4 memory model (val/var discipline, heap/shared/weak policies,
 `*T` / `*var T` pointers, `[T; <=N]` bounded vectors, drop/copy/nocopy
 resource types, `defer`, arena allocation) is a clean syntactic and semantic
 break from v3. Per the milestone decision (see `.planning/ROADMAP.md` Phase

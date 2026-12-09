@@ -1,4 +1,4 @@
--- A method that writes self, called through a `val` rc handle: the handle
+-- A method that writes self, called through a `val` shared handle: the handle
 -- reaches a shared object whose fields may be written through any handle
 -- (manual 6.3), so the call is accepted like `a.total = 1` is. It was
 -- E0235, reported twice.

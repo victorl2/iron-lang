@@ -1,6 +1,6 @@
--- rc fields own a reference: construction and field writes retain (unless
+-- shared fields own a reference: construction and field writes retain (unless
 -- the value is fresh), the container's destructor releases, a replaced
--- field value is released, and a fresh rc value passed as an argument is
+-- field value is released, and a fresh shared value passed as an argument is
 -- released after the call.
 
 object Tex {

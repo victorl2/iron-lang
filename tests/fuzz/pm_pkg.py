@@ -458,8 +458,8 @@ def f_rc_shared(pk):
     v = rng.randint(0, 99)
     pk.add(a, f'pub object {rid} {{\n    pub val v: Int\n\n'
               f'    drop {{\n        println("drop {rid} {{self.v}}")\n    }}\n}}')
-    pk.add(a, f'pub func {rid}_make(v: Int) -> rc {rid} {{\n    return rc {rid}(v)\n}}')
-    pk.add(b, f'pub func {rid}_sum(x: rc {rid}, y: rc {rid}) -> Int {{\n    return x.v + y.v\n}}')
+    pk.add(a, f'pub func {rid}_make(v: Int) -> shared {rid} {{\n    return shared {rid}(v)\n}}')
+    pk.add(b, f'pub func {rid}_sum(x: shared {rid}, y: shared {rid}) -> Int {{\n    return x.v + y.v\n}}')
     pk.add(b, f'pub func {rid}_run() {{\n    val r = {rid}_make({v})\n    val r2 = r\n'
               f'    println("{rid} {{{rid}_sum(r, r2)}}")\n}}')
     pk.main.append(f'{rid}_run()')

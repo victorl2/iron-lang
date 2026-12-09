@@ -49,9 +49,9 @@ covering every v4 memory-model construct surfaced by Phases 21-32:
 | ---- | ------- | ----- |
 | `pointer_type` | `*T`, `*var T`, `*unchecked T`, `?*T` and combinations | Single rule with optional named children (`nullable`, `mutable`, `regime`) per `35-CONTEXT.md` decision |
 | `bounded_vector_type` | `[T; <=N]` strict-capacity vector annotation | Kept separate from `array_type` so queries can discriminate strict vs bounded vectors |
-| `weak_rc_expression` | `weak rc null`, `weak rc <expr>` (value position) | Mirrors `rc_expression` at expression position |
-| `weak_rc_type` | `var x: weak rc T` (type position) | Added as a Rule 2 deviation — real fixtures bind `weak rc Foo` as a type annotation |
-| `rc_type` | `var x: rc T` (type position) | Added alongside `weak_rc_type` for the same reason |
+| `weak_rc_expression` | `weak null`, `weak <expr>` (value position) | Mirrors `rc_expression` at expression position |
+| `weak_rc_type` | `var x: weak T` (type position) | Added as a Rule 2 deviation — real fixtures bind `weak Foo` as a type annotation |
+| `rc_type` | `var x: shared T` (type position) | Added alongside `weak_rc_type` for the same reason |
 | `arena_block` | `in <arena> { ... }` | Phase 28 surface |
 | `heap_options` | `heap(in: arena, allow_drop_skip: true) T(...)` | Optional child of the existing `heap_expression` — no sibling rule |
 | `drop_block` | `drop { ... }` inside object body | Phase 24 surface |
@@ -72,10 +72,10 @@ literally empty across all 11 additions. Where precedence was needed (e.g.
 
 - `v4_pointers.txt` — 4 blocks (checked, var-mutable, unchecked, full-stack `?*var unchecked Int`)
 - `v4_bounded_vector.txt` — 2 blocks (bounded `[Int; <=4]` + strict `[Int; 4]`)
-- `v4_weak_rc.txt` — 3 blocks (weak rc null, weak rc bound, rc upgrade)
+- `v4_weak_rc.txt` — 3 blocks (weak null, weak bound, conversion to shared)
 - `v4_arena.txt` — 3 blocks (bare `in arena { ... }`, `heap(in: arena) ...`, combined)
 - `v4_drop_copy.txt` — 2 blocks (drop block + copy block in object body)
-- `v4_leak.txt` — 3 blocks (leak on heap binding, on rc binding, on call result)
+- `v4_leak.txt` — 3 blocks (leak on heap binding, on shared binding, on call result)
 - `v4_nocopy.txt` — 2 blocks (bare `nocopy object`, nocopy + drop combined)
 
 Total tree-sitter test count: **91/91 GREEN** (baseline 72 + 19 new v4 blocks).
@@ -194,7 +194,7 @@ with recursive find walk.
 Strategy: **migrate-as-cp**, no syntactic rewrite. The v3→v4 cutover
 preserved closure / match / defer / collection / arithmetic / string /
 tuple / generic surface verbatim — only the keyword/policy gates changed
-(`mut→var`, `box→heap`, `&x→*var T`, `rc / weak rc` become first-class),
+(`mut→var`, `box→heap`, `&x→*var T`, `shared / weak` become first-class),
 and those gates are not exercised by the migrated fixtures.
 
 ### 4.3 v3 → v4 syntax migration mapping
@@ -208,8 +208,8 @@ For maintainers authoring new v4 fixtures or back-porting v3 fixtures:
 | `box x: T` | `heap x: T` | Same |
 | `&x` (address-of) | `*var T` parameter declaration | Phase 18 parameter modifier system + Phase 20 checked pointer types |
 | `*x` (deref) | `*x` (unchanged surface; type narrowed) | Type system enforces `*T` vs `*var T` vs `*unchecked T` |
-| `rc T(...)` | `rc T(...)` (unchanged) | Phase 26 made `rc` first-class; old surface preserved |
-| `weak T(...)` | `weak rc T(...)` | Phase 27 made `weak rc` a first-class type pair |
+| Reference-counted allocation | `shared T(...)` | The handle keeps the allocated object alive. |
+| `weak T(...)` | `weak T(...)` | Phase 27 made `weak` a first-class type pair |
 | (no `defer`) | `defer free p` | Phase 32 (defer) + Phase 21 (free) |
 | `pure ...` | `pure ...` or `readonly ...` | Phase 22 split: `pure` for body restrictions, `readonly` for transitive immutability |
 | `[T]` (dynamic) | `[T]` (unchanged) | Phase 23 added `[T; N]` strict + `[T; <=N]` bounded as discriminated types |

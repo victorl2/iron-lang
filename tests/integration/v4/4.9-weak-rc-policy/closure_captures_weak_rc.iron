@@ -1,6 +1,6 @@
--- section 4.9 weak rc policy: OQ-04 closure captures weak rc T
+-- section 4.9 weak policy: OQ-04 closure captures weak T
 -- @req: POL-08, OQ-04
--- extends-spec: lambda captures weak rc T by value; closure outlives the
+-- extends-spec: lambda captures weak T by value; closure outlives the
 -- outer weak binding; weak_count stays > 0 across outer scope exit;
 -- closure env_drop releases. Canonical observer pattern witness.
 

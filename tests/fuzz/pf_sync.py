@@ -182,7 +182,7 @@ class Kind:
         if n == 'List':
             return '[' + ', '.join(map(str, self.init)) + ']' if self.init else '[Int]()'
         if n == 'Rc':
-            return f'rc P({self.init[0]}, {iron_lit(self.init[1])})'
+            return f'shared P({self.init[0]}, {iron_lit(self.init[1])})'
         if n == 'Fn':
             return f'adder({self.init})'
         if n == 'Map':
@@ -214,7 +214,7 @@ class Kind:
         if n == 'List':
             return f'lpush({cur}, {i})'
         if n == 'Rc':
-            return f'rc P({cur}.a + {i} * {self.k}, {cur}.s + "y")'
+            return f'shared P({cur}.a + {i} * {self.k}, {cur}.s + "y")'
         if n == 'Fn':
             return f'adder({cur}(0) + {i})'
         if n == 'Map':
@@ -474,7 +474,7 @@ class SyncGen(SegProgram):
         K = r.randint(1, 6)
         long = r.random() < 0.4
         pre = 'key with a long prefix to allocate ' if long else 'k'
-        lines = [f'val {mp} = rc Map[String, Int]()', f'val {st} = rc Set[Int]()',
+        lines = [f'val {mp} = shared Map[String, Int]()', f'val {st} = shared Set[Int]()',
                  f'val {lk} = Mutex(0)']
         rem = r.random() < 0.4
 
@@ -669,7 +669,7 @@ class SyncGen(SegProgram):
         r = self.r
         mp, lk = self.fresh('mp'), self.fresh('lk')
         K = r.randint(1, 5)
-        lines = [f'val {mp} = rc Map[String, func(Int) -> Int]()', f'val {lk} = Mutex(0)']
+        lines = [f'val {mp} = shared Map[String, func(Int) -> Int]()', f'val {lk} = Mutex(0)']
 
         def body(i):
             g, key, f = self.fresh('g'), self.fresh('key'), self.fresh('f')
@@ -773,7 +773,7 @@ class SyncGen(SegProgram):
     def seg_nocopy(self):
         """Tasks borrow nocopy values (#512): each task is awaited later in
         the block that starts it, reads the values without copying them, and
-        a Mutex(rc NoC) is shared by tasks and main; each value is dropped
+        a Mutex(shared NoC) is shared by tasks and main; each value is dropped
         once, by main, at the end of the segment."""
         r = self.r
         n = r.randint(1, 3)
@@ -788,7 +788,7 @@ class SyncGen(SegProgram):
         sid = r.randint(1000, 1999)
         m = self.fresh('m')
         if shared:
-            lines.append(f'val {m} = Mutex(rc NoC({sid}, "shared"))')
+            lines.append(f'val {m} = Mutex(shared NoC({sid}, "shared"))')
         k = r.randint(1, 4)
         hs, total = [], 0
         for t in range(k):
@@ -800,7 +800,7 @@ class SyncGen(SegProgram):
                 total += ident * mul
             if shared:
                 g, v = self.fresh('g'), self.fresh('v')
-                body += [f'val {g} = {m}.lock()', f'val {v}: rc NoC = {g}.get()', f'{j} += {v}.id']
+                body += [f'val {g} = {m}.lock()', f'val {v}: shared NoC = {g}.get()', f'{j} += {v}.id']
                 total += sid
             body.append(f'return {j}')
             lines += [f'val {h} = spawn("nc{t}") {{'] + ind(body) + ['}']

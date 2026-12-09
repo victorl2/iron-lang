@@ -1,6 +1,6 @@
 -- section 8.6 extends-spec: heap-in-arena positive case (cross-reference v4-fail/3.7-arena/rc_in_arena)
 -- @req: ARENA-01, ARENA-03
--- cross-reference: v4-fail/3.7-arena/rc_in_arena.iron pins the negative side (rc in arena)
+-- cross-reference: v4-fail/3.7-arena/rc_in_arena.iron pins the negative side (shared in arena)
 -- arena-backed heap allocation is legal; reset() bulk-frees without running drops (W0605)
 
 object Particle {

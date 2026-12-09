@@ -1,6 +1,6 @@
 -- section: 7.6-hash
 -- @req: STDLIB-03, STDLIB-04 (#193)
--- rc Map / rc Set: every handle reaches the same table; iteration through the handle.
+-- shared Map / shared Set: every handle reaches the same table; iteration through the handle.
 object Registry {
     val names: shared Set[String]
 }

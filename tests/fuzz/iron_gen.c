@@ -272,7 +272,7 @@ static const Iron_TokenKind g_keyword_palette[] = {
     IRON_TOK_MATCH,  IRON_TOK_ENUM,   IRON_TOK_OBJECT, IRON_TOK_INTERFACE,
     IRON_TOK_IMPL,   IRON_TOK_FUNC,   IRON_TOK_RETURN, IRON_TOK_TRUE,
     IRON_TOK_FALSE,  IRON_TOK_NULL_KW,IRON_TOK_SPAWN,  IRON_TOK_PARALLEL,
-    IRON_TOK_DEFER,  IRON_TOK_HEAP,   IRON_TOK_RC,     IRON_TOK_LEAK,
+    IRON_TOK_DEFER,  IRON_TOK_HEAP,   IRON_TOK_SHARED, IRON_TOK_LEAK,
     IRON_TOK_SUPER,  IRON_TOK_SELF,   IRON_TOK_IS,     IRON_TOK_NOT,
     IRON_TOK_AND,    IRON_TOK_OR,     IRON_TOK_IMPORT, IRON_TOK_EXTENDS,
 };
@@ -307,7 +307,6 @@ static const char *iron_gen_keyword_lit(Iron_TokenKind kind) {
         case IRON_TOK_DEFER:     return "defer";
         case IRON_TOK_HEAP:      return "heap";
         case IRON_TOK_SHARED:    return "shared";
-        case IRON_TOK_RC:        return "rc";
         case IRON_TOK_LEAK:      return "leak";
         case IRON_TOK_FREE:      return "free";
         case IRON_TOK_SUPER:     return "super";

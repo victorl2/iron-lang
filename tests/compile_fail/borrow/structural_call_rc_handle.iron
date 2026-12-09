@@ -1,4 +1,4 @@
--- B3: an `rc` list cleared by a function given another handle to it, in a
+-- B3: a `shared` list cleared by a function given another handle to it, in a
 -- loop over it.
 func empty(r: shared [Int]) {
     r.clear()

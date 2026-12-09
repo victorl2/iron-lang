@@ -1,6 +1,6 @@
 -- section 8.7 extends-spec: all-policies integration probe
 -- @req: POL-01, POL-02, POL-06, POL-08, ARENA-01, DROP-01
--- stack + heap + rc + weak + arena lifecycle interleaved; deferred frees run
+-- stack + heap + shared + weak + arena lifecycle interleaved; deferred frees run
 -- first, then destructors in reverse binding order; the arena bulk-frees without
 -- running drops (W0605, acknowledged with allow_drop_skip)
 
@@ -53,10 +53,10 @@ func main() {
     val ho = heap HeapObj(2)
     defer free ho
 
-    -- rc allocation: freed when the last reference goes out of scope
+    -- shared allocation: freed when the last reference goes out of scope
     val sh = shared Shared(3)
 
-    -- weak rc: child holds a non-owning reference to shared
+    -- weak: child holds a non-owning reference to shared
     val ch = Child(4, sh.weak())
 
     -- arena allocation: bulk-freed at arena.reset(), no drop

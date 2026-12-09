@@ -44,7 +44,7 @@ highlights without affecting other languages.
 | Control-flow keywords (`if`, `else`, `elif`, `for`, `while`, `match`, `return`, `break`, `continue`, `defer`, `in`) | `keyword.control.iron` |
 | Declaration keywords (`func`, `object`, `interface`, `enum`, `val`, `var`, `impl`, `import`) | `keyword.declaration.iron` |
 | Boolean + null literals (`true`, `false`, `null`) | `constant.language.iron` |
-| Other keywords (`comptime`, `extern`, `self`, `super`, `and`, `or`, `not`, `is`, `free`, `heap`, `leak`, `parallel`, `pool`, `private`, `rc`, `spawn`, `await`, `extends`) | `keyword.other.iron` |
+| Other keywords (`comptime`, `extern`, `self`, `super`, `and`, `or`, `not`, `is`, `free`, `heap`, `leak`, `parallel`, `pool`, `private`, `shared`, `weak`, `spawn`, `await`, `extends`) | `keyword.other.iron` |
 | Generated keyword alternation (drift-guard target) | `keyword.iron` |
 | Integer literal | `constant.numeric.integer.iron` |
 | Float literal | `constant.numeric.float.iron` |

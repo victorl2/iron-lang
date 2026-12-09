@@ -120,7 +120,7 @@ for the Iron programming language v4.
 
 ## Why a new version
 
-Iron v4 is a memory-model overhaul (`val`/`var`, `heap`/`rc`/`weak rc`,
+Iron v4 is a memory-model overhaul (`val`/`var`, `heap`/`shared`/`weak`,
 `*T`/`*var T`, `readonly`, `drop`/`copy`/`nocopy`, `defer`, arena). The
 extension's `compatible_ironls` range was bumped to
 `>= 4.0.0, < 5.0.0` to match, and the extension version was bumped to

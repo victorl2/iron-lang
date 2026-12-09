@@ -6,8 +6,8 @@ object Factory {
 }
 
 func main() {
-    val direct = rc Token(1)
+    val direct = shared Token(1)
     val factory = Factory(2)
-    val made = rc (factory.get())
+    val made = shared (factory.get())
     println("{direct.n} {made.n}")
 }

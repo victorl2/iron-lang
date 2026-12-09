@@ -1,7 +1,7 @@
 -- An instance of a generic enum holding another instance of the same enum
--- (`Opt[Opt[rc Item]]`) had no drop glue for its payload: the lifecycle
+-- (`Opt[Opt[shared Item]]`) had no drop glue for its payload: the lifecycle
 -- walk skipped every payload of the same enum declaration as if it were a
--- recursive one, so the rc handle inside leaked (the leak oracle and
+-- recursive one, so the shared handle inside leaked (the leak oracle and
 -- valgrind report it) and its drop never ran.
 object Item {
     val n: Int

@@ -17,12 +17,12 @@ int iron_fmt(const char *source_path);
  *   3  -- I/O error (cannot open / read the file) */
 int iron_fmt_check(const char *source_path);
 
-/* Source migrations take files and directories. With shared=false rewrite `--` comments,
+/* `fmt --migrate-comments [--check] [paths...]`: rewrite `--` comments,
  * `///` documentation lines and `@fusible` to the `//` forms in every
  * .iron file under each path (a file or a directory; "." when none). With
  * check, only list the files that would change. See fmt/migrate.h.
  * Returns 0 when every file migrated (or, with check, none would change),
  * 1 otherwise. */
-int iron_fmt_migrate(const char *const *paths, int count, bool check, bool shared);
+int iron_fmt_migrate_comments(const char *const *paths, int count, bool check);
 
 #endif /* IRON_CLI_FMT_H */

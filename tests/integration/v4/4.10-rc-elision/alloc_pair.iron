@@ -1,8 +1,8 @@
--- section 4.10 rc elision: allocation soundness trap
+-- section 4.10 shared elision: allocation soundness trap
 -- @req: OPT-01
 -- A retain/release pair straddles a heap allocation. Allocation may call into
 -- the runtime/allocator and is conservatively a barrier in v1 (deletion-only,
--- no reordering across alloc). Correct output prints both the rc payload and
+-- no reordering across alloc). Correct output prints both the shared payload and
 -- the freshly heap-allocated value.
 
 object Node {

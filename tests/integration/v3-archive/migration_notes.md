@@ -24,7 +24,7 @@ For migrated fixtures, see `tests/integration/v4/migrated-from-v3/<category>/`.
 
 All 20 `capture_*` fixtures migrated as-is — they were already written
 in v4-compatible syntax (val/var discipline correct; no `mut` keyword;
-no `box`/`rc`/`weak` constructs; closure syntax unchanged v3→v4). Verified
+no `box`/`shared`/`weak` constructs; closure syntax unchanged v3→v4). Verified
 end-to-end via v4 ironc on silvaserver podman.
 
 Migrated: capture_01_immutable, capture_02_mutate, capture_03_multi_type,
@@ -172,8 +172,8 @@ removed or replaced.** Even though most v3_* fixtures happen to still
 compile under v4 (because they exercise constructs that survived the v4
 transition), they were originally authored to lock v3-spec semantics. The
 v4 corpus has its own targeted fixtures for the same surface under
-`tests/integration/v4/4.4-readonly/` (readonly), `4.8-rc-policy` (rc),
-`4.9-weak-rc-policy` (weak rc), etc.
+`tests/integration/v4/4.4-readonly/` (readonly), `4.8-rc-policy` (shared),
+`4.9-weak-rc-policy` (weak), etc.
 
 **REMOVED (v3_*, 13 fixtures):**
 v3_iface_default_body, v3_init_anonymous_and_named, v3_init_fieldless_marker,
@@ -203,7 +203,7 @@ comptime, copy/dce/const-fold optimizer probes from the surface side,
 empty-collection construction, extern, fill, fmt, generic dispatch, heap,
 hex literals, hint, import, inline, interface dispatch, io/log/math/time
 stdlib, lambda capture, loop patterns, nested control flow, net stdlib,
-null heap/rc alloc, parallel for, rc patterns, smoke, soa fusion surface,
+null heap/shared alloc, parallel for, shared patterns, smoke, soa fusion surface,
 spawn/await, stack arrays, static dispatch, store/load elim surface,
 strength reduction surface, stress fixtures, test_ stdlib, url stdlib,
 value-range surface) that complement the structured per-category subdirs.

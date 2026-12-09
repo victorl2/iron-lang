@@ -587,7 +587,7 @@ class PtrGen(Gen):
             'listelem': ([f'var {x} = [P(1, 1), P(2, 2)]', f'val {y} = &{x}[0]',
                           f'println("{{{y}.hp}}")'], {'E0330'}, []),
             'temp': ([f'val {y} = &P(1, 2)', f'println("{{{y}.hp}}")'], {'E0270'}, []),
-            'rc': ([f'val {x} = rc P(1, 2)', f'val {y} = &{x}', f'println("{{{y}.hp}}")'],
+            'rc': ([f'val {x} = shared P(1, 2)', f'val {y} = &{x}', f'println("{{{y}.hp}}")'],
                    {'E0296'}, []),
             'escape': ([f'println("{{bad_escape().hp}}")'], {'E0271'},
                        ['func bad_escape() -> *P {', '    val local = P(1, 2)',

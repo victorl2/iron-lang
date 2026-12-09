@@ -6,7 +6,7 @@ without constraints (`ident`, `pick`, `first_or`, `unwrap_or`, `swap`,
 `show`, `distinct`, `tally`, `count_of`, `find_idx`, `apply` and `fold`
 with lambdas, `res_text`), instantiated with Int, String, Bool, an object
 key (`Pt impl Hashable`), other instances (`Cell[Pair[Int, String]]`,
-`Opt[Cell[Int]]`), lists, `rc Pt` and `rc Cell[Int]`; type arguments
+`Opt[Cell[Int]]`), lists, `shared Pt` and `shared Cell[Int]`; type arguments
 inferred from arguments and written out (`Cell[Int](3)`, `Stack[Pt]()`);
 Map and Set with generic keys and values. A `Seeded` constraint supplies a
 static function returning `Self`, called as `T.seed(n)` from generic code.
@@ -129,7 +129,7 @@ def text(v):
 # ---------------------------------------------------------------- types
 # A type is a tuple: ('Int',), ('Cell', T), ('Pair', A, B), ('Opt', T),
 # ('Res', T, E), ('List', T), ('Stack', T), ('Map', K, V), ('Set', K),
-# ('Counter', K), ('RcPt',), ('RcCell',) (rc Cell[Int]).
+# ('Counter', K), ('RcPt',), ('RcCell',) (shared Cell[Int]).
 
 I, S, B, P = ('Int',), ('String',), ('Bool',), ('Pt',)
 RCPT, RCCELL = ('RcPt',), ('RcCell',)
@@ -502,7 +502,7 @@ class GenGen(Gen):
         return self.leaf(t, d)
 
     def from_container(self, t, d):
-        """t read out of a Cell, a Pair or an rc Cell in scope."""
+        """t read out of a Cell, a Pair or an shared Cell in scope."""
         r = self.r
         cs = self.vars_where(lambda x: x[0] == 'Cell' and x[1] == t)
         ps = self.vars_where(lambda x: x[0] == 'Pair' and t in x[1:])
@@ -597,10 +597,10 @@ class GenGen(Gen):
             return self.lexpr(t[1], d)
         if k == 'RcPt':
             a, b = self.iexpr(0), self.iexpr(0)
-            return Ev(f'rc Pt({a.src()}, {b.src()})', lambda m, f: RcV(PtV(a.ev(m, f), b.ev(m, f))))
+            return Ev(f'shared Pt({a.src()}, {b.src()})', lambda m, f: RcV(PtV(a.ev(m, f), b.ev(m, f))))
         if k == 'RcCell':
             e = self.iexpr(0)
-            return Ev(f'rc Cell({e.src()})', lambda m, f: RcV(CellV(e.ev(m, f))))
+            return Ev(f'shared Cell({e.src()})', lambda m, f: RcV(CellV(e.ev(m, f))))
         raise ValueError(t)
 
     def lexpr(self, et, d):

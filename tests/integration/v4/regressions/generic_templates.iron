@@ -1,6 +1,6 @@
 -- Generic functions and objects (manual 2.8, 9.10):
 --  - a type argument inferred from a generic enum argument (`res_ok(r)`
---    with r: Res[Int, String]) or an rc handle was "cannot infer";
+--    with r: Res[Int, String]) or a shared handle was "cannot infer";
 --  - `Map[K, Int]()` in a generic body lost its second type argument when
 --    the instance was printed ("'Map' takes 2 type argument(s), got 1"), and
 --    `Map[K, Int]` in the signature of `f[K: Hashable]` was E0206;

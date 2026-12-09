@@ -89,7 +89,7 @@ func main() {
     grow(xs)
     -- The callee changes another list of the object than the element's.
     bump(s.xs[0], &s)
-    -- Two `rc` lists.
+    -- Two `shared` lists.
     val r: shared [Int] = shared [1, 2, 3]
     val other: shared [Int] = shared [4]
     for x in r {

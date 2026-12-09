@@ -1,7 +1,7 @@
 """Closure programs: lambdas capturing `val` and `var` bindings (manual 3.7),
 closures returned from functions (counters, adders, compose), stored in
 bindings, lists and object fields and called later, recursive lambdas
-through a `var`, closures sharing an `rc [Int]`, and closures created in
+through a `var`, closures sharing an `shared [Int]`, and closures created in
 loops, mixed with the control flow of pf_stmt.
 
 The model holds the defining frame in each closure (pf_lang.Closure), which
@@ -320,7 +320,7 @@ class ClosureGen(Gen):
                 Print(Interp([self.next_tag() + ' ', CallValue(Var(name, uid), [Lit(arg)])]))]
 
     def s_crc(self, ctx, depth):
-        """A closure that grows an rc [Int] shared with the frame."""
+        """A closure that grows an shared [Int] shared with the frame."""
         r = self.r
         sn = self.fresh('sh')
         su = self.bind(sn, RCL, False)
@@ -333,7 +333,7 @@ class ClosureGen(Gen):
                      Block([ExprStmt(MethodCall(Var(sn, su), 'push', [Bin('*', Var(xn, xu), Lit(2))],
                                                 lambda m, f, c, x: c.items.append(x[0])))]))
         fu = self.bind(fn, 'func(Int)', False)
-        out = [Decl(sn, Raw(f'rc [{r.randint(0, 9)}]', None), False, ann=RCL, uid=su),
+        out = [Decl(sn, Raw(f'shared [{r.randint(0, 9)}]', None), False, ann=RCL, uid=su),
                Decl(fn, lam, False, uid=fu)]
         v0 = int(out[0].expr.text[4:-1])
         out[0].expr.fn = lambda m, f, v0=v0: ListV([v0])

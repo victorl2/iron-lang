@@ -54,7 +54,7 @@ expected from a `val` is the error it is today.
 **Nothing else changes.** `val p = node` without a type is a copy, exactly
 as today. The checks of section 6.4 (the lifetime table, `E0270` for a
 temporary, `E0271` for returning a local's address, `E0330` for list
-elements, `E0296` for an `rc` handle) apply to every address the compiler
+elements, `E0296` for a `shared` handle) apply to every address the compiler
 takes, as they apply to `&` today, and their messages say "the address of
 `x` is taken here because `p` is a `*Node`".
 
@@ -132,4 +132,4 @@ pointer rows of section 6.4) are reworded to "the address of ...".
 
 ## Open points
 
-- **The release numbers** for step 3, together with the `rc` rename's.
+- **The release numbers** for step 3, together with the `shared` rename's.

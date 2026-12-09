@@ -17,7 +17,7 @@ Milestone v3.0 is a ground-up rework of Iron's memory model. The compiler, runti
 - **Binding tiers** — `val` (immutable; default) vs `var` (mutable) at every binding site.
 - **Parameter modifiers** — caller-visible mutation tier on function/method parameters.
 - **Pointer types** — `*T` (read-only), `*var T` (mutating), `*unchecked T` (FFI escape hatch); all generation-checked except unchecked.
-- **Allocation policies** — `heap` (explicit `free`), `rc` (atomic refcount), `weak rc` (non-owning observer), `Box[T]` (single-owner box), `arena` (scoped bump allocator).
+- **Allocation policies** — `heap` (explicit `free`), `shared` (atomic refcount), `weak` (non-owning observer), `Box[T]` (single-owner box), `arena` (scoped bump allocator).
 - **Resource discipline** — `drop` (destructor block), `copy` (deep-copy block), `nocopy` (forbids implicit duplication) on object declarations.
 - **Purity** — `readonly` (structural transitive read-only) and `pure` (strict subset of `readonly`) on methods.
 - **Bounded storage** — `[T; <=N]` stack-allocated fixed-capacity vector.
@@ -44,8 +44,8 @@ The §12 memory-model overhaul defined a 19-step canonical implementation order.
 | 12.7    | 23    | Bounded vector `[T; <=N]`                                            |
 | 12.9-10 | 24    | Resource types `drop` / `copy` / `nocopy`                            |
 | 12.11   | 25    | `*unchecked T` + `Box[T]`                                            |
-| 12.12   | 26    | `rc` policy (high risk)                                              |
-| 12.13   | 27    | `weak rc` policy                                                     |
+| 12.12   | 26    | `shared` policy (high risk)                                              |
+| 12.13   | 27    | `weak` policy                                                     |
 | 12.14   | 28    | Arena allocation (high risk)                                         |
 | 12.15   | 29    | Atomic-refcount elision optimizer                                    |
 | 12.16   | 30    | Pointer-check elision optimizer                                      |
@@ -111,13 +111,13 @@ Reproducer: see `docs/dev/PHASE-36-CLOSEOUT.md` §2.
 Decisions are kept in `.planning/STATE.md` (local-only, gitignored); the 12 below are highest-impact across the milestone and are reproduced here for the audit trail:
 
 - **[Phase 17-01]** `val` is the default for top-level let bindings and fields; `var` is opt-in. Mutation-by-default would have been a much smaller diff but is the wrong long-term default.
-- **[Phase 19-01]** Generational pointer = 8-byte header (`refcount` + `drop_fn` + `weak_count` packing decided in Phase 26); 24-byte total for `rc` (Phase 26 lock).
+- **[Phase 19-01]** Generational pointer = 8-byte header (`refcount` + `drop_fn` + `weak_count` packing decided in Phase 26); 24-byte total for `shared` (Phase 26 lock).
 - **[Phase 21-02]** `emit_val_is_any_fat_ptr` covers both `HEAP_ALLOC` and `ADDR_OF` (both produce `Iron_FatPtr` C locals); `emit_val_is_heap_fat_ptr` kept for `HEAP_ALLOC`-only contexts.
 - **[Phase 22-01]** `readonly` is structural — propagates through transitively-reachable types via the `Iron_Type.is_readonly_compatible` cached bit (Plan 22-02 Pitfall 6 optimistic-cache walk).
 - **[Phase 25-01]** `is_unchecked` is a flag on `IRON_TYPE_PTR` (not a new `IRON_TYPE_UNCHECKED` variant) — avoids exhaustive switch churn across HIR, LIR, emit_c, and the verifiers.
-- **[Phase 26-01]** `rc` header is exactly 24 bytes (`refcount@0` + `drop_fn@8` + `weak_count@16`); ABI re-lock with `_Static_assert` + 3 `offsetof` asserts. Block-free condition: `weak_count == 0 AND refcount == 0`.
+- **[Phase 26-01]** `shared` header is exactly 24 bytes (`refcount@0` + `drop_fn@8` + `weak_count@16`); ABI re-lock with `_Static_assert` + 3 `offsetof` asserts. Block-free condition: `weak_count == 0 AND refcount == 0`.
 - **[Phase 27-01]** `iron_rc_upgrade` uses the Rust `Arc` canonical CAS loop (acquire-load on refcount + relaxed/relaxed CAS); mid-destructor race mathematically race-free (Mara Bos Ch. 6).
-- **[Phase 28]** `rc` and `weak rc` are excluded from arena allocations — incompatible lifetime models (drop ordering).
+- **[Phase 28]** `shared` and `weak` are excluded from arena allocations — incompatible lifetime models (drop ordering).
 - **[Phase 33-06]** `RawPtr` is a type alias to `*unchecked Int` (`IRON_TYPE_PTR is_unchecked=true, pointee=Int`), not a new `IRON_TYPE_RAWPTR` variant — reuses every Phase 25 unchecked-regime guard without adding switch-on-kind cases.
 - **[Phase 34]** LSP quickfixes are consumer-only — zero compiler-side emit-site changes; synthesized-diagnostic test pattern decouples LSP handler verification from compiler-side emit-site readiness. Consumer-only grep returns 0 lines.
 - **[Phase 35-04]** Migrate-as-cp hand-migration of 225 of 388 v3-archive fixtures; 163 bulk-documented as INTERNAL_IR (119 `hir_*`) / OPTIMIZER (29 `mono_+fusion_+compose_`) / REMOVED (15). The v3→v4 cutover preserved closure/match/defer/collection surface verbatim — no syntactic rewrite needed for migrated fixtures.

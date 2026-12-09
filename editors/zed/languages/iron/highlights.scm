@@ -99,7 +99,7 @@
 "test" @keyword
 ["defer" "free" "leak" "drop" "copy"] @keyword
 "impl" @keyword
-["extern" "comptime" "spawn" "parallel" "heap" "rc" "weak" "await"] @keyword
+["extern" "comptime" "spawn" "parallel" "heap" "weak" "await"] @keyword
 ; Also usable with the released parser, which treats shared as an identifier.
 ([(identifier) @keyword
   (rc_type _ @keyword)

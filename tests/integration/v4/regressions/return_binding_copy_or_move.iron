@@ -1,7 +1,7 @@
 -- Returning a binding moves it only when the function owns it. A parameter
--- is lent by the caller: returning it copies (the copy hook runs and an rc
+-- is lent by the caller: returning it copies (the copy hook runs and a shared
 -- field is retained). It was moved, so the caller and the callee's result
--- released the same rc field (use after free) and no copy hook ran. A local
+-- released the same shared field (use after free) and no copy hook ran. A local
 -- of a type with a copy hook but no drop is moved like a droppable one:
 -- its copy hook ran for a value nobody else held.
 object Inner {

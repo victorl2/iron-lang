@@ -1,11 +1,11 @@
--- section 4.8 negative: `rc` keyword forbidden as parameter qualifier
+-- section 4.8 negative: `shared` keyword forbidden as parameter qualifier
 -- @req: POL-11
 -- @expected-pass-after: phase-26
--- E0297 IRON_ERR_RC_BAD_POSITION: `func foo(var rc p: Point)` rejected; the
--- type form `p: rc Point` is the way to take an rc parameter
+-- E0297 IRON_ERR_RC_BAD_POSITION: `func foo(var shared p: Point)` rejected; the
+-- type form `p: shared Point` is the way to take a shared parameter
 object Point {
     val x: Int
     val y: Int
 }
-func process(var rc p: Point) -> Int { return 0 }
+func process(var shared p: Point) -> Int { return 0 }
 func main() -> Int { return 0 }

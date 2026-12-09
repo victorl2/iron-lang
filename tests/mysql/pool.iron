@@ -1,4 +1,4 @@
--- The connection pool under concurrency: many tasks sharing one rc
+-- The connection pool under concurrency: many tasks sharing one shared
 -- MysqlPool, transactions on acquired connections (rolled back when a
 -- connection comes back mid-transaction), the acquire timeout, recovery
 -- from connections the server killed, reset_on_release, idle trimming and

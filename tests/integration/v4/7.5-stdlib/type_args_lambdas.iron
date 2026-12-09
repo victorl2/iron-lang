@@ -1,5 +1,5 @@
--- Lambdas and rc expressions keep parsing as expressions between brackets
--- now that function, rc and pointer types are read there as type
+-- Lambdas and shared expressions keep parsing as expressions between brackets
+-- now that function, shared and pointer types are read there as type
 -- arguments (#506): a lambda always has a body.
 object Node {
     val id: Int

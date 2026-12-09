@@ -552,7 +552,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                     const char *el = type_spelling(lt->array.elem, a, abi);
                     size_t blen = strlen(prefix) + strlen(el) + sizeof(" []");
                     char *b = (char *)iron_arena_alloc(a, blen, 1);
-                    if (!b) return "<oom rc>";
+                    if (!b) return "<oom shared>";
                     snprintf(b, blen, "%s [%s]", prefix, el);
                     return b;
                 }
@@ -561,7 +561,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             size_t len = strlen(prefix) + strlen(inner) + 2;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string RC). */
-            if (!buf) return "<oom rc>";
+            if (!buf) return "<oom shared>";
             snprintf(buf, len, "%s %s", prefix, inner);
             return buf;
         }
@@ -572,7 +572,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             const char *prefix = abi ? "weak rc" : "weak";
             size_t len = strlen(prefix) + strlen(inner) + 2;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
-            if (!buf) return "<oom weak rc>";
+            if (!buf) return "<oom weak>";
             snprintf(buf, len, "%s %s", prefix, inner);
             return buf;
         }

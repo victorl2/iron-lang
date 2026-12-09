@@ -218,7 +218,7 @@ class ResV:
 
 
 class RcRes:
-    """An rc Res handle; the drop prints when the last handle goes and no
+    """An shared Res handle; the drop prints when the last handle goes and no
     arena object holds it."""
 
     def __init__(self, i):
@@ -441,7 +441,7 @@ class ArenaGen(Gen):
                          lambda m, f, items=items: ListV([i.ev(m, f) for i in items])), ie()]
         if t == 'Hold':
             k = self.r.randint(1, 99)
-            return [Text(f'rc Res({k})', lambda m, f, k=k: RcRes(k)), ie()]
+            return [Text(f'shared Res({k})', lambda m, f, k=k: RcRes(k)), ie()]
         if t == 'Cb':
             k = ie()
             lam = Lambda([('x', 'Int', 'x#cb')], 'Int', Block([Return(Bin('+', Var('x', 'x#cb'), Lit(3)))]))
@@ -743,7 +743,7 @@ class ArenaGen(Gen):
         return [Decl(name, Text(text, fn), uid=uid)]
 
     def s_stackdrop(self, ctx, depth):
-        """Drop blocks of values outside an arena still run; an rc Res held
+        """Drop blocks of values outside an arena still run; an shared Res held
         by an arena object is never released."""
         r = self.r
         k = r.randint(0, 99)
@@ -757,7 +757,7 @@ class ArenaGen(Gen):
             ru, hu = rn + '#r', hn + '#h'
             n = self.int_expr(1, ctx)
             alloc = Alloc('Hold', [Text(rn, lambda m, f, ru=ru: f.look(ru).v), n], a, au, r.random() < 0.5)
-            body = [Decl(rn, Text(f'rc Res({k})', lambda m, f, k=k: RcRes(k)), uid=ru),
+            body = [Decl(rn, Text(f'shared Res({k})', lambda m, f, k=k: RcRes(k)), uid=ru),
                     Decl(hn, alloc, uid=hu),
                     Print(Interp([self.next_tag() + ' ', Text(f'{hn}.r.id', lambda m, f, hu=hu: f.look(hu).v.f['r'].box.id),
                                   ' ', Text(f'{hn}.n', lambda m, f, hu=hu: f.look(hu).v.f['n'])]))]
@@ -770,7 +770,7 @@ class ArenaGen(Gen):
                 h = RcRes(k)
                 f.vars[ru] = Cell(h)
                 f.drops.append(lambda m, h=h: None if h.held else m.emit(f'drop res {h.box.id}'))
-            body = [Stmt1(f'val {rn} = rc Res({k})', decl),
+            body = [Stmt1(f'val {rn} = shared Res({k})', decl),
                     Print(Interp([self.next_tag() + ' ', Text(f'{rn}.id', lambda m, f, ru=ru: f.look(ru).v.box.id)]))]
             return [BareBlock(Block(body))]
 

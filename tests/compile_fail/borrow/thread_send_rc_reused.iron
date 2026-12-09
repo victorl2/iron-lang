@@ -1,4 +1,4 @@
--- B7: an rc handle sent to another thread and still used by the sender.
+-- B7: a shared handle sent to another thread and still used by the sender.
 object Job {
     var done: Bool
     init() {

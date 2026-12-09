@@ -1,4 +1,4 @@
--- An rc list of an interface (#201): the literal inside `rc [..]` takes
+-- A shared list of an interface (#201): the literal inside `shared [..]` takes
 -- the annotation's element type, so implementors can be listed directly.
 interface Shape {
     readonly func area() -> Int

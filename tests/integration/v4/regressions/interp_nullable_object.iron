@@ -1,5 +1,5 @@
 -- A T? of an object with to_string() interpolates as "null" or the text of
--- to_string() (issue 451; manual 3.3 allows it), and so does an rc T?. The
+-- to_string() (issue 451; manual 3.3 allows it), and so does a shared T?. The
 -- value is evaluated once, only a non-null value calls to_string(), and an
 -- owned temporary (a call result with heap fields) is released after.
 object P {

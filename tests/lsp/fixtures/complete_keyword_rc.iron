@@ -1,12 +1,12 @@
-// Phase 34 LSP-03: `rc` visible in type-expression position + RHS of
+// Phase 34 LSP-03: `shared` visible in type-expression position + RHS of
 // val/var initializers. Hidden in pure-expression-statement positions.
 object Point { val x: Int val y: Int }
 func main() {
     // COMPLETE@5:17
-    // EXPECT_VISIBLE: rc
+    // EXPECT_VISIBLE: shared
     val p = shared Point(1, 2)
 
     // COMPLETE@8:5
-    // EXPECT_HIDDEN: rc
+    // EXPECT_HIDDEN: shared
     val y = 7
 }

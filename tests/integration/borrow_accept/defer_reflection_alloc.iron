@@ -5,12 +5,12 @@ object Pair {
 object Label { val text: String }
 object Position { val index: Int }
 
-func print_rc(label: rc Label) { println("rc {label.text}") }
+func print_rc(label: shared Label) { println("shared {label.text}") }
 
 func main() {
     val arena = Arena(4096)
     defer comptime for f in fields(Pair) {
-        print_rc(rc Label(f.name))
+        print_rc(shared Label(f.name))
         val position = heap(in: arena) Position(f.index)
         println("heap {position.index}")
     }

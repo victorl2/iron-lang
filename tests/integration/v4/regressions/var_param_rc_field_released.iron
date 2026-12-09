@@ -1,4 +1,4 @@
--- A field of an rc object passed to a var parameter keeps the object alive
+-- A field of a shared object passed to a var parameter keeps the object alive
 -- for the call, even if the callee drops the handle it was read through.
 object N {
     var v: Int

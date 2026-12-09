@@ -1,6 +1,6 @@
 -- section: 7.6-hash
 -- @req: STDLIB-03, STDLIB-04 (#193)
--- Map[String, rc T]: the table holds a reference; drop runs once at the end.
+-- Map[String, shared T]: the table holds a reference; drop runs once at the end.
 object Node {
     val id: Int
     drop {

@@ -1,4 +1,4 @@
--- An rc, heap or arena allocation whose value the emitter declares at the
+-- A shared, heap or arena allocation whose value the emitter declares at the
 -- function entry (it is used from an earlier block, here around a branch
 -- that returns) was declared a second time where it is made, so the C did
 -- not compile ("redefinition of _vN").

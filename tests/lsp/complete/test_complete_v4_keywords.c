@@ -3,7 +3,7 @@
  * Replaces the 10 WILL_FAIL stubs registered by Plan 34-01
  * (lsp_complete_complete_keyword_*). Each RUN_TEST exercises one of the
  * ten new v3/v4 keyword arms in ilsp_keyword_visible_at:
- *   heap, rc, weak, unchecked, defer, drop, copy, nocopy, leak, in
+ *   heap, shared, weak, unchecked, defer, drop, copy, nocopy, leak, in
  *
  * Each fixture has both a VISIBLE and a HIDDEN case. The driver builds
  * a small in-memory IronLsp_Document mirroring the Plan-01 fixture, runs
@@ -152,17 +152,16 @@ static void test_keyword_heap(void) {
     run_keyword_pair("heap", src, 3, 12, 4, 5);
 }
 
-/* `rc` — visible at RHS-of-= (after `=`); hidden at empty/STATEMENT_HEAD. */
-static void test_keyword_rc(void) {
+/* `shared` — visible at RHS-of-= (after `=`); hidden at empty/STATEMENT_HEAD. */
+static void test_keyword_shared(void) {
     const char *src =
         "object Point { val x: Int val y: Int }\n"
         "func main() {\n"
-        "    val p = rc Point(1, 2)\n"
+        "    val p = shared Point(1, 2)\n"
         "    val y = 7\n"
         "}\n";
-    /* VISIBLE: line 3 col 14 (just after `= ` on the rc line). */
+    /* VISIBLE: line 3 col 14 (just after `= ` on the shared line). */
     /* HIDDEN:  line 4 col 5  (statement-head). */
-    run_keyword_pair("rc", src, 3, 14, 4, 5);
     run_keyword_pair("shared", src, 3, 14, 4, 5);
 }
 
@@ -287,7 +286,7 @@ static void test_keyword_in(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_keyword_heap);
-    RUN_TEST(test_keyword_rc);
+    RUN_TEST(test_keyword_shared);
     RUN_TEST(test_keyword_weak);
     RUN_TEST(test_keyword_unchecked);
     RUN_TEST(test_keyword_defer);

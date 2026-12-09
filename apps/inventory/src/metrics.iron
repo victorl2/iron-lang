@@ -1,7 +1,7 @@
 -- Request, upstream and cache metrics, rendered in the Prometheus text
 -- exposition format by GET /metrics.
 --
--- Each serving thread records into its own shard (an rc Metrics with its
+-- Each serving thread records into its own shard (a shared Metrics with its
 -- own lock, uncontended); background work has a shard too. GET /metrics
 -- sums the shards of the MetricsSet.
 
@@ -210,7 +210,7 @@ object Totals {
 -- serving thread, registered when the thread starts.
 pub object MetricsSet {
     val lock: Mutex[Int]
-    var shards: [rc Metrics]
+    var shards: [shared Metrics]
     val started_ms: Int
 
     pub init(now_ms: Int) {
@@ -219,8 +219,8 @@ pub object MetricsSet {
         self.started_ms = now_ms
     }
 
-    pub func new_shard() -> rc Metrics {
-        val m = rc Metrics()
+    pub func new_shard() -> shared Metrics {
+        val m = shared Metrics()
         val g = self.lock.lock()
         self.shards.push(m)
         return m
@@ -270,7 +270,7 @@ pub object Gauges {
     pub val breaker_open: Bool
 }
 
-pub func render_metrics(set: rc MetricsSet, gauges: Gauges, now_ms: Int) -> String {
+pub func render_metrics(set: shared MetricsSet, gauges: Gauges, now_ms: Int) -> String {
     var out: [String] = []
     val m = set.totals()
     out.push("# HELP inventory_http_requests_total HTTP requests by route and status code.")

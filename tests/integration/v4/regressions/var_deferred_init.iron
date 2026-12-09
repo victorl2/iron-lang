@@ -1,6 +1,6 @@
 -- A var declared with a type and assigned later starts from the zero
 -- value (#629): the first assignment dropped uninitialized memory for a
--- map, a set, an rc handle or a closure, and an rc var was never released.
+-- map, a set, a shared handle or a closure, and a shared var was never released.
 object N {
     val a: Int
     drop {

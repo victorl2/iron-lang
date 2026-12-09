@@ -1,6 +1,6 @@
 -- section: 7.6-hash
 -- @req: STDLIB-03, STDLIB-04 (#193)
--- A map captured by a lambda and shared through rc.
+-- A map captured by a lambda and shared through shared.
 func main() {
     val shared_ = shared Map[String, Int]()
     val add = func(k: String) {

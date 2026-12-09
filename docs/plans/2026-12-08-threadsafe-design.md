@@ -48,7 +48,7 @@ func main() {
    and the checks they lead to run only with `--borrow-check`, like the
    rest of section 6.9.
 
-`unique rc` and a user-written `Sendable` interface were considered and
+`unique shared` and a user-written `Sendable` interface were considered and
 dropped; see "Not done".
 
 ## What is thread-safe
@@ -221,7 +221,7 @@ Each names the first part of the type that is not thread-safe, as
 - **A user-written `Sendable` or `ThreadSafe` interface that objects
   `impl`.** Whether a type is thread-safe follows from its fields, so
   letting a program claim it would only be one more thing to check.
-- **`unique rc`.** A counted handle exists to be shared; a handle that is
+- **`unique shared`.** A counted handle exists to be shared; a handle that is
   guaranteed to be the only one is a different thing, and Iron does not
   need it for this.
 

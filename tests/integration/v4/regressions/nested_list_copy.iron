@@ -1,8 +1,8 @@
 -- copy() on nested lists of complex objects: [[Item]] where Item has a
--- String, an rc field, a list field, a field with drop and a copy block;
+-- String, a shared field, a list field, a field with drop and a copy block;
 -- [[[Int]]]; [Bag] holding [Item]; and [[Shape]]. A copy is independent of
 -- later pushes, element writes, row replacement and take(), every copy block
--- runs once per copied element, every value drops once, and the shared rc
+-- runs once per copied element, every value drops once, and the shared shared
 -- is freed last. Lists of lists did not compile before (#176).
 object Tex {
     val name: String

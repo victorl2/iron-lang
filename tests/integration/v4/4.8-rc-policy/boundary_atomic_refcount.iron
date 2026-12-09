@@ -1,4 +1,4 @@
--- section 4.8 rc policy: atomic refcount correctness under concurrency
+-- section 4.8 shared policy: atomic refcount correctness under concurrency
 -- @req: POL-06, ATOMIC-01
 -- extends-spec: ATOMIC-01 soundness barrier - atomic refcount integrity on spawn/await
 

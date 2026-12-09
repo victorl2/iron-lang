@@ -25,7 +25,7 @@
 -- Phase 33 stdlib container rewrite per the user decision; box.iron is still co-prepended, so
 -- the positive arena corpus stays gated on box.iron until then.
 --
--- CLOSED-POLICY (ARENA-08): `rc T(...)` and `weak rc T(...)` allocation inside an
+-- CLOSED-POLICY (ARENA-08): `shared T(...)` and `weak T(...)` allocation inside an
 -- `in arena { ... }` block is a compile error (E0301) — refcount discipline conflicts
 -- with the arena's O(1) batch mass-invalidation on reset()/restore().
 --

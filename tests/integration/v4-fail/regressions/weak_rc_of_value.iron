@@ -1,4 +1,4 @@
--- weak rc is created with weak rc null or downgrade(), not weak rc <expr>.
+-- weak is created with weak null or weak(), not weak <expr>.
 object R {
     val v: Int
 }

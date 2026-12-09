@@ -1,5 +1,5 @@
 -- `val s: Shape = obj` copies obj into an interface binding. The copy was
--- bytewise: its copy block did not run and its rc field was not retained,
+-- bytewise: its copy block did not run and its shared field was not retained,
 -- so dropping the binding released the field obj still held (use after
 -- free; the object behind it was dropped early).
 interface Shape {

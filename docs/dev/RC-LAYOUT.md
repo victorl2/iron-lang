@@ -1,6 +1,6 @@
-# RC-LAYOUT.md — Iron `rc` Policy ABI Lock
+# RC-LAYOUT.md — Iron `shared` Policy ABI Lock
 
-**Phase 26 locked 2026-05-20; Phase 27 re-locked 2026-05-20 (24B header for weak rc). Mirror template: POINTER-LAYOUT.md, DROP-LAYOUT.md, UNCHECKED-LAYOUT.md.**
+**Phase 26 locked 2026-05-20; Phase 27 re-locked 2026-05-20 (24B header for weak). Mirror template: POINTER-LAYOUT.md, DROP-LAYOUT.md, UNCHECKED-LAYOUT.md.**
 
 ## Overview
 
@@ -14,18 +14,18 @@ val q = p                // copy bumps refcount atomically to 2
 
 Each binding holds an owning strong reference. Copy bumps the count atomically.
 Drop decrements. Final drop runs the destructor (POL-06 + GA5) and frees the
-block. `&` on an `rc` value is a compile error (POL-07, diagnostic E0296)
-citing `weak rc` (Phase 27) as the alternative. Non-transitive (POL-10): outer
+block. `&` on a `shared` value is a compile error (POL-07, diagnostic E0296)
+citing `weak` (Phase 27) as the alternative. Non-transitive (POL-10): outer
 policy governs only its own struct memory; internal field allocations carry
 their own policy independently.
 
 Phase 26 ships the **strong** reference-counting half. Weak references and
-`upgrade()` are Phase 27. Arena exclusion of rc and arena-aware allocation are
+`shared()` are Phase 27. Arena exclusion of shared and arena-aware allocation are
 Phase 28. Refcount elision optimization is Phase 29. `arc` (lock-free atomic-
-elided rc) is OQ-07, deferred to Phase 29.
+elided shared) is OQ-07, deferred to Phase 29.
 
-The lifecycle policy set, locked at v3.0, is `{stack, heap, rc, weak rc}`.
-`stack` is the implicit default at allocation expression; `weak rc` ships in
+The lifecycle policy set, locked at v3.0, is `{stack, heap, shared, weak}`.
+`stack` is the implicit default at allocation expression; `weak` ships in
 Phase 27. `arena` is keyword-reserved for the Phase 28 type-system Arena, NOT
 a lifecycle policy. Plan 26-02 emits this canonical set in the E0298 parser
 diagnostic.
@@ -33,7 +33,7 @@ diagnostic.
 ## 1. `Iron_RcHeader` Layout
 
 The runtime substrate is the `Iron_RcHeader` struct prepended before
-`IronAllocHdr` (Phase 19) in every rc-allocated block:
+`IronAllocHdr` (Phase 19) in every shared-allocated block:
 
 ```c
 typedef struct Iron_RcHeader {
@@ -79,13 +79,13 @@ Iron_RcHeader *iron_rc_header_of(void *user_ptr) {
 ```
 
 The Phase 19 substrate is **untouched**: `IronAllocHdr.gen` remains a
-generation counter, NOT a refcount overlay. Any `*T` pointer derived from rc
+generation counter, NOT a refcount overlay. Any `*T` pointer derived from shared
 internals walks the same `((IronAllocHdr*)addr) - 1` recipe used by Phase 19's
-deref check. The rc header sits *outside* (before) the alloc header so the
+deref check. The shared header sits *outside* (before) the alloc header so the
 existing Phase 19 arithmetic survives unchanged.
 
 The reverse layout `[IronAllocHdr][Iron_RcHeader][payload]` would silently
-break Phase 19's deref check on `*T` pointers derived from rc-allocated
+break Phase 19's deref check on `*T` pointers derived from shared-allocated
 memory. This is intentional and locked.
 
 ### Bounded allocation pages
@@ -126,7 +126,7 @@ The builder seals a page when it fills or parsing ends. The final live allocatio
 - If `prev == 1`:
   - `IRON_ATOMIC_FENCE_ACQUIRE()` — synchronizes with prior releases from other
     threads so the destructor observes their writes.
-  - `if (drop_fn) drop_fn(user_ptr);` — primitive-payload rc skips trampoline.
+  - `if (drop_fn) drop_fn(user_ptr);` — primitive-payload shared skips trampoline.
   - `free(block)` — frees the entire `[rc_header][alloc_header][payload]`.
 
 ### Atomic-ordering rationale (Rust Arc canonical)
@@ -152,9 +152,9 @@ References:
 **Outer-value policy governs only its own struct memory. Inner-field
 allocations carry their own policy independently.**
 
-The closed-policy lifecycle set is `{stack, heap, rc, weak rc}` (per ROADMAP
+The closed-policy lifecycle set is `{stack, heap, shared, weak}` (per ROADMAP
 success criterion #4 + REQUIREMENTS POL-11). `stack` is the implicit default
-at allocation expression; `weak rc` ships in Phase 27; `arena` is
+at allocation expression; `weak` ships in Phase 27; `arena` is
 keyword-reserved for the Phase 28 type-system Arena, NOT a lifecycle policy.
 Plan 26-02 emits this canonical set in the E0298 parser diagnostic.
 
@@ -173,31 +173,31 @@ func use_it() {
    // → Container_rc_drop invokes Container_drop (compiled user `drop {}` if any)
    // → Container_drop emits free chain for `inner: heap Bar` per Phase 24 DROP-02
    // → the inner heap Bar is freed because the user's drop body wires it,
-   //   NOT because rc's free-block step cascades through fields
+   //   NOT because shared's free-block step cascades through fields
 ```
 
-The final drop of the outer `rc` triggers refcount → 0 → `drop_fn`
+The final drop of the outer `shared` triggers refcount → 0 → `drop_fn`
 (`Container_rc_drop` trampoline → `Container_drop`). The Phase 24 destructor
 emits the free chain for `inner: heap Bar` as part of its compiled body. The
 inner `heap Bar` is freed because the user's drop chain wires it — NOT because
-rc's free-block step cascades through field types.
+shared's free-block step cascades through field types.
 
-This is **non-transitive**: `rc` does not propagate down struct fields. Each
+This is **non-transitive**: `shared` does not propagate down struct fields. Each
 nested allocation manages its own lifecycle.
 
-### 3.1 `rc Box[T]` interaction (rc + nocopy compatibility)
+### 3.1 `shared Box[T]` interaction (shared + nocopy compatibility)
 
-`Box[T]` is `nocopy` (Phase 24 / Phase 25). `rc T` requires copy semantics
+`Box[T]` is `nocopy` (Phase 24 / Phase 25). `shared T` requires copy semantics
 (refcount-bump-on-copy). The combination is **rejected** by the existing
-E0286 (copy of nocopy type) at the `rc` allocation site. No new diagnostic
+E0286 (copy of nocopy type) at the `shared` allocation site. No new diagnostic
 code; the user gets an explicit nocopy-copy violation pointing at the
 incompatible composition.
 
-**Recommendation:** use either `rc T` (without Box wrapping) or `Box[T]`
-(without rc wrapping). The two policies are alternatives, not composable.
+**Recommendation:** use either `shared T` (without Box wrapping) or `Box[T]`
+(without shared wrapping). The two policies are alternatives, not composable.
 
-Future direction: Phase 28 may relax this if `rc Box[T]` with
-unique-ownership-in-rc semantics is justified. Not in v3.0.
+Future direction: Phase 28 may relax this if `shared Box[T]` with
+unique-ownership-in-shared semantics is justified. Not in v3.0.
 
 ## 4. Partial-Init Cleanup Extension
 
@@ -205,9 +205,9 @@ Cross-reference: DROP-LAYOUT.md §4 + `src/runtime/iron_panic.h:77-81`.
 
 `IronInitCleanupEntry.drop_fn` is a function pointer. Phase 24 populated it
 with `<TypeName>_drop` for object fields with destructors. **Phase 26 extends
-the same mechanism**: for rc-typed fields, the partial-init cleanup pushes an
+the same mechanism**: for shared-typed fields, the partial-init cleanup pushes an
 `iron_rc_release` entry instead. The runtime panic-trap then unwinds via the
-rc-release path, properly decrementing the refcount of any rc-fields that
+shared-release path, properly decrementing the refcount of any shared-fields that
 were initialized before the panic point.
 
 This avoids leaking refcounts when:
@@ -231,9 +231,9 @@ to Phase 32 (init inlining limitation). Phase 26 extends the mechanism; the
 end-to-end pump that drives `_init` function bodies remains future work. The
 substrate is ready for the Phase 32 push.
 
-**Phase 27 weak rc extension.** Weak rc fields participate in partial-init
-cleanup via `iron_weak_rc_release` mirror of the rc path: for a field of
-type `weak rc T` initialised before a mid-init panic, the cleanup stack
+**Phase 27 weak extension.** Weak handle fields participate in partial-init
+cleanup via `iron_weak_rc_release` mirror of the shared path: for a field of
+type `weak T` initialised before a mid-init panic, the cleanup stack
 entry's `drop_fn` is `iron_weak_rc_release`. Same mechanism, same Phase 32
 end-to-end coverage gap (init inlining limitation). Cross-reference:
 DROP-05 PARTIAL in REQUIREMENTS.md.
@@ -245,7 +245,7 @@ DROP-04 panic-trap prologue).
 
 The Phase 24 `iron_in_destructor` TLS flag is set during the `<TypeName>_drop`
 function's prologue (emitted by `emit_func_body`, Plan 24-03). The Phase 26
-rc-drop trampoline `<TypeName>_rc_drop` is a `void *`-signed wrapper that
+shared-drop trampoline `<TypeName>_rc_drop` is a `void *`-signed wrapper that
 calls the same `<TypeName>_drop` — and therefore **inherits the Phase 24
 panic-trap automatically** with no additional emission work.
 
@@ -256,38 +256,38 @@ static void <TypeName>_rc_drop(void *self_void) {
 }
 ```
 
-Panicking inside an rc-drop aborts via `iron_panic_destructor_aborted` — the
+Panicking inside a shared-drop aborts via `iron_panic_destructor_aborted` — the
 same handler installed by Phase 24 DROP-04 — because the underlying
 `<TypeName>_drop` body has already set `iron_in_destructor = true`. Phase 26
 does not need a new TLS flag and does not need a new panic handler.
 
-**Debug visibility:** when an rc-drop panics, the panic message includes the
+**Debug visibility:** when a shared-drop panics, the panic message includes the
 `iron_current_dropping_type` field (set by Phase 24 prologue) which names
 exactly which object's destructor was executing. This is the same diagnostic
 surface as plain heap-drop panics; no Phase 26 extension required.
 
 ## 6. Closure Interaction (OQ-03)
 
-Closures capturing `rc T` by value follow the Phase 20 OQ-02 universal-path
+Closures capturing `shared T` by value follow the Phase 20 OQ-02 universal-path
 discipline (value-type capture via `emit_capture_rhs` at
 `src/lir/emit_c.c:110-128`) extended with synthesized retain/release at the
 closure's lifecycle boundaries:
 
 - **At closure construction:** `iron_rc_retain(captured_field)` — one retain
-  per captured rc field per new closure instance. This is the "construction
+  per captured shared field per new closure instance. This is the "construction
   retain". The captured-state struct is allocated and field-initialized; the
   retain is emitted alongside the field-initializer.
 - **At closure copy:** synthesized copy block calls `iron_rc_retain` on each
-  captured rc field. This is the "shallow-copy retain", extending the
+  captured shared field. This is the "shallow-copy retain", extending the
   Phase 24 closure copy block synthesis. Each closure-instance copy is a
   shallow C struct-copy of the captured-state struct, and the synthesized
-  copy block adds the rc-retains to balance the future drops.
+  copy block adds the shared-retains to balance the future drops.
 - **At closure drop:** synthesized drop block calls `iron_rc_release` on each
-  captured rc field. This is the "destruction release", extending the
+  captured shared field. This is the "destruction release", extending the
   Phase 24 closure drop block synthesis. Each closure-instance drop releases
   exactly the references it owns.
 
-**Invariant:** `count(retains) == count(releases)` per captured rc field
+**Invariant:** `count(retains) == count(releases)` per captured shared field
 across the closure's entire lifetime. This is the codegen-balance pin that
 Plan 26-03 enforces via a unit test on
 `tests/integration/v4/4.8-rc-policy/closure_captures_rc.iron`.
@@ -303,9 +303,9 @@ Plan 26-03 wires the LIR-level synthesis in `emit_helpers.c` alongside the
 Phase 24 copy/drop block emission, with the dedup pin
 `emitted_rc_drops` mirroring Phase 24's `emitted_drops`.
 
-## 7. Phase 27 weak rc — Live Spec
+## 7. Phase 27 weak — Live Spec
 
-Phase 27 lands `weak rc T` (POL-08) and `upgrade(): T?` (POL-09). The
+Phase 27 lands `weak T` (POL-08) and `shared(): T?` (POL-09). The
 `Iron_RcHeader` structure is now 24B with the new `weak_count` field
 appended at offset 16. The Phase 26 ABI invariants are preserved verbatim:
 
@@ -333,13 +333,13 @@ SINGLE counter therefore linearizes the free.
 
 The intermediate state (strong=0, real weak refs > 0) means the payload
 destructor has run but the header persists so weak refs remain readable —
-upgrade() observes refcount==0 and returns NULL (safe; no UAF).
+shared() observes refcount==0 and returns NULL (safe; no UAF).
 
-The strong-rc trio (`iron_rc_alloc`, `iron_rc_retain`, `iron_rc_release`)
+The strong-shared trio (`iron_rc_alloc`, `iron_rc_retain`, `iron_rc_release`)
 remains the Phase 26 substrate; Phase 27 adds the weak-side quartet
 (`iron_weak_rc_retain`, `iron_weak_rc_release`, `iron_rc_downgrade`,
 `iron_rc_upgrade`). See §8 for the semantics + upgrade race state diagram
-and §9 for the closure-capture-of-weak-rc invariant.
+and §9 for the closure-capture-of-weak invariant.
 
 ## 8. Weak Count Semantics + Upgrade Race
 
@@ -357,10 +357,10 @@ and §9 for the closure-capture-of-weak-rc invariant.
 
 `iron_rc_downgrade` and `iron_weak_rc_retain` are semantically equivalent
 for an existing live block; the distinction is type-system level —
-`downgrade` converts the static type `rc T` to `weak rc T` and is the
+`.weak()` converts the static type `shared T` to `weak T` and is the
 entry point from compiler-emitted strong-to-weak transitions, while
 `iron_weak_rc_retain` is invoked by Phase 27 OQ-04 closure-capture code
-synthesis on a value already typed `weak rc T`.
+synthesis on a value already typed `weak T`.
 
 ### 8.2 Block lifecycle state machine
 
@@ -376,8 +376,8 @@ State 2: PAYLOAD_DESTROYED (strong=0, weak>0)
   - drop_fn has run; user payload memory is logically dead but the block
     is NOT yet freed.
   - Header (Iron_RcHeader) still resident; weak refs remain readable.
-  - upgrade() loads refcount and observes 0 -> returns NULL safely.
-  - downgrade() N/A (no strong handle exists at this state).
+  - shared() loads refcount and observes 0 -> returns NULL safely.
+  - weak() N/A (no strong handle exists at this state).
 
 State 3: HEADER_FREED (weak=0; strong necessarily 0)
   - Block malloc-freed; ALL pointers (strong and weak) dangling.
@@ -387,7 +387,7 @@ State 3: HEADER_FREED (weak=0; strong necessarily 0)
 
 TRANSIENT: in-destructor (strong=0, weak>=0, drop_fn running)
   - Covered by Phase 24 iron_in_destructor TLS flag.
-  - upgrade() during this window observes refcount==0 -> returns NULL.
+  - shared() during this window observes refcount==0 -> returns NULL.
   - Phase 26 DROP-04 panic-trap covers panicking destructor.
 ```
 
@@ -449,7 +449,7 @@ specifically to synchronize with `Arc::get_mut`, which checks
 `weak_count == 1 && strong_count == 1` and needs both counters observed
 consistently to make exclusive-access claims about the inner value. Iron
 v3.0 does **not** surface get_mut-style exclusive-access APIs (no
-`Arc::make_mut`, no `Arc::get_mut`); `rc T` is shared by design, and
+`Arc::make_mut`, no `Arc::get_mut`); `shared T` is shared by design, and
 `*T` access goes through Phase 19's generation-tracked deref check, not
 through refcount-based exclusivity.
 
@@ -468,21 +468,21 @@ race the deallocation.
 - RustBelt-Relaxed: Ralf Jung, "The Tale of a Bug in Arc" — https://www.ralfj.de/blog/2018/07/19/arc.html
 - C11 §7.17.4.3 (`atomic_compare_exchange_weak_explicit`)
 
-## 9. Closure Capture of `weak rc` (OQ-04)
+## 9. Closure Capture of `weak` (OQ-04)
 
-Phase 27 mirrors Phase 26 OQ-03 closure-capture verbatim with weak-rc
-opcodes. The pattern (closure captures a weak rc field by value):
+Phase 27 mirrors Phase 26 OQ-03 closure-capture verbatim with weak
+opcodes. The pattern (closure captures a weak field by value):
 
 - **At closure construction:** synthesized retain block calls
-  `iron_weak_rc_retain` per captured `weak rc T` field — one bump per new
+  `iron_weak_rc_retain` per captured `weak T` field — one bump per new
   closure instance. The captured-state struct is allocated and field-
   initialized; the retain is emitted alongside the field-initializer.
 - **At closure copy:** synthesized copy block calls
-  `iron_weak_rc_retain` on each captured weak-rc field. Each closure-
+  `iron_weak_rc_retain` on each captured weak field. Each closure-
   instance copy is a shallow C struct-copy of the captured-state struct;
   the synthesized copy block adds the retains to balance the future drops.
 - **At closure drop:** synthesized drop block calls
-  `iron_weak_rc_release` on each captured weak-rc field. Each closure-
+  `iron_weak_rc_release` on each captured weak field. Each closure-
   instance drop releases exactly the weak refs it owns.
 
 **Invariant** (mirror of Phase 26 OQ-03 Major #5 hardened invariant):
@@ -504,7 +504,7 @@ paired retain" precedent. Verified by the codegen invariant test
 - `src/lir/emit_c.c` IRON_LIR_MAKE_CLOSURE arm (current pinned line 4327;
   mirrors Phase 26 Approach A env_drop synthesis).
 
-The synthesized companion `<func_name>_env_drop` releases each weak-rc
+The synthesized companion `<func_name>_env_drop` releases each weak
 env field via `iron_weak_rc_release`. The closure's drop_fn pointer is
 filled with this synthesized companion at MAKE_CLOSURE time.
 
@@ -539,8 +539,8 @@ Any future change requires:
   recompilation requirement documented in the major-version release notes.
 
 Cross-reference: REQUIREMENTS POL-06 (allocation form), POL-07 (no `&` on
-rc/weak rc), POL-08 (weak rc non-owning), POL-09 (upgrade against last
+shared/weak), POL-08 (weak non-owning), POL-09 (upgrade against last
 drop), POL-10 (non-transitivity), POL-11 (closed-policy lifecycle set),
-OQ-03 (closure rc semantics), OQ-04 (closure weak rc semantics). The Iron
+OQ-03 (closure shared semantics), OQ-04 (closure weak semantics). The Iron
 v3.0 milestone success criterion #4 (closed policy set =
-`{stack, heap, rc, weak rc}`) is locked here.
+`{stack, heap, shared, weak}`) is locked here.

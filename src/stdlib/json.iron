@@ -4,7 +4,7 @@ import simd
 -- streaming writer.
 --
 -- A `Json` is a small value (a tag plus a scalar or a handle). Scalars and
--- strings are stored inline; arrays and objects live behind `rc`, so copying
+-- strings are stored inline; arrays and objects live behind `shared`, so copying
 -- a Json is cheap and every copy refers to the same container: changing an
 -- array through one copy is visible through all of them (as in most JSON
 -- libraries). `clone()` makes an independent deep copy.
@@ -2800,7 +2800,7 @@ func Json.from_tape(t: JsonTape) -> Json {
 /// Builds the one value that starts at tape position `start` (with string
 /// and float cursors `s0` and `f0`); returns it and the three cursors just
 /// past it. Children are collected in plain lists and each container is
-/// wrapped in its rc cell once, when it closes.
+/// wrapped in its shared cell once, when it closes.
 func Json.build_at(t: JsonTape, start: Int, s0: Int, f0: Int) -> (Json, Int, Int, Int) {
     var i = start
     var si = s0

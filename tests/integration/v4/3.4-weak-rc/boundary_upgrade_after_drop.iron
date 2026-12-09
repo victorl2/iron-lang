@@ -1,6 +1,6 @@
--- section 3.4 weak rc: upgrade returns null after last strong dropped
+-- section 3.4 weak: shared() returns null after last strong dropped
 -- @req: POL-08, POL-09
--- extends-spec: scope-exit drops strong; subsequent upgrade returns null
+-- extends-spec: scope-exit drops strong; subsequent shared() returns null
 
 object Resource {
     val id: Int
@@ -20,8 +20,8 @@ func main() {
     -- strong dropped here
     val maybe = weak_ref.shared()
     if maybe == null {
-        println("upgrade returned null")
+        println("shared() returned null")
     } else {
-        println("upgrade returned value")
+        println("shared() returned value")
     }
 }

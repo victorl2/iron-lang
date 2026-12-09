@@ -1,5 +1,5 @@
--- B3: the callee clears a list behind an `rc` handle it reads from a field.
--- The loop runs over a list behind an `rc` handle of the same element type,
+-- B3: the callee clears a list behind a `shared` handle it reads from a field.
+-- The loop runs over a list behind a `shared` handle of the same element type,
 -- which may be the same list (here it is).
 object Log {
     val lines: shared [Int]

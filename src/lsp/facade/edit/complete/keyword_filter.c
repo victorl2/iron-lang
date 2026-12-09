@@ -105,8 +105,8 @@ static bool kw_mut_in_receiver_pos(const IronLsp_Document *doc,
  *
  * True when the cursor's line contains a single `=` (not `==`, `!=`, `<=`,
  * `>=`, `:=`) at some column earlier than the cursor. Used by `heap`,
- * `rc`, `weak` visibility arms: these keywords appear in val/var initializer
- * RHS positions (`val x = heap T(...)`, `val w = weak rc null`). The check
+ * `shared`, `weak` visibility arms: these keywords appear in val/var initializer
+ * RHS positions (`val x = heap T(...)`, `val w = weak null`). The check
  * is byte-walk-only — no analyzer, no tokenizer — so it tolerates broken
  * syntax (mid-typing). T-12-02-01 mitigation: all loops bounded by line
  * range; no read past doc->text_len. */
@@ -283,12 +283,11 @@ bool ilsp_keyword_visible_at(const char               *kw,
 
         /* ── Phase 34 LSP-03: v3/v4 memory-model keyword visibility. ── */
 
-        /* `heap`, `rc`, `weak`: visible at type-expression positions OR
+        /* `heap`, `shared`, `weak`: visible at type-expression positions OR
          * RHS-of-`=` on the current line. Hidden at member/import/
          * statement-head pure-expression positions. */
         if (strcmp(kw, "heap") == 0 ||
             strcmp(kw, "shared") == 0 ||
-            strcmp(kw, "rc")   == 0 ||
             strcmp(kw, "weak") == 0) {
             if (ctx == ILSP_CCTX_MEMBER_AFTER_DOT ||
                 ctx == ILSP_CCTX_IMPORT_PATH ||
@@ -370,7 +369,6 @@ bool ilsp_keyword_visible_at(const char               *kw,
         if (strcmp(kw, "mut")      == 0) return false;
         if (strcmp(kw, "heap")      == 0) return false;
         if (strcmp(kw, "shared")    == 0) return false;
-        if (strcmp(kw, "rc")        == 0) return false;
         if (strcmp(kw, "weak")      == 0) return false;
         if (strcmp(kw, "unchecked") == 0) return false;
         if (strcmp(kw, "defer")     == 0) return false;

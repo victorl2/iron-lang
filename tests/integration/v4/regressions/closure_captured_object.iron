@@ -1,5 +1,5 @@
 -- A closure's copy of a captured val object is its own (issue 257): the
--- copy is fixed up when the env is built (its strings retained, its rc
+-- copy is fixed up when the env is built (its strings retained, its shared
 -- fields shared) and dropped when the last copy of the closure goes, so
 -- a closure that outlives the binding still reads a live value and the
 -- object's drop block runs for the env's copy too.
