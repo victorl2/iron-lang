@@ -118,7 +118,7 @@ Decisions are kept in `.planning/STATE.md` (local-only, gitignored); the 12 belo
 - **[Phase 26-01]** `shared` header is exactly 24 bytes (`refcount@0` + `drop_fn@8` + `weak_count@16`); ABI re-lock with `_Static_assert` + 3 `offsetof` asserts. Block-free condition: `weak_count == 0 AND refcount == 0`.
 - **[Phase 27-01]** `iron_rc_upgrade` uses the Rust `Arc` canonical CAS loop (acquire-load on refcount + relaxed/relaxed CAS); mid-destructor race mathematically race-free (Mara Bos Ch. 6).
 - **[Phase 28]** `shared` and `weak` are excluded from arena allocations — incompatible lifetime models (drop ordering).
-- **[Phase 33-06]** `RawPtr` is a type alias to `*unchecked Int` (`IRON_TYPE_PTR is_unchecked=true, pointee=Int`), not a new `IRON_TYPE_RAWPTR` variant — reuses every Phase 25 unchecked-regime guard without adding switch-on-kind cases.
+- Erased addresses use `*unchecked Void` and share the unchecked pointer ABI.
 - **[Phase 34]** LSP quickfixes are consumer-only — zero compiler-side emit-site changes; synthesized-diagnostic test pattern decouples LSP handler verification from compiler-side emit-site readiness. Consumer-only grep returns 0 lines.
 - **[Phase 35-04]** Migrate-as-cp hand-migration of 225 of 388 v3-archive fixtures; 163 bulk-documented as INTERNAL_IR (119 `hir_*`) / OPTIMIZER (29 `mono_+fusion_+compose_`) / REMOVED (15). The v3→v4 cutover preserved closure/match/defer/collection surface verbatim — no syntactic rewrite needed for migrated fixtures.
 - **[Phase 36-05]** No automatic v3 → v4 codemod ships in v4.0.0-alpha — hand-migration via `docs/site/migration-v3-to-v4.md` + 5 LSP quickfixes is the supported path; `ironc migrate` reconsidered only if alpha feedback demands it.

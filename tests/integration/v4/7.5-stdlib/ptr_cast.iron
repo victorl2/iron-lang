@@ -1,0 +1,7 @@
+-- Round-trip an address through the erased pointer type.
+func main() {
+    var x: Int = 7
+    val raw: *unchecked Void = Ptr.cast[Void](Ptr.of(x))
+    val p: *unchecked Int = Ptr.cast[Int](raw)
+    println("val: {p}")
+}

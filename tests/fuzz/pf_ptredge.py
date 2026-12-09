@@ -5,7 +5,7 @@ calls whose frames take addresses of their own locals, recursion with a
 pointer parameter, closures capturing a pointer and called inside its
 frame or in a callee (all valid: #471); pointers into heap values passed
 to functions; pointers to globals kept after the frame that took them
-returned; RawPtr.of / Ptr.cast on bindings later written (the pointer sees
+returned; Ptr.of / Ptr.cast on bindings later written (the pointer sees
 the write) and Ptr.offset / Ptr.diff on Box cells.
 
 Panics: a pointer to a local that leaves its frame inside a closure or an
@@ -229,18 +229,18 @@ class PtrEdgeGen(ProbeGen):
         if k == 'int':
             n = self.fresh('n')
             a, b = r.randint(0, 99), r.randint(0, 99)
-            code += [f'var {n}: Int = {a}', f'val {n}p: *unchecked Int = Ptr.cast[Int](RawPtr.of({n}))',
+            code += [f'var {n}: Int = {a}', f'val {n}p: *unchecked Int = Ptr.cast[Int](Ptr.of({n}))',
                      f'println("{tag} {{{n}p}}")', f'{n} = {b}', f'println("{tag} {{{n}p}}")']
             out += [f'{tag} {a}', f'{tag} {b}']
         elif k == 'obj':
             o = self.fresh('o')
             a, b = r.randint(0, 99), r.randint(0, 99)
-            code += [f'var {o} = P({a})', f'val {o}p = Ptr.cast[P](RawPtr.of({o}))',
+            code += [f'var {o} = P({a})', f'val {o}p = Ptr.cast[P](Ptr.of({o}))',
                      f'println("{tag} {{{o}p.hp}}")', f'{o}.hp = {b}', f'println("{tag} {{{o}p.hp}}")']
             out += [f'{tag} {a}', f'{tag} {b}']
         elif k == 'float':
             f = self.fresh('fl')
-            code += [f'var {f}: Float = 2.5', f'val {f}p = Ptr.cast[Float](RawPtr.of({f}))',
+            code += [f'var {f}: Float = 2.5', f'val {f}p = Ptr.cast[Float](Ptr.of({f}))',
                      f'{f} = 0.75', f'println("{tag} {{{f}p}}")']
             out.append(f'{tag} 0.75')
         else:

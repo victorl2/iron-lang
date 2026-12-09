@@ -78,7 +78,7 @@ CORE_MODULES = {
     "mutex": "Mutex",
     "rwlock": "Read-write lock",
     "filehandle": "Low-level file handles",
-    "rawptr": "Raw pointers for FFI",
+    "ptr": "Raw pointers for FFI",
     "hashable": "Hashable interface for map keys",
     "hint": "Hint.black_box to keep values from being optimized away",
     "map": "Map[K, V]: hash table (put, get, get_or, has, remove, keys, values)",

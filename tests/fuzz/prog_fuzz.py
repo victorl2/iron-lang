@@ -31,7 +31,7 @@ Areas:
     genedge   constraints, generic copy / drop / nocopy, recursive generic
               enums, lists and maps as type arguments, deep instances
     ptredge   pointer fields, pointers across frames and closures, heap and
-              global pointers, RawPtr / Ptr; dangling and stale pointer panics
+              global pointers, unchecked pointers; dangling and stale pointer panics
     ptrlife   pointer lifetimes: pointers to locals of blocks, loop iterations
               and frames (deep recursion included), heap, arena (save, restore,
               reset), rc, field, receiver and list element pointers, kept in a

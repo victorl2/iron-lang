@@ -3439,7 +3439,7 @@ if(NOT WIN32)
     # ── BUILD+RUN rows (byte-exact stdout; WILL_FAIL — need clang host) ──
     # Each flips GREEN on a clang host once its wave lands. The fixtures left
     # here belong to other waves/plans (Wave 4 container element-destructors,
-    # Wave 6 RawPtr) and still require their own landings.
+    # Wave 6 *unchecked Void) and still require their own landings.
     set(_PHASE_33_BUILDRUN_FIXTURES
         # list_copy_elements: the per-element Iron_<Elem>_copy _clone loop is
         # emitted (Plan 33-04), BUT list value-assignment (`val dst = src`) does
@@ -3491,12 +3491,7 @@ if(NOT WIN32)
         # the container fast path is correct and UTF-8 byte length is preserved
         # across value copy AND List[String] store/retrieve. Byte-exact stdout.
         string_utf8_roundtrip  # STDLIB-01 (String drop/copy preserving UTF-8)
-        # Plan 33-06: RawPtr type-erased member of *unchecked T regime +
-        # Ptr.cast[T] dispatch + per-T Iron_RawPtr_of_<elemC> helper. Genuinely
-        # builds+runs on a clang host — `RawPtr.of(x)` produces an int64_t*
-        # to a fresh stack slot holding x's value; `Ptr.cast[Int](raw)` is a
-        # no-op pointer reinterpretation; `*p` is interpolated as the Int.
-        rawptr_cast            # STDLIB-10 (Wave 6 RawPtr + Ptr.cast)
+        ptr_cast               # Round-trip through *unchecked Void
     )
     foreach(_fix IN LISTS _PHASE_33_NOCOPY_BUILDRUN_FIXTURES)
         add_test(

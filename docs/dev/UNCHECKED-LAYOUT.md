@@ -21,7 +21,7 @@ check on dereference, and have NO `Iron_FatPtr` wrapping.
 | Deref runtime check | Yes (`iron_check_pointer_gen`) | No (bare `*p`)                   |
 | ABI size (64-bit)   | 16 bytes                      | 8 bytes                           |
 | Source              | an implicit address / `heap T(...)` / ... | `Box.unwrap()` ONLY (Phase 25)    |
-| Phase 33 extension  | —                             | `RawPtr` + `Ptr.cast` between regimes |
+| Phase 33 extension  | —                             | `*unchecked Void` + `Ptr.cast` between unchecked pointer types |
 
 **Codegen:** `emit_c.c` branches at `IRON_LIR_PTR_LOAD` and `IRON_LIR_PTR_STORE`
 on `is_unchecked`:
@@ -167,7 +167,7 @@ The programmer must explicitly pass a `*unchecked T` value (e.g., from `Box.unwr
 to the unchecked world in Phase 25:
 - `Box[T]` wraps a heap allocation (Iron_FatPtr tracked internally).
 - `Box.unwrap()` returns the bare `T*` — caller must manage lifetime.
-- Phase 33 ships `RawPtr` (STDLIB-10) + extended `Ptr.cast` between regimes.
+- Phase 33 ships `*unchecked Void` (STDLIB-10) + extended `Ptr.cast` between unchecked pointer types.
 
 ---
 
@@ -221,21 +221,11 @@ behavior — the programmer gets an explicit error rather than silent misuse.
 
 ---
 
-## Section 8 — Phase 33 Forward Reference (`RawPtr` + `Ptr.cast`)
+## Section 8 — Erased pointers
 
-Phase 25 ships `Box.unwrap()` as the ONLY escape from the checked world to the
-unchecked world. Two Phase 33 (STDLIB-10) deliverables extend this:
-
-1. **`RawPtr`** — type-erased unchecked pointer (`*unchecked void`-equivalent).
-   Allows casting between `*unchecked T` and `*unchecked S` at arbitrary sizes.
-   `RawPtr.from(p: *unchecked T) -> RawPtr` + `RawPtr.cast[S]() -> *unchecked S`.
-
-2. **`Ptr.cast[S](p: *unchecked T) -> *unchecked S`** — extended Ptr.cast for
-   unchecked regime. Phase 20 `Ptr.cast` is checked-only (size-mismatch check);
-   Phase 33 adds an unchecked-to-unchecked variant with no size restriction.
-
-Both are STDLIB-10 scope. Phase 25 error hints reference Phase 33 for completeness
-("use RawPtr (Phase 33) for type-erased pointer casts").
+`Ptr.of(place)` takes a typed unchecked address. `Ptr.cast[Void](p)` erases
+its pointee type. The result is a C `void *` and carries no generation.
+`Ptr.cast[T](p)` recovers a typed unchecked pointer.
 
 ---
 

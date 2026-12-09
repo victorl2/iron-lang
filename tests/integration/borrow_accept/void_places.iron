@@ -1,0 +1,29 @@
+extern func memset(p: *unchecked Void, value: Int32, count: UInt) -> *unchecked Void
+
+extern func memchr(p: ?*unchecked Void, value: Int32, count: UInt) -> ?*unchecked Void
+
+object Cell {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+
+//iron:noborrow
+func main() {
+    val cell = Cell(9)
+    val field = Ptr.of(cell.n)
+    var cells: [Int] = [11, 22]
+    val element = Ptr.of(cells[1])
+    val raw: *unchecked Void = Ptr.cast[Void](element)
+    val maybe: ?*unchecked Void = raw
+    if maybe != null {
+        val p: *unchecked Int = Ptr.cast[Int](maybe)
+        cells[1] = 42
+        println("{p}")
+    }
+    val cleared = memset(Ptr.cast[Void](field), 0, 8)
+    println("{cell.n}")
+    val address: ?*unchecked Void = cleared
+    val found = memchr(address, 0, 1)
+    val missing = memchr(address, 1, 1)
+    println("{found != null} {missing == null}")
+}

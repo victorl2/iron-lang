@@ -1,0 +1,3 @@
+//iron:noborrow
+func probe(p: *unchecked Void) { p.n = 1 }
+func main() {}

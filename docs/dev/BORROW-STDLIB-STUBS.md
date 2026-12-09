@@ -34,7 +34,7 @@ apply to; the rest were checked by signature.
 | `arena` | 7 | 4 | 2 | #969, 2026-12-06 | `reset`, `restore` |
 | `concurrency` | 2 | 0 | 0 | #969, 2026-12-06 | two `extern` functions open and close the worker pool, called by the vouched `Pool.init` and `Pool.drop`; the pool's threads run only what is submitted to them |
 | `box` | 6 | 3 | 2 | #969, 2026-12-06 | `new`, `unwrap`. `free` ends the box: B2 knows it by name (`E0375`) |
-| `rawptr` | 1 | 1 | 1 | #969, 2026-12-06 | `of` |
+| `ptr` | 1 | 1 | 1 | #969, 2026-12-06 | `of` |
 | `net` | 18 | 17 | 0 | #969, 2026-12-06 | sockets are file descriptors held by value; a closed one fails with an error. `lookup_host` uses a worker of the runtime's own pool and waits for it |
 | `http` | 54 | 42 | 0 | #969, 2026-12-06 | servers, connections and clients are descriptors or `Int` handles; requests and responses are new values. The poller is an `Int` handle |
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
@@ -113,7 +113,7 @@ dangling pointer in the box and does not read it: reading takes
 Three declarations have no fixture, because no checked program can misuse
 them:
 
-- `Box.unwrap` (`&self>result`) and `RawPtr.of` (`&x>result`) return an
+- `Box.unwrap` (`&self>result`) and `Ptr.of` (`&x>result`) return an
   unchecked pointer. A borrow-checked function that calls either is
   rejected by the raw memory rule (`E0374`) before any loan matters, and in
   a `//iron:noborrow` function no rule runs. The declarations are read by

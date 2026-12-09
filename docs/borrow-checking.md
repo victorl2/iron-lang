@@ -159,7 +159,7 @@ func main() {
 ## Vouch for a function that needs raw memory
 
 A checked function may not call C directly or touch `*unchecked T`,
-`RawPtr` or `Box.unwrap()` (`E0374`): the checker cannot follow that
+`*unchecked Void` or `Box.unwrap()` (`E0374`): the checker cannot follow that
 memory. Put such code in a small function marked `//iron:noborrow`. You
 answer for what happens inside it; checked code calls it like any other
 function.

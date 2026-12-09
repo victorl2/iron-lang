@@ -15,7 +15,7 @@ func peek(b: Box[Int]) -> Int {
 
 //iron:noborrow
 func erase(n: Int) -> Int {
-    val raw: RawPtr = RawPtr.of(n)
+    val raw: *unchecked Void = Ptr.cast[Void](Ptr.of(n))
     val p: *unchecked Int = Ptr.cast[Int](raw)
     return 0
 }
