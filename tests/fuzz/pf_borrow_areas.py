@@ -32,6 +32,8 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   shapes   loops with break, continue and early return, nested matches,
            deep call chains and recursion, large functions made of
            pf_stmt's scalar statements around a `lang` scenario.
+  views    `view()`, `slice()`, `view_mut()` of a local or global list
+           changed while the view is live, and views passed to calls.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1123,6 +1125,86 @@ def deep_safe(g):
     return b
 
 
+# ------------------------------------------------------------------ views
+
+def area_views(g):
+    """A view (`View`, `ViewMut`, a slice, `Bytes` of a String) of a list
+    that is changed while the view is live, then read (here, in a callee,
+    in a `defer`): through a closure, a named function on a global, a
+    method, a callee given the closure. The direct changes are `E0370` on
+    every build; these are the ones it does not see. Near misses read the
+    view before the change, or change another list."""
+    g.family = 'views'
+    where = g.pick('local', 'global')
+    L = 'xs' if where == 'local' else 'gxs'
+    b = Body()
+    if where == 'local':
+        b.line('var xs: [Int] = [1, 2, 3, 4]')
+    else:
+        top(g, 'var gxs: [Int] = [1, 2, 3, 4]')
+    vk = g.pick('view', 'slice', 'mut', 'pass')
+    g.tag(where, vk)
+    if vk == 'view':
+        b.line(f'val vw = {L}.view()')
+    elif vk == 'slice':
+        b.line(f'val vw = {L}.view().slice(1, 3)')
+    elif vk == 'mut':
+        b.line(f'val vw = {L}.view_mut()')
+    else:
+        top(g, 'func mid(v: View[Int]) -> View[Int] {\n    return v.slice(1, v.len())\n}')
+        b.line(f'val vw = mid({L})')
+    mut = g.pick(f'{L}.clear()', f'{L}.pop()', f'for i in range(64) {{\n    {L}.push(i)\n}}')
+    near = g.chance(0.25)
+    route = g.pick('lam', 'named', 'named', 'chain')
+    if route != 'lam' and where != 'global':
+        route = 'lam'
+    if near:
+        # another list changes; a named function sees only a global one
+        if route == 'lam':
+            b.line('var ys: [Int] = [5]')
+            mut = 'ys.clear()'
+        else:
+            top(g, 'var gys: [Int] = [5]')
+            mut = 'gys.clear()'
+    g.tag(route, 'near' if near else 'mut')
+    early = near or g.chance(0.15)
+    if early and not near:
+        # read the view before the change, never after: fine
+        b.line('println("{vw.len()}")')
+    if route == 'lam':
+        g.need('apply')
+        b.line(f'apply(func() {{\n    {ind(mut)}\n}})')
+    else:
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        if route == 'chain':
+            top(g, 'func mutate_1() {\n    mutate()\n}')
+            b.line('mutate_1()')
+        else:
+            b.line('mutate()')
+    if not early or near:
+        how = g.pick('len', 'index', 'defer', 'callee', 'loop')
+        g.tag('read_' + how)
+        if how == 'len':
+            b.line('println("{vw.len()}")')
+        elif how == 'index':
+            b.open('if vw.len() > 0')
+            b.line('println("{vw[0]}")')
+            b.close()
+        elif how == 'defer':
+            b.line('defer println("{vw.len()}")')
+        elif how == 'callee':
+            top(g, 'func vsum(v: View[Int]) -> Int {\n    var n = 0\n    for x in v {\n'
+                   '        n += x\n    }\n    return n\n}')
+            b.line('println("{vsum(vw.as_view())}")' if vk == 'mut' else 'println("{vsum(vw)}")')
+        else:
+            b.open('for x in vw')
+            b.line('println("{x}")')
+            b.close()
+    g.safe = near or early
+    g.must = not g.safe
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -1177,10 +1259,10 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes}
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes, 'views': area_views}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3}
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 
