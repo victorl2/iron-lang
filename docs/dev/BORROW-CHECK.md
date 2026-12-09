@@ -541,6 +541,16 @@ to 654917, 2026-12-09, all areas and families) generated 54,918 programs:
 154, `rc_list_field` 137, `consume_var_param` 119, a `shared` release in
 `life` 91, `method_writes` 79, `iface_effects` 28), 0 `disagree`, 0
 `missed`, 0 `false_reject`, 0 `timeout`.
+That run used the rules before #1113. After it (`consumes(a)` inferred for a
+`var` parameter, `releases(a)`, forwarded guard stores, `rc_list_use`), a
+pass of 5,000 programs (seeds 700000 to 704999) compiled and ran 4,758,
+2,131 with every function `verified` (40,259 of 43,034 functions):
+1,921 `clean`, 706 `agree`, 744 `site_verified`, 1,110 `reject_ran`, 57
+`vouched`, 242 `rejected`, 220 `known_gap` (`store_adds` 67, `view_callee`
+62, `narrow_setter` 32, `rc_aggregate` 19, `replace_gx` 16, `rc_list_field`
+10, `method_writes` 9, `iface_effects` 3, a `shared` release in `life` 2),
+and nothing failing. An image unloaded through a `var` parameter helper,
+119 `known_gap` before, is now reported (E0375).
 
 Every result is appended to `OUTDIR/borrow_results.jsonl` with the choices
 that shaped the program (`tags`), which group findings;

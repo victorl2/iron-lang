@@ -1317,10 +1317,10 @@ def area_comptime(g):
 def area_stdlib(g):
     """Calls whose summaries the standard library declares: a raylib
     `Image` used after `unload()` (`consumes(self)`, B2), directly, under a
-    condition, through a `var` parameter helper (a listed gap) or by
+    condition, through a `var` parameter helper (`consumes(a)`) or by
     `defer`; a pointer kept in a `Mutex` or an `RWLock` through a guard (a
-    `val` guard, the `lock()` call itself, a helper given the guard: a
-    listed gap) and read through a later guard after its block ended; a
+    `val` guard, the `lock()` call itself, a helper given the guard) and
+    read through a later guard after its block ended; a
     `StringBuilder` view (`bytes()`) read after a closure grew the
     builder."""
     g.family = 'stdlib'
@@ -1451,8 +1451,6 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds'}
 #   method_writes a task that writes a `shared` object only inside a method
 #                 it calls: what a method writes is a "may" fact, so B7
 #                 counts the call as a read (B7, "a second holder")
-#   consume_var_param  a resource consumed through a `var` parameter
-#                 (`finish(var i: Image)` calling `i.unload()`, B2)
 #   view_callee   a view of a global list changed by a function the code
 #                 calls by name (the always-on view check follows direct
 #                 changes, `var` arguments and lambdas only)
@@ -1462,8 +1460,6 @@ def area_gap(tags):
         return 'iface_effects'
     if {'sharedw', 'method'} <= t and t & {'race_call', 'race_read'}:
         return 'method_writes'
-    if {'image', 'unload_helper'} <= t:
-        return 'consume_var_param'
     if t & {'shared'} and t & {'bag', 'map', 'ilist', 'iface'}:
         return 'rc_aggregate'
     if {'narrow', 'narrow_other'} <= t:
