@@ -1,4 +1,5 @@
 #include "cli/build.h"
+#include "cli/debug_locations.h"
 #include "cli/toolchain.h"
 #include "cli/target.h"
 #include "cli/rtbundle.h"
@@ -669,7 +670,7 @@ static bool write_debug_natvis(const char *c_file, char *out, size_t out_cap) {
 }
 #endif
 
-static int build_src_list(const char **argv_buf, int *ai_out,
+static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
                            const char *c_file, const char *output,
                            char **src_i_flag_out, char **vendor_i_flag_out,
@@ -806,6 +807,7 @@ static int build_src_list(const char **argv_buf, int *ai_out,
 
     int ai = 0;
 #ifdef _WIN32
+    (void)debug_ir;  /* Native CodeView uses the typed _ref_ binding. */
     argv_buf[ai++] = clang_path;
     argv_buf[ai++] = "/std:c11";
     argv_buf[ai++] = "/O2";
@@ -986,6 +988,29 @@ static int build_src_list(const char **argv_buf, int *ai_out,
             }
         }
     }
+    if (opts.use_tls) {
+        argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
+#ifdef IRON_CLI_OPENSSL_INCLUDE_DIR
+        argv_buf[ai++] = "-I";
+        argv_buf[ai++] = IRON_CLI_OPENSSL_INCLUDE_DIR;
+#endif
+    }
+    argv_buf[ai++] = src_i_flag;
+    argv_buf[ai++] = vendor_i_flag;
+    argv_buf[ai++] = stdlib_i_flag;
+    if (opts.use_raylib && *rl_src_out) {
+        argv_buf[ai++] = *rl_i_flag_out;
+        argv_buf[ai++] = *rl_glfw_i_flag_out;
+        argv_buf[ai++] = "-DPLATFORM_DESKTOP";
+#ifdef __linux__
+        argv_buf[ai++] = "-D_GLFW_X11";
+#endif
+    }
+    if (debug_ir) {
+        *debug_ir = iron_debug_var_ir(argv_buf, ai, c_file);
+        if (!*debug_ir) return 1;
+        c_file = *debug_ir;
+    }
     argv_buf[ai++] = "-o";
     argv_buf[ai++] = output;
     argv_buf[ai++] = c_file;
@@ -1018,16 +1043,6 @@ static int build_src_list(const char **argv_buf, int *ai_out,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (opts.use_tls) {
-        argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
-#ifdef IRON_CLI_OPENSSL_INCLUDE_DIR
-        argv_buf[ai++] = "-I";
-        argv_buf[ai++] = IRON_CLI_OPENSSL_INCLUDE_DIR;
-#endif
-    }
-    argv_buf[ai++] = src_i_flag;
-    argv_buf[ai++] = vendor_i_flag;
-    argv_buf[ai++] = stdlib_i_flag;
     /* Phase 94 LIB-03: extra -L<dir> / -l<name> flags passed to
      * `ironc build`, in command-line order. Placed before -lm so
      * static-archive symbol lookup happens during the main link pass. */
@@ -1060,9 +1075,11 @@ static int build_src_list(const char **argv_buf, int *ai_out,
          * single-invocation compile path, not the pre-compile loop. */
         argv_buf[ai++] = *sl_rl_out;
         argv_buf[ai++] = *sl_rl_layout_out;
+#ifdef _WIN32
         argv_buf[ai++] = *rl_i_flag_out;
         argv_buf[ai++] = *rl_glfw_i_flag_out;
         argv_buf[ai++] = "-DPLATFORM_DESKTOP";
+#endif
 #ifdef __APPLE__
         argv_buf[ai++] = "-framework";
         argv_buf[ai++] = "OpenGL";
@@ -1102,7 +1119,6 @@ static int build_src_list(const char **argv_buf, int *ai_out,
          * src/vendor/raylib/rglfw.c:56-58). X11 is the broader-compat
          * choice — works on both X.Org and Wayland sessions (via XWayland)
          * and only requires libx11-dev at build time. */
-        argv_buf[ai++] = "-D_GLFW_X11";
         argv_buf[ai++] = "-lGL";
         argv_buf[ai++] = "-ldl";
         argv_buf[ai++] = "-lrt";
@@ -1498,7 +1514,7 @@ static bool bundle_native(IronBuildOpts *opts) {
  * compiler's own headers only, then linked with lld against the target's
  * runtime bundle (rtbundle.h): the runtime precompiled for the target, its
  * static libc and the compiler builtins. No SDK, no system compiler. */
-static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts) {
+static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir) {
     const IronCrossTarget *t = opts.cross_target;
     if (!t) return 1;
     const IronToolchain *tc = iron_toolchain_get(true);
@@ -1558,8 +1574,21 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = src_i;
     cc[ci++] = stdlib_i;
     if (t->os == IRON_OS_WINDOWS && (source_debug || opts.debug_build)) cc[ci++] = "-gcodeview";
+    const char *input = c_file;
+#ifdef _WIN32
+    (void)debug_ir;
+#else
+    if (debug_ir && t->os != IRON_OS_WINDOWS) {
+        *debug_ir = iron_debug_var_ir((const char *const *)cc, ci, c_file);
+        if (!*debug_ir) {
+            free(base_dir);
+            return 1;
+        }
+        input = *debug_ir;
+    }
+#endif
     cc[ci++] = "-c";
-    cc[ci++] = (char *)c_file;
+    cc[ci++] = (char *)input;
     cc[ci++] = "-o";
     cc[ci++] = obj;
     cc[ci] = NULL;
@@ -1636,8 +1665,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
 }
 
 static int invoke_clang(const char *c_file, const char *output,
-                         const char *src_dir, IronBuildOpts opts) {
-    (void)src_dir;
+                         IronBuildOpts opts, char **debug_ir) {
 
     const IronToolchain *tc = iron_toolchain_get(true);
     if (!tc) return 1;
@@ -1670,7 +1698,7 @@ static int invoke_clang(const char *c_file, const char *output,
                    "argv_buf too small — bump if adding new stdlib modules");
     int ai = 0;
 
-    if (build_src_list(argv_buf, &ai, clang_path, c_file, output,
+    if (build_src_list(argv_buf, &ai, debug_ir, clang_path, c_file, output,
                        &src_i_flag, &vendor_i_flag, &stdlib_i_flag,
                        &rt_stb, &rt_arena, &rt_strbuf,
                        &rt_string, &rt_rc, &rt_builtin,
@@ -2782,6 +2810,9 @@ int iron_build(const char *source_path, const char *output_path,
         return 0;
     }
 #endif
+    char *debug_ir = NULL;
+    char **var_locations = opts.debug_info && !opts.release &&
+        strstr(c_src, "#ifdef IRON_VAR_LOCATION") ? &debug_ir : NULL;
     if (opts.target == IRON_TARGET_WEB) {
         /* Web: spawn emcc with the canonical flag set + Iron runtime + web stdlib.
          * Parse iron.toml once to obtain [web] config (cfg) and toml_dir for
@@ -2817,11 +2848,16 @@ int iron_build(const char *source_path, const char *output_path,
         free(web_lib_dir);
         if (web_proj) iron_toml_free(web_proj);
     } else if (opts.target == IRON_TARGET_CROSS) {
-        ret = invoke_cross(c_file_path, binary_name, opts);
+        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
     } else if (bundle_native(&opts)) {
-        ret = invoke_cross(c_file_path, binary_name, opts);
+        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
     } else {
-        ret = invoke_clang(c_file_path, binary_name, "src", opts);
+        ret = invoke_clang(c_file_path, binary_name, opts, var_locations);
+    }
+
+    if (debug_ir) {
+        unlink(debug_ir);
+        free(debug_ir);
     }
 
     /* 14. Clean up temp file unless --debug-build */
