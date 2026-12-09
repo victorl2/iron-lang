@@ -1,0 +1,17 @@
+-- @expect-panic: dangling stack pointer
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func main() {
+    val first = P(1)
+    val a = Mutex(pointer(first))
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        var g = a.lock()
+        g = b.lock()
+        g.set(pointer(inner))
+    }
+    val guard = b.lock()
+    val back: *P = guard.get()
+    println("{back.hp}")
+}
