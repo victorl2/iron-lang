@@ -1,4 +1,4 @@
--- section 4.8 rc policy: last drop destroys
+-- section 4.8 shared policy: last drop destroys
 -- @req: POL-06, POL-07, DROP-01
 -- extends-spec: 3 copies; verifies drop fires once after all 3 leave scope
 

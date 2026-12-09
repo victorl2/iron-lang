@@ -1,4 +1,4 @@
--- Matching on an owned temporary whose payload is an rc handle
+-- Matching on an owned temporary whose payload is a shared handle
 -- (`match make() { N.R(b) -> ... }`, `match holder().node { ... }`)
 -- retained the handle twice: once when the payload was read off the
 -- temporary and once more for the binding, so the object was never freed.

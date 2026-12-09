@@ -1,6 +1,6 @@
 -- An object whose only owning field is an enum (`object W { val node: N }`)
 -- was treated as needing no drop glue: a W binding was never destroyed and
--- whatever its enum payload owned leaked (a String, an rc handle, an
+-- whatever its enum payload owned leaked (a String, a shared handle, an
 -- object with a drop block), and copies of it were not fixed up either.
 object Res {
     val name: String

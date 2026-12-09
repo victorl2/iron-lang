@@ -676,10 +676,6 @@ static bool iron_check(Iron_Parser *p, Iron_TokenKind kind) {
     return iron_peek(p) == kind;
 }
 
-static bool is_shared_keyword(Iron_TokenKind k) {
-    return k == IRON_TOK_SHARED || k == IRON_TOK_RC;
-}
-
 /* True if the current token can appear as a function/method name. */
 static bool iron_check_name(Iron_Parser *p) {
     Iron_TokenKind k = iron_peek(p);
@@ -960,20 +956,10 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         return iron_make_error(p);
     }
 
-    /* Phase 27 POL-08 (Plan 27-02): `weak rc T` type-annotation parse.
-     * Placement: BEFORE the rc rejection below so the `weak rc` sequence is
-     * recognized as a legitimate type form. Produces an Iron_TypeAnnotation
-     * with name=inner-name and a weak-rc marker that resolve_type_annotation
-     * lowers to IRON_TYPE_WEAK_RC.
-     *
-     * Encoding choice: we synthesize a wrapper TypeAnnotation node with
-     * `is_weak_rc=true` and `weak_rc_inner` pointing at the inner annotation.
-     * No new flag bits introduced on the existing TypeAnnotation struct —
-     * see ast.h Iron_TypeAnnotation extension. */
+    /* Wrap the inner type annotation for resolve_type_annotation. */
     if (iron_check(p, IRON_TOK_WEAK)) {
         Iron_Token *weak_tok = iron_current(p);
         iron_advance(p);  /* consume `weak` */
-        iron_match(p, IRON_TOK_RC);  /* legacy weak rc T */
         Iron_Node *inner_ann = iron_parse_type_annotation_impl(p);
         Iron_TypeAnnotation *outer = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
         if (!outer) {
@@ -1005,11 +991,11 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         iron_advance(p);  /* consume `heap`, re-parse as if absent */
     }
 
-    /* `rc T`: a strong reference-counted handle. Stored in fields, passed
+    /* `shared T`: a strong reference-counted handle. Stored in fields, passed
      * to parameters and returned like any other type; copies retain. */
-    if (is_shared_keyword(iron_peek(p))) {
+    if (iron_check(p, IRON_TOK_SHARED)) {
         Iron_Token *rc_tok = iron_current(p);
-        iron_advance(p);  /* consume `rc` */
+        iron_advance(p);  /* consume `shared` */
         Iron_Node *inner_ann = iron_parse_type_annotation_impl(p);
         Iron_TypeAnnotation *outer = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
         if (!outer) {
@@ -1036,21 +1022,15 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
     if (iron_check(p, IRON_TOK_QUESTION)) {
         Iron_Span q_span = iron_token_span(p, iron_current(p));
         iron_advance(p);  /* consume `?` */
-        /* Phase 26 POL-11 (Plan 26-02): `?rc T` (nullable strong rc) is
-         * rejected with redirect hint pointing at `weak rc T?` (Phase 27).
-         * POL-06 omits null semantics for strong rc — strong rc is non-
-         * nullable. Detection must happen BEFORE the recursive type-
-         * annotation parse so we suppress the type-annotation IRON_TOK_RC
-         * check above (which would emit a less helpful "got `rc` in type
-         * annotation" hint). */
-        if (is_shared_keyword(iron_peek(p))) {
+        /* Diagnose a nullable shared handle before parsing its inner type. */
+        if (iron_check(p, IRON_TOK_SHARED)) {
             Iron_Span rc_span = iron_token_span(p, iron_current(p));
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
                            IRON_ERR_RC_BAD_POSITION,
                            iron_span_merge(q_span, rc_span),
                            "a shared handle cannot be nullable (`?shared T`); use `weak T`",
                            NULL);
-            iron_advance(p);  /* consume `rc`; recover by parsing inner */
+            iron_advance(p);  /* consume `shared`; recover by parsing inner */
             /* Already reported: return the inner type so the leading-`?`
              * check below does not add a second error. */
             return iron_parse_type_annotation_impl(p);
@@ -1188,10 +1168,10 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
             } else {
                 ann->name = "<error>";
             }
-        } else if (is_shared_keyword(iron_peek(p)) || iron_check(p, IRON_TOK_WEAK) ||
+        } else if (iron_check(p, IRON_TOK_SHARED) || iron_check(p, IRON_TOK_WEAK) ||
                    iron_check(p, IRON_TOK_LBRACKET) || iron_check(p, IRON_TOK_STAR) ||
                    iron_check(p, IRON_TOK_LPAREN)) {
-            /* Element with its own structure: [rc T], [[Int]], [*T], [(A, B)] */
+            /* Element with its own structure: [shared T], [[Int]], [*T], [(A, B)] */
             ann->array_elem_ann = iron_parse_type_annotation_impl(p);
             ann->name = NULL;
         } else if (!iron_check(p, IRON_TOK_IDENTIFIER)) {
@@ -1591,16 +1571,16 @@ static Iron_Node **iron_parse_param_list(Iron_Parser *p, int *out_count) {
             iron_advance(p);  /* consume `heap`, continue with name-token */
         }
 
-        /* Phase 26 POL-11 (Plan 26-02): rc keyword is illegal as a parameter
+        /* Phase 26 POL-11 (Plan 26-02): shared keyword is illegal as a parameter
          * qualifier. Mirrors POL-03 IRON_TOK_HEAP rejection above. */
-        if (is_shared_keyword(iron_peek(p))) {
+        if (iron_check(p, IRON_TOK_SHARED)) {
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
                            IRON_ERR_RC_BAD_POSITION,
                            iron_token_span(p, iron_current(p)),
                            "`shared` only valid at allocation expression"
                            " \342\200\224 got `shared` in parameter declaration",
                            NULL);
-            iron_advance(p);  /* consume `rc`, continue with name-token */
+            iron_advance(p);  /* consume `shared`, continue with name-token */
         }
 
         /* Phase 85 INIT: accept IRON_TOK_INIT as a parameter name so stdlib
@@ -1982,25 +1962,25 @@ static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
 /* Whether the element of a bracketed list that starts at the current token
  * is a type written in expression position (manual section 13). No
  * expression starts with `?` or `*` (there is no prefix `*` operator), a
- * `func` is a lambda only when a body follows its signature. `rc x` is an
- * expression (and `weak rc x` parses as one, to be rejected by the type
+ * `func` is a lambda only when a body follows its signature. `shared x` is an
+ * expression (and `weak x` parses as one, to be rejected by the type
  * checker), so in a list literal (`postfix == false`) an element starting
- * with `rc` or `weak rc` is a type only when what follows cannot start an
- * expression (`[rc func(Int) -> Int]`, `[rc *T]`, `[rc T?]`); `[rc T]`
- * stays an `rc` expression, which reads as the list type where a type is
+ * with `shared` or `weak` is a type only when what follows cannot start an
+ * expression (`[shared func(Int) -> Int]`, `[shared *T]`, `[shared T?]`); `[shared T]`
+ * stays a `shared` expression, which reads as the list type where a type is
  * expected. In the brackets of a postfix (`X[...]`) nothing indexes by a
- * handle, so `rc` and `weak rc` always start a type there, except the
- * expression `weak rc null`. */
+ * handle, so `shared` and `weak` always start a type there, except the
+ * expression `weak null`. */
 static bool iron_elem_is_type(Iron_Parser *p, bool postfix) {
     int j = p->pos;
     if (j >= p->token_count) return false;
     Iron_TokenKind k = p->tokens[j].kind;
     if (k == IRON_TOK_QUESTION || k == IRON_TOK_STAR) return true;
     if (k == IRON_TOK_FUNC) return iron_func_is_type_at(p, j);
-    if (is_shared_keyword(k) || k == IRON_TOK_WEAK) {
+    if (k == IRON_TOK_SHARED || k == IRON_TOK_WEAK) {
         int m = j;
         while (m < p->token_count &&
-               (is_shared_keyword(p->tokens[m].kind) || p->tokens[m].kind == IRON_TOK_WEAK))
+               (p->tokens[m].kind == IRON_TOK_SHARED || p->tokens[m].kind == IRON_TOK_WEAK))
             m++;
         if (m < p->token_count && p->tokens[m].kind == IRON_TOK_NULL_KW) return false;
         if (postfix) return true;
@@ -2309,9 +2289,8 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
             n->allow_drop_skip = drop_skip;    /* Phase 28: false for bare heap */
             return (Iron_Node *)n;
         }
-        /* rc expr */
-        case IRON_TOK_SHARED:
-        case IRON_TOK_RC: {
+        /* shared expr */
+        case IRON_TOK_SHARED: {
             iron_advance(p);
             Iron_Node *inner = iron_parse_expr_prec(p, PREC_UNARY);
             Iron_RcExpr *n   = ARENA_ALLOC(p->arena, Iron_RcExpr);
@@ -2327,7 +2306,7 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
          * Phase 16); `arena` is not yet a keyword (Phase 28 lands it; its
          * rejection lives in the IRON_TOK_IDENTIFIER arm below).
          *
-         * Canonical closed set: {stack, heap, rc, weak rc}. `pool` is not in
+         * Canonical closed set: {stack, heap, shared, weak}. `pool` is not in
          * the closed set. */
         case IRON_TOK_POOL: {
             char msg[256];
@@ -2347,22 +2326,21 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
                            " expression");
             iron_advance(p);  /* consume the reserved keyword */
             /* Recover by parsing the following sub-expression as the body
-             * — same recovery shape as the rc allocation arm. */
+             * — same recovery shape as the shared allocation arm. */
             Iron_Node *inner = iron_parse_expr_prec(p, PREC_UNARY);
             return inner ? inner : iron_make_error(p);
         }
         /* Phase 27 POL-08 (Plan 27-02): `weak` at expression position. Two
          * valid forms:
-         *   (a) `weak rc null` → IRON_NODE_WEAK_RC_NULL constructor.
+         *   (a) `weak null` → IRON_NODE_WEAK_RC_NULL constructor.
          *   (b) anything else → E0298 (closed-policy guard) with a hint
-         *       redirecting to `.downgrade()` for value construction.
-         * The `weak rc T` TYPE annotation lives in iron_parse_type_annotation
-         * (above, gated by iron_check(p, IRON_TOK_WEAK) before the rc/heap
+         *       redirecting to `.weak()` for value construction.
+         * The `weak T` TYPE annotation lives in iron_parse_type_annotation
+         * (above, gated by iron_check(p, IRON_TOK_WEAK) before the shared/heap
          * rejection arms). */
         case IRON_TOK_WEAK: {
             Iron_Token *weak_tok = t;
             iron_advance(p);  /* consume `weak` */
-            bool legacy_rc = iron_match(p, IRON_TOK_RC);
             if (iron_check(p, IRON_TOK_NULL_KW)) {
                 Iron_Token *null_tok = iron_current(p);
                 iron_advance(p);  /* consume `null` */
@@ -2376,22 +2354,22 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
                 node->span = iron_span_merge(iron_token_span(p, weak_tok),
                                               iron_token_span(p, null_tok));
                 node->resolved_type = NULL;  /* set by typecheck from context */
-                node->is_alloc_form = false; /* true `weak rc null` */
+                node->is_alloc_form = false; /* true `weak null` */
                 node->alloc_inner   = NULL;
                 return (Iron_Node *)node;
             }
-            /* Phase 28 ARENA-08 (Plan 28-03): `weak rc <expr>` allocation form
-             * (e.g. `weak rc Texture.load(...)`). Bare weak-rc allocation is
+            /* Phase 28 ARENA-08 (Plan 28-03): `weak <expr>` allocation form
+             * (e.g. `weak Texture.load(...)`). Bare weak allocation is
              * not a supported lifecycle form OUTSIDE an arena (it must be
-             * constructed via `<rc_value>.downgrade()` or `weak rc null`); but
+             * constructed via `<owner>.weak()` or `weak null`); but
              * INSIDE an `in arena {}` block it must surface E0301 (ARENA-08).
              * The parser cannot know the lexical arena depth, so it parses the
              * form into a IRON_NODE_WEAK_RC_NULL node (consuming the inner for
              * recovery) and defers the E0301-vs-E0298 decision to typecheck.c
              * (the WEAK_RC_NULL arm reads ctx->in_arena_block_depth). */
-            if (legacy_rc || (!iron_check(p, IRON_TOK_EOF) && !iron_check(p, IRON_TOK_RBRACE) &&
-                              !iron_check(p, IRON_TOK_RPAREN) && !iron_check(p, IRON_TOK_RBRACKET) &&
-                              !iron_check(p, IRON_TOK_COMMA))) {
+            if (!iron_check(p, IRON_TOK_EOF) && !iron_check(p, IRON_TOK_RBRACE) &&
+                !iron_check(p, IRON_TOK_RPAREN) && !iron_check(p, IRON_TOK_RBRACKET) &&
+                !iron_check(p, IRON_TOK_COMMA)) {
                 Iron_Node *inner = iron_parse_expr_prec(p, PREC_UNARY);
                 Iron_WeakRcNullExpr *node = ARENA_ALLOC(p->arena,
                                                          Iron_WeakRcNullExpr);
@@ -2404,12 +2382,12 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
                                               inner ? inner->span
                                                     : iron_token_span(p, weak_tok));
                 node->resolved_type = NULL;  /* set by typecheck */
-                node->is_alloc_form = true;  /* `weak rc <expr>` alloc form */
+                node->is_alloc_form = true;  /* `weak <expr>` alloc form */
                 node->alloc_inner   = inner;
                 return (Iron_Node *)node;
             }
-            /* Not `weak rc null` nor `weak rc <expr>` — emit E0298. The legitimate value-form is
-             * `weak rc null` constructor or `<rc_value>.downgrade()` method
+            /* Not `weak null` nor `weak <expr>` — emit E0298. The legitimate value-form is
+             * `weak null` constructor or `<owner>.weak()` method
              * call; bare `weak T(...)` is not a valid allocation form. */
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
                            IRON_ERR_CLOSED_POLICY_KEYWORD,
@@ -2517,12 +2495,12 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
              *
              * Canonical closed set per ROADMAP success criterion #4 +
              * REQUIREMENTS POL-11:
-             *   {stack, heap, rc, weak rc}
+             *   {stack, heap, shared, weak}
              *
              * NOTE: `stack` is the implicit default at allocation expression
              *       (no keyword required — the absence of a keyword IS the
              *       stack policy).
-             * NOTE: `weak rc` ships in Phase 27 — keyword-reserved here for
+             * NOTE: `weak` ships in Phase 27 — keyword-reserved here for
              *       closed-set fidelity.
              * NOTE: `arena` is keyword-reserved for the Phase 28 type-system
              *       Arena (the value-type, NOT a lifecycle policy). It
@@ -2803,7 +2781,7 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
             /* `x.m[Type, ...](args)`: explicit type arguments of a generic
              * method. Told apart from indexing a field (`x.fs[i](a)`) by the
              * first token inside the brackets (a capitalised type name, a
-             * `[` of a list type, or a token that starts only a type: `rc`,
+             * `[` of a list type, or a token that starts only a type: `shared`,
              * `weak`, `*`, `?`, or a `func` with no body) and the `(` right
              * after the `]`. */
             Iron_Node **m_type_args = NULL;
@@ -2818,7 +2796,7 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
                 iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
                 Iron_Token *first = &p->tokens[p->pos + 1];
                 bool typeish = first->kind == IRON_TOK_LBRACKET ||
-                               is_shared_keyword(first->kind) ||
+                               first->kind == IRON_TOK_SHARED ||
                                first->kind == IRON_TOK_WEAK ||
                                first->kind == IRON_TOK_STAR ||
                                first->kind == IRON_TOK_QUESTION ||
@@ -4292,26 +4270,17 @@ static Iron_Node *iron_parse_stmt_impl(Iron_Parser *p) {
         /* fall through: switch below sees IRON_TOK_VAL or IRON_TOK_VAR */
     }
 
-    /* Phase 26 POL-11 (Plan 26-02): `rc val p = ...` / `rc var p = ...` /
-     * `rc x = 42` is illegal — `rc` is not a binding modifier (it only
-     * appears in allocation expressions: `val p = rc T(...)`). Mirrors
-     * POL-03 IRON_TOK_HEAP rejection above.
-     * Two patterns to detect:
-     *   (a) [RC][VAL|VAR][IDENT]... — same as the heap case
-     *   (b) [RC][IDENT][=][expr]... — bare binding form like `rc x = 42`
-     * Both are illegal because `rc` is an allocation-expression keyword.
-     * The legal `val p = rc T(...)` form lexes as [VAL][IDENT][=][RC]
-     * which never enters this guard. */
-    if (is_shared_keyword(iron_peek(p)) &&
+    /* A shared allocation belongs on the right-hand side of a binding. */
+    if (iron_check(p, IRON_TOK_SHARED) &&
         p->pos + 1 < p->token_count) {
         Iron_TokenKind next = p->tokens[p->pos + 1].kind;
         Iron_TokenKind after = (p->pos + 2 < p->token_count)
                                ? p->tokens[p->pos + 2].kind
                                : IRON_TOK_EOF;
         bool is_bad_binding =
-            /* (a) rc {val|var} ... */
+            /* (a) shared {val|var} ... */
             (next == IRON_TOK_VAL || next == IRON_TOK_VAR) ||
-            /* (b) rc IDENT = ... (binding form without val/var keyword) */
+            /* (b) shared IDENT = ... (binding form without val/var keyword) */
             (next == IRON_TOK_IDENTIFIER && after == IRON_TOK_ASSIGN);
         if (is_bad_binding) {
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
@@ -4320,7 +4289,7 @@ static Iron_Node *iron_parse_stmt_impl(Iron_Parser *p) {
                            "`shared` only valid at allocation expression"
                            " \342\200\224 got `shared` in binding declaration",
                            NULL);
-            iron_advance(p);  /* consume `rc`, re-dispatch */
+            iron_advance(p);  /* consume `shared`, re-dispatch */
             /* fall through: switch below picks up the next token */
         }
     }
@@ -5149,7 +5118,7 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
 }
 
 /* Source spelling of tokens [from, to): a field's type for the E0264 help
- * (`[Node]`, `Map[String, Int]`, `rc Node?`). Arena-allocated. */
+ * (`[Node]`, `Map[String, Int]`, `shared Node?`). Arena-allocated. */
 typedef struct FieldTypeText { const char *name; const char *text; struct FieldTypeText *next; } FieldTypeText;
 static const char *tokens_text(Iron_Parser *p, int from, int to) {
     Iron_StrBuf sb = iron_strbuf_create(32);

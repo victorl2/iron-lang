@@ -1,4 +1,4 @@
--- x.copy() duplicates an object explicitly: its rc fields are retained,
+-- x.copy() duplicates an object explicitly: its shared fields are retained,
 -- its list fields cloned, and its copy block run. An object that holds a
 -- list is never copied implicitly; an object of plain fields still is.
 object Res {

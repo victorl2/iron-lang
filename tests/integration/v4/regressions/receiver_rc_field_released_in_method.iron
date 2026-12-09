@@ -1,5 +1,5 @@
 -- @expect-panic: a value was freed while one of its methods is running
--- A method called through a pointer to an rc object's field releases the
+-- A method called through a pointer to a shared object's field releases the
 -- last handle to that object and goes on using self: the receiver's
 -- generation is pinned for the call and ending it panics (#650).
 object Inner {

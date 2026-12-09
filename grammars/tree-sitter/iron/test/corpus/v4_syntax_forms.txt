@@ -272,7 +272,7 @@ func kind(sh: Shape) -> String {
               (string_literal))))))))
 
 ================================================================================
-function, rc and pointer types as type arguments
+function, shared and pointer types as type arguments
 ================================================================================
 
 func main() {
@@ -280,7 +280,7 @@ func main() {
     var m = Map[String, func(Int) -> Int]()
     val n = Map[String, [func(Int) -> Int]]()
     val s = Set[*Node]()
-    val w = Channel[weak rc Node](1)
+    val w = Channel[weak Node](1)
     val p = h.pick[func(Int) -> Int](f, g)
 }
 

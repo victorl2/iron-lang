@@ -451,7 +451,7 @@ cached="$(check --borrow-cache-dir="${CACHE}")" || { echo "${cached}"; fail "cac
 [ "${fresh}" = "${cached}" ] || fail "cache: differs from an uncached run after the library changed"
 
 # ── A handle a library keeps in a global ─────────────────────────────────
-# The rule that follows an `rc` object one local alone holds reads from the
+# The rule that follows a `shared` object one local alone holds reads from the
 # stub whether an `init` puts a second handle somewhere. A global the
 # library reaches through a guard (a `Mutex`, an atomic) is stated as
 # `globals(guarded)`. A library build does not prepend the standard
@@ -516,9 +516,9 @@ object Holder {
 
 //iron:borrow
 func main() {
-    var h = $1(rc Wrap(Q(3)))
+    var h = $1(shared Wrap(Q(3)))
     val v = Holder(&h.r.inner)
-    h.r = rc Wrap(Q(9))
+    h.r = shared Wrap(Q(9))
     println("{v.p.hp} {kept()}")
 }
 IRON

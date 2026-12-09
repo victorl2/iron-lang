@@ -1,6 +1,6 @@
--- section 3.3 rc policy: rc field in container
+-- section 3.3 shared policy: shared field in container
 -- @req: POL-06
--- extends-spec: container with rc field; rc lifetime independent of container drop
+-- extends-spec: container with shared field; shared lifetime independent of container drop
 
 object Texture {
     val path: String

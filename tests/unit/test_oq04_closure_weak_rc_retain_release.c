@@ -1,10 +1,10 @@
-/* Phase 27 OQ-04 (Plan 27-03): closure capture weak rc retain/release balance.
+/* Phase 27 OQ-04 (Plan 27-03): closure capture weak retain/release balance.
  *
- * Mirror of test_oq03_closure_rc_retain_release.c with weak-rc opcodes
- * substituted for the strong-rc opcodes. Verifies the Plan 27-03
+ * Mirror of test_oq03_closure_rc_retain_release.c with weak opcodes
+ * substituted for the strong-shared opcodes. Verifies the Plan 27-03
  * closure-capture wiring:
  *
- *   1. Compiling a program that closes over a `weak rc T` value produces
+ *   1. Compiling a program that closes over a `weak T` value produces
  *      generated C containing AT LEAST ONE iron_weak_rc_retain call
  *      (construct-time retain at IRON_HIR_EXPR_CLOSURE arm — Major #5
  *      hardening: catches the "0 retains slipped through" false-positive
@@ -22,9 +22,9 @@
  *
  * Source code path proved by tests:
  *   - hir_to_lir.c IRON_HIR_EXPR_CLOSURE arm emits IRON_LIR_WEAK_RC_RETAIN
- *     per weak-rc-typed val capture BEFORE iron_lir_make_closure.
+ *     per weak-typed val capture BEFORE iron_lir_make_closure.
  *   - emit_c.c IRON_LIR_MAKE_CLOSURE arm emits <func_name>_env_drop
- *     companion that calls iron_weak_rc_release on each weak-rc-typed
+ *     companion that calls iron_weak_rc_release on each weak-typed
  *     env field.
  *
  * Note on counting: iron_weak_rc_retain / iron_weak_rc_release /
@@ -124,16 +124,16 @@ static int count_occurrences(const char *haystack, const char *needle) {
     return count;
 }
 
-/* Closure captures a weak rc Counter value, obtained via .downgrade() on
- * a strong rc Counter.
+/* Closure captures a weak Counter value, obtained via .weak() on
+ * a strong shared Counter.
  *
  * Per-call accounting:
- *   - rc Counter allocation: 1 iron_rc_alloc + ground-truth refcount=1
- *   - downgrade(): 1 iron_rc_downgrade (bumps weak_count from 0 -> 1
+ *   - shared Counter allocation: 1 iron_rc_alloc + ground-truth refcount=1
+ *   - weak(): 1 iron_rc_downgrade (bumps weak_count from 0 -> 1
  *     without a paired retain — the asymmetric weak-side ground truth)
  *   - closure construct: 1 explicit IRON_LIR_WEAK_RC_RETAIN at
  *     IRON_HIR_EXPR_CLOSURE arm (this plan)
- *   - env_drop companion: 1 iron_weak_rc_release per weak-rc env field
+ *   - env_drop companion: 1 iron_weak_rc_release per weak env field
  *   - scope exit on outer weak binding: 1 IRON_LIR_WEAK_RC_RELEASE
  *
  * Construction-time retain (closure capture) is the load-bearing assertion:
@@ -147,10 +147,10 @@ static const char *kSrc =
     "object Counter {\n"
     "    val tag: Int\n"
     "}\n"
-    "func consume(w: weak rc Counter) -> Int { return 0 }\n"
+    "func consume(w: weak Counter) -> Int { return 0 }\n"
     "func main() -> Int {\n"
-    "    val original = rc Counter(99)\n"
-    "    val observer = original.downgrade()\n"
+    "    val original = shared Counter(99)\n"
+    "    val observer = original.weak()\n"
     "    val show = func() -> Int { return consume(observer) }\n"
     "    return show()\n"
     "}\n";
@@ -183,10 +183,10 @@ void test_oq04_weak_rc_retain_count_at_least_one(void) {
  *                   ground-truth +1 on the weak side)
  *   N_retain      = count of iron_weak_rc_retain( emits (explicit weak_count
  *                   bumps: closure capture, store alias of weak binding,
- *                   call-arg copy of weak rc)
+ *                   call-arg copy of weak)
  *   N_release     = count of iron_weak_rc_release( emits (every scope-exit
  *                   release on an IRON_TYPE_WEAK_RC binding, plus env_drop
- *                   releases per captured weak-rc field)
+ *                   releases per captured weak field)
  *
  *   Invariant: N_release == N_retain + N_downgrade
  *
@@ -239,10 +239,10 @@ void test_oq04_env_drop_companion_emitted(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(c_src, "_env_drop(void *env_void)"),
         "<func_name>_env_drop(void *env_void) companion must be synthesized");
 
-    /* env-drop body releases at least one weak-rc capture field */
+    /* env-drop body releases at least one weak capture field */
     TEST_ASSERT_NOT_NULL_MESSAGE(
         strstr(c_src, "iron_weak_rc_release((void *)_env->"),
-        "env-drop body must call iron_weak_rc_release on weak-rc env fields");
+        "env-drop body must call iron_weak_rc_release on weak env fields");
 
     iron_lir_optimize_info_free(&opt);
 }

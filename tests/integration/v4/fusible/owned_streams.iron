@@ -1,5 +1,5 @@
 // Only values without copy, drop or reference count bookkeeping flow from
-// one stage of a fused loop to the next. A String, a list, an rc handle, an
+// one stage of a fused loop to the next. A String, a list, a shared handle, an
 // optional, an enum with a payload or an object that owns any of them keeps
 // its intermediate list, so every such value is created and released
 // exactly as written. The source list may hold anything.

@@ -132,7 +132,7 @@ resolved `Iron_Symbol *` in addition to the decl, and route through
 analyzer's full renderer used by ironc for diagnostics) over the
 older `render_type_ann` (Path-style minimal renderer). The flip is
 load-bearing for the annotation block: `render_type_ann` truncated
-`*unchecked Int` to `*` and `rc Point` to `Point`, which would have
+`*unchecked Int` to `*` and `shared Point` to `Point`, which would have
 broken the `hover_regime_unchecked` and `hover_policy_rc` fixtures.
 
 ---
@@ -148,7 +148,7 @@ their byte-exact Phase 4 EDIT-06 behaviour.
 | Keyword     | Visible when                                                          | Hidden when                                              |
 | ----------- | --------------------------------------------------------------------- | -------------------------------------------------------- |
 | `heap`      | `ctx == TYPE_POSITION` OR rhs-of-`=` on line                          | MEMBER/IMPORT/QUALIFIED; pure STATEMENT_HEAD             |
-| `rc`        | (same as `heap`)                                                      | (same as `heap`)                                         |
+| `shared`        | (same as `heap`)                                                      | (same as `heap`)                                         |
 | `weak`      | (same as `heap`)                                                      | (same as `heap`)                                         |
 | `unchecked` | `ctx == TYPE_POSITION` OR `*` precedes on line OR rhs-of-`=`          | MEMBER/IMPORT/QUALIFIED; pure STATEMENT_HEAD without `*` |
 | `defer`     | `ctx == STATEMENT_HEAD`                                               | every other context                                      |
@@ -254,7 +254,7 @@ extended with the Phase 34 sub-allocation:
 ```
 800 – 809 : lifecycle-policy errors        (missing val/var, forgotten free, unused-with-allocation)
 810 – 819 : regime errors                  (&rc_value, unchecked-in-checked-context)
-820 – 829 : readonly/purity violations     (readonly fn touching heap/rc/weak rc)
+820 – 829 : readonly/purity violations     (readonly fn touching heap/shared/weak)
 830 – 839 : drop/copy/nocopy violations
 840 – 899 : reserved for follow-up phases
 ```

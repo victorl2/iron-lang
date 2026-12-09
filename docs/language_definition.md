@@ -169,7 +169,7 @@ and       await     break     comptime  continue  copy      defer     drop
 elif      else      enum      extends   extern    false     for       free
 func      heap      if        impl      import    in        init      interface
 is        leak      match     mut       nocopy    not       null      object
-or        parallel  patch     pool      private   pub       pure      rc
+or        parallel  patch     pool      private   pub       pure
 readonly  return    self      shared    spawn     static    super     true
 unchecked val       var       weak      while
 ```
@@ -2418,10 +2418,6 @@ example a child that points back to its parent.
 When tasks can write the same object, guard access as described in section
 6.9.8.
 
-The older spellings `rc T`, `weak rc T`, `weak rc null`, `.downgrade()`
-and `.upgrade()` still compile without warnings. Run
-`iron fmt --migrate-shared <file|dir>` to update existing sources.
-
 `shared [a, b, c]` is a shared list: every copy of the handle reaches the same
 list, it can be grown and indexed through any copy, and it is freed with the
 last copy. It is the way to share a list with a closure or between fields.
@@ -3005,7 +3001,7 @@ stay in every build. A program that is accepted with the checker on
 behaves the same with it off.
 
 The ownership rules of section 6.7 apply in every mode, including
-`E0286` when an `rc` allocation would duplicate a `nocopy` object.
+`E0286` when a `shared` allocation would duplicate a `nocopy` object.
 
 Field reflection (section 8.1) expands before borrow checking. Each
 iteration has its own locals, and its deferred work runs before the next
@@ -4591,7 +4587,7 @@ row_id;name;
 ```
 
 Field metadata can be passed to an object or enum constructor, including
-inside `heap` and `rc` allocations. If a reflected field holds a task
+inside `heap` and `shared` allocations. If a reflected field holds a task
 handle, `await value.(f)` waits for that field's task.
 
 `value.(f)` becomes a direct access to that field. It may appear on either
@@ -5979,7 +5975,7 @@ expr           ::= unary { binary_op unary | 'is' IDENT }
 binary_op      ::= 'or' | 'and' | '|' | '^' | '&' | '==' | '!=' | '<' | '>' | '<=' | '>='
                  | '<<' | '>>' | '+' | '-' | '*' | '/' | '%'
 unary          ::= '-' unary | 'not' unary | '~' unary | '&' unary
-                 | 'heap' [ heap_opts ] unary | shared_kw unary | weak_kw ( 'null' | unary )
+                 | 'heap' [ heap_opts ] unary | 'shared' unary | 'weak' ( 'null' | unary )
                  | 'comptime' unary | 'await' unary | postfix
 heap_opts      ::= '(' heap_opt { ',' heap_opt } ')'
 heap_opt       ::= 'in' ':' expr | 'allow_drop_skip' ':' ( 'true' | 'false' )
@@ -6000,21 +5996,19 @@ primary        ::= INT | FLOAT | STRING | 'true' | 'false' | 'null' | IDENT | 's
                  | lambda
 lambda         ::= 'func' param_list [ '->' type ] block
 
-type           ::= weak_kw type
-                 | shared_kw type
+type           ::= 'weak' type
+                 | 'shared' type
                  | [ '?' ] ptr_type
                  | tuple_type
                  | list_type
                  | func_type
                  | reflected_type
                  | named_type
-shared_kw      ::= 'shared' | 'rc'
-weak_kw        ::= 'weak' [ 'rc' ]
 reflected_type ::= IDENT '.' 'type'
 ptr_type       ::= '*' [ 'var' ] [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
-elem_type      ::= func_type | shared_kw type | weak_kw type | list_type | ptr_type | tuple_type | named_type
+elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]

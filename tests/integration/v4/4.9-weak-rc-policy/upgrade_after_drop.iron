@@ -1,7 +1,7 @@
--- section 4.9 weak rc policy: upgrade after last strong drop
+-- section 4.9 weak policy: shared() after last strong drop
 -- @req: POL-09
 -- last strong drops at end of inner scope; outer weak observes payload
--- destroyed (header alive via weak_count); upgrade returns null T?.
+-- destroyed (header alive via weak_count); shared() returns null T?.
 
 object Foo {
     val v: Int

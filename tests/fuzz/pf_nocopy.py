@@ -91,7 +91,7 @@ class Val:
             'opt': f'val {n}: Res? = Res({i})',
             'slot': f'val {n} = Slot.Full(Res({i}))',
             'var': f'var {n} = Res({i})',
-            'rc': f'val {n} = rc Res({i})',
+            'rc': f'val {n} = shared Res({i})',
             'hasher': f'val {n} = Hasher.new(HashAlgorithm.Sha256)',
         }[self.kind]
 

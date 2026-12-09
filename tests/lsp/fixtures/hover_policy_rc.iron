@@ -1,4 +1,4 @@
--- Phase 34 LSP-01: hover renders policy=rc for an rc-allocated binding.
+-- Phase 34 LSP-01: hover renders policy=shared for a shared-allocated binding.
 --
 -- HOVER@6:9
 object Point { val x: Int val y: Int }

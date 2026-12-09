@@ -1,5 +1,5 @@
 -- The expected type reaches a generic construction, call or enum payload
--- through `T?`, `rc T`, `rc T?`, a list element and a field (#626, #606,
+-- through `T?`, `shared T`, `shared T?`, a list element and a field (#626, #606,
 -- #621).
 enum Opt[T] {
     Some(T),

@@ -23,7 +23,7 @@
 -- `nocopy`: they are released when their binding goes out of scope (a
 -- pooled connection goes back to its pool). Bind them with `var` to call
 -- the methods that talk to the server. A pool is shared through an
--- `rc MysqlPool` handle, which any number of tasks may use at once.
+-- `shared MysqlPool` handle, which any number of tasks may use at once.
 --
 -- All timeouts are Int milliseconds; 0 means no limit.
 
@@ -648,7 +648,7 @@ object MysqlPoolOptions {
     }
 }
 
--- A thread-safe connection pool, shared as `rc MysqlPool` by any number of
+-- A thread-safe connection pool, shared as `shared MysqlPool` by any number of
 -- tasks. query/exec/run borrow a connection for one statement (retrying
 -- once on a fresh connection when a pooled one turns out to be dead before
 -- the statement reached the server); acquire hands out a connection for

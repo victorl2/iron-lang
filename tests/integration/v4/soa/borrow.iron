@@ -91,7 +91,7 @@ func main() {
     show(h.xs)
     var shared_: shared [P, layout: soa] = shared [P(20), P(21)]
     shared_[0].bump(1)
-    shared_[1].rename("rc-renamed-long-long-long-long-long")
+    shared_[1].rename("shared-renamed-long-long-long-long-long")
     println("{shared_[0].x} {shared_[1].s} {shared_[1].total()}")
     var nested: [[P, layout: soa]] = []
     nested.push(ps.copy())

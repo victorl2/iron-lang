@@ -59,7 +59,7 @@ The 36-CONTEXT.md decisions were honored end-to-end across the 5 plans. Editoria
 
 - **Plan 36-01** — replaced a `grep -oE` backticks extractor with `awk -F'\`'` on numbered table rows (Rule 1 bug fix; pre-existing script was silently extracting junk strings); added a discrete `.github/workflows/v4-acceptance.yml` so the GitHub status-check name `v4-acceptance` is stable and wireable into branch protection (Rule 2 missing functionality).
 - **Plan 36-02** — release notes file is 134 lines (below the aspirational 200-600 target) — intentional trade-off honoring the "terse, no marketing language" voice over arbitrary length targets; honest accounting reframed `168 closed` to `164 strict + 4 phase-internal = 168 effective at tag-cut`.
-- **Plan 36-03** — collapsed the composition matrix from a table to a single sentence (only the rc/weak rc inside arena rule is load-bearing); kept gallery at 7 examples (one per structurally distinct breaking-change pattern).
+- **Plan 36-03** — collapsed the composition matrix from a table to a single sentence (only the shared/weak inside arena rule is load-bearing); kept gallery at 7 examples (one per structurally distinct breaking-change pattern).
 - **Plan 36-04** — fixed double-bold markdown artifact from sed substitution; documented the −1 PASS regression in release notes rather than silently substituting the Phase 35 number; merged the pre-existing VSCode CHANGELOG section rather than creating a duplicate.
 
 Total deviations: 8 editorial; 0 scope changes; 0 changes to compiler/runtime/LSP source code.

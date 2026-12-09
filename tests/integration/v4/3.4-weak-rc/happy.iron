@@ -1,6 +1,6 @@
--- section 3.4 weak rc: non-owning references
+-- section 3.4 weak: non-owning references
 -- @req: POL-08, POL-09
--- weak.upgrade() lifecycle + null check: upgrade succeeds while strong alive
+-- weak.shared() lifecycle + null check: shared() succeeds while strong alive
 
 object Player {
     val name: String
@@ -11,9 +11,9 @@ object Player {
 }
 
 func main() {
-    val strong = rc Player("Alice")
-    val weak_ref = strong.downgrade()
-    val maybe = weak_ref.upgrade()
+    val strong = shared Player("Alice")
+    val weak_ref = strong.weak()
+    val maybe = weak_ref.shared()
     if maybe != null {
         println("alive: {maybe.name}")
     }

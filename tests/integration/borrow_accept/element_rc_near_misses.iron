@@ -1,4 +1,4 @@
--- Near misses of the element, `rc` object and in-use cases of B1 and B3:
+-- Near misses of the element, `shared` object and in-use cases of B1 and B3:
 -- each is one step away from a rejected program and stays within the rules.
 object P {
     var x: Int

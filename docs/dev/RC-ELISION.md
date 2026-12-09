@@ -27,7 +27,7 @@ The pass is **deletion-only**: it never reorders instructions, never weakens the
 A `retain`/`release` pair on the same `target` ValueId is eliminable only when **all three** hold:
 
 - **(a) Dominance** — the `release` is dominated by its matching `retain` (`dominates(idom, retain_block, release_block)`; same-block requires the retain to precede the release in instruction order). A retain on one branch with a release in the join block is **not** dominated → preserved.
-- **(b) Non-escape** — the rc value provably does not escape between them (the target ValueId does not appear as a `CALL` argument in the between-region).
+- **(b) Non-escape** — the shared value provably does not escape between them (the target ValueId does not appear as a `CALL` argument in the between-region).
 - **(c) No-barrier** — no barrier instruction intervenes in the may-execute region between the retain and the release.
 
 The may-execute region is walked by `region_between_has_barrier()`: same-block strict-between, or cross-block (tail of the retain block after the retain + head of the release block before the release + every forward-reachable intermediate block scanned in full). The region scan is conservative — when an instruction's index cannot be located it is defensively treated as a barrier.
@@ -75,7 +75,7 @@ This is the **data source for OPT-08** — the benchmark that will inform the de
 
 **OQ-07 (the `arc` lock-free atomic-elided rc policy) is DEFERRED pending OPT-08 benchmark data.** No `arc` keyword is added in this milestone.
 
-- The lifecycle policy set is locked at v3.0 as `{stack, heap, rc, weak rc}` (see [RC-LAYOUT.md](RC-LAYOUT.md)). `arc` is **not** part of it this phase.
+- The lifecycle policy set is locked at v3.0 as `{stack, heap, shared, weak}` (see [RC-LAYOUT.md](RC-LAYOUT.md)). `arc` is **not** part of it this phase.
 - This phase ships only the *measurement infrastructure* (§7 the rc-op counter feeding OPT-08) so the deferred decision will have real data. The decision itself — whether a separate `arc` policy keyword is worth its complexity, given how much overhead pair elimination already removes — is **revisited at milestone close** once OPT-08 counter data exists.
 - Grep-guard: no `arc` keyword exists in the lexer or parser. `grep -rn '"arc"' src/lexer src/parser` returns nothing. Adding an `arc` token is explicitly out of scope for Phase 29.
 

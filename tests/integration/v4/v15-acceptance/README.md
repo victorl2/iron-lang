@@ -12,17 +12,17 @@ with the rest of the v4 integration fixtures.
 | ----------------------- | --------------------------------------------------------- |
 | §3.1 stack              | `tests/integration/v4/3.1-stack/`                         |
 | §3.2 heap               | `tests/integration/v4/3.2-heap/`                          |
-| §3.3 rc                 | `tests/integration/v4/3.3-rc/`                            |
-| §3.4 weak rc            | `tests/integration/v4/3.4-weak-rc/`                       |
+| §3.3 shared             | `tests/integration/v4/3.3-rc/`                            |
+| §3.4 weak               | `tests/integration/v4/3.4-weak-rc/`                       |
 | §3.6 non-transitive     | `tests/integration/v4/3.6-non-transitive/`                |
 | §3.7 arena              | `tests/integration/v4/3.7-arena/`                         |
 | §4.2 checked-ptr        | `tests/integration/v4/4.2-checked-ptr/`                   |
 | §4.3 unchecked-ptr      | `tests/integration/v4/4.3-unchecked-ptr/`                 |
 | §4.4 readonly           | `tests/integration/v4/4.4-readonly/`, `4.4-regime-isolation/` |
 | §4.5 bounded-vector     | `tests/integration/v4/4.5-bounded-vector/`                |
-| §4.8 rc-policy          | `tests/integration/v4/4.8-rc-policy/`                     |
-| §4.9 weak-rc-policy     | `tests/integration/v4/4.9-weak-rc-policy/`                |
-| §4.10 rc-elision        | `tests/integration/v4/4.10-rc-elision/`                   |
+| §4.8 shared-policy      | `tests/integration/v4/4.8-rc-policy/`                     |
+| §4.9 weak-policy        | `tests/integration/v4/4.9-weak-rc-policy/`                |
+| §4.10 shared-elision    | `tests/integration/v4/4.10-rc-elision/`                   |
 | §4.11 ptr-check-elision | `tests/integration/v4/4.11-ptr-check-elision/`            |
 | §4.12 debug-leak        | `tests/integration/v4/4.12-debug-leak/`                   |
 | §4.13 defer             | `tests/integration/v4/4.13-defer/`                        |

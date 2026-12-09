@@ -58,11 +58,11 @@
                 },
                 {
                     "name": "keyword.other.iron",
-                    "match": "\\b(comptime|extern|self|super|and|or|not|is|free|heap|leak|parallel|pool|private|rc|shared|weak|spawn|await|extends)\\b"
+                    "match": "\\b(comptime|extern|self|super|and|or|not|is|free|heap|leak|parallel|pool|private|shared|weak|spawn|await|extends)\\b"
                 },
                 {
                     "name": "keyword.iron",
-                    "match": "\\b(and|await|break|comptime|continue|copy|defer|drop|elif|else|enum|extends|extern|false|for|free|func|heap|if|impl|import|in|init|interface|is|leak|match|mut|nocopy|not|null|object|or|parallel|patch|pool|private|pub|pure|rc|readonly|return|self|shared|spawn|static|super|true|unchecked|val|var|weak|while)\\b"
+                    "match": "\\b(and|await|break|comptime|continue|copy|defer|drop|elif|else|enum|extends|extern|false|for|free|func|heap|if|impl|import|in|init|interface|is|leak|match|mut|nocopy|not|null|object|or|parallel|patch|pool|private|pub|pure|readonly|return|self|shared|spawn|static|super|true|unchecked|val|var|weak|while)\\b"
                 }
             ]
         },

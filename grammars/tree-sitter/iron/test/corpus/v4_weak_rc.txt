@@ -1,8 +1,8 @@
 ==========
-weak rc null type and value
+weak null type and value
 ==========
 
-val w: weak rc Foo = weak rc null
+val w: weak Foo = weak null
 
 ---
 
@@ -16,10 +16,10 @@ val w: weak rc Foo = weak rc null
       (null_literal))))
 
 ==========
-weak rc bound to call expression
+weak bound to call expression
 ==========
 
-val w = weak rc Foo
+val w = weak Foo
 
 ---
 
@@ -30,10 +30,10 @@ val w = weak rc Foo
       (identifier))))
 
 ==========
-weak rc upgrade returns rc T nullable
+convert a weak handle to a shared handle
 ==========
 
-val r: rc Foo = w.upgrade()
+val r: shared Foo = w.shared()
 
 ---
 
@@ -45,5 +45,4 @@ val r: rc Foo = w.upgrade()
         (identifier)))
     value: (call_expression
       function: (member_expression
-        object: (identifier)
-        property: (identifier)))))
+        object: (identifier)))))

@@ -1,6 +1,6 @@
--- section 8.4 weak rc parent/child Node graph
+-- section 8.4 weak parent/child Node graph
 -- @req: POL-08, POL-09
--- parent->child is rc (owning); child->parent is weak rc (non-owning); no cycle
+-- parent->child is shared (owning); child->parent is weak (non-owning); no cycle
 
 object Mat4 {
     val m00: Float

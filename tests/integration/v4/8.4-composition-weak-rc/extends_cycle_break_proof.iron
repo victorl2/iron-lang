@@ -1,6 +1,6 @@
 -- section 8.4 extends-spec: cycle-break proof with 3-node parent/child chain
 -- @req: POL-08, POL-09, DROP-01
--- extends-spec: parent->child is rc (owning); child->parent is weak (non-owning)
+-- extends-spec: parent->child is shared (owning); child->parent is weak (non-owning)
 -- all 3 nodes must be freed because weak refs do not prevent collection.
 -- A node's drop body runs before its fields are released, so the chain
 -- drops from the root down.
@@ -35,7 +35,7 @@ func main() {
     add_child(n2, n3)
 
     println("chain built")
-    -- n1 owns n2 (rc); n2 owns n3 (rc); the parent links are weak.
+    -- n1 owns n2 (shared); n2 owns n3 (shared); the parent links are weak.
     -- n3 and n2 lose their bindings first but stay alive through their
     -- parents; n1 then drops and takes the chain with it.
 }

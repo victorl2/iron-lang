@@ -1,4 +1,4 @@
--- B7: an rc object with a `var` field, used by both threads at once.
+-- B7: a shared object with a `var` field, used by both threads at once.
 object Counter {
     var n: Int
     init() {

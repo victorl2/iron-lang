@@ -1,4 +1,4 @@
--- section 3.4 weak rc: upgrade succeeds while strong reference alive
+-- section 3.4 weak: shared() succeeds while strong reference alive
 -- @req: POL-08, POL-09
 -- extends-spec: probe pointer access via auto-deref on upgraded handle while strong alive
 

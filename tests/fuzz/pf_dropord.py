@@ -6,7 +6,7 @@ drops the object it held), closures capturing an object by value (the
 copy in the environment is dropped with the last closure) or a `var`
 (one cell shared by the frame and the closures), blocks dropping their
 bindings in reverse declaration order, `rc` handles and `weak rc`
-upgrades, parents owning children through `[rc N]` with weak back
+upgrades, parents owning children through `[shared N]` with weak back
 pointers (all dropped), and reference cycles: two `rc` values holding
 each other, an object holding a closure that captures the object's own
 handle, two closures calling each other through two `var`s (never
@@ -187,34 +187,34 @@ class DropGen(ProbeGen):
         n = self.t()
         a, w = self.fresh('r'), self.fresh('w')
         tag = self.fresh('rc')
-        code += [f'var {w}: weak rc D = weak rc null', '{', f'    val {a} = rc D("{n}")',
-                 f'    {w} = {a}.downgrade()']
+        code += [f'var {w}: weak D = weak null', '{', f'    val {a} = shared D("{n}")',
+                 f'    {w} = {a}.weak()']
         extra = r.randint(0, 3)
         for i in range(extra):
             code.append(f'    val {a}c{i} = {a}')
-        code += [f'    println("{tag} {{{w}.upgrade() != null}}")', '}',
-                 f'println("{tag} {{{w}.upgrade() == null}}")']
+        code += [f'    println("{tag} {{{w}.shared() != null}}")', '}',
+                 f'println("{tag} {{{w}.shared() == null}}")']
         out += [f'{tag} true', f'drop {n}', f'{tag} true']
         return Probe(code, out)
 
     def p_tree(self):
-        """A parent owning children through [rc N], children pointing back
+        """A parent owning children through [shared N], children pointing back
         with weak rc: everything is dropped when the parent goes."""
         r = self.r
         code, out = [], []
         p = self.fresh('p')
         pn = self.t()
-        code.append(f'val {p} = rc N("{pn}")')
+        code.append(f'val {p} = shared N("{pn}")')
         kids = []
         for _ in range(r.randint(0, 3)):
             k = self.t()
             kb = self.fresh('k')
-            code += [f'val {kb} = rc N("{k}")', f'{kb}.up = {p}.downgrade()', f'{p}.kids.push({kb})']
+            code += [f'val {kb} = shared N("{k}")', f'{kb}.up = {p}.weak()', f'{p}.kids.push({kb})']
             kids.append((kb, k))
         tag = self.fresh('t')
         if kids:
             kb, k = r.choice(kids)
-            code += [f'val {tag}u = {kb}.up.upgrade()', f'if {tag}u != null {{',
+            code += [f'val {tag}u = {kb}.up.shared()', f'if {tag}u != null {{',
                      f'    println("{tag} {{{tag}u.name}} {{{tag}u.kids.len()}}")', '}']
             out.append(f'{tag} {pn} {len(kids)}')
         # block exit, reverse order: the kid bindings and the upgraded
@@ -230,20 +230,20 @@ class DropGen(ProbeGen):
         tag = self.fresh('cy')
         if k == 'rc2':
             a, b = self.fresh('a'), self.fresh('b')
-            code = [f'val {a} = rc N("{a}")', f'val {b} = rc N("{b}")', f'{a}.kids.push({b})',
+            code = [f'val {a} = shared N("{a}")', f'val {b} = shared N("{b}")', f'{a}.kids.push({b})',
                     f'{b}.kids.push({a})', f'println("{tag} {{{a}.kids.len()}}")']
             return Probe(code, [f'{tag} 1'], leaks_ok=True)
         if k == 'cbself':
             c = self.fresh('c')
-            code = [f'val {c} = rc Cb("{c}")', f'val {c}h = {c}',
+            code = [f'val {c} = shared Cb("{c}")', f'val {c}h = {c}',
                     f'{c}.f = func() -> Int {{ return {c}h.name.len() }}',
                     f'println("{tag} {{{c}.f()}}")']
             return Probe(code, [f'{tag} {len(c)}'], leaks_ok=True)
         if k == 'cbweak':
             c = self.fresh('c')
-            code = [f'val {c} = rc Cb("{c}")', f'val {c}w = {c}.downgrade()',
+            code = [f'val {c} = shared Cb("{c}")', f'val {c}w = {c}.weak()',
                     f'{c}.f = func() -> Int {{',
-                    f'    val s = {c}w.upgrade()', '    if s != null {', '        return s.name.len()', '    }',
+                    f'    val s = {c}w.shared()', '    if s != null {', '        return s.name.len()', '    }',
                     '    return -1', '}', f'println("{tag} {{{c}.f()}}")']
             return Probe(code, [f'{tag} {len(c)}', f'drop cb {c}'])
         if k == 'mutual':

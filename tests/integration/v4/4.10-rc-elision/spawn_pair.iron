@@ -1,6 +1,6 @@
--- section 4.10 rc elision: SPAWN soundness trap
+-- section 4.10 shared elision: SPAWN soundness trap
 -- @req: OPT-01
--- A retain/release pair straddles a `spawn`: the rc value is cloned and passed
+-- A retain/release pair straddles a `spawn`: the shared value is cloned and passed
 -- to the spawned worker, then dropped on the main side. A naive elision that
 -- deleted the pair would race the worker's view of the refcount. Correct
 -- compilation must keep the object live in the spawned thread and print its

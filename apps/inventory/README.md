@@ -118,11 +118,11 @@ settings are reported one per log line and the process exits with status 2;
 - `src/api.iron` routes, validates and writes JSON with `JsonWriter`;
   request bodies are parsed with `Json.parse_with` and explicit limits.
 - `src/db.iron` holds the migrations and every query, as prepared statements
-  through the shared `rc MysqlPool`; multi-statement work uses `acquire()`
+  through the `shared MysqlPool`; multi-statement work uses `acquire()`
   and a transaction, retried on deadlock.
 - `src/rates.iron` is the upstream client, cache and circuit breaker;
   `src/metrics.iron` the counters and their exposition.
-- Shared state lives in `rc` objects guarded by a `Mutex` or an `RWLock`
+- Shared state lives in `shared` objects guarded by a `Mutex` or an `RWLock`
   used as a lock; the rate table is read under a shared lock.
 
 ## Testing

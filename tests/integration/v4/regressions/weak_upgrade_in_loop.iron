@@ -1,4 +1,4 @@
--- upgrade() of a weak rc inside a loop body (its result is hoisted): no
+-- shared() of a weak inside a loop body (its result is hoisted): no
 -- unused expression statement in the C (#596).
 object Ta {
     val v: Int

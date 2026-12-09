@@ -1,12 +1,12 @@
--- section 4.8 negative: `rc` wraps a value type, not another handle
+-- section 4.8 negative: `shared` wraps a value type, not another handle
 -- @req: POL-11
 -- @expected-pass-after: phase-26
--- E0297 IRON_ERR_RC_BAD_POSITION: `rc rc T` is meaningless
+-- E0297 IRON_ERR_RC_BAD_POSITION: `shared shared T` is meaningless
 object Point {
     val x: Int
     val y: Int
 }
 func main() -> Int {
-    val p: rc rc Point = rc Point(1, 2)
+    val p: shared shared Point = shared Point(1, 2)
     return 0
 }

@@ -5,7 +5,7 @@ RWLock, channels (producers to main, main to consumers, fan-in, fan-out,
 pipelines, a channel used as a buffer by one thread, parallel for bodies
 sending), parallel for over ranges and list bindings (nested, inside spawns
 and inside functions called several times, which reuses the worker pool),
-`rc [Int]` slots written by one iteration or one thread each, and an `rc`
+`shared [Int]` slots written by one iteration or one thread each, and an `rc`
 object read from many threads; mixed with the control flow of pf_stmt.
 
 Only orders the manual fixes reach the output: a thread never prints, a
@@ -232,7 +232,7 @@ class ChanRecv(Expr):
 
 
 class Field(Expr):
-    """e.field on a P (or an rc P)."""
+    """e.field on a P (or an shared P)."""
 
     def __init__(self, e, field):
         self.e, self.field = e, field
@@ -737,7 +737,7 @@ class ConcGen(Gen):
         return out
 
     def s_rcslots(self, ctx, depth):
-        """An rc [Int] whose slot i only iteration i (or one thread) writes."""
+        """An shared [Int] whose slot i only iteration i (or one thread) writes."""
         r = self.r
         n = r.randint(1, 10)
         rs = self.fresh('rs')
@@ -1061,7 +1061,7 @@ class ConcGen(Gen):
         return out
 
     def s_rcshare(self, ctx, depth):
-        """An rc P read (and its handle copied) from several threads."""
+        """An shared P read (and its handle copied) from several threads."""
         r = self.r
         ro = self.fresh('ro')
         ru = self.bind_hidden(ro, 'rcp')

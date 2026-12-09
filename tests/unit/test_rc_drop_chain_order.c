@@ -1,9 +1,9 @@
-/* Phase 26 POL-06 (Plan 26-03): rc drop chain order codegen test.
+/* Phase 26 POL-06 (Plan 26-03): shared drop chain order codegen test.
  *
  * Verifies the Plan 26-03 trampoline synthesis + iron_rc_alloc wiring:
  *
  *   1. Compiling an object with a user `drop {}` block and an
- *      `rc T(...)` allocation generates BOTH:
+ *      `shared T(...)` allocation generates BOTH:
  *        - The Phase 24 <TypeName>_drop user-drop function
  *        - The Phase 26 <TypeName>_rc_drop void*-signature trampoline
  *      The trampoline delegates to <TypeName>_drop via an explicit
@@ -86,7 +86,7 @@ static const char *compile_to_c(const char *src, IronLIR_OptimizeInfo *opt_out) 
     return c_src;
 }
 
-/* Source 1: object with user drop block + rc allocation.
+/* Source 1: object with user drop block + shared allocation.
  * Triggers emit_ensure_rc_drop trampoline synthesis + iron_rc_alloc
  * with non-NULL drop_fn argument. */
 static const char *kSrcWithDrop =
@@ -98,7 +98,7 @@ static const char *kSrcWithDrop =
     "    }\n"
     "}\n"
     "func main() -> Int {\n"
-    "    val p = rc Point(1, 2)\n"
+    "    val p = shared Point(1, 2)\n"
     "    return p.x\n"
     "}\n";
 
@@ -109,7 +109,7 @@ static const char *kSrcNoDrop =
     "    val x: Int\n"
     "}\n"
     "func main() -> Int {\n"
-    "    val p = rc Plain(42)\n"
+    "    val p = shared Plain(42)\n"
     "    return p.x\n"
     "}\n";
 
@@ -150,7 +150,7 @@ void test_rc_drop_chain_order_with_user_drop(void) {
 
     /* (g) NO vtable indirection (static dispatch only, GA5 lock) */
     TEST_ASSERT_NULL_MESSAGE(strstr(c_src, "->vtable"),
-        "Unexpected '->vtable' in rc drop path -- must be static dispatch");
+        "Unexpected '->vtable' in shared drop path -- must be static dispatch");
 
     iron_lir_optimize_info_free(&opt);
 }

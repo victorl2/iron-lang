@@ -1,6 +1,6 @@
 -- A spawn that is never awaited keeps running after the block that owns
--- the Mutex, Channel, RWLock, threadsafe Arena and rc value it captured has
--- ended. The block's end destroyed them (and released the rc handle) while
+-- the Mutex, Channel, RWLock, threadsafe Arena and shared value it captured has
+-- ended. The block's end destroyed them (and released the shared handle) while
 -- the task still used them: use after free under valgrind and ASan. A
 -- spawned task now holds a reference to each until it finishes (manual 7.1). (#463)
 object P {

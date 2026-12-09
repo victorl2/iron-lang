@@ -1,4 +1,4 @@
--- upgrade() on a weak rc read out of a field: the field read is emitted by
+-- shared() on a weak read out of a field: the field read is emitted by
 -- name for the runtime call, so it must keep its declaration.
 
 object Shared {

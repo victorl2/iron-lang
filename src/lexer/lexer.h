@@ -58,7 +58,6 @@ typedef enum {
     IRON_TOK_PRIVATE,
     IRON_TOK_PUB,
     IRON_TOK_PURE,       /* Phase 84 MUTTIER-03: `pure` method modifier. */
-    IRON_TOK_RC,
     IRON_TOK_READONLY,   /* Phase 84 MUTTIER-02: `readonly` method modifier. */
     IRON_TOK_RETURN,
     IRON_TOK_SELF,
@@ -70,7 +69,7 @@ typedef enum {
     IRON_TOK_UNCHECKED,  /* Phase 16: v4 unchecked pointer-regime keyword (semantics: Phase 25) */
     IRON_TOK_VAL,
     IRON_TOK_VAR,
-    IRON_TOK_WEAK,       /* Phase 16: v4 weak rc keyword (semantics: Phase 27) */
+    IRON_TOK_WEAK,       /* Phase 16: v4 weak keyword (semantics: Phase 27) */
     IRON_TOK_WHILE,
 
     /* Operators */

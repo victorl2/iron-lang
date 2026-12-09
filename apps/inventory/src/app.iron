@@ -1,4 +1,4 @@
--- Shared application state, handed to every request task as an rc App.
+-- Shared application state, handed to every request task as a shared App.
 import http
 import mysql
 
@@ -43,20 +43,20 @@ pub object ServiceState {
 
 pub object App {
     pub val cfg: Config
-    pub val db: rc MysqlPool
-    pub val rates: rc RateService
-    pub val metrics_set: rc MetricsSet
+    pub val db: shared MysqlPool
+    pub val rates: shared RateService
+    pub val metrics_set: shared MetricsSet
     -- The shard for work outside the serving threads (rate refreshes).
-    pub val metrics: rc Metrics
-    pub val state: rc ServiceState
+    pub val metrics: shared Metrics
+    pub val state: shared ServiceState
     pub val poller: HttpPoller
-    pub val reports: rc ReportCache
+    pub val reports: shared ReportCache
 }
 
 -- What one serving thread keeps at hand: its metrics shard and the
 -- request limits, read once instead of through app.cfg on every request.
 pub object Worker {
-    pub val metrics: rc Metrics
+    pub val metrics: shared Metrics
     pub val max_header_bytes: Int
     pub val max_body_bytes: Int
     pub val request_timeout_ms: Int

@@ -25,7 +25,7 @@ Storage and its end:
 | a global | never |
 | a heap value | `free` |
 | an arena value | `reset`, a `restore` to a save point taken before it, the arena's end |
-| an rc object | the last strong handle is released |
+| a shared object | the last strong handle is released |
 | a list element borrowed by a call | the call returns |
 
 Data races are outside the guarantee: a program that ends storage on one
@@ -74,7 +74,7 @@ pointer was taken from has not ended".
 | a global | static (depth 0, always live) |
 | a field or inline element of a value | that of the value's own place |
 | reached through a checked pointer, a heap or arena handle | the pointer's or handle's own gen |
-| a field of an rc object | the object's (`iron_rc_ptr_gen`) |
+| a field of a shared object | the object's (`iron_rc_ptr_gen`) |
 | `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early) |
 | a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile |
 
@@ -136,7 +136,7 @@ only when one of these holds:
 
 - **Dominated.** An earlier check of the same root dominates it and no
   instruction between them (on any path, loop back edges included) can end
-  storage: `free`, an rc release, an arena operation, a scope leave, an
+  storage: `free`, a shared release, an arena operation, a scope leave, an
   allocation, a store that can drop an owning value, a spawn, or a call
   that is not proven free of all of these. A pointer read from a field, a
   list element or a pointer variable is its own root, since what it holds
@@ -152,7 +152,7 @@ A deleted check would have passed, so (1) and (2) are unaffected.
 
 ## I7. Storage a call is working on stays valid for the call
 
-- An rc receiver read from a field, a list, a global or a cell is retained
+- A shared receiver read from a field, a list, a global or a cell is retained
   for the call.
 - A receiver reached through a heap or arena handle or a pointer, when the
   callee may free, is pinned: ending its generation during the call panics.
@@ -163,7 +163,7 @@ A deleted check would have passed, so (1) and (2) are unaffected.
 - A `var` parameter takes the caller's place by address. A variable
   outlives the call; for a field or an element the list it is in is
   pinned, the heap, arena or pointed-to value it is in has its generation
-  pinned, and the rc object it is in is retained for the call.
+  pinned, and the shared object it is in is retained for the call.
 
 ## I8. List layouts and loops
 
@@ -200,7 +200,7 @@ temporary list and a list kept as a stack array need no pin.
 - 2^30 live slots, 4095 attached threads, 1,048,575 nested scopes: the
   runtime aborts with a message when one is exceeded.
 - A drop block that reads a pointer into its own value's fields after
-  those fields were destroyed by an inner destructor (an rc field whose
+  those fields were destroyed by an inner destructor (a shared field whose
   object's drop block holds a pointer back into the owner) is not caught:
   a value's generation ends after its whole destruction.
 - Unchecked pointers (`*unchecked T`, `Box`, `RawPtr`) are not covered.

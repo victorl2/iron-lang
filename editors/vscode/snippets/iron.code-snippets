@@ -2,7 +2,7 @@
   "Defer free binding": {
     "prefix": "defer",
     "body": ["defer free ${1:binding}$0"],
-    "description": "Iron v4: schedule heap/rc free at scope exit (Phase 21 idiom)"
+    "description": "Free a heap binding at scope exit"
   },
   "Shared constructor": {
     "prefix": "shared",

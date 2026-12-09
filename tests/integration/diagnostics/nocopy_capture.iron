@@ -1,5 +1,5 @@
 -- A capture of a nocopy value that is not a borrow (#512): the error
--- labels the capture and the declaration, and the help shows the rc
+-- labels the capture and the declaration, and the help shows the shared
 -- rewrite of the binding (and a Mutex for a spawn).
 nocopy object Res {
     val id: Int

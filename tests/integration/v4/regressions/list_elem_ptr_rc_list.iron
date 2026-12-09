@@ -1,5 +1,5 @@
 -- @expect-panic: list changed while a pointer to one of its elements is in use
--- An element of an rc list grown through another handle (#543).
+-- An element of a shared list grown through another handle (#543).
 func f(p: *Int, r: shared [Int]) -> String {
     for i in range(1000) {
         r.push(i)

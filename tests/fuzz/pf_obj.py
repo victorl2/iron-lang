@@ -955,10 +955,10 @@ class ObjGen(Gen):
             ws = self.names('weak Ta', True)
             if ws and r.random() < 0.6:
                 w = r.choice(ws)
-                out.append(OAssign(w, self.uid(w), Simple(f'{name}.downgrade()',
+                out.append(OAssign(w, self.uid(w), Simple(f'{name}.weak()',
                                                          lambda m, f, uid=uid: WeakH(f.look(uid).v.box))))
             else:
-                out.append(self.decl('weak Ta', True, Simple(f'{name}.downgrade()',
+                out.append(self.decl('weak Ta', True, Simple(f'{name}.weak()',
                                                                lambda m, f, uid=uid: WeakH(f.look(uid).v.box)))[2])
         return out
 
@@ -968,7 +968,7 @@ class ObjGen(Gen):
         wu = self.uid(w)
         self.push()
         name, uid, d = self.decl('shared Ta?', False,
-                                 Simple(f'{w}.upgrade()', lambda m, f: (
+                                 Simple(f'{w}.shared()', lambda m, f: (
                                      retain(RcH(f.look(wu).v.box)) if f.look(wu).v.box and
                                      f.look(wu).v.box.alive else None)))
         tag = self.next_tag()

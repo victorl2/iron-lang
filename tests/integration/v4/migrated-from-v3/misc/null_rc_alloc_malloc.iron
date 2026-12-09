@@ -2,10 +2,10 @@
 --
 -- **Motivating Incident.** Phase 65 CORRECTNESS-AUDIT.md §3 row 4 and §6 row
 -- 2 flagged src/lir/emit_c.c:3179-3192 (the IRON_LIR_RC_ALLOC codegen case)
--- as the same pattern as rank 3 but for the `rc` keyword's reference-counted
--- allocation path. Every Iron program that used `rc` had ironc emit a bare
+-- as the same pattern as rank 3 but for the `shared` keyword's reference-counted
+-- allocation path. Every Iron program that used `shared` had ironc emit a bare
 -- `T *_vN = malloc(sizeof(T)); *_vN = val;` sequence with zero NULL check,
--- so every `rc`-using binary was one OOM away from silent SIGSEGV. The
+-- so every `shared`-using binary was one OOM away from silent SIGSEGV. The
 -- blast radius mirrors rank 3 — it covers every reference-counted object
 -- construction the compiler emits.
 --
@@ -26,10 +26,10 @@
 -- emit a 3-line `if (!_vN) iron_oom_abort(...);` guard between the malloc
 -- call and the `*_vN =` dereference. Covers FIX-01 rank 4 from the Phase 65
 -- audit. Phase 67-02 Task 3. This fixture verifies the guard is present in
--- the generated C and that a normal non-OOM `rc Config(5, 3000)` still
+-- the generated C and that a normal non-OOM `shared Config(5, 3000)` still
 -- compiles and runs correctly.
 --
--- **Severity.** H — same blast radius as rank 3 but scoped to `rc`-using
+-- **Severity.** H — same blast radius as rank 3 but scoped to `shared`-using
 -- programs; pre-fix silent SIGSEGV on OOM, post-fix bisectable stderr
 -- diagnostic naming the exact allocation arm.
 

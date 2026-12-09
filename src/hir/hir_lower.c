@@ -393,10 +393,10 @@ static Iron_Type *resolve_type_ann(IronHIR_LowerCtx *ctx, Iron_Node *ann_node) {
         return base;
     }
 
-    /* Phase 27 POL-08: `weak rc T`. The parser zeroes the wrapper annotation and
+    /* Phase 27 POL-08: `weak T`. The parser zeroes the wrapper annotation and
      * sets only is_weak_rc + weak_rc_inner, leaving `name` NULL, so this arm has
      * to come before the name dispatch below — otherwise a method parameter of
-     * type `weak rc T` reaches strcmp(NULL) and segfaults the compiler.
+     * type `weak T` reaches strcmp(NULL) and segfaults the compiler.
      * Function parameters happened to escape it: build_hir_params_named reuses
      * the types the typechecker already resolved, and only method params
      * (lower_module_decls_hir) re-resolve the raw annotation. Mirrors
@@ -2618,8 +2618,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                                                mc->resolved_type, span);
         }
 
-        /* Phase 27 POL-08 / POL-09 (Plan 27-02): intercept .downgrade() and
-         * .upgrade() built-in method calls before generic method-call
+        /* Phase 27 POL-08 / POL-09 (Plan 27-02): intercept .weak() and
+         * .shared() built-in method calls before generic method-call
          * lowering. Typecheck has already validated the receiver kind and
          * argument count (E0300 / E0299 fired upstream when the receiver
          * was wrong); here we just dispatch to the dedicated HIR kind.
@@ -2629,13 +2629,13 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         if (mc->method && mc->object) {
             Iron_Type *recv_t = ((Iron_ExprNode *)mc->object)->resolved_type;
             if (recv_t && recv_t->kind == IRON_TYPE_RC &&
-                (strcmp(mc->method, "downgrade") == 0 || strcmp(mc->method, "weak") == 0)) {
+                strcmp(mc->method, "weak") == 0) {
                 IronHIR_Expr *strong = lower_expr_hir(ctx, mc->object);
                 return iron_hir_expr_weak_rc_downgrade(
                     mod, strong, mc->resolved_type, span);
             }
             if (recv_t && recv_t->kind == IRON_TYPE_WEAK_RC &&
-                (strcmp(mc->method, "upgrade") == 0 || strcmp(mc->method, "shared") == 0)) {
+                strcmp(mc->method, "shared") == 0) {
                 IronHIR_Expr *weak = lower_expr_hir(ctx, mc->object);
                 return iron_hir_expr_weak_rc_upgrade(
                     mod, weak, mc->resolved_type, span);
@@ -2916,7 +2916,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         return iron_hir_expr_rc(mod, inner, rc->resolved_type, span);
     }
 
-    /* Phase 27 POL-08 (Plan 27-02): `weak rc null` constructor lowers to a
+    /* Phase 27 POL-08 (Plan 27-02): `weak null` constructor lowers to a
      * dedicated HIR expression kind that emit_c renders as a literal NULL
      * pointer in the weak slot. */
     case IRON_NODE_WEAK_RC_NULL: {

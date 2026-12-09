@@ -1,5 +1,5 @@
 -- @expect-panic: stale pointer dereference
--- A pointer to a field of an rc receiver, taken in a method, dies with
+-- A pointer to a field of a shared receiver, taken in a method, dies with
 -- the last strong handle (#542).
 object V {
     val p: *Int

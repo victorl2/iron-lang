@@ -1,5 +1,5 @@
 -- @expect-panic: stale pointer dereference
--- A pointer to a field of an rc object read after the last strong handle
+-- A pointer to a field of a shared object read after the last strong handle
 -- went away (here by replacing the field that held it) panics; it read
 -- freed memory (#540).
 object P {

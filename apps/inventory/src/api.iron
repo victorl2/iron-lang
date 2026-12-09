@@ -315,7 +315,7 @@ object ConversionResult {
     val reply: Reply
 }
 
-func resolve_currency(app: rc App, wk: *Worker, route: Route, q: Query) -> ConversionResult {
+func resolve_currency(app: shared App, wk: *Worker, route: Route, q: Query) -> ConversionResult {
     if not q.has("currency") {
         return ConversionResult(no_conversion(), true, json_reply(route, 200, ""))
     }
@@ -344,7 +344,7 @@ func db_reply(wk: *Worker, route: Route, status: Int, err: MysqlError, message: 
 
 -- ── Handlers ──────────────────────────────────────────────────────────────
 
-func create_item_handler(app: rc App, wk: *Worker, request: HttpRequest) -> Reply {
+func create_item_handler(app: shared App, wk: *Worker, request: HttpRequest) -> Reply {
     val route = Route.ItemCreate
     val body = json_body(route, request)
     if not body.ok {
@@ -386,7 +386,7 @@ func create_item_handler(app: rc App, wk: *Worker, request: HttpRequest) -> Repl
     return json_reply(route, 201, w.finish())
 }
 
-func get_item_handler(app: rc App, wk: *Worker, id: Int, q: Query) -> Reply {
+func get_item_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply {
     val route = Route.ItemGet
     val conv = resolve_currency(app, wk, route, q)
     if not conv.ok {
@@ -401,7 +401,7 @@ func get_item_handler(app: rc App, wk: *Worker, id: Int, q: Query) -> Reply {
     return json_reply(route, 200, w.finish())
 }
 
-func list_items_handler(app: rc App, wk: *Worker, q: Query) -> Reply {
+func list_items_handler(app: shared App, wk: *Worker, q: Query) -> Reply {
     val route = Route.ItemList
     var f = ItemFilter()
     f.category = q.get("category")
@@ -446,7 +446,7 @@ func list_items_handler(app: rc App, wk: *Worker, q: Query) -> Reply {
     return json_reply(route, 200, w.finish())
 }
 
-func update_item_handler(app: rc App, wk: *Worker, id: Int, request: HttpRequest) -> Reply {
+func update_item_handler(app: shared App, wk: *Worker, id: Int, request: HttpRequest) -> Reply {
     val route = Route.ItemUpdate
     val body = json_body(route, request)
     if not body.ok {
@@ -491,7 +491,7 @@ func update_item_handler(app: rc App, wk: *Worker, id: Int, request: HttpRequest
     return json_reply(route, 200, w.finish())
 }
 
-func stock_handler(app: rc App, wk: *Worker, id: Int, request: HttpRequest) -> Reply {
+func stock_handler(app: shared App, wk: *Worker, id: Int, request: HttpRequest) -> Reply {
     val route = Route.ItemStock
     val body = json_body(route, request)
     if not body.ok {
@@ -537,7 +537,7 @@ func stock_handler(app: rc App, wk: *Worker, id: Int, request: HttpRequest) -> R
     return json_reply(route, 200, w.finish())
 }
 
-func movements_handler(app: rc App, wk: *Worker, id: Int, q: Query) -> Reply {
+func movements_handler(app: shared App, wk: *Worker, id: Int, q: Query) -> Reply {
     val route = Route.ItemMovements
     val limit = query_int(q, "limit", 20, 1, 200)
     if limit == null {
@@ -565,7 +565,7 @@ func movements_handler(app: rc App, wk: *Worker, id: Int, q: Query) -> Reply {
     return json_reply(route, 200, w.finish())
 }
 
-func report_handler(app: rc App, wk: *Worker, q: Query) -> Reply {
+func report_handler(app: shared App, wk: *Worker, q: Query) -> Reply {
     val route = Route.Report
     val window = query_int(q, "window", 86400, 1, 31536000)
     if window == null {
@@ -620,7 +620,7 @@ func report_handler(app: rc App, wk: *Worker, q: Query) -> Reply {
     return json_reply(route, 200, w.finish())
 }
 
-func rate_handler(app: rc App, wk: *Worker, code: String) -> Reply {
+func rate_handler(app: shared App, wk: *Worker, code: String) -> Reply {
     val route = Route.RateGet
     val found = lookup_rate(app.rates, wk.metrics, app.db, code)
     if found.status != 0 {
@@ -638,7 +638,7 @@ func rate_handler(app: rc App, wk: *Worker, code: String) -> Reply {
     return json_reply(route, 200, w.finish())
 }
 
-func ready_handler(app: rc App) -> Reply {
+func ready_handler(app: shared App) -> Reply {
     val route = Route.Ready
     val db_ready = app.state.is_db_ready()
     var db_ok = false
@@ -684,7 +684,7 @@ func ready_handler(app: rc App) -> Reply {
     return json_reply(route, 503, w.finish())
 }
 
-func metrics_handler(app: rc App) -> Reply {
+func metrics_handler(app: shared App) -> Reply {
     val snap = rates_snapshot(app.rates)
     val gauges = Gauges(app.db.size(), app.db.idle(), app.db.in_use(), app.state.is_db_ready(),
         app.poller.parked(), app.poller.accepted(), app.poller.expired(),
@@ -701,7 +701,7 @@ func path_id(s: String) -> Int {
     return v
 }
 
-pub func dispatch(app: rc App, wk: *Worker, request: HttpRequest) -> Reply {
+pub func dispatch(app: shared App, wk: *Worker, request: HttpRequest) -> Reply {
     val path = request.path
     val method = request.method
     if path == "/healthz" {

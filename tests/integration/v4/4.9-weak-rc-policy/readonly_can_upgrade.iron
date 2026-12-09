@@ -1,8 +1,8 @@
--- section 4.9 weak rc policy: readonly may call upgrade()
+-- section 4.9 weak policy: readonly may call shared()
 -- @req: POL-09
--- CONTEXT.md GA2 explicitly allows weak rc upgrade in readonly context.
--- E0279 IRON_ERR_READONLY_HEAP_ESCAPE is NOT extended to upgrade() —
--- readonly is observation-side and upgrade() is an atomic read.
+-- CONTEXT.md GA2 explicitly allows conversion to shared in readonly context.
+-- E0279 IRON_ERR_READONLY_HEAP_ESCAPE is NOT extended to shared() —
+-- readonly is observation-side and shared() is an atomic read.
 
 object Foo {
     val v: Int

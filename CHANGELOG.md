@@ -35,8 +35,8 @@ This file is generated from those release notes automatically on each publish.
 ## v4.11.0-alpha: Debugging in Every Editor (2026-10-10)
 
 - **Debugging:** `iron dap`, one debug adapter for VS Code (F5 on a `.iron`
-  file), Neovim (nvim-dap) and Zed; Iron values for enums, interfaces, rc
-  and weak rc, rc lists and closures; closure captures under their Iron
+  file), Neovim (nvim-dap) and Zed; Iron values for enums, interfaces, shared
+  and weak, shared lists and closures; closure captures under their Iron
   names; break on panic at the Iron line; no step back at function entry.
 - **Editing:** completion and signature help inside function bodies with
   the standard library, references and rename for fields, methods, variants
@@ -56,7 +56,7 @@ This file is generated from those release notes automatically on each publish.
   of non-null values and `while` narrows, so linked lists can be walked;
   mutating calls through list elements and fields follow the field rules.
 - **Fixes:** a pattern binding no longer frees its list payload; an
-  `upgrade()` compared with null no longer leaks; an address-taken local
+  `shared()` compared with null no longer leaks; an address-taken local
   is never narrowed; `T` arguments to `T?` method parameters, enum
   payloads of lists and maps, and lists of pointers compile.
 - **Diagnostics:** errors say what to write instead (`1e20`, `0..n`,
@@ -138,7 +138,7 @@ This file is generated from those release notes automatically on each publish.
   tables with `put`, `get` (panics on a missing key), `get_or`, `has`,
   `remove`, `len`, `clear`, `keys`, `values`, `copy`, `take`, `add`, and
   `for (k, v) in m` / `for x in s`; keys are integers, `Bool`, `String` or
-  `Hashable` objects; ownership follows lists (E0328, E0235, `rc Map`).
+  `Hashable` objects; ownership follows lists (E0328, E0235, `shared Map`).
 - **Constructors:** every stdlib container is constructed like an object
   (`Channel[Int](4)`, `Mutex(v)`, `RWLock(v)`, `Box(v)`, `Arena(n)`,
   `Arena.threadsafe(n)`); the `.new` spellings are E0333. Several type
@@ -149,7 +149,7 @@ This file is generated from those release notes automatically on each publish.
 - **Tests:** a leak oracle (`tests/oracles/leak_check.sh`) runs fixtures
   under leaks/valgrind; the runner's pipefail race that reported a printed
   panic as missing is fixed (#228).
-- **Fixes:** invalid C name for the drop thunk of a boxed `rc` capture;
+- **Fixes:** invalid C name for the drop thunk of a boxed `shared` capture;
   object-element list typedefs emitted on demand; the macOS signing job
   falls back to unsigned archives when the Apple secrets are absent.
 
@@ -164,9 +164,9 @@ This file is generated from those release notes automatically on each publish.
   closure that writes it may be returned or stored.
 - **Language:** field narrowing on immutable paths; `xs[a..b]` list
   slicing; named functions as values; string ordering and `s += t`;
-  `-> Self` in interfaces; objects with both `init` and `copy`; `rc T?`;
-  `[T; N]` literals; `rc [Iface]` literals typed by the annotation.
-- **Pointers:** heap and rc generations come from a process wide counter
+  `-> Self` in interfaces; objects with both `init` and `copy`; `shared T?`;
+  `[T; N]` literals; `shared [Iface]` literals typed by the annotation.
+- **Pointers:** heap and shared generations come from a process wide counter
   (a stale pointer stayed valid after address reuse); `&list[i]` on a
   growable list is E0330 unless a direct call argument; checked scalar
   pointers print their pointee; `Ptr.offset` / `Ptr.diff` compile.
@@ -189,7 +189,7 @@ This file is generated from those release notes automatically on each publish.
   copied, returned, stored or captured closure keeps it alive and frees
   it with the last copy (a closure that outlived its binding used to read
   freed memory).
-- **`rc [T]` shared lists:** every copy of the handle reaches the same
+- **`shared [T]` shared lists:** every copy of the handle reaches the same
   list, it can be grown through any handle, and it is freed with the last
   handle. Closures borrow lists only for a call: a bound, returned or
   stored closure cannot capture a list (E0328), and a spawn capturing one
@@ -270,11 +270,11 @@ This file is generated from those release notes automatically on each publish.
 
 - **Mutating method calls now write through references:** calling a
   mutating method on a `var` parameter, on a `var` captured by a lambda, or
-  on a `var` rc / heap binding mutates the caller's object, matching what a
+  on a `var` shared / heap binding mutates the caller's object, matching what a
   direct field assignment on the same binding already did. The receiver was
   previously copied into a temporary before the call, so the mutation landed
   in dead storage (the var-param write-back then carried the stale entry
-  value, and lambdas mutated a copy of `*env->x`); rc / heap receivers were
+  value, and lambdas mutated a copy of `*env->x`); shared / heap receivers were
   passed as `&ptr`, handing the callee a pointer to the pointer variable.
   The same fix covers a field reached through `self` (`self.ball.move()`),
   which used to mutate a temporary copy of the field.
@@ -332,7 +332,7 @@ This file is generated from those release notes automatically on each publish.
 
 > Tagged from `main` at SHA `982f6c04`. Acceptance corpus pass-rate at milestone close: see [Acceptance corpus pass-rate](#acceptance-corpus-pass-rate) below (measured on silvaserver, `iron-lsp-build:latest` 8 GB podman). Full reproducer in `docs/dev/PHASE-36-CLOSEOUT.md`.
 
-Iron v4 is a ground-up rework of the language's memory model. The compiler now distinguishes binding tiers (`val` / `var`), parameter modifiers, reference-counted lifetimes (`rc` / `weak rc`), arena allocation, checked pointer types (`*T` / `*var T`), and resource discipline (`drop` / `copy` / `nocopy`) at the type level. The LSP, the three editor extensions, and the stdlib have been adapted to the new surface. This is an **alpha** release; the surface may change before GA.
+Iron v4 is a ground-up rework of the language's memory model. The compiler now distinguishes binding tiers (`val` / `var`), parameter modifiers, reference-counted lifetimes (`shared` / `weak`), arena allocation, checked pointer types (`*T` / `*var T`), and resource discipline (`drop` / `copy` / `nocopy`) at the type level. The LSP, the three editor extensions, and the stdlib have been adapted to the new surface. This is an **alpha** release; the surface may change before GA.
 
 ### What's new
 
@@ -349,9 +349,9 @@ The §12 memory-model overhaul shipped in 17 sequential phases (17–33), follow
 - **Checked pointer types `*T` / `*var T` (Phase 20)** — pointer mutability is part of the type. `*T` is a read-only checked pointer; `*var T` permits writes through the pointer.
 - **`heap` policy + `free` (Phase 21)** — explicit `heap` allocation policy returns a fat pointer; the matched `free` releases it and invalidates outstanding pointers (caught at next dereference via the Phase 19 generation guard).
 - **`*unchecked T` + `Box[T]` (Phase 25)** — escape hatch for FFI and zero-overhead interop. `*unchecked T` skips the generation check; `Box[T]` is a checked single-owner heap box.
-- **`rc` policy (Phase 26)** — reference-counted shared ownership. Atomic refcount with a 24 B header (`refcount` + `drop_fn` + `weak_count`).
-- **`weak rc` policy (Phase 27)** — non-owning observer of an `rc T`; `upgrade()` returns `T?` and is race-free against concurrent drops (Rust `Arc::Weak` discipline).
-- **Arena allocation (Phase 28)** — explicit arena-scoped allocations release at arena exit; `rc` and `weak rc` are excluded from arenas (incompatible lifetime models).
+- **`shared` policy (Phase 26)** — reference-counted shared ownership. Atomic refcount with a 24 B header (`refcount` + `drop_fn` + `weak_count`).
+- **`weak` policy (Phase 27)** — non-owning observer of a `shared T`; `shared()` returns `T?` and is race-free against concurrent drops (Rust `Arc::Weak` discipline).
+- **Arena allocation (Phase 28)** — explicit arena-scoped allocations release at arena exit; `shared` and `weak` are excluded from arenas (incompatible lifetime models).
 
 #### Purity and resources (Phases 22, 24)
 
@@ -364,7 +364,7 @@ The §12 memory-model overhaul shipped in 17 sequential phases (17–33), follow
 
 #### Optimizations (Phases 29–30)
 
-- **Atomic refcount elision (Phase 29)** — local non-escaping `rc` allocations bypass atomic increments; verified via Phase 29 microbench.
+- **Atomic refcount elision (Phase 29)** — local non-escaping `shared` allocations bypass atomic increments; verified via Phase 29 microbench.
 - **Pointer-check elision (Phase 30)** — 4-tier escape analysis removes redundant generation checks when the compiler can prove no `free` is reachable between checks.
 
 #### Diagnostics and tools (Phases 31–32)
@@ -375,7 +375,7 @@ The §12 memory-model overhaul shipped in 17 sequential phases (17–33), follow
 #### Stdlib and ecosystem (Phases 33–35)
 
 - **Stdlib container rewrite (Phase 33)** — new container surface: `Mutex[T]`, `RWLock[T]`, `Channel[T]` (bounded), `FileHandle` — all `nocopy` types with `drop`-on-scope-exit semantics. Resolved OQ-01 + OQ-06 (closure-capture vs container-drop ordering).
-- **LSP adaptation (Phase 34)** — hover annotates the memory-model regime + readonly/pure status; completion gates v4-only keywords by context; 5 quickfixes for the new 800-range error codes (add `val`, insert `defer free`, drop `var` modifier, use `weak rc`, remove `readonly` + extract mutating block). HARD-24 parity gate stayed green throughout.
+- **LSP adaptation (Phase 34)** — hover annotates the memory-model regime + readonly/pure status; completion gates v4-only keywords by context; 5 quickfixes for the new 800-range error codes (add `val`, insert `defer free`, drop `var` modifier, use `weak`, remove `readonly` + extract mutating block). HARD-24 parity gate stayed green throughout.
 - **Grammar + editor extensions + corpus migration (Phase 35)** — tree-sitter and TextMate grammars cover every v4 construct; the three editor extensions (VSCode, Neovim, Zed) all pin `compatible_ironls = ">= 4.0.0, < 5.0.0"`; 225 of 388 v3-archive fixtures hand-migrated to `tests/integration/v4/migrated-from-v3/`, the remaining 163 documented as internal-IR / optimizer-internal / removed.
 
 ### Requirements delivered
@@ -425,7 +425,7 @@ Phase 35 baseline (pre-Phase-36): **228 / 255 PASS** with the same denominator s
 Pre-merge review update (PR #69): **`PASS=242 FAIL=0 XFAIL=126 TOTAL=370`** — the full
 suite is 412/412 green in Debug and Release, in a 6 GB container.
 
-The "28 carried-forward failures" were masking real defects. The `rc`/`weak rc`/
+The "28 carried-forward failures" were masking real defects. The `shared`/`weak`/
 pointer-elision fixtures could never compile — they used `Type(field: value)`
 named-argument construction, which `docs/language_definition.md` explicitly lists
 as a COMPILE ERROR ("Positional arguments only") — so they never reached the
@@ -433,13 +433,13 @@ compiler's back end and never tested anything. What they hid:
 
 - **A release-build shipping-blocker.** `TypeCtx` was not zero-initialized, so
   the uninitialized `in_arena_block_depth` read nonzero under optimized builds and
-  every `rc`/`weak rc` allocation falsely failed with E0301 ("rc cannot be
+  every `shared`/`weak` allocation falsely failed with E0301 ("shared cannot be
   allocated in an arena"). The memory model's centerpiece could not compile in a
   Release build. Fixed (`TypeCtx ctx = {0}`).
-- **Method calls on an `rc` value did not work at all.** Neither the typechecker
-  nor HIR→LIR unwrapped `rc T` when resolving a method call, so `rc_val.method()`
+- **Method calls on a `shared` value did not work at all.** Neither the typechecker
+  nor HIR→LIR unwrapped `shared T` when resolving a method call, so `rc_val.method()`
   emitted a call to a nonexistent `Iron_unknown_<method>` and lost the result type.
-- **`weak rc T` as a method parameter segfaulted the compiler** (a NULL `name` on
+- **`weak T` as a method parameter segfaulted the compiler** (a NULL `name` on
   the annotation wrapper reached `strcmp` in `hir_lower`).
 - **Interface dispatch to any mutating impl could not compile** — the thunk passed
   the receiver by value where a pointer receiver was expected.
@@ -487,13 +487,13 @@ the pre-merge review pass — see the PR #69 review):
 
 Deferred-release leaks (POL-09 / OQ-03):
 
-- A successful `weak.upgrade()` takes a +1 strong reference, but scope exit
-  does not yet release an `rc T?` binding (the conditional release needs
+- A successful `weak.shared()` takes a +1 strong reference, but scope exit
+  does not yet release a `shared T?` binding (the conditional release needs
   optional-payload access at the LIR layer). The upgraded object therefore
   outlives its last owner — a leak, not a safety hole. Surfaced when the
   `4.9-weak-rc-policy` / `4.10-rc-elision/weak_upgrade_pair` fixtures are
   built. The closure env teardown has the sibling gap: `env_drop` does not
-  release captured rc values (`4.8-rc-policy/closure_captures_rc`).
+  release captured shared values (`4.8-rc-policy/closure_captures_rc`).
 - Arena allocation is broken in codegen: `emit_c` passes `Iron_Arena` where
   `Iron_Arena_RT *` is expected, so the `3.7-arena` / `8.6-composition-arena`
   fixtures do not compile (identical in Debug and Release). `Box.takes_
@@ -511,7 +511,7 @@ Platform: arm64 user-method-call codegen loop (pre-existing):
   there. This blocks local build+run verification of method-using fixtures on
   arm64 but does not affect shipped x86_64 artifacts. Flagged as a follow-up;
   the bisect points at method-call lowering (field access and builtin-method
-  calls like `.upgrade()` are fine).
+  calls like `.shared()` are fine).
 
 Concurrency-container destructor gap (STDLIB-07/08):
 
@@ -1785,7 +1785,7 @@ First public alpha release of the Iron programming language — a compiled, perf
 
 - **Full compiler pipeline**: lexer, parser, semantic analysis, C code generation
 - **Strong type system**: generics, nullable types, type inference, interfaces
-- **Memory control**: stack/heap/rc/defer — no GC, no borrow checker
+- **Memory control**: stack/heap/shared/defer — no GC, no borrow checker
 - **Concurrency**: thread pools, spawn/await, channels, parallel for loops
 - **Standard library**: collections, math, file I/O, time, logging
 - **Game dev ready**: Raylib bindings, `draw {}` blocks, C FFI

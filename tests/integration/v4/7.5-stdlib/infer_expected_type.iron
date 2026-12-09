@@ -1,6 +1,6 @@
 -- Omitted type arguments of a generic construction or call come from the
 -- expected type (#626): an annotation, an assignment target, a parameter,
--- a return type, a field type, a list or tuple element, and through rc and
+-- a return type, a field type, a list or tuple element, and through shared and
 -- T?. Explicit type arguments are never replaced.
 object Stack[T] {
     var items: [T]
@@ -112,7 +112,7 @@ func main() {
     }
     println("calls {m2.len()} {s.size()} {pm.len()} {k} {total(Set())} {size_of(Stack())} {b.n} {intake.n} {r.m.len()} {mk().len()}")
 
-    -- rc, T?, list elements
+    -- shared, T?, list elements
     val shared_: shared Map[String, Int] = shared Map()
     shared_.put("x", 1)
     val opt: Map[String, Int]? = Map()

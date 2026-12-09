@@ -1862,11 +1862,11 @@ void test_type_arg_nested_func_types(void) {
 
 void test_type_arg_rc_weak_ptr(void) {
     const char *srcs[] = {
-        "val b = Box[rc Foo](x)",
-        "val c = Channel[weak rc Foo](1)",
+        "val b = Box[shared Foo](x)",
+        "val c = Channel[weak Foo](1)",
         "val s = Set[*Foo]()",
         "val n = Channel[?*Foo](1)",
-        "val u = Channel[rc Foo?](1)",
+        "val u = Channel[shared Foo?](1)",
         "val p = id[*var Foo](q)",
     };
     for (size_t i = 0; i < sizeof(srcs) / sizeof(srcs[0]); i++) {
@@ -1903,15 +1903,15 @@ void test_lambdas_still_parse_in_brackets(void) {
 }
 
 void test_rc_elements_stay_expressions_in_list_literals(void) {
-    Iron_Node *init = val_init("val xs = [rc p, rc Foo(1), weak rc null]");
+    Iron_Node *init = val_init("val xs = [shared p, shared Foo(1), weak null]");
     TEST_ASSERT_EQUAL(0, (int)diags.error_count);
     Iron_ArrayLit *al = (Iron_ArrayLit *)init;
     TEST_ASSERT_EQUAL(3, al->element_count);
     TEST_ASSERT_EQUAL(IRON_NODE_RC, al->elements[0]->kind);
     TEST_ASSERT_EQUAL(IRON_NODE_RC, al->elements[1]->kind);
     TEST_ASSERT_EQUAL(IRON_NODE_WEAK_RC_NULL, al->elements[2]->kind);
-    /* What follows the rc can only be a type: the element is a type. */
-    init = val_init("val t = [rc func(Int) -> Int]");
+    /* What follows `shared` can only be a type: the element is a type. */
+    init = val_init("val t = [shared func(Int) -> Int]");
     TEST_ASSERT_EQUAL(0, (int)diags.error_count);
     TEST_ASSERT_EQUAL(IRON_NODE_TYPE_ANNOTATION, ((Iron_ArrayLit *)init)->elements[0]->kind);
 }

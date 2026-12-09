@@ -1,7 +1,7 @@
--- section 4.8 rc policy: OQ-03 closure captures rc T
+-- section 4.8 shared policy: OQ-03 closure captures shared T
 -- @req: POL-06, OQ-03
 -- @expected-pass-after: phase-37
--- extends-spec: lambda captures rc T by value; closure outlives original
+-- extends-spec: lambda captures shared T by value; closure outlives original
 -- binding; refcount stays > 0 across original drop; closure drop releases.
 
 object Counter {

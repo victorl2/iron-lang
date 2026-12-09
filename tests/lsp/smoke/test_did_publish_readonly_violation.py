@@ -55,7 +55,7 @@ _READ_04_SOURCE = (
 # check_method_decl (declaration-site check) when is_readonly_compatible_type
 # returns false for Map[K,V] (not in the closed whitelist: primitives,
 # fixed structs, [T; N], [T; <=N], tuples thereof, T?).
-# A checked pointer is outside the readonly return whitelist (an `rc` handle
+# A checked pointer is outside the readonly return whitelist (a `shared` handle
 # no longer is: the value it shares is not part of self). (A Map return was used
 # here while the language server analyzed buffers without the stdlib and
 # Map was unresolved; the compiler accepts it.)

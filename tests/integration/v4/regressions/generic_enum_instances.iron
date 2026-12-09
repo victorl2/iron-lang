@@ -1,6 +1,6 @@
 -- Generic enum instances in the generated C:
---  - `Res[Cell[Bool], rc Cell[Int]]`: the C name kept the space of
---    `rc Cell[Int]`;
+--  - `Res[Cell[Bool], shared Cell[Int]]`: the C name kept the space of
+--    `shared Cell[Int]`;
 --  - a generic object with a field of an enum instance (`Pair[Opt[Bool],
 --    Int]`) was emitted before the enum (incomplete type);
 --  - an instance used only inside a match arm, only as a Map value or a

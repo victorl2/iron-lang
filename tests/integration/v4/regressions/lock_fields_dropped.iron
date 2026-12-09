@@ -1,7 +1,7 @@
 -- An object with a Mutex, RWLock or Channel field never destroyed it: the
 -- object had no drop glue at all, so every such object leaked its lock or
 -- queue (two allocations each). The fields are now destroyed with their
--- object, whether it lives on the stack, behind rc or inside another one.
+-- object, whether it lives on the stack, behind shared or inside another one.
 object Counter {
     val lock: Mutex[Int]
     var n: Int

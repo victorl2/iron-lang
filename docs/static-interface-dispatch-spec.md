@@ -735,7 +735,7 @@ unaffected.
 
 **Receivers pass their storage.** A pointer-receiver call is handed the
 address of what the source named: a binding's slot, a capture's env pointer,
-a module global, an rc/heap pointee, or a field chain rooted at one of those.
+a module global, a shared/heap pointee, or a field chain rooted at one of those.
 The HIR→LIR SSA pass never promotes such a slot (its loads stay real), and
 copy propagation / store-to-load forwarding treat the slot as clobbered by
 the call. This is the same rule concrete pointer-receiver methods use.

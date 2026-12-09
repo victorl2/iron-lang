@@ -1,5 +1,5 @@
 -- Methods that write self on list elements: through a `var` list, and on
--- rc elements of a `val` list (the objects are shared, not the list's).
+-- shared elements of a `val` list (the objects are shared, not the list's).
 object Counter {
     var n: Int
     init(n: Int) { self.n = n }

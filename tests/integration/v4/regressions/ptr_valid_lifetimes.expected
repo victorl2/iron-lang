@@ -4,7 +4,7 @@ outer 7
 val 3
 deep 7
 heap 11 11
-rc 13
+shared 13
 temp 0
 temp 1
 temp 2

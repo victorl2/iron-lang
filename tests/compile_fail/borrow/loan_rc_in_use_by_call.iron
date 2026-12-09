@@ -1,4 +1,4 @@
--- B1: a pointer into an `rc` object and the only handle to that object go to
+-- B1: a pointer into a `shared` object and the only handle to that object go to
 -- the same call, and the callee replaces the handle while it uses the pointer.
 object Inner {
     var n: Int

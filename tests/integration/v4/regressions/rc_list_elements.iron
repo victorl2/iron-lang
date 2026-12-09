@@ -1,7 +1,7 @@
--- Lists of rc handles and of droppable values own their elements: a literal
+-- Lists of shared handles and of droppable values own their elements: a literal
 -- or push takes a reference (or a copy), and freeing the list releases or
 -- drops each element. Small literal lists used to become C stack arrays with
--- no cleanup, and push on [rc T] called the Int list's push.
+-- no cleanup, and push on [shared T] called the Int list's push.
 object Tex {
     val name: String
     drop { println("free {self.name}") }

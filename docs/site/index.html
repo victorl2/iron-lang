@@ -944,7 +944,7 @@
         <ul class="feature-list">
           <li>Stack allocation by default</li>
           <li>Explicit <code>free</code> / <code>defer free</code> &mdash; explicit lifetime management</li>
-          <li>Opt-in <code>rc</code> for shared ownership</li>
+          <li>Opt-in <code>shared</code> for shared ownership</li>
           <li><code>defer</code> for deterministic resource cleanup</li>
           <li><code>leak</code> for intentional permanent allocations</li>
         </ul>
@@ -1056,7 +1056,7 @@
           <li><code>put</code>, <code>get</code>, <code>get_or</code>, <code>has</code>, <code>remove</code>, <code>keys</code>, <code>values</code></li>
           <li><code>get</code> on a missing key is a panic, never a silent default</li>
           <li><code>for (key, value) in m</code> and <code>for item in s</code></li>
-          <li>No implicit copies: <code>copy()</code>, <code>take()</code> or share as <code>rc</code></li>
+          <li>No implicit copies: <code>copy()</code>, <code>take()</code> or share as <code>shared</code></li>
         </ul>
       </div>
       <div class="feature-code">

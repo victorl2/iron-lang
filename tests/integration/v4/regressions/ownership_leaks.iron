@@ -1,6 +1,6 @@
 -- Values that used to be leaked by the compiler (issue 231): an object's
 -- Box field was never freed with the object, a list captured by a lambda
--- or an awaited spawn was never freed by its binding, an rc returned
+-- or an awaited spawn was never freed by its binding, a shared returned
 -- through await was retained once too often, a recursive enum's boxed
 -- payloads were only freed in unoptimized builds, and an Arena value was
 -- never destroyed. The leak oracle checks this fixture under

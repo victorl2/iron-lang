@@ -219,7 +219,7 @@ class DeclRc(Stmt):
         self.name, self.v, self.keep = name, v, keep
 
     def lines(self, ind):
-        out = [f'{ind}val {self.name} = rc Cell({self.v})']
+        out = [f'{ind}val {self.name} = shared Cell({self.v})']
         if self.keep:
             out.append(f'{ind}h.keep.push({self.name})')
         return out

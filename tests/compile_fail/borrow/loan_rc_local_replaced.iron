@@ -1,4 +1,4 @@
--- B1: a local is the only handle to an `rc` object; assigning it frees the
+-- B1: a local is the only handle to a `shared` object; assigning it frees the
 -- object under the pointer.
 object P {
     var hp: Int

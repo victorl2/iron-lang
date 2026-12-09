@@ -5,14 +5,14 @@ NOT a Wave 0 RED gate -- by the time this fixture runs, Plans 26-01/02/03 have
 already committed IRON_ERR_PTR_AMP_ON_RC=296 (POL-07), IRON_ERR_RC_BAD_POSITION=297
 (POL-11 bad-position), and IRON_ERR_CLOSED_POLICY_KEYWORD=298 (POL-11 closed-set).
 This smoke test is a regression anchor verifying the CORE-22 facade still flows
-the new rc-policy diagnostic codes through publishDiagnostics, locking in the
+the new shared-policy diagnostic codes through publishDiagnostics, locking in the
 "zero LSP code change required for new compiler-side diagnostics" invariant.
 
 Three scenarios:
-- POL-07 `&` on rc value: takes address of an rc-allocated binding, triggering
+- POL-07 `&` on shared value: takes address of a shared-allocated binding, triggering
   IRON_ERR_PTR_AMP_ON_RC=296. Confirms code 296 surfaces via publishDiagnostics
-  with the hint substring "weak rc" (Phase 27 forward reference).
-- POL-11 `rc` in parameter declaration: uses `rc T` in a parameter position
+  with the hint substring "weak" (Phase 27 forward reference).
+- POL-11 `shared` in parameter declaration: uses `shared T` in a parameter position
   (not at allocation expression), triggering IRON_ERR_RC_BAD_POSITION=297.
   Confirms code 297 surfaces with the position-distinguishing hint substring
   "parameter".
@@ -20,11 +20,11 @@ Three scenarios:
   (unknown lifecycle policy), triggering IRON_ERR_CLOSED_POLICY_KEYWORD=298.
   Confirms code 298 surfaces with the canonical closed-set substring
   "{stack, heap, shared, weak}" (Blocker #1 -- the full lattice, NOT a
-  reduced "{heap, rc}" subset). Anchors ROADMAP success criterion #4 and
+  reduced "{heap, shared}" subset). Anchors ROADMAP success criterion #4 and
   REQUIREMENTS POL-11 wording in the LSP test surface.
 
 Locked from Phase 26 CONTEXT.md and Phase 17-25 conventions:
-- "ONE pytest-lsp regression-anchor smoke fixture verifying rc-policy
+- "ONE pytest-lsp regression-anchor smoke fixture verifying shared-policy
    diagnostic codes flow through CORE-22 facade." (CONTEXT.md scope lock)
 - "Existing CORE-22 facade automatically pipes new diagnostics through
    publishDiagnostics -- zero LSP code change required for the new codes
@@ -38,11 +38,11 @@ import asyncio
 import pytest
 from lsprotocol import types
 
-# POL-07 trigger: `&` on an rc value.
-# Takes the address of `p` where p: rc Point.
+# POL-07 trigger: `&` on a shared value.
+# Takes the address of `p` where p: shared Point.
 # Triggers IRON_ERR_PTR_AMP_ON_RC=296 from src/analyzer/typecheck.c
-# IRON_NODE_UNARY-AMP arm with rc-value short-circuit.
-# Spec POL-07: rc values are non-addressable; use `weak rc T` (Phase 27)
+# IRON_NODE_UNARY-AMP arm with shared-value short-circuit.
+# Spec POL-07: shared values are non-addressable; use `weak T` (Phase 27)
 # for non-owning references.
 _AMP_ON_RC_SOURCE = (
     "object Point {\n"
@@ -50,20 +50,20 @@ _AMP_ON_RC_SOURCE = (
     "    val y: Int\n"
     "}\n"
     "func main() {\n"
-    "    val p = rc Point(1, 2)\n"
+    "    val p = shared Point(1, 2)\n"
     "    val r = &p\n"
     "}\n"
 )
 
-# POL-11 trigger: `rc` used as a parameter qualifier (illegal position).
-# `p: rc Point` is a valid rc parameter type; `var rc p: Point` puts the
+# POL-11 trigger: `shared` used as a parameter qualifier (illegal position).
+# `p: shared Point` is a valid shared parameter type; `var shared p: Point` puts the
 # keyword where a binding qualifier goes and triggers
 # IRON_ERR_RC_BAD_POSITION=297 from the parser's parameter-list site.
 _RC_IN_PARAMETER_SOURCE = (
     "object Point {\n"
     "    val x: Int\n"
     "}\n"
-    "func work(var rc p: Point) {\n"
+    "func work(var shared p: Point) {\n"
     "    val q = p\n"
     "}\n"
 )
@@ -72,7 +72,7 @@ _RC_IN_PARAMETER_SOURCE = (
 # set {stack, heap, shared, weak}. Using it as an allocation policy keyword
 # triggers IRON_ERR_CLOSED_POLICY_KEYWORD=298.
 # Spec POL-11: closed set enforced at lexer/parser boundary; pool, arena,
-# weak are not lifecycle policy keywords (weak is reserved for weak rc
+# weak are not lifecycle policy keywords (weak is reserved for weak
 # composition in Phase 27).
 #
 # Blocker #1: the diagnostic message MUST contain the canonical closed
@@ -114,9 +114,9 @@ async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     """End-to-end POL-07 -> publishDiagnostics regression-anchor smoke.
 
     Verifies IRON_ERR_PTR_AMP_ON_RC=296 surfaces through the CORE-22
-    facade. Locks the rc-AMP rejection at IRON_NODE_UNARY arm in
-    typecheck.c (Spec POL-07: `&` on rc value is a compile error;
-    diagnostic message names `weak rc` as the Phase 27 alternative).
+    facade. Locks the shared-AMP rejection at IRON_NODE_UNARY arm in
+    typecheck.c (Spec POL-07: `&` on shared value is a compile error;
+    diagnostic message names `weak` as the Phase 27 alternative).
     """
     uri = (tmp_path / "amp_on_rc.iron").as_uri()
     client.text_document_did_open(
@@ -135,7 +135,7 @@ async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
-        f"expected >=1 diagnostic for POL-07 `&` on rc, got {diags!r}"
+        f"expected >=1 diagnostic for POL-07 `&` on shared, got {diags!r}"
     )
     matching = [d for d in diags if _matches_code(d.code, "296")]
     assert matching, (
@@ -177,7 +177,7 @@ async def test_e0297_rc_bad_position_via_publishdiagnostics(client, tmp_path):
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
-        f"expected >=1 diagnostic for POL-11 rc in parameter, "
+        f"expected >=1 diagnostic for POL-11 shared in parameter, "
         f"got {diags!r}"
     )
     matching = [d for d in diags if _matches_code(d.code, "297")]
@@ -190,7 +190,7 @@ async def test_e0297_rc_bad_position_via_publishdiagnostics(client, tmp_path):
         ("parameter" in m.lower() or "shared" in m.lower())
         for m in messages
     ), (
-        f"expected substring 'parameter'/'rc' in diag messages, "
+        f"expected substring 'parameter'/'shared' in diag messages, "
         f"got {messages!r}"
     )
 
@@ -202,7 +202,7 @@ async def test_e0298_closed_policy_keyword_via_publishdiagnostics(client, tmp_pa
     Verifies IRON_ERR_CLOSED_POLICY_KEYWORD=298 surfaces through the
     CORE-22 facade AND that the canonical closed-set substring
     `{stack, heap, shared, weak}` appears in the diagnostic message
-    (Blocker #1 -- NOT a reduced subset like `{heap, rc}`).
+    (Blocker #1 -- NOT a reduced subset like `{heap, shared}`).
 
     Anchors ROADMAP success criterion #4 + REQUIREMENTS POL-11 wording
     in the LSP test surface. The full lattice is surfaced to users via

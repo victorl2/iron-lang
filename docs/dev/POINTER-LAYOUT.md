@@ -321,7 +321,7 @@ deliberately bypass the tracker:
 | `Iron_String` | `malloc` directly (intern table) | Stdlib opaque type with its own lifecycle; SSO + interning are orthogonal to the user-pointer regime |
 | `Iron_List<T>` | `malloc` (in IRON_LIST macros) | Stdlib opaque type; growth needs `realloc`, not generation tracking |
 | `Iron_Map`, `Iron_Set` | `malloc` (stb_ds shmap/hmap) | Same |
-| `Iron_Rc` | `malloc` (Iron_RcControl + value bytes) | Phase 26 ships rc-policy; rc allocations slot into the same 16B `Iron_FatPtr` layout when Phase 26 wires them, but the generation source is the rc control block, NOT this tracker |
+| `Iron_Rc` | `malloc` (Iron_RcControl + value bytes) | Phase 26 ships shared-policy; shared allocations slot into the same 16B `Iron_FatPtr` layout when Phase 26 wires them, but the generation source is the shared control block, NOT this tracker |
 | `Box[T]` (Phase 25) | underlying `malloc` | Spec §4.3 — `Box[T]` is in the unchecked-pointer regime; does NOT register |
 | `*unchecked T` (Phase 25) | obtained via `Box.unwrap()` or stdlib `RawPtr` | Spec §4.3 — does NOT register |
 
@@ -337,7 +337,7 @@ allocations (`iron_arena_rt.c`) each `malloc` their own block and hand-init an
 `IronAllocHdr` with `gen` + `size` only — they never call `iron_heap_alloc`
 and therefore **never appear in the leak dump**. This is a deliberate, documented
 false-negative (CONTEXT GA3 scope: "heap allocator only"), NOT a bug; both dump
-headers state "heap allocations only; rc/arena not tracked". A leaked `rc` value
+headers state "heap allocations only; rc/arena not tracked". A leaked `shared` value
 will not show in either dump — by design.
 
 ### DBG-07 release opt-in leak check (side-table, no header growth)
@@ -524,7 +524,7 @@ first time:
 ### User-visible surface
 
 - **Allocation:** `heap T(...)` is the sole allocation form. The expression
-  returns a value of type `T` (NOT `*T` and NOT `rc T`); the underlying
+  returns a value of type `T` (NOT `*T` and NOT `shared T`); the underlying
   allocation is generation-tracked via Phase 19's IronAllocHdr.
 - **Position lock (POL-03):** `heap` is RESERVED to allocation-expression
   position. Three illegal positions emit `IRON_ERR_HEAP_BAD_POSITION` (E0273)
@@ -608,8 +608,8 @@ See `docs/dev/diagnostic-codes.md` Phase 21 section for the full table. Codes
   IRON_LIR_FREE with destructor invocation; the fixture
   `tests/integration/v4/3.2-heap/boundary_destructor_runs.iron` (retagged in
   Plan 21-01) flips XFAIL→GREEN when Phase 24 lands DROP-01.
-- Phase 26 (`rc` policy): introduces `rc T(...)` allocation form; OQ-09 lock
-  (NO `heap → rc` promotion) is consistent with Phase 26's POL-11
+- Phase 26 (`shared` policy): introduces `shared T(...)` allocation form; OQ-09 lock
+  (NO `heap → shared` promotion) is consistent with Phase 26's POL-11
   closed-policy enforcement.
 - Phase 31 (debug allocator + leak detection): consumes
   `Iron_Symbol.is_leaked` (Plan 21-02) and

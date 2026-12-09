@@ -1,6 +1,6 @@
 -- section 3.6 policies are non-transitive
 -- @req: POL-02, POL-06, POL-10
--- extends-spec: heap container holding rc field; rc lifetime independent of heap container
+-- extends-spec: heap container holding shared field; shared lifetime independent of heap container
 
 object Texture {
     val path: String

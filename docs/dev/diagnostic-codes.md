@@ -42,7 +42,7 @@ the invalid internal state being reported.
 | E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | emitted |
 | E0212 | `IRON_ERR_FREE_NON_HEAP` | `free` targets a value not allocated with `heap`. | `val p = P()` then `free p`. | emitted |
 | E0213 | `IRON_ERR_LEAK_NON_HEAP` | `leak` targets a non-heap value. | `val p = P()` then `leak p`. | emitted |
-| E0214 | `IRON_ERR_LEAK_RC` | `leak` targets an `rc` value. | `val p = rc P()` then `leak p`. | emitted |
+| E0214 | `IRON_ERR_LEAK_RC` | `leak` targets a `shared` value. | `val p = shared P()` then `leak p`. | emitted |
 | E0215 | `IRON_ERR_RETURN_TYPE` | Return expression has the wrong type. | Return `"x"` from `func f() -> Int`. | emitted |
 | E0216 | `IRON_ERR_ARG_COUNT` | Call has the wrong number of arguments. | Call `f()` when `f` requires one argument. | emitted |
 | E0217 | `IRON_ERR_ARG_TYPE` | Call argument has the wrong type. | Pass `String` to an `Int` parameter. | emitted |
@@ -107,7 +107,7 @@ the invalid internal state being reported.
 | E0276 | `IRON_ERR_DEFER_FORM_UNSUPPORTED` | Old restriction on general `defer`. | No current trigger; general defer is implemented. | retired |
 | E0277 | `IRON_ERR_READONLY_PARAM_MUTATION` | Readonly method assigns a parameter. | Assign a parameter inside a readonly method. | emitted |
 | E0278 | `IRON_ERR_READONLY_IO` | Readonly method performs I/O. | Call `println` inside a readonly method. | emitted |
-| E0279 | `IRON_ERR_READONLY_HEAP_ESCAPE` | Readonly method allocates owning storage. | Use `heap P()` or `rc P()` in a readonly method. | emitted |
+| E0279 | `IRON_ERR_READONLY_HEAP_ESCAPE` | Readonly method allocates owning storage. | Use `heap P()` or `shared P()` in a readonly method. | emitted |
 | E0280 | `IRON_ERR_READONLY_RETURN_TYPE` | Readonly method returns a non-readonly-compatible type. | Return an owning list from a readonly method. | emitted |
 | E0281 | `IRON_ERR_READONLY_IFACE_CONFORMANCE` | Interface readonly method has a mutating implementation. | Implement readonly interface method as ordinary. | emitted |
 | E0282 | `IRON_ERR_VEC_STRICT_LENGTH_MISMATCH` | Fixed array literal has the wrong length. | Assign two elements to `[Int; 3]`. | emitted |
@@ -124,12 +124,12 @@ the invalid internal state being reported.
 | E0293 | `IRON_ERR_MISSING_RETURN` | Value-returning function has a path with no return. | End `func f() -> Int` without returning. | emitted |
 | E0294 | `IRON_ERR_PTR_AMP_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `&x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
-| E0296 | `IRON_ERR_PTR_AMP_ON_RC` | Address is taken from an `rc` or `weak rc` handle. | `&shared` where `shared` is `rc P`. | emitted |
-| E0297 | `IRON_ERR_RC_BAD_POSITION` | `rc` appears outside an allocation expression or weak type. | `val p: rc P = rc P()` | emitted |
+| E0296 | `IRON_ERR_PTR_AMP_ON_RC` | Address is taken from a `shared` or `weak` handle. | `&owner` where `owner` is `shared P`. | emitted |
+| E0297 | `IRON_ERR_RC_BAD_POSITION` | A binding uses `shared` as a modifier. | `shared val p = P()` | emitted |
 | E0298 | `IRON_ERR_CLOSED_POLICY_KEYWORD` | Unsupported lifecycle keyword is used. | `pool P()` | emitted |
-| E0299 | `IRON_ERR_WEAK_RC_DEREF` | Weak reference is used without upgrade. | Read `weak_handle.x`. | emitted |
-| E0300 | `IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC` | `.downgrade()` receiver is not an `rc` value. | `P().downgrade()` | emitted |
-| E0301 | `IRON_ERR_RC_IN_ARENA` | Reference-counted allocation appears in an arena block. | Use `rc P()` inside `in arena`. | emitted |
+| E0299 | `IRON_ERR_WEAK_RC_DEREF` | Weak reference is used without calling `.shared()`. | Read `weak_handle.x`. | emitted |
+| E0300 | `IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC` | `.weak()` receiver is not a `shared` value. | `P().weak()` | emitted |
+| E0301 | `IRON_ERR_RC_IN_ARENA` | Reference-counted allocation appears in an arena block. | Use `shared P()` inside `in arena`. | emitted |
 | E0309 | `IRON_ERR_DUPLICATE_MATCH_ARM` | Match repeats an already listed arm. | Two `Color.Red` arms. | emitted |
 | E0310 | `IRON_ERR_INVALID_CAST` | Requested conversion is not supported. | Convert an object with `Int(p)`. | emitted |
 | E0311 | `IRON_ERR_CAST_OVERFLOW` | Constant conversion is out of range. | `Int8(300)`. | emitted |
@@ -181,9 +181,9 @@ the invalid internal state being reported.
 | E0373 | `IRON_ERR_BORROW_CONFIG` | The borrow-check enforcement settings contradict each other or are invalid. | `//iron:borrow` and `//iron:noborrow` above one function; `borrow_check = "yes"` in `iron.toml`. | emitted |
 | E0374 | `IRON_ERR_BORROW_RAW_MEMORY` | Raw memory or a direct `extern` call outside a `//iron:noborrow` function. | Call `Box.unwrap()` or an `extern func` in a function compiled with `--borrow-check`. | emitted |
 | E0375 | `IRON_ERR_BORROW_CONSUMED` | A binding is used after it was freed, or freed twice, or freed while a closure that uses it may still run (also one a callee keeps); a task handle, in a local, a field or a list element, is used after `await` or `take()`; a `Box` is unwrapped after `free()`. | `free buf` then `buf.id` in a function compiled with `--borrow-check`. | emitted |
-| E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone (a local's block ended, a `free`, an arena reset, the call a list element was lent to returned, the only handle to an `rc` object was replaced), or is stored in storage of the caller that outlives it; a closure that a call runs resets an arena the callee still uses; an arena is restored to a save point of another arena. | `p = &inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
+| E0376 | `IRON_ERR_BORROW_OUTLIVES` | A pointer, or a value holding one, is used or returned after the storage it points to is gone (a local's block ended, a `free`, an arena reset, the call a list element was lent to returned, the only handle to a `shared` object was replaced), or is stored in storage of the caller that outlives it; a closure that a call runs resets an arena the callee still uses; an arena is restored to a save point of another arena. | `p = &inner` in a block, then `p.value` after it, in a function compiled with `--borrow-check`. | emitted |
 | E0377 | `IRON_ERR_BORROW_STRUCTURAL` | A list is added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set loses entries in a loop over it; a pointer into a nullable or an interface variable is used after the variable was set to a value that may be null, or replaced; an interface variable is assigned by a closure that a method called on it runs. | `for x in self.items { self.items.push(x) }` in a function compiled with `--borrow-check`. | emitted |
-| E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A value that borrows from a local (a pointer, a value or a closure holding one) is stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place. | `saved = &x` with `saved` a global and `x` a local, in a function compiled with `--borrow-check`. | emitted |
+| E0378 | `IRON_ERR_BORROW_LONG_LIVED` | A value that borrows from a local (a pointer, a value or a closure holding one) is stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place. | `saved = &x` with `saved` a global and `x` a local, in a function compiled with `--borrow-check`. | emitted |
 | E0379 | `IRON_ERR_BORROW_NOT_SENDABLE` | A task captures, or a channel is sent, a value that cannot cross threads; or a captured `var` is written while the other thread may use it. | A `spawn` that is not awaited reads `p`, a `*P` to a local, in a function compiled with `--borrow-check`. | emitted |
 | E0380 | `IRON_ERR_BORROW_GLOBAL_RACE` | A task writes a mutable global, or reads one that a function writes, without a lock, itself or through a function it calls; or it calls a function that must run on the main thread (`main-thread`). | `hits = hits + 1` on a global `var` in a `spawn` body, or a call there to a function that does it, in a function compiled with `--borrow-check`. | emitted |
 | E0381 | `IRON_ERR_BORROW_STRICT_CALL` | A call in a function checked as `strict` can reach a function that is not verified and not enforced. | With `--borrow-check=strict`, a call to a function of a vendored package whose `borrow_check` is off and which uses a value after `free`. | emitted |

@@ -1,4 +1,4 @@
--- A `var` weak handle declared inside a branch, starting as `weak rc null`
+-- A `var` weak handle declared inside a branch, starting as `weak null`
 -- and maybe set later: the compiler stopped with an internal PHI type
 -- error at the join after the branch.
 object Node {

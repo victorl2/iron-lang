@@ -1,6 +1,6 @@
 -- A pointer to a field of the receiver, taken in a method and kept after
 -- it returns, is valid while the receiver is: it carries the receiver's
--- generation (a local of the caller, a heap or rc object, a pointee),
+-- generation (a local of the caller, a heap or shared object, a pointee),
 -- not the method's own frame. It panicked as soon as the method
 -- returned. (#542)
 object V {

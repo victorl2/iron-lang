@@ -248,7 +248,7 @@ static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
     }
     case IRON_LIR_GET_FIELD:
         if (fs_field_read_is_safe(fn, in)) return NULL;
-        return "reads a field through a heap, rc or pointer value";
+        return "reads a field through a heap, shared or pointer value";
     case IRON_LIR_GET_INDEX:
         if (in->index.bounds_elide) return NULL;
         return "indexes a list or array, which can panic";

@@ -39,7 +39,7 @@ func plain_copy() {
     println("{await t}")
 }
 
--- An rc object nobody can write is shared freely.
+-- A shared object nobody can write is shared freely.
 func frozen_handle() {
     val cfg = shared Config("a", 2)
     val t = spawn("reader") {

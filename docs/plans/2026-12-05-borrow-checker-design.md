@@ -16,9 +16,9 @@ the two differ the manual is right. The differences:
 - **B3**: only a nullable has a payload that can be pointed into; enum and
   interface payloads cannot. `&xs[i]` is legal only as a call argument, so
   an element is borrowed for one call or one `for`.
-- **B4** covers globals and `rc` objects. Channels and tasks are B7's.
-- **B7** does not reject an `rc` handle by type: the counts are atomic and
-  correct programs share them. It reports a writable `rc` object used by
+- **B4** covers globals and `shared` objects. Channels and tasks are B7's.
+- **B7** does not reject a `shared` handle by type: the counts are atomic and
+  correct programs share them. It reports a writable `shared` object used by
   both threads at once, through one binding or through a second one made
   from it by name. A call from a task is read through the set of globals in
   the callee's summary.
@@ -75,7 +75,7 @@ Out of scope:
   diagnostics; it never removes or weakens a runtime check and it does not
   feed the optimizer.
 - **Memory leaks.** `W0606` (heap value never freed) and `W0605` (arena skips
-  `drop`) stay warnings, and `rc` cycles are not detected.
+  `drop`) stay warnings, and `shared` cycles are not detected.
 - Deadlocks, out-of-bounds indexing (stays a runtime panic), stack overflow,
   and the behavior of C code behind `extern`.
 
@@ -248,7 +248,7 @@ Every place has an **origin**, and each origin has events that end it:
 | a captured `var` (a cell) | treated as its declaring local |
 | a `heap` binding | `free` |
 | an arena value | `reset()`, `restore()` to an earlier point, the arena's end |
-| a field of an `rc` object reached through handle `h` | `h` going out of scope or being reassigned |
+| a field of a `shared` object reached through handle `h` | `h` going out of scope or being reassigned |
 | a list element | any structural change of the list (below) |
 
 A **structural change** of a list is anything that can move or remove its
@@ -278,7 +278,7 @@ from the free range after `E0372` (to be confirmed free when each lands):
 **B1. A loan does not outlive its origin.** An origin may not end while a
 loan of it is live. This covers a pointer to a local kept past its block, a
 pointer into a heap value used after `free`, an arena value used after
-`reset`, and a pointer into an `rc` object used after its handle is gone.
+`reset`, and a pointer into a `shared` object used after its handle is gone.
 It replaces `dangling stack pointer` and `stale pointer dereference` aborts.
 
 **B2. A consumed binding is dead.** `free x` consumes a heap binding, and
@@ -301,7 +301,7 @@ iterator invalidation and replaces the `list changed while a pointer to one
 of its elements is in use` abort.
 
 **B4. Long-lived places hold only static loans.** A global, a field of an
-`rc` object, a channel, a closure that escapes and a task that is not surely
+`shared` object, a channel, a closure that escapes and a task that is not surely
 awaited may only receive a carrier whose loans are all of globals. Anything
 else could outlive the origin with no way for the checker to follow it.
 
@@ -320,7 +320,7 @@ What the rules deliberately do not include is Rust's "shared or mutable,
 never both". Iron does not need it for memory safety: a plain write through
 one pointer cannot invalidate another pointer to the same storage, and the
 writes that can (B3) are listed. Data-race freedom comes from B7 instead.
-This keeps `rc` shared mutation, and code such as the manual's
+This keeps `shared` shared mutation, and code such as the manual's
 `val h = c.handle(); c.n = 5; println("{h}")`, verifiable.
 
 ## Calls
@@ -335,7 +335,7 @@ the style of `effects.c`. Per parameter (including `self`):
 - `restructures`: a list reached from it may be structurally changed;
 - `resets`: an arena reached from it may be reset or restored.
 
-Per function: the element types of shared lists (reached through `rc`
+Per function: the element types of shared lists (reached through `shared`
 handles or globals) it may restructure, whether it reads or writes mutable
 globals, and whether it starts a task it does not await.
 
@@ -411,10 +411,10 @@ So there are two levels of guarantee, and the stamp says which one holds:
 The body of a `spawn` or a parallel `for` may capture only:
 
 - a value it receives its own copy of and that is **sendable**: no checked
-  pointer and no `rc` handle anywhere inside it, computed structurally from
+  pointer and no `shared` handle anywhere inside it, computed structurally from
   the type's fields;
 - `Mutex`, `RWLock`, `Channel`, `Arena` and the `atomic` types;
-- an `rc` handle inside a `Mutex` or `RWLock`;
+- a `shared` handle inside a `Mutex` or `RWLock`;
 - a list or `nocopy` value as a read-only borrow when the task is surely
   awaited (the existing rule), whose elements are sendable.
 
@@ -433,7 +433,7 @@ Guaranteed in verified code, by B3 plus the summaries:
 - A change through a call (`helper(var xs)` in the body, a method on the
   object that owns the list, a closure) is caught by `restructures`.
 - For a list the checker cannot name uniquely, that is one reached through
-  an `rc` handle, a global or a pointer, aliases are unknown. While such a
+  a `shared` handle, a global or a pointer, aliases are unknown. While such a
   list is iterated or one of its elements is borrowed, the body may not
   restructure, or call anything that may restructure, a shared list of the
   same element type. The fix the diagnostic suggests is the manual's:
@@ -664,7 +664,7 @@ Stages, each of which ships on its own:
   about the rest: no stamps for dependencies, no progress measure, no
   fully-verified guarantee.
 - **Shared-or-mutable exclusivity.** Not needed for memory safety here (see
-  Rules) and incompatible with `rc`.
+  Rules) and incompatible with `shared`.
 - **Using proofs to drop runtime checks.** Out of scope by decision; the
   runtime is unchanged.
 - **A `checked` keyword on `func`.** Costs a keyword and a formatter and

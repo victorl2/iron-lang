@@ -1,4 +1,4 @@
-// Phase 34 LSP-03: `weak` visible only when followed by `rc` in
+// Phase 34 LSP-03: `weak` visible only when followed by `shared` in
 // type/initializer position; otherwise hidden.
 object Point { val x: Int val y: Int }
 func main() {

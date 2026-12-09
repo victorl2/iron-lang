@@ -1,4 +1,4 @@
--- A self-referential object goes through `rc T?`; a `T?` field of the
+-- A self-referential object goes through `shared T?`; a `T?` field of the
 -- object's own type is a circular by-value type (E0223) (#211).
 object Node {
     val value: Int

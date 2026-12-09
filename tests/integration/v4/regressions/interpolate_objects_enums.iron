@@ -1,4 +1,4 @@
--- Interpolation of objects (through readonly to_string), rc objects, enums
+-- Interpolation of objects (through readonly to_string), shared objects, enums
 -- (variant name, plain and with payloads) and nullable enums. Objects and
 -- enums used to reach the C as a pointer passed where a String was expected.
 object P {

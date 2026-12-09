@@ -1,7 +1,7 @@
--- section 8.3 extends-spec: drop-ordering probe for rc shared texture
+-- section 8.3 extends-spec: drop-ordering probe for shared shared texture
 -- @req: POL-06, POL-07, DROP-01
 -- @expected-pass-after: phase-26
--- extends-spec: 3 rc copies in nested scopes; destructor fires after last reference released
+-- extends-spec: 3 shared copies in nested scopes; destructor fires after last reference released
 -- (.expected reordered: the last strong ref `a` is released at MAIN SCOPE EXIT — after the final
 -- println — per scope-exit drop semantics; the old ordering assumed eager last-use release, which
 -- is not an Iron surface and contradicted the 3.3-rc sibling corpus)

@@ -1,7 +1,7 @@
 -- Pointers that are valid must never panic (manual 6.4): a pointer to a
 -- local of an enclosing block or frame read from an inner one, after
 -- unrelated calls and inner blocks come and go; interior pointers into
--- live heap, rc and arena values; arena values allocated before a save
+-- live heap, shared and arena values; arena values allocated before a save
 -- point that a restore keeps; the address of a global read in any frame;
 -- pointers kept in fields, lists and closures while their target lives.
 -- (#537, #539, #540, #432)
@@ -96,10 +96,10 @@ func main() {
     println("heap {hp} {read_through(hv)}")
     free h
 
-    -- rc: a field pointer while a handle lives
+    -- shared: a field pointer while a handle lives
     val r = R(shared P(13))
     val rp = &r.r.hp
-    println("rc {rp}")
+    println("shared {rp}")
 
     -- arena: values before a save point survive a restore
     val a = Arena(4096)

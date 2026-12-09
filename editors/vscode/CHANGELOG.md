@@ -15,10 +15,10 @@ refused).
 
 ### New in this release
 
-- Hover surfaces the new v4 memory-model regime (`val`/`var`, `heap`/`rc`/`weak rc`, `*T`/`*var T`, `readonly`, `nocopy`) on every binding.
-- Completion proposes the 10 new v4 keywords (`heap`, `rc`, `weak`, `unchecked`, `defer`, `drop`, `copy`, `nocopy`, `leak`, `in`) with context-aware visibility.
+- Hover surfaces the new v4 memory-model regime (`val`/`var`, `heap`/`shared`/`weak`, `*T`/`*var T`, `readonly`, `nocopy`) on every binding.
+- Completion proposes the 10 new v4 keywords (`heap`, `shared`, `weak`, `unchecked`, `defer`, `drop`, `copy`, `nocopy`, `leak`, `in`) with context-aware visibility.
 - `defer free <binding>` snippet auto-emitted when the cursor is at the end of a `heap` allocation.
-- 5 new quickfixes for v4 memory-model errors (add `val`, insert `defer free`, drop `var` modifier, use `weak rc`, remove `readonly` + extract helper).
+- 5 new quickfixes for v4 memory-model errors (add `val`, insert `defer free`, drop `var` modifier, use `weak`, remove `readonly` + extract helper).
 - TextMate grammar updated for every v4 surface construct.
 
 ### Compatibility
@@ -46,7 +46,7 @@ The full v4.0.0-alpha release notes are
   (Phase 21), `in arena { ... }` block (Phase 28). Triggers match
   Phase 34 LSP completion snippets for cross-surface consistency.
 - Compatible with the Iron v4 memory model: `val`/`var` discipline,
-  `heap`/`rc`/`weak rc` policies, `*T` / `*var T` / `*unchecked T`
+  `heap`/`shared`/`weak` policies, `*T` / `*var T` / `*unchecked T`
   pointers, `[T; <=N]` bounded vectors, `drop`/`copy`/`nocopy` resource
   types, `defer` statement, arena allocation.
 - Extension version bumped to `4.0.0-alpha` for v4 LSP compatibility.

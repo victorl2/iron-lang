@@ -199,24 +199,24 @@ exclusively targets checked-deref paths (`iron_check_pointer_gen` /
 
 ---
 
-## Section 7 — Phase 26 Forward Reference (`rc Box[T]`)
+## Section 7 — Phase 26 Forward Reference (`shared Box[T]`)
 
-**PHASE-26 HOOK** comments mark the integration points for rc Box[T] interaction:
+**PHASE-26 HOOK** comments mark the integration points for shared Box[T] interaction:
 - `src/analyzer/typecheck.c` — near regime-mismatch emission site (Plan 25-01)
 - `src/lir/emit_helpers.c` — near `emit_ensure_box` function (Plan 25-02)
 
-**Open question for Phase 26:** Is `rc Box[T]` a compile error?
+**Open question for Phase 26:** Is `shared Box[T]` a compile error?
 
 - `Box[T]` is `nocopy` (Phase 24 substrate) — copying a `Box[T]` binding emits E0286.
-- `rc T(...)` performs refcount copy semantics on `T`.
-- If `T = Box[S]`, the `rc` copy attempt must copy a nocopy type — interaction unclear.
+- `shared T(...)` performs refcount copy semantics on `T`.
+- If `T = Box[S]`, the `shared` copy attempt must copy a nocopy type — interaction unclear.
 
-Phase 26 (rc Policy, HIGH RISK) decides: either
-(a) `rc Box[T]` is a compile error citing "rc + nocopy incompatible" (simplest), or
-(b) `rc Box[T]` is allowed with a unique-ownership-in-rc contract (complex).
+Phase 26 (shared Policy, HIGH RISK) decides: either
+(a) `shared Box[T]` is a compile error citing "shared + nocopy incompatible" (simplest), or
+(b) `shared Box[T]` is allowed with a unique-ownership-in-shared contract (complex).
 
-Until Phase 26 resolves this, `rc Box[T]` source will trigger E0286
-(copy of nocopy type) at the `rc` allocation site. This is the conservative
+Until Phase 26 resolves this, `shared Box[T]` source will trigger E0286
+(copy of nocopy type) at the `shared` allocation site. This is the conservative
 behavior — the programmer gets an explicit error rather than silent misuse.
 
 ---

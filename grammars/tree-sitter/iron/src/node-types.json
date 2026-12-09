@@ -3402,10 +3402,6 @@
     "named": false
   },
   {
-    "type": "rc",
-    "named": false
-  },
-  {
     "type": "readonly",
     "named": false
   },

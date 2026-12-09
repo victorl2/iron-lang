@@ -1,4 +1,4 @@
 strong alive
-w1 upgrade ok: thing
-w2 upgrade ok: thing
+w1 shared() ok: thing
+w2 shared() ok: thing
 drop: thing

@@ -1,6 +1,6 @@
--- section 3.4 weak rc: demote creates weak rc
+-- section 3.4 weak: demote creates weak
 -- @req: POL-08
--- extends-spec: rc.demote() creates weak rc; weak ref count tracked independently of strong
+-- extends-spec: shared.demote() creates weak; weak ref count tracked independently of strong
 
 object Item {
     val label: String
@@ -18,10 +18,10 @@ func main() {
     -- both weak refs exist; strong still has refcount 1
     val check = w1.shared()
     if check != null {
-        println("w1 upgrade ok: {check.label}")
+        println("w1 shared() ok: {check.label}")
     }
     val check2 = w2.shared()
     if check2 != null {
-        println("w2 upgrade ok: {check2.label}")
+        println("w2 shared() ok: {check2.label}")
     }
 }

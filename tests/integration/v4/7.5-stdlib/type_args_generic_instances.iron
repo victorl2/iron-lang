@@ -1,6 +1,6 @@
 -- Generic instances are printed and parsed again: a Channel[T], Map[K, V],
--- [V] or Box[V] inside a generic body instantiated with a function, rc,
--- weak rc or pointer type must read back as a type argument (#506).
+-- [V] or Box[V] inside a generic body instantiated with a function, shared,
+-- weak or pointer type must read back as a type argument (#506).
 object Node {
     val id: Int
 }

@@ -1,6 +1,6 @@
--- section 4.9 weak rc policy: block lifecycle State 2
+-- section 4.9 weak policy: block lifecycle State 2
 -- @req: POL-08, POL-09
--- payload destroyed at strong=0 but header alive while weak>0; upgrade
+-- payload destroyed at strong=0 but header alive while weak>0; shared()
 -- after last strong dropped returns null T?; header freed when last
 -- weak drops at outer scope exit (RC-LAYOUT.md §8 state machine).
 

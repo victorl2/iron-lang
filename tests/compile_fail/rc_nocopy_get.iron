@@ -2,6 +2,6 @@ nocopy object Token { val n: Int }
 
 func main() {
     val tokens = [Token(19)]
-    val second = rc (tokens.get(0))
+    val second = shared (tokens.get(0))
     println("{tokens[0].n} {second.n}")
 }

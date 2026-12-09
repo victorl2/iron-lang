@@ -48,7 +48,7 @@ func reject_unreadable(wk: *Worker, connection: HttpConnection, error: Int) {
     }
 }
 
-pub func serve_one(app: rc App, wk: *Worker, connection: HttpConnection) -> Int {
+pub func serve_one(app: shared App, wk: *Worker, connection: HttpConnection) -> Int {
     val request = HttpConnection.read_request(connection, wk.max_header_bytes, wk.max_body_bytes, wk.request_timeout_ms)
     if request.error != 0 {
         -- A peer that went away between requests (EOF, reset, timeout)
@@ -83,7 +83,7 @@ pub func serve_one(app: rc App, wk: *Worker, connection: HttpConnection) -> Int 
 
 -- One serving thread: take a connection whose request has arrived, serve
 -- it, repeat, until the poller closes. Several of these share the poller.
-func serve_loop(app: rc App) -> Int {
+func serve_loop(app: shared App) -> Int {
     val cfg = app.cfg
     val wk = Worker(app.metrics_set.new_shard(), cfg.max_header_bytes, cfg.max_body_bytes,
         cfg.request_timeout_ms, cfg.log_requests)
@@ -108,7 +108,7 @@ func serve_loop(app: rc App) -> Int {
 
 -- Run `n` serving threads and wait for all of them (they end when the
 -- poller is closed). Returns the requests they served.
-pub func run_workers(app: rc App, n: Int) -> Int {
+pub func run_workers(app: shared App, n: Int) -> Int {
     if n <= 0 {
         return 0
     }
@@ -122,7 +122,7 @@ pub func run_workers(app: rc App, n: Int) -> Int {
 
 -- Open the database: wait for MySQL, apply migrations and load the stored
 -- exchange rates. Retries with backoff until it succeeds or shutdown.
-pub func init_database(app: rc App) -> Int {
+pub func init_database(app: shared App) -> Int {
     var delay = 250
     var attempt = 0
     while OS.shutdown_signal() == 0 {
@@ -148,7 +148,7 @@ pub func init_database(app: rc App) -> Int {
 }
 
 -- Keep the exchange rate table fresh in the background.
-pub func refresh_loop(app: rc App) -> Int {
+pub func refresh_loop(app: shared App) -> Int {
     while OS.shutdown_signal() == 0 {
         if refresh_due(app.rates) {
             refresh_rates(app.rates, app.metrics, app.db)

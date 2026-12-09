@@ -1,5 +1,5 @@
 -- @expected-error: E0325
--- A list reached through an `rc` handle is shared: another handle may
+-- A list reached through a `shared` handle is shared: another handle may
 -- reorder it.
 func start(i: Int) -> Task[Int] {
     val h = spawn("job") { return i * 10 }

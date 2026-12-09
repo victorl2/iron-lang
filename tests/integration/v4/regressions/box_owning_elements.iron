@@ -1,7 +1,7 @@
--- Box and RawPtr.of over closures, rc and weak rc handles, lists and
+-- Box and RawPtr.of over closures, shared and weak handles, lists and
 -- strings (#605): the helpers are named for any element type, Box(v) owns
--- its value (a String or rc handle from a binding is retained), and
--- Box[weak rc T] is not freed as Box[rc T].
+-- its value (a String or shared handle from a binding is retained), and
+-- Box[weak T] is not freed as Box[shared T].
 object Foo {
     val x: Int
     drop {

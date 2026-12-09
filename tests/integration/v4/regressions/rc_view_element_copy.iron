@@ -5,6 +5,6 @@ object Element {
 
 func main() {
     val items = [Element(2)]
-    val boxed = rc (items.view()[0])
+    val boxed = shared (items.view()[0])
     println("{items[0].n} {boxed.n}")
 }

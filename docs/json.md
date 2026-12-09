@@ -179,7 +179,7 @@ A `Json` holds one `JsonNode`:
 -- (declared in json.iron)
 -- enum JsonNode {
 --     Null, Bool(Bool), Int(Int), Float(Float), Str(String),
---     Arr(rc [Json]), Obj(rc JsonObject),
+--     Arr(shared [Json]), Obj(shared JsonObject),
 -- }
 func main() {
     val v = Json.parse("[1, 2.5, \"three\", null]").value
@@ -212,7 +212,7 @@ null
 - An object keeps its members in the order they were written or added.
   Parsed objects keep duplicate keys as written; lookups return the last
   one, as `JSON.parse` and Python's `json` do.
-- Arrays and objects live behind `rc`: copying a `Json` is cheap and the
+- Arrays and objects live behind `shared`: copying a `Json` is cheap and the
   copy refers to the same container, so a change made through one copy is
   visible through every other. `v.clone()` makes an independent deep copy.
 

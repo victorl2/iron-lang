@@ -1,4 +1,4 @@
--- A method called on an rc object read out of a field keeps the object
+-- A method called on a shared object read out of a field keeps the object
 -- alive while it runs: dropping the last handle from inside the method
 -- (here by replacing the field) freed the receiver and the rest of the
 -- method read freed memory. (#544)

@@ -1,6 +1,6 @@
--- section 4.9 weak rc policy: upgrade type inference returns T?
+-- section 4.9 weak policy: shared() type inference returns T?
 -- @req: POL-09
--- upgrade() on a weak rc yields a nullable strong handle; the `rc Foo?` annotation names that type
+-- shared() on a weak yields a nullable strong handle; the `shared Foo?` annotation names that type
 
 object Foo {
     val v: Int
@@ -10,5 +10,5 @@ func main() {
     val strong = shared Foo(7)
     val observer = strong.weak()
     val maybe_strong: shared Foo? = observer.shared()
-    println("upgrade typechecks as T?")
+    println("shared() typechecks as T?")
 }

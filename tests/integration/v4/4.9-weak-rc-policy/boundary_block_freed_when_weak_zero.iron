@@ -1,4 +1,4 @@
--- section 4.9 weak rc policy: block lifecycle State 3 (HEADER_FREED)
+-- section 4.9 weak policy: block lifecycle State 3 (HEADER_FREED)
 -- @req: POL-08, POL-09
 -- both strong and weak drop at end of scope; strong=0 destroys payload
 -- but defers free because weak>0; subsequent weak=0 frees the block

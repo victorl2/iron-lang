@@ -429,12 +429,12 @@ out-of-scope bug flagged: capital `is Null` still has a bad lowering
 **DONE — rc balance** (agent `a428a38add7e0d9e4`, files `hir_to_lir.c`,
 `emit_c.c` rc/closure arms, `iron_rc.c`, `iron_threads.c` + runtime.h shims):
 - Convention: **BORROW for call args, OWNED (+1) for producer expressions**
-  (fresh `rc T(...)`, call results, `downgrade()`/`upgrade()`, `weak rc null`);
+  (fresh `shared T(...)`, call results, `weak()`/`shared()`, `weak null`);
   only aliases retain. Call-site arg retain deleted (was pure leak — surface
-  can't even pass rc args yet, E0297/E0217).
+  can't even pass shared args yet, E0297/E0217).
 - M1 nullable-rc: conditional `if (v.has_value)` retain/release emission;
   NULLABLE(rc) registered for scope drops. M3: capturing-closure `env_drop`
-  registered + CALL arm passes `(&closure).env`. M4: mutable rc `var` release at
+  registered + CALL arm passes `(&closure).env`. M4: mutable shared `var` release at
   scope exit (LOAD from slot) + release-old on reassignment; fixed pre-existing
   RC(RC(T)) alloca double-wrap. STMT_EXPR releases discarded owned rc results.
 - `iron_rc.c`: debug leak detector under `IRON_DEBUG_ALLOCATOR` (atexit report
@@ -442,13 +442,13 @@ out-of-scope bug flagged: capital `is Null` still has a bad lowering
   (old arities preserved as shims).
 - **Honest results** (post-/tmp/sh-rename): 4.8/4.9 rc-policy **25/28** (was
   19/28); flips: `closure_captures_rc`, 4.9 `happy`, 4.10 `weak_upgrade_pair`.
-  The 3 residual failures all need `rc` in type annotations (E0297) which the
+  The 3 residual failures all need `shared` in type annotations (E0297) which the
   v4-fail corpus REQUIRES rejected — genuinely-future, re-mark in #9. Leak
   detector: 3 baseline leaks → 0; 11/11 buildable fixtures + probes clean;
   unit 206/206, no elision regressions.
 - Handoffs: (1) M5 glue in `emit_helpers.c` (synthesize `elem_drop` + call
   `_destroy_with`; RWLock is glue-only); (2) stale XFAIL prose + phase-37
-  markers on the now-passing rc fixtures; (3) rc-into-container-slot has no
+  markers on the now-passing shared fixtures; (3) shared-into-container-slot has no
   slot-release path (surface forbids it today; detector catches it).
 
 **Wave-2 delegation (in flight).** Decision made on named-args: the project
@@ -475,8 +475,8 @@ implement named args.**
   error preempts the expected OOM outcome) → **agent A** migrating to positional.
 - **5× 4.3-unchecked-ptr** overlap Box semantics (2 pure-Box rows:
   boundary_box_isnull, panic_box_unwrap_null) → **agent B**.
-- **3 rc-policy rows** (boundary_field_holds_rc, boundary_atomic_refcount,
-  upgrade_returns_nullable): E0297 `rc` in annotation — surface the v4-fail
+- **3 shared-policy rows** (boundary_field_holds_rc, boundary_atomic_refcount,
+  upgrade_returns_nullable): E0297 `shared` in annotation — surface the v4-fail
   corpus REQUIRES rejected → **re-mark in #9**.
 - **6 elision rows triaged — 5 are surface rejections, NOT optimizer bugs**
   (the old "13/13 elision pass" claim was vacuous under /tmp/sh):
@@ -550,11 +550,11 @@ re-mark + bump (#9) → benchmark re-measure → completion summary.
 **Score: 13/45 positives now PASS outright** (12 byte-MATCH + 8.3
 extends_drop_ordering after an explained .expected reorder to the implemented
 scope-exit drop rule); **28 carry precise phase-38 markers** naming their
-missing surface (rc/heap-in-annotation, explicit-self signatures, top-level
+missing surface (shared/heap-in-annotation, explicit-self signatures, top-level
 readonly (E0245 — whole 6-readonly dir authored against a defunct design),
 prefix `!`, List[T]/Map.new/Set.new, spawn-handle form, `leak` keyword,
 debug-allocator tooling, E0264 var-field-no-init, T? optional-payload
-lowering); `demote()`→`downgrade()` applied corpus-wide.
+lowering); `demote()`→`weak()` applied corpus-wide.
 **4 left honestly red on NEW real bugs:**
 1. heap value into plain `T` field: typecheck ACCEPTS, emits Iron_FatPtr into
    int64_t field — invalid C (3.6 rc_holds_heap, stack_holds_heap).
@@ -570,7 +570,7 @@ v4-fail negatives: copy_duplicate/drop_duplicate/drop_early_return now hit
 their exact intended E0285/E0284/E0288; arena_nontrivial_dtor emits W0605
 verbatim (needed the local FileHandle object removed — it E0201-clashed with
 the Phase-33 stdlib FileHandle and preempted the warning forever).
-**Docs/impl divergence adjudicated:** compiler + corpus say `downgrade()`;
+**Docs/impl divergence adjudicated:** compiler + corpus say `weak()`;
 migration guide said `demote()` → guide fixed (4 sites).
 
 ### Coordinator inline (post-wave-3)
@@ -767,8 +767,8 @@ threshold misses + 2 errors — numbers match the contended run (word_break
 
 Remaining detail for the not-yet-done items:
 - **rc balance:** pick one call convention; wire nullable-rc drops (fixes
-  `weak.upgrade()` leak); call the synthesized closure `env_drop`; release
-  mutable rc vars + old value on reassignment; element-drop hooks for
+  `weak.shared()` leak); call the synthesized closure `env_drop`; release
+  mutable shared vars + old value on reassignment; element-drop hooks for
   Channel/Mutex/RWLock. Add an rc-balance check to `iron_lir_verify` to lock it.
 - **arena:** map surface `Arena` → `Iron_Arena_RT *` (mirror the Mutex arm at
   `emit_helpers.c:202-205`), emit per-program glue like `emit_ensure_mutex`, pass

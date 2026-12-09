@@ -58,7 +58,7 @@
                 },
                 {
                     "name": "keyword.other.iron",
-                    "match": "\\b(comptime|extern|self|super|and|or|not|is|free|heap|leak|parallel|pool|private|rc|shared|weak|spawn|await|extends)\\b"
+                    "match": "\\b(comptime|extern|self|super|and|or|not|is|free|heap|leak|parallel|pool|private|shared|weak|spawn|await|extends)\\b"
                 },
                 {
                     "name": "keyword.iron",

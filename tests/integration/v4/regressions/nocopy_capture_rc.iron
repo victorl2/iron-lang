@@ -1,4 +1,4 @@
--- The rc form of a nocopy value is what a stored or returned closure, or a
+-- The shared form of a nocopy value is what a stored or returned closure, or a
 -- task that may outlive the block, captures (#512): each holds its own
 -- reference and the value is dropped once, by the last holder. A captured
 -- var shares its cell, and the runtime's shared handles keep working.

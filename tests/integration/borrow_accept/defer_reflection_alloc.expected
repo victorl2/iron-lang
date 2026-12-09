@@ -1,4 +1,4 @@
-rc left
+shared left
 heap 0
-rc right
+shared right
 heap 1

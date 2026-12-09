@@ -66,7 +66,6 @@ static const KeywordEntry kw_table[] = {
     { "private",    IRON_TOK_PRIVATE    },
     { "pub",        IRON_TOK_PUB        },
     { "pure",       IRON_TOK_PURE       },  /* Phase 84 MUTTIER-03 */
-    { "rc",         IRON_TOK_RC         },
     { "readonly",   IRON_TOK_READONLY   },  /* Phase 84 MUTTIER-02 */
     { "return",     IRON_TOK_RETURN     },
     { "self",       IRON_TOK_SELF       },
@@ -78,7 +77,7 @@ static const KeywordEntry kw_table[] = {
     { "unchecked",  IRON_TOK_UNCHECKED  },  /* Phase 16: v4 unchecked pointer regime keyword */
     { "val",        IRON_TOK_VAL        },
     { "var",        IRON_TOK_VAR        },
-    { "weak",       IRON_TOK_WEAK       },  /* Phase 16: v4 weak rc keyword */
+    { "weak",       IRON_TOK_WEAK       },  /* Phase 16: v4 weak keyword */
     { "while",      IRON_TOK_WHILE      },
 };
 
@@ -141,7 +140,6 @@ static const char *kw_kind_names[IRON_TOK_COUNT] = {
     [IRON_TOK_PUB]           = "IRON_TOK_PUB",
     [IRON_TOK_PURE]          = "IRON_TOK_PURE",
     [IRON_TOK_SHARED]        = "IRON_TOK_SHARED",
-    [IRON_TOK_RC]            = "IRON_TOK_RC",
     [IRON_TOK_READONLY]      = "IRON_TOK_READONLY",
     [IRON_TOK_STATIC]        = "IRON_TOK_STATIC",
     [IRON_TOK_RETURN]        = "IRON_TOK_RETURN",

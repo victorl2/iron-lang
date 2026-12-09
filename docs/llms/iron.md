@@ -628,7 +628,7 @@ connect failed: 1001 true
 ```
 
 Share a pool, not a connection, between tasks: `val db =
-Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns a `rc MysqlPool`
+Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns a `shared MysqlPool`
 that spawned tasks capture and call `db.exec(...)` on.
 
 ## Tests

@@ -1,6 +1,6 @@
--- section 8.3 rc shared resources: AssetManager + Sprite
+-- section 8.3 shared shared resources: AssetManager + Sprite
 -- @req: POL-06, POL-07
--- rc Texture shared across sprites; copies retain; drop fires once at the last release
+-- shared Texture shared across sprites; copies retain; drop fires once at the last release
 
 object Texture {
     val path: String

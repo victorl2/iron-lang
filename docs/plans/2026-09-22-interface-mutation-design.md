@@ -13,7 +13,7 @@ payloads); the generated dispatchers took `self` by value, so every write
 landed in a stack copy.
 
 The same receiver-copy bug existed for concrete receivers reached through a
-`var` parameter, a lambda capture, an rc/heap binding, or a field of `self`
+`var` parameter, a lambda capture, a shared/heap binding, or a field of `self`
 (`self.ball.move()` inside a method). Those are fixed on this branch too.
 
 ## Rule
@@ -34,7 +34,7 @@ type: mutating methods write through, no matter how the value arrived.
 3. **Receivers pass their storage, never a copy.** For a pointer-receiver
    callee the HIR->LIR lowering passes the binding's alloca (local var,
    honored var param, var capture); emit_c renders the address of that slot,
-   of a capture env pointer, of a module global, of an rc/heap pointee, or of
+   of a capture env pointer, of a module global, of a shared/heap pointee, or of
    a field chain rooted at any of those (`&(_v1->ball)`). Copy propagation and
    store-to-load forwarding treat the root slot of such a receiver as mutated
    by the call.
