@@ -15,7 +15,10 @@ with tempfile.TemporaryDirectory() as work:
     for flags, expected in [(["--debug"], helpers), (["--release"], {"write"})]:
         subprocess.run([ironc, "build", "--emit-c", *flags, source],
                        cwd=work, check=True)
-        emitted = (Path(work) / ".iron-build" / (source.stem + ".c")).read_text()
+        # The file is named after the binary, which has `.exe` on Windows.
+        [emitted_path] = (Path(work) / ".iron-build").glob(source.stem + "*.c")
+        emitted = emitted_path.read_text()
+        emitted_path.unlink()
         statements = "\n".join(line for line in emitted.splitlines() if line[:1].isspace())
         actual = helpers.intersection(call.findall(statements))
         if actual != expected:
