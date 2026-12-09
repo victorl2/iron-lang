@@ -9,7 +9,7 @@ object Counter {
 
 //iron:borrow
 func main() {
-    val c = rc Counter()
+    val c = shared Counter()
     val mine = c
     val t = spawn("worker") {
         c.n = c.n + 1

@@ -43,34 +43,34 @@ object Counter {
     }
 }
 
-var keep: [rc P] = []
+var keep: [shared P] = []
 var counter = Counter()
 
 -- A second handle keeps the object alive.
 func rc_shared() {
-    var a = rc P(3)
+    var a = shared P(3)
     val b = a
     val v = V(&a.hp)
-    a = rc P(4)
+    a = shared P(4)
     println("{v.p} {b.hp}")
 }
 
 -- So does a handle in a global list.
 func rc_kept() {
-    var a = rc P(3)
+    var a = shared P(3)
     keep.push(a)
     val v = V(&a.hp)
-    a = rc P(4)
+    a = shared P(4)
     println("{v.p}")
 }
 
 -- The pointer is taken again after the handle is replaced; a write of a
 -- field does not replace the object.
 func rc_retaken() {
-    var a = rc P(3)
+    var a = shared P(3)
     var v = V(&a.hp)
     println("{v.p} {a.get()}")
-    a = rc P(4)
+    a = shared P(4)
     v = V(&a.hp)
     a.hp = 9
     println("{v.p}")

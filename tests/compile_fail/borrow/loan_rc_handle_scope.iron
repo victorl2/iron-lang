@@ -14,15 +14,15 @@ object V {
 }
 
 object H {
-    var r: rc P
-    init(r: rc P) {
+    var r: shared P
+    init(r: shared P) {
         self.r = r
     }
 }
 
 //iron:borrow
 func make() -> V {
-    var h = H(rc P(3))
+    var h = H(shared P(3))
     return V(&h.r.hp)
 }
 

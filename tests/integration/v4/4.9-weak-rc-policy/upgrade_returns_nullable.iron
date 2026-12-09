@@ -7,8 +7,8 @@ object Foo {
 }
 
 func main() {
-    val strong = rc Foo(7)
-    val observer = strong.downgrade()
-    val maybe_strong: rc Foo? = observer.upgrade()
+    val strong = shared Foo(7)
+    val observer = strong.weak()
+    val maybe_strong: shared Foo? = observer.shared()
     println("upgrade typechecks as T?")
 }

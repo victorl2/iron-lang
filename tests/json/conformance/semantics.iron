@@ -325,14 +325,14 @@ func parsed_page_ownership(t: Tally) {
                 "\{\"same\":\"last\",\"x\":[8,9]}]"
     var keys: [String] = []
     var values: [Json] = []
-    var observer: weak rc JsonObject = weak rc null
+    var observer: weak JsonObject = weak null
     {
         val doc = parsed(input)
         val first = doc.at(0)
         val second = doc.at(1)
         match first.node {
             JsonNode.Obj(o) -> {
-                observer = o.downgrade()
+                observer = o.weak()
                 keys = o.keys.take()
                 values = o.values.take()
             }
@@ -342,7 +342,7 @@ func parsed_page_ownership(t: Tally) {
         ok(t, "reused object shape has independent fields", second.get("same").int_or(0) == 99 and
            doc.at(2).get("same").string_or("") == "long shared-looking string with independent ownership", "independent key and value lists")
     }
-    ok(t, "moved fields survive their paged object", observer.upgrade() == null and keys[0] == "same" and
+    ok(t, "moved fields survive their paged object", observer.shared() == null and keys[0] == "same" and
        values[0].string_or("") == "long shared-looking string with independent ownership", "weak expires while both lists live")
     values[1].push(Json.int(3))
     keys.push("extra")
@@ -488,7 +488,7 @@ func flat_record_arrays(t: Tally) {
     var empty = Json.null()
     var keys: [String] = []
     var pairs: [Json] = []
-    var observer: weak rc JsonObject = weak rc null
+    var observer: weak JsonObject = weak null
     {
         val changed = "\{\"id\":7,\"rows\":[\{\"v\":12345678901234,\"empty\":[\"late\"]},\{\"other\":0}],\"costs\":[]}"
         val root = parsed(prefix + changed + "," + group + "]")
@@ -505,7 +505,7 @@ func flat_record_arrays(t: Tally) {
             JsonNode.Obj(o) -> {
                 keys = o.keys.take()
                 pairs = o.values.take()
-                observer = o.downgrade()
+                observer = o.weak()
             }
             else -> {}
         }
@@ -523,7 +523,7 @@ func flat_record_arrays(t: Tally) {
     live.set("new", Json.int(5))
     ok(t, "flat row aliases and detached lists survive the outer tree", empty.at(0).int_or(0) == 8 and
        keys[0] == "v" and keys[1] == "v" and keys.len() == 3 and pairs[1].float_or(1.0).to_bits() == 0x8000000000000000 and
-       pairs[2].bool_or(false) and live.get("new").int_or(0) == 5 and observer.upgrade() == null,
+       pairs[2].bool_or(false) and live.get("new").int_or(0) == 5 and observer.shared() == null,
        "independent pages, weak expiration, inline storage ownership and growth")
     val malformed = Json.parse(prefix + "\{\"id\":9,\"rows\":[" + a + "," + b + ",],\"costs\":[]}]")
     ok(t, "flat record arrays reject the current trailing comma", malformed.error != 0 and malformed.offset > prefix.byte_len(),
@@ -706,7 +706,7 @@ func compiled_records(t: Tally) {
     val nested = records + changed_child + "," + row + "]}"
     var left = Json.null()
     var right = Json.null()
-    var replacement: weak rc JsonObject = weak rc null
+    var replacement: weak JsonObject = weak null
     {
         val document = parsed(nested)
         val rows = document.get("records")
@@ -716,7 +716,7 @@ func compiled_records(t: Tally) {
         val member = Json.obj()
         member.set("marker", Json.int(81))
         match member.node {
-            JsonNode.Obj(o) -> { replacement = o.downgrade() }
+            JsonNode.Obj(o) -> { replacement = o.weak() }
             else -> {}
         }
         match pair.node {
@@ -731,7 +731,7 @@ func compiled_records(t: Tally) {
            changed_value.at(0).get("extra").int_or(0) == 17 and rows.at(72).get("payload").get("xy").get("y").int_or(0) == 21,
            "an array in a previously numeric member, followed by the original shape")
     }
-    ok(t, "releasing an edited numeric pair releases the replacement", replacement.upgrade() == null,
+    ok(t, "releasing an edited numeric pair releases the replacement", replacement.shared() == null,
        "the pair inspects its current members before releasing their ownership")
     left.set("y", Json.int(47))
     right.set("marker", Json.bool(true))
@@ -1009,8 +1009,8 @@ func repeated_nested_objects(t: Tally) {
 
 func repeated_flat_records(t: Tally) {
     val name = "repeated field with independent ownership"
-    val shared = "long text with a newline\n, an escaped quote \" and Unicode ∫ ".repeat(18)
-    val prefix = "\{\"entry\":\{\"{name}\":" + Json.str(shared).to_string() + ",\"tail\":"
+    val shared_ = "long text with a newline\n, an escaped quote \" and Unicode ∫ ".repeat(18)
+    val prefix = "\{\"entry\":\{\"{name}\":" + Json.str(shared_).to_string() + ",\"tail\":"
     val first = prefix + "-0.0}}"
     val second = prefix + "19.5}}"
     var kept = Json.null()
@@ -1021,16 +1021,16 @@ func repeated_flat_records(t: Tally) {
         val b = doc.at(91).get("entry")
         kept = doc.at(92).get("entry")
         ok(t, "flat record compares its complete byte spelling", a.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and
-           b.get("tail").float_or(0.0) == 19.5 and kept.get(name).string_or("") == shared,
+           b.get("tail").float_or(0.0) == 19.5 and kept.get(name).string_or("") == shared_,
            "equal prefixes and lengths with different trailing values")
         a.set("tail", Json.int(7))
         a.set(name, Json.str("changed"))
         b.set("extra", Json.bool(true))
         ok(t, "flat record copies have independently mutable key and value lists", a.get("tail").int_or(0) == 7 and
            kept.get("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.get("extra").is_null() and
-           b.get(name).string_or("") == shared, "changing one occurrence preserves its siblings")
+           b.get(name).string_or("") == shared_, "changing one occurrence preserves its siblings")
     }
-    ok(t, "flat record outlives its source and sibling records", kept.get(name).string_or("") == shared and kept.len() == 2,
+    ok(t, "flat record outlives its source and sibling records", kept.get(name).string_or("") == shared_ and kept.len() == 2,
        "heap key and escaped heap value remain owned")
 }
 

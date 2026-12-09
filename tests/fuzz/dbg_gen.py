@@ -153,7 +153,7 @@ class T:
         if k == "opt":
             return self.args[0].src() + "?"
         if k == "rc":
-            return "rc " + self.args[0].src()
+            return "shared " + self.args[0].src()
         if k == "weak":
             return "weak rc " + self.args[0].src()
         return self.name     # enum, obj, iface, generic instance
@@ -1065,11 +1065,11 @@ class ValueProgram(Gen):
             n2, nw = self.fresh("r"), self.fresh("w")
             copies = r.randint(0, 2)
             weak = r.random() < 0.5
-            lines = ["val %s = rc %s" % (name, obj.src())]
+            lines = ["val %s = shared %s" % (name, obj.src())]
             for i in range(copies):
                 lines.append("val %s_%d = %s" % (n2, i, name))
             if weak:
-                lines.append("val %s = %s.downgrade()" % (nw, name))
+                lines.append("val %s = %s.weak()" % (nw, name))
 
             def ap(env, ctx, obj=obj, copies=copies, weak=weak, t=T("rc", t)):
                 box = RcBox(obj)

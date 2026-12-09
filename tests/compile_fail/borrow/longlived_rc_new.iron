@@ -13,7 +13,7 @@ object Ref {
 //iron:borrow
 func make() -> Int {
     val x = P(1)
-    val r = rc Ref(&x)
+    val r = shared Ref(&x)
     return r.p.hp
 }
 

@@ -5,11 +5,11 @@ object Ta {
 }
 
 func main() {
-    val a = rc Ta(5)
-    val w = a.downgrade()
+    val a = shared Ta(5)
+    val w = a.weak()
     for i in range(2) {
         {
-            val o = w.upgrade()
+            val o = w.shared()
             if o != null {
                 println("alive {o.v} {i}")
             } else {

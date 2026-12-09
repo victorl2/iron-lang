@@ -2,8 +2,8 @@
 // `rc` binding.
 object Point { val x: Int val y: Int }
 func main() {
-    val shared = rc Point(1, 2)
+    val shared_ = shared Point(1, 2)
     // COMPLETE@6:5
-    // EXPECT_SNIPPET: defer free ${1:shared}
+    // EXPECT_SNIPPET: defer free ${1:shared_}
 
 }

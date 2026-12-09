@@ -14,16 +14,16 @@ object V {
 }
 
 object H {
-    var r: rc P
-    init(r: rc P) {
+    var r: shared P
+    init(r: shared P) {
         self.r = r
     }
 }
 
 //iron:borrow
 func main() {
-    var h = H(rc P(4))
+    var h = H(shared P(4))
     val v = h.r.view()
-    h.r = rc P(5)
+    h.r = shared P(5)
     println("{v.p}")
 }

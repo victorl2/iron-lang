@@ -50,8 +50,8 @@ func bump(var x: Int, s: *var Sack) {
 }
 
 object Names {
-    val all: rc [String]
-    init(all: rc [String]) {
+    val all: shared [String]
+    init(all: shared [String]) {
         self.all = all
     }
     func add(name: String) {
@@ -61,7 +61,7 @@ object Names {
 
 -- A list the function made itself is nobody else's.
 func fresh() -> Int {
-    val mine: rc [Int] = rc [1]
+    val mine: shared [Int] = shared [1]
     mine.push(2)
     return mine.len()
 }
@@ -90,13 +90,13 @@ func main() {
     -- The callee changes another list of the object than the element's.
     bump(s.xs[0], &s)
     -- Two `rc` lists.
-    val r: rc [Int] = rc [1, 2, 3]
-    val other: rc [Int] = rc [4]
+    val r: shared [Int] = shared [1, 2, 3]
+    val other: shared [Int] = shared [4]
     for x in r {
         other.push(x)
     }
     -- A shared list of another element type, and a list the callee owns.
-    var names = Names(rc ["a"])
+    var names = Names(shared ["a"])
     for x in r {
         names.add("{x}")
         println("{fresh()}")

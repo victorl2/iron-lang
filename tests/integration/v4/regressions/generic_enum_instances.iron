@@ -78,7 +78,7 @@ func unwrap_or[T](o: Opt[T], d: T) -> T {
 }
 
 func main() {
-    val r: Res[Cell[Bool], rc Cell[Int]] = Res.Err(rc Cell(4))
+    val r: Res[Cell[Bool], shared Cell[Int]] = Res.Err(shared Cell(4))
     match r {
         Res.Ok(c) -> println("ok {c.v}")
         Res.Err(h) -> println("err {h.v}")

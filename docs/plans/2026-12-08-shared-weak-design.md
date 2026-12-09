@@ -1,6 +1,6 @@
 # `shared` and `weak`: new names for `rc` and `weak rc`
 
-Date: 2026-12-08. Status: proposed, not built.
+Date: 2026-12-08. Status: step 1 implemented. Both spellings compile without warnings. Steps 2 and 3 are pending.
 
 ## Why
 
@@ -28,7 +28,7 @@ generated C and the borrow checker's rules do not change.
 
 ## The new spelling
 
-| Today | New |
+| Compatibility spelling | Preferred spelling |
 |---|---|
 | `rc Player("Alice")` | `shared Player("Alice")` |
 | type `rc Player` | type `shared Player` |
@@ -67,7 +67,7 @@ without `.shared()` (`E0299`), and the borrow checker's rules for handles
 
 ## `shared` becomes a keyword
 
-`weak` is a keyword already. `shared` is not, and Iron code uses it as a
+Before step 1, `weak` was a keyword and `shared` was available as a
 name: 43 bindings and functions in this repository alone (`val shared`,
 `var shared`, `func shared`, fields named `shared`), one of them in the
 manual's own example for `rc` (`val shared: rc [Int] = rc [1, 2]`).
@@ -77,7 +77,7 @@ constructor (a contextual keyword) is not enough. `shared [1, 2]` would
 mean a shared list, and `shared[1]` an index into a variable named
 `shared`: the two would differ only by a space. So `shared` becomes a
 **reserved keyword**, like `rc` is today, and the migration renames
-bindings called `shared` (see below).
+bindings called `shared` to `shared_` (see below).
 
 `.weak()` and `.shared()` are method names that are also keywords. The
 parser must accept a keyword after `.` in a method call for these two; if
@@ -134,6 +134,6 @@ itself the first test of the command.
   left out of this proposal.
 - **The name `shared` and threads.** A `shared` object may be reached from
   a task, but writing through it from two threads is limited by the rules
-  of section 6.9.8. The manual's section 6.3 should say so, so that
-  `shared` is not read as "safe to share between threads".
+  of section 6.9.8. Section 6.3 now explains that shared ownership does not make
+  concurrent writes safe.
 - **The release numbers** for steps 2 and 3.

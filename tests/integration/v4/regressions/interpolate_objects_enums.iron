@@ -11,8 +11,8 @@ enum Color { RED = 0, GREEN = 1 }
 enum Shape { Circle(Int), Dot }
 func main() {
     val p = P(3)
-    val shared = rc P(9)
-    println("p = {p} shared = {shared}")
+    val shared_ = shared P(9)
+    println("p = {p} shared = {shared_}")
     var c: Color? = null
     println("c = {c}")
     c = Color.RED

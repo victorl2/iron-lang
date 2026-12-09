@@ -22,7 +22,7 @@ func main() {
         val c = Channel[Int](4)
         val rw = RWLock(3)
         val ta = Arena.threadsafe(65536)
-        val ro = rc P(5, "a shared string long enough for the heap")
+        val ro = shared P(5, "a shared string long enough for the heap")
         spawn("late") {
             val t = busy(1000000)
             {

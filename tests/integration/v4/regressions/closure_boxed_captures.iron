@@ -17,14 +17,14 @@ func make_counter() -> func() -> Int {
     }
 }
 func make_pair() -> [func() -> Int] {
-    var shared = 10
+    var shared_ = 10
     val inc = func() -> Int {
-        shared += 1
-        return shared
+        shared_ += 1
+        return shared_
     }
     val dbl = func() -> Int {
-        shared = shared * 2
-        return shared
+        shared_ = shared_ * 2
+        return shared_
     }
     return [inc, dbl]
 }

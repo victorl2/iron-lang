@@ -13,7 +13,7 @@ IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 SRC_ROOT="$(cd "$2" && pwd)"
 SRC="$SRC_ROOT/tests/integration/debug/values.iron"
 LINE=$(grep -n 'println(' "$SRC" | head -1 | cut -d: -f1)
-VARS="maybe nothing color rect empty ok err shared root child letters add"
+VARS="maybe nothing color rect empty ok err shared_ root child letters add"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"

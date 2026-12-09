@@ -17,11 +17,11 @@ object AtomicCell {
 }
 
 object AtomicInt {
-    val cell: rc AtomicCell
+    val cell: shared AtomicCell
 }
 
 object AtomicBool {
-    val cell: rc AtomicCell
+    val cell: shared AtomicCell
 }
 
 -- Native entry points (iron_threads.c). Not part of the public API.
@@ -35,7 +35,7 @@ func AtomicNative.swap(h: Int, v: Int) -> Int {}
 func AtomicNative.cas(h: Int, expected: Int, desired: Int) -> Bool {}
 
 func AtomicInt.new(v: Int) -> AtomicInt {
-    return AtomicInt(rc AtomicCell(AtomicNative.new(v)))
+    return AtomicInt(shared AtomicCell(AtomicNative.new(v)))
 }
 
 func AtomicBool.new(v: Bool) -> AtomicBool {
@@ -43,7 +43,7 @@ func AtomicBool.new(v: Bool) -> AtomicBool {
     if v {
         n = 1
     }
-    return AtomicBool(rc AtomicCell(AtomicNative.new(n)))
+    return AtomicBool(shared AtomicCell(AtomicNative.new(n)))
 }
 
 patch object AtomicInt {

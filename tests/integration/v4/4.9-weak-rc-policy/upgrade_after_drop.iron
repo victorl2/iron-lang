@@ -12,11 +12,11 @@ object Foo {
 }
 
 func main() {
-    var weak_holder: weak rc Foo = weak rc null
+    var weak_holder: weak Foo = weak null
     {
-        val strong = rc Foo(42)
-        weak_holder = strong.downgrade()
+        val strong = shared Foo(42)
+        weak_holder = strong.weak()
     }
     println("after inner scope")
-    val maybe = weak_holder.upgrade()
+    val maybe = weak_holder.shared()
 }

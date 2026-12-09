@@ -16,7 +16,7 @@ object Player {
 
 object Enemy {
     val id: Int
-    val player: weak rc Player
+    val player: weak Player
 }
 
 object ParticleArray {
@@ -49,19 +49,19 @@ object DrawCmd {
 
 object Game {
     var enemies: [Enemy]
-    var player: rc Player
+    var player: shared Player
     var input_state: InputState
     var ticks: Int
 
     init() {
         self.enemies = []
-        self.player = rc Player(100)
+        self.player = shared Player(100)
         self.input_state = InputState(false)
         self.ticks = 0
     }
 
     func spawn_enemy(id: Int) {
-        self.enemies.push(Enemy(id, self.player.downgrade()))
+        self.enemies.push(Enemy(id, self.player.weak()))
     }
 
     func tick(dt: Float) {
@@ -99,7 +99,7 @@ func main() {
         }
         frame_arena.reset()
     }
-    val target = game.enemies[0].player.upgrade()
+    val target = game.enemies[0].player.shared()
     if target != null {
         println("enemy 1 sees player hp {target.hp}")
     }

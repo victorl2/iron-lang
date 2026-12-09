@@ -11,7 +11,7 @@ object Inner {
 
 object Outer {
     val id: Int
-    val r: rc Inner
+    val r: shared Inner
     drop { println("drop outer {self.id}") }
 }
 
@@ -45,7 +45,7 @@ func make_var_tagged(id: Int) -> Tagged {
 }
 
 func main() {
-    val a = Outer(1, rc Inner(5))
+    val a = Outer(1, shared Inner(5))
     {
         val b = same(a)
         println("b {b.r.id}")

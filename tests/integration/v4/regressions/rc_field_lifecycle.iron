@@ -9,35 +9,35 @@ object Tex {
 }
 
 object Holder {
-    var tex: rc Tex
-    init(t: rc Tex) {
+    var tex: shared Tex
+    init(t: shared Tex) {
         self.tex = t
     }
 }
 
 object Pair {
-    val tex: rc Tex
+    val tex: shared Tex
 }
 
 func make() -> Pair {
-    val t = rc Tex("made")
+    val t = shared Tex("made")
     return Pair(t)
 }
 
-func name_of(t: rc Tex) -> String {
+func name_of(t: shared Tex) -> String {
     return t.name
 }
 
 func main() {
     val p = make()
     println("got {p.tex.name}")
-    println(name_of(rc Tex("temp")))
-    var h = Holder(rc Tex("first"))
-    h.tex = rc Tex("second")
-    val keep = rc Tex("kept")
+    println(name_of(shared Tex("temp")))
+    var h = Holder(shared Tex("first"))
+    h.tex = shared Tex("second")
+    val keep = shared Tex("kept")
     h.tex = keep
     if true {
-        val inner = Pair(rc Tex("inner"))
+        val inner = Pair(shared Tex("inner"))
         println("inner {inner.tex.name}")
     }
     println("end")

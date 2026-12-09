@@ -89,10 +89,10 @@ func main() {
     h.xs[2].bump(1)
     edit(&h.xs[0])
     show(h.xs)
-    var shared: rc [P, layout: soa] = rc [P(20), P(21)]
-    shared[0].bump(1)
-    shared[1].rename("rc-renamed-long-long-long-long-long")
-    println("{shared[0].x} {shared[1].s} {shared[1].total()}")
+    var shared_: shared [P, layout: soa] = shared [P(20), P(21)]
+    shared_[0].bump(1)
+    shared_[1].rename("rc-renamed-long-long-long-long-long")
+    println("{shared_[0].x} {shared_[1].s} {shared_[1].total()}")
     var nested: [[P, layout: soa]] = []
     nested.push(ps.copy())
     nested[0][2].bump(1000)

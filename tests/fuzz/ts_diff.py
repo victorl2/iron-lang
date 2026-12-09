@@ -63,7 +63,7 @@ KNOWN = [
 
 INSERTS = ['{', '}', '(', ')', '[', ']', ',', '.', ':', '->', '=', '+', '"', '\n', 'val ', 'var ',
            'func ', 'if ', 'else ', 'return ', 'for ', 'in ', 'match ', 'object ', 'enum ', 'heap ',
-           'rc ', 'defer ', '?', '!', '*', '&', '..', '@', '-- c\n', 'not ', 'and ', 'or ']
+           'shared ', 'defer ', '?', '!', '*', '&', '..', '@', '-- c\n', 'not ', 'and ', 'or ']
 
 TOKEN_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|--[^\n]*|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|->|\.\.|[=!<>]=|\S')
 

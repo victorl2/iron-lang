@@ -66,12 +66,12 @@ object Holder {
 
 object N {
     val name: String
-    var kids: [rc N]
-    var up: weak rc N
+    var kids: [shared N]
+    var up: weak N
     init(name: String) {
         self.name = name
         self.kids = []
-        self.up = weak rc null
+        self.up = weak null
     }
     drop {
         println("drop node {self.name}")

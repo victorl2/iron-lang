@@ -41,7 +41,7 @@ func plain_copy() {
 
 -- An rc object nobody can write is shared freely.
 func frozen_handle() {
-    val cfg = rc Config("a", 2)
+    val cfg = shared Config("a", 2)
     val t = spawn("reader") {
         return cfg.limit
     }
@@ -50,16 +50,16 @@ func frozen_handle() {
 
 -- The lock orders the writes of both threads.
 func locked_handle() {
-    val c = Mutex(rc Counter())
+    val c = Mutex(shared Counter())
     val t = spawn("worker") {
         val g = c.lock()
-        val cur: rc Counter = g.get()
+        val cur: shared Counter = g.get()
         cur.n = cur.n + 1
         return 0
     }
     {
         val g = c.lock()
-        val cur: rc Counter = g.get()
+        val cur: shared Counter = g.get()
         cur.n = cur.n + 1
     }
     await t
@@ -67,7 +67,7 @@ func locked_handle() {
 
 -- The task has the object to itself until it is awaited.
 func handle_used_after_await() {
-    val c = rc Counter()
+    val c = shared Counter()
     val t = spawn("worker") {
         c.n = 5
         return 0
@@ -141,14 +141,14 @@ func globals() {
 
 -- The handle is handed over: the sender keeps none.
 func send_handed_over() {
-    val ch = Channel[rc Job](2)
+    val ch = Channel[shared Job](2)
     val t = spawn("worker") {
-        val job: rc Job = ch.recv()
+        val job: shared Job = ch.recv()
         job.done = true
         return 0
     }
-    ch.send(rc Job())
-    val mine = rc Job()
+    ch.send(shared Job())
+    val mine = shared Job()
     ch.send(mine)
     await t
 }
@@ -163,7 +163,7 @@ func local_channel() {
 }
 
 func parallel_reads() {
-    val c = rc Counter()
+    val c = shared Counter()
     val sum = Mutex(0)
     for i in range(4) parallel {
         val g = sum.lock()
@@ -223,9 +223,9 @@ func calls_beside_a_writer() {
 -- A second binding given another handle is not the one the task has, and a
 -- second binding used once the task is over is no race.
 func other_bindings() {
-    val c = rc Counter()
+    val c = shared Counter()
     var d = c
-    d = rc Counter()
+    d = shared Counter()
     val e = c
     val t = spawn("worker") {
         c.n = 5

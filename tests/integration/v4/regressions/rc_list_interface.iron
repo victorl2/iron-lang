@@ -8,7 +8,7 @@ object Dot impl Shape {
     readonly func area() -> Int { return self.x }
 }
 func main() {
-    val xs: rc [Shape] = rc [Dot(1), Dot(2)]
+    val xs: shared [Shape] = shared [Dot(1), Dot(2)]
     xs.push(Dot(3))
     var t = 0
     for s in xs { t = t + s.area() }

@@ -13,12 +13,12 @@ object Foo {
 }
 
 func main() {
-    var observer: weak rc Foo = weak rc null
+    var observer: weak Foo = weak null
     {
-        val strong = rc Foo(123)
-        observer = strong.downgrade()
+        val strong = shared Foo(123)
+        observer = strong.weak()
         println("inner: strong alive")
     }
     println("outer: payload destroyed; header alive via weak")
-    val maybe = observer.upgrade()
+    val maybe = observer.shared()
 }

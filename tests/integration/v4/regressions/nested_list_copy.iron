@@ -14,10 +14,10 @@ object Tag {
 }
 object Item {
     val name: String
-    val tex: rc Tex
+    val tex: shared Tex
     var nums: [Int]
     val tag: Tag
-    init(name: String, tex: rc Tex, nums: [Int], tag: Tag) {
+    init(name: String, tex: shared Tex, nums: [Int], tag: Tag) {
         self.name = name
         self.tex = tex
         self.nums = nums.copy()
@@ -41,7 +41,7 @@ object Sq impl Shape {
 object Dot impl Shape {
     readonly func area() -> Int { return 0 }
 }
-func item(name: String, t: rc Tex, id: Int) -> Item {
+func item(name: String, t: shared Tex, id: Int) -> Item {
     return Item(name, t, [id, id * 10], Tag(id))
 }
 func grid_sum(g: [[Item]]) -> Int {
@@ -70,7 +70,7 @@ func scene() {
     println("copy area {total} rows {sc.len()} orig row0 {shapes[0].len()} copy row0 {sc[0].len()}")
 }
 func main() {
-    val t = rc Tex("shared")
+    val t = shared Tex("shared")
     println("-- build grid")
     var grid: [[Item]] = []
     grid.push([item("a", t, 1), item("b", t, 2)])

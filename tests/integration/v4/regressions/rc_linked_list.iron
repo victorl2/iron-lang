@@ -2,11 +2,11 @@
 -- object's own type is a circular by-value type (E0223) (#211).
 object Node {
     val value: Int
-    val next: rc Node?
+    val next: shared Node?
 }
 func main() {
-    val tail = rc Node(2, null)
-    val head = rc Node(1, tail)
+    val tail = shared Node(2, null)
+    val head = shared Node(1, tail)
     val nx = head.next
     if nx != null {
         println("{head.value} -> {nx.value}")

@@ -5,7 +5,7 @@ object P {
     init(x: Int) { self.x = x }
 }
 func main() {
-    val ps: rc [P] = rc [P(1)]
+    val ps: shared [P] = shared [P(1)]
     val p = &ps[0].x
     println("{p}")
 }

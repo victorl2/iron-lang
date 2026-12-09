@@ -8,8 +8,8 @@ object Big {
         println("drop {self.id}")
     }
 }
-func make() -> (rc Big, Int) {
-    val b = rc Big(1)
+func make() -> (shared Big, Int) {
+    val b = shared Big(1)
     return (b, 2)
 }
 func names() -> (String, Int) {
@@ -24,10 +24,10 @@ func main() {
     println("{s} {k}")
     t2()
 }
-func pair() -> (String, rc Big) {
+func pair() -> (String, shared Big) {
     var s = "abcdefghijklmnopqrstuvwxyz0123456789"
     s += "?"
-    return (s, rc Big(9))
+    return (s, shared Big(9))
 }
 func t2() {
     val (_, b) = pair()

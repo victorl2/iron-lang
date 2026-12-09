@@ -33,30 +33,30 @@ func id[T](v: T) -> T {
 }
 
 func main() {
-    val a = rc Node(1)
-    val chs = Channel[rc Node](2)
+    val a = shared Node(1)
+    val chs = Channel[shared Node](2)
     chs.send(a)
-    chs.send(rc Node(2))
-    val got: rc Node = chs.recv()
+    chs.send(shared Node(2))
+    val got: shared Node = chs.recv()
     println("rc {got.id}")
 
-    val weaks_ch = Channel[weak rc Node](1)
-    weaks_ch.send(a.downgrade())
-    val w: weak rc Node = weaks_ch.recv()
-    val up = w.upgrade()
+    val weaks_ch = Channel[weak Node](1)
+    weaks_ch.send(a.weak())
+    val w: weak Node = weaks_ch.recv()
+    val up = w.shared()
     if up != null {
         println("weak {up.id}")
     }
-    val maybe = Channel[rc Node?](1)
-    maybe.send(w.upgrade())
-    val m: rc Node? = maybe.recv()
+    val maybe = Channel[shared Node?](1)
+    maybe.send(w.shared())
+    val m: shared Node? = maybe.recv()
     println("nullable {m != null}")
 
-    var byName = Map[String, rc Node]()
+    var byName = Map[String, shared Node]()
     byName.put("a", a)
-    byName.put("b", rc Node(3))
-    var weaks = Map[String, weak rc Node]()
-    weaks.put("a", a.downgrade())
+    byName.put("b", shared Node(3))
+    var weaks = Map[String, weak Node]()
+    weaks.put("a", a.weak())
     println("maps {byName.get("b").id} {byName.len()} {weaks.len()}")
 
     var pts = Set[Pt]()
@@ -73,10 +73,10 @@ func main() {
     val np: ?*Pt = nul.recv()
     println("pointers {pp.x} {q.y} {np == null}")
 
-    val r = id[rc Node](a)
+    val r = id[shared Node](a)
     val bag = Bag(0)
-    val f = bag.first[rc Node](a, got)
-    val bw = Box[weak rc Node](a.downgrade())
-    val br = Box[rc Node](rc Node(4))
+    val f = bag.first[shared Node](a, got)
+    val bw = Box[weak Node](a.weak())
+    val br = Box[shared Node](shared Node(4))
     println("generic {r.id} {f.id} {bw.is_null()} {br.is_null()}")
 }

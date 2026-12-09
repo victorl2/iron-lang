@@ -1,5 +1,5 @@
 ```iron
-val shared: shared Point
+val shared_: shared Point
 ```
 
 policy: shared

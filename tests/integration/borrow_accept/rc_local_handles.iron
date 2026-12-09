@@ -19,28 +19,28 @@ object ViewPoint {
 }
 
 object Saved {
-    val handle: rc BoxedPoint
+    val handle: shared BoxedPoint
 }
 
-func keep(a: rc BoxedPoint) -> Saved {
+func keep(a: shared BoxedPoint) -> Saved {
     return Saved(a)
 }
 
 func stored() -> Int {
-    var a = rc BoxedPoint(Point(11))
+    var a = shared BoxedPoint(Point(11))
     var b = a
     val p = ViewPoint(&b.point)
     val saved = keep(b)
-    a = rc BoxedPoint(Point(22))
+    a = shared BoxedPoint(Point(22))
     b = a
     return saved.handle.point.x + p.p.x
 }
 
 func last_in_outer_scope() -> Int {
-    var outer = rc BoxedPoint(Point(1))
+    var outer = shared BoxedPoint(Point(1))
     var p = ViewPoint(&outer.point)
     {
-        val inner = rc BoxedPoint(Point(7))
+        val inner = shared BoxedPoint(Point(7))
         outer = inner
         p = ViewPoint(&inner.point)
     }
@@ -48,10 +48,10 @@ func last_in_outer_scope() -> Int {
 }
 
 func conditional(choose: Bool) -> Int {
-    var a = rc BoxedPoint(Point(3))
+    var a = shared BoxedPoint(Point(3))
     var b = a
     val p = ViewPoint(&b.point)
-    a = rc BoxedPoint(Point(4))
+    a = shared BoxedPoint(Point(4))
     if choose {
         b = a
     }
@@ -62,13 +62,13 @@ func conditional(choose: Bool) -> Int {
 }
 
 func task_after_reassignment() -> Int {
-    val worker = rc Point(1)
+    val worker = shared Point(1)
     var mine = worker
     val task = spawn("writer") {
         worker.x = 7
         return 0
     }
-    mine = rc Point(9)
+    mine = shared Point(9)
     val n = mine.x
     await task
     return n + worker.x
@@ -77,10 +77,10 @@ func task_after_reassignment() -> Int {
 -- The next allocation at this site is a different object. The outer
 -- handle still owns the first one when the second iteration ends.
 func two_iterations() -> Int {
-    var keep = rc BoxedPoint(Point(0))
+    var keep = shared BoxedPoint(Point(0))
     var view = ViewPoint(&keep.point)
     for i in range(2) {
-        val current = rc BoxedPoint(Point(i + 10))
+        val current = shared BoxedPoint(Point(i + 10))
         if i == 0 {
             keep = current
             view = ViewPoint(&current.point)
@@ -90,8 +90,8 @@ func two_iterations() -> Int {
 }
 
 func deferred_read() {
-    val worker = rc Point(0)
-    var mine = rc Point(2)
+    val worker = shared Point(0)
+    var mine = shared Point(2)
     mine = worker
     val task = spawn("writer") {
         worker.x = 8
@@ -102,8 +102,8 @@ func deferred_read() {
 }
 
 func disjoint_task_paths(write: Bool) -> Int {
-    val worker = rc Point(0)
-    var mine = rc Point(2)
+    val worker = shared Point(0)
+    var mine = shared Point(2)
     mine = worker
     val task = spawn("conditional") {
         if write {
@@ -120,8 +120,8 @@ func disjoint_task_paths(write: Bool) -> Int {
 }
 
 func conditional_method() -> Int {
-    val worker = rc Point(5)
-    var mine = rc Point(2)
+    val worker = shared Point(5)
+    var mine = shared Point(2)
     mine = worker
     val task = spawn("method") {
         worker.maybe_write(false)
@@ -134,10 +134,10 @@ func conditional_method() -> Int {
 
 func sibling_element() -> Int {
     val safe = Point(19)
-    var a = rc BoxedPoint(Point(1))
+    var a = shared BoxedPoint(Point(1))
     var b = a
     val views = [ViewPoint(&b.point), ViewPoint(&safe)]
-    a = rc BoxedPoint(Point(2))
+    a = shared BoxedPoint(Point(2))
     b = a
     return views[1].p.x
 }

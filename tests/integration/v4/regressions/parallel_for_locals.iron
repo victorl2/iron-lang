@@ -41,7 +41,7 @@ func main() {
 
     val total = Mutex(0)
     for i in range(3) parallel {
-        val rs = rc [0, 0, 0, 0]
+        val rs = shared [0, 0, 0, 0]
         for j in range(4) parallel {
             rs[j] = i * 10 + j
         }

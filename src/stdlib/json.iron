@@ -47,8 +47,8 @@ enum JsonNode {
     Int(Int),
     Float(Float),
     Str(String),
-    Arr(rc [Json]),
-    Obj(rc JsonObject),
+    Arr(shared [Json]),
+    Obj(shared JsonObject),
 }
 
 /// The type of a Json value, for comparisons and messages.
@@ -116,7 +116,7 @@ object JsonBuffer {
 /// in an object without a key, an unbalanced end, a second top-level value)
 /// is a programming error and panics.
 object JsonWriter {
-    val buf: rc JsonBuffer
+    val buf: shared JsonBuffer
 }
 
 -- Native entry points (iron_json.c). Not part of the public API.
@@ -124,7 +124,7 @@ object JsonWriter {
 // object layouts for a single parse. Its finalizer seals the last page.
 object JsonBuildContext { val reserved: Int }
 object JsonNative {}
-func JsonNative.builder(input: String, batch_containers: Bool) -> rc JsonBuildContext {}
+func JsonNative.builder(input: String, batch_containers: Bool) -> shared JsonBuildContext {}
 -- Takes the keys and values out of the four arguments, which are left
 -- empty, and returns them as the members of one object.
 //iron:summary k1>result, v1>result, k2>result, v2>result
@@ -133,30 +133,30 @@ func JsonNative.prepare_members(var keys: [String], var values: [Json]) {}
 -- Moves the last `count` entries of both lists into the object it returns:
 -- the lists get shorter, or are taken over whole.
 //iron:summary keys>result, values>result, restructures(keys), restructures(values)
-func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
+func JsonNative.take_object(var keys: [String], var values: [Json], count: Int, more: Bool) -> shared JsonObject {}
 func JsonNative.number_pair(k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
-func JsonNative.empty_array(storage: rc JsonBuildContext?) -> Json {}
-func JsonNative.object_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
-                               depth: Int, obj: rc JsonObject, var closed: Bool) -> Int {}
-func JsonNative.has_repeated_text(storage: rc JsonBuildContext?) -> Bool {}
-func JsonNative.repeated_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, depth: Int, var end: Int) -> Json {}
-func JsonNative.sample_object(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, end: Int, value: Json) {}
-func JsonNative.object_sequence(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, depth: Int,
+func JsonNative.empty_array(storage: shared JsonBuildContext?) -> Json {}
+func JsonNative.object_records(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
+                               depth: Int, obj: shared JsonObject, var closed: Bool) -> Int {}
+func JsonNative.has_repeated_text(storage: shared JsonBuildContext?) -> Bool {}
+func JsonNative.repeated_object(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, depth: Int, var end: Int) -> Json {}
+func JsonNative.sample_object(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, end: Int, value: Json) {}
+func JsonNative.object_sequence(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, depth: Int,
                                 var values: [Json], var closed: Bool) -> Int {}
-func JsonNative.array_records(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
+func JsonNative.array_records(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, next: Int,
                               depth: Int, var values: [Json], var closed: Bool) -> Int {}
-func JsonNative.context_shape(storage: rc JsonBuildContext?, base: Int, slot: Int) -> rc JsonObject? {}
-func JsonNative.start_shape(storage: rc JsonBuildContext?, slot: Int) -> rc JsonObject? {}
-func JsonNative.remember_shape(storage: rc JsonBuildContext?, slot: Int, value: Json) {}
-func JsonNative.shorter_shape(o: rc JsonObject, count: Int) {}
-func JsonNative.key_end(bytes: Bytes, position: Int, obj: rc JsonObject, field: Int) -> Int {}
+func JsonNative.context_shape(storage: shared JsonBuildContext?, base: Int, slot: Int) -> shared JsonObject? {}
+func JsonNative.start_shape(storage: shared JsonBuildContext?, slot: Int) -> shared JsonObject? {}
+func JsonNative.remember_shape(storage: shared JsonBuildContext?, slot: Int, value: Json) {}
+func JsonNative.shorter_shape(o: shared JsonObject, count: Int) {}
+func JsonNative.key_end(bytes: Bytes, position: Int, obj: shared JsonObject, field: Int) -> Int {}
 func JsonNative.push_digits(bytes: Bytes, start: Int, width: Int, stride: Int, count: Int, var result: [Json]) -> Bool {}
 func JsonNative.push_number(var result: [Json], kind: Int, bits: UInt64) {}
-func JsonNative.decimal_rows(storage: rc JsonBuildContext?, data: Bytes, start: Int, var out: [Json], var closed: Bool) -> Int {}
-func JsonNative.push_pair(storage: rc JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
-func JsonNative.reserve_numeric(storage: rc JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
-func JsonNative.pooled_pair(storage: rc JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
-func JsonNative.pooled_object(storage: rc JsonBuildContext?, var keys: [String], var values: [Json], count: Int, more: Bool) -> rc JsonObject {}
+func JsonNative.decimal_rows(storage: shared JsonBuildContext?, data: Bytes, start: Int, var out: [Json], var closed: Bool) -> Int {}
+func JsonNative.push_pair(storage: shared JsonBuildContext?, var result: [Json], k1: Int, a: UInt64, k2: Int, b: UInt64) {}
+func JsonNative.reserve_numeric(storage: shared JsonBuildContext?, bytes: Bytes, start: Int, var values: [Json]) {}
+func JsonNative.pooled_pair(storage: shared JsonBuildContext?, k1: Int, a: UInt64, k2: Int, b: UInt64) -> Json {}
+func JsonNative.pooled_object(storage: shared JsonBuildContext?, var keys: [String], var values: [Json], count: Int, more: Bool) -> shared JsonObject {}
 //iron:summary values>result, restructures(values)
 func JsonNative.own_array(var values: [Json]) -> Json {}
 //iron:summary keys>result, values>result, restructures(keys), restructures(values)
@@ -171,8 +171,8 @@ func JsonNative.scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {
 func JsonNative.error_text(code: Int) -> String {}
 func JsonNative.ascii_string(bytes: Bytes) -> String {}
 func JsonNative.copy_string(bytes: Bytes) -> String {}
-func JsonNative.read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: rc JsonBuildContext?) -> String {}
-func JsonNative.read_string_value(bytes: Bytes, var position: Int, var ok: Bool, storage: rc JsonBuildContext?) -> Json {}
+func JsonNative.read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> String {}
+func JsonNative.read_string_value(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> Json {}
 func JsonNative.decoded_string(bytes: Bytes, var ok: Bool) -> String {}
 func JsonNative.escape_scalar(data: Bytes, slash: Int, limit: Int, var next: Int) -> Int {}
 func JsonNative.hex_quad(data: Bytes, at: Int) -> Int {}
@@ -2036,7 +2036,7 @@ object JsonRowNumber {
 // Read directly into the eager DOM. Every successful value leaves pos at its
 // first unconsumed byte. The enclosing production consumes delimiters and space.
 object JsonTreeReader {
-    var storage: rc JsonBuildContext?
+    var storage: shared JsonBuildContext?
     // Carry the surrounding field through intervening arrays. It only selects
     // a possible layout; shaped() checks each key against the actual input.
     var enclosing_key: Int
@@ -2611,7 +2611,7 @@ object JsonTreeReader {
         return key
     }
 
-    func wide_members(text: String, bytes: Bytes, remaining: Int, obj: rc JsonObject) -> Json {
+    func wide_members(text: String, bytes: Bytes, remaining: Int, obj: shared JsonObject) -> Json {
         var record_misses = 0
         while true {
             val key_at = self.pos
@@ -2659,7 +2659,7 @@ object JsonTreeReader {
     // A matching earlier object supplies decoded keys and the destination
     // sizes. Its key list is copied into independent storage. Check every
     // spelling and delimiter before reusing a key.
-    func shaped(text: String, bytes: Bytes, remaining: Int, o: rc JsonObject, slot: Int) -> Json {
+    func shaped(text: String, bytes: Bytes, remaining: Int, o: shared JsonObject, slot: Int) -> Json {
         val count = o.keys.len()
         for i in range(count) {
             val key_at = self.pos
@@ -2934,12 +2934,12 @@ func Json.quote(s: String) -> String {
 
 /// A writer that produces compact JSON.
 func JsonWriter.compact() -> JsonWriter {
-    return JsonWriter(rc JsonBuffer(JsonNative.w_new(0)))
+    return JsonWriter(shared JsonBuffer(JsonNative.w_new(0)))
 }
 
 /// A writer that indents nested values by `indent` spaces (at most 16).
 func JsonWriter.pretty(indent: Int) -> JsonWriter {
-    return JsonWriter(rc JsonBuffer(JsonNative.w_new(indent)))
+    return JsonWriter(shared JsonBuffer(JsonNative.w_new(indent)))
 }
 
 -- ── Json methods ───────────────────────────────────────────────────────────
@@ -3936,41 +3936,41 @@ object JsonDocStorage {
 /// backing tape. A selected child remains valid after its parent goes out
 /// of scope. Materialize a mutable tree with value() when needed.
 object JsonDoc {
-    val storage: rc JsonDocStorage
+    val storage: shared JsonDocStorage
     val pos: Int
     val si: Int
     val fi: Int
 
     init(text: String) {
         val limits = Json.default_limits()
-        self.storage = rc JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        self.storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
         self.pos = 0
         self.si = 0
         self.fi = 0
     }
 
     init with_limits(text: String, limits: JsonLimits) {
-        self.storage = rc JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
+        self.storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
         self.pos = 0
         self.si = 0
         self.fi = 0
     }
 
     init vector(text: String) {
-        self.storage = rc JsonDocStorage(Json.scan_document(text, Json.default_limits()))
+        self.storage = shared JsonDocStorage(Json.scan_document(text, Json.default_limits()))
         self.pos = 0
         self.si = 0
         self.fi = 0
     }
 
     init vector_with_limits(text: String, limits: JsonLimits) {
-        self.storage = rc JsonDocStorage(Json.scan_document(text, limits))
+        self.storage = shared JsonDocStorage(Json.scan_document(text, limits))
         self.pos = 0
         self.si = 0
         self.fi = 0
     }
 
-    init at_position(storage: rc JsonDocStorage, pos: Int, si: Int, fi: Int) {
+    init at_position(storage: shared JsonDocStorage, pos: Int, si: Int, fi: Int) {
         self.storage = storage
         self.pos = pos
         self.si = si

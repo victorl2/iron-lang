@@ -23,5 +23,5 @@ object IronTaskTicket {
 }
 
 nocopy object IronTaskHandle {
-    val ticket: rc IronTaskTicket
+    val ticket: shared IronTaskTicket
 }

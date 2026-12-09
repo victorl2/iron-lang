@@ -335,7 +335,7 @@ void test_nullable_near_misses(void) {
 /* ── Changes made by a called function ───────────────────────────────────── */
 
 #define SACK                                                                 \
-    "var shared: [Int] = [1, 2]\n"                                           \
+    "var shared_: [Int] = [1, 2]\n"                                           \
     "object Sack {\n"                                                        \
     "    var xs: [Int]\n"                                                    \
     "    var ys: [Int]\n"                                                    \
@@ -373,7 +373,7 @@ void test_nullable_near_misses(void) {
     "}\n"                                                                    \
     "func pong(n: Int) {\n"                                                  \
     "    ping(n)\n"                                                          \
-    "    shared.push(n)\n"                                                   \
+    "    shared_.push(n)\n"                                                   \
     "}\n"
 #define SACK_LINES 40
 
@@ -456,11 +456,11 @@ void test_global_list_changed_by_functions_that_call_each_other(void) {
     expect_b3(
         SACK
         "func f() {\n"
-        "    for x in shared {\n"
+        "    for x in shared_ {\n"
         "        ping(x)\n"
         "    }\n"
         "}\n",
-        "cannot call `ping`, which changes list `shared`, while a `for` loop over it is running");
+        "cannot call `ping`, which changes list `shared_`, while a `for` loop over it is running");
 }
 
 void test_element_held_while_the_callee_grows_the_list(void) {
@@ -541,7 +541,7 @@ void test_call_near_misses(void) {
         "            s.wipe()\n"
         "        })\n"
         "    }\n"
-        "    for x in shared.copy() {\n"
+        "    for x in shared_.copy() {\n"
         "        ping(x)\n"
         "    }\n"
         "}\n");
@@ -561,12 +561,12 @@ void test_unused_callback_and_distinct_destructured_roots(void) {
         "    println(\"{xs.len()}\")\n"
         "}\n"
         "\n"
-        "func empty(r: rc [Int]) { r.clear() }\n"
+        "func empty(r: shared [Int]) { r.clear() }\n"
         "\n"
         "func f() {\n"
         "    unused_callback()\n"
-        "    val a: rc [Int] = rc [1]\n"
-        "    val b: rc [Int] = rc [2]\n"
+        "    val a: shared [Int] = shared [1]\n"
+        "    val b: shared [Int] = shared [2]\n"
         "    val (left, right) = (a, b)\n"
         "    for x in left {\n"
         "        empty(right)\n"

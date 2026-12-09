@@ -11,7 +11,7 @@ object Texture {
 }
 
 func main() {
-    val sprite = rc Texture("hero.png")
+    val sprite = shared Texture("hero.png")
     val also = sprite
     println("loaded: {sprite.path}")
 }

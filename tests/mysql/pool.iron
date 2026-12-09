@@ -38,14 +38,14 @@ func check(cond: Bool, what: String) {
     }
 }
 
-func worker(shared: rc MysqlPool, task: Int, rounds: Int) -> Int {
+func worker(shared_: shared MysqlPool, task: Int, rounds: Int) -> Int {
     var ok = 0
     var i = 0
     while i < rounds {
         val key = task * 100000 + i
-        val ins = shared.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(key), MysqlValue.Int(task)])
+        val ins = shared_.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(key), MysqlValue.Int(task)])
         if ins.ok() {
-            val sel = shared.exec("SELECT task FROM iron_pool WHERE k = ?", [MysqlValue.Int(key)])
+            val sel = shared_.exec("SELECT task FROM iron_pool WHERE k = ?", [MysqlValue.Int(key)])
             if sel.ok() and is_int(sel.int(0, 0), task) {
                 ok += 1
             }
@@ -55,10 +55,10 @@ func worker(shared: rc MysqlPool, task: Int, rounds: Int) -> Int {
     return ok
 }
 
-func reader(shared: rc MysqlPool, rounds: Int) -> Int {
+func reader(shared_: shared MysqlPool, rounds: Int) -> Int {
     var ok = 0
     for i in range(rounds) {
-        val res = shared.exec("SELECT ? + 1", [MysqlValue.Int(i)])
+        val res = shared_.exec("SELECT ? + 1", [MysqlValue.Int(i)])
         if res.ok() and is_int(res.int(0, 0), i + 1) {
             ok += 1
         }
@@ -67,19 +67,19 @@ func reader(shared: rc MysqlPool, rounds: Int) -> Int {
 }
 
 -- n tasks of `rounds` statements each, all awaited; the statements that worked.
-func readers(shared: rc MysqlPool, n: Int, rounds: Int) -> Int {
+func readers(shared_: shared MysqlPool, n: Int, rounds: Int) -> Int {
     if n == 0 {
         return 0
     }
     val first = spawn("reader") {
-        return reader(shared, rounds)
+        return reader(shared_, rounds)
     }
-    val rest = readers(shared, n - 1, rounds)
+    val rest = readers(shared_, n - 1, rounds)
     return (await first) + rest
 }
 
-func transfer(shared: rc MysqlPool, task: Int) -> Int {
-    var conn = shared.acquire()
+func transfer(shared_: shared MysqlPool, task: Int) -> Int {
+    var conn = shared_.acquire()
     if conn.error.failed() {
         return 0
     }
@@ -112,54 +112,54 @@ func main() {
 
     var opts = MysqlPoolOptions(2, 8)
     opts.acquire_timeout = 30000
-    val shared = Mysql.open_pool(base, opts)
-    check(shared.ok(), "open pool: {shared.error.message}")
-    if not shared.ok() {
+    val shared_ = Mysql.open_pool(base, opts)
+    check(shared_.ok(), "open pool: {shared_.error.message}")
+    if not shared_.ok() {
         return
     }
-    check(shared.size() == 2 and shared.idle() == 2 and shared.in_use() == 0, "min connections opened up front ({shared.size()})")
+    check(shared_.size() == 2 and shared_.idle() == 2 and shared_.in_use() == 0, "min connections opened up front ({shared_.size()})")
 
     -- 16 tasks, 8 connections.
-    val t1 = spawn("w1") { return worker(shared, 1, 150) }
-    val t2 = spawn("w2") { return worker(shared, 2, 150) }
-    val t3 = spawn("w3") { return worker(shared, 3, 150) }
-    val t4 = spawn("w4") { return worker(shared, 4, 150) }
-    val t5 = spawn("w5") { return worker(shared, 5, 150) }
-    val t6 = spawn("w6") { return worker(shared, 6, 150) }
-    val t7 = spawn("w7") { return worker(shared, 7, 150) }
-    val t8 = spawn("w8") { return worker(shared, 8, 150) }
-    val t9 = spawn("w9") { return worker(shared, 9, 150) }
-    val t10 = spawn("w10") { return worker(shared, 10, 150) }
-    val t11 = spawn("w11") { return worker(shared, 11, 150) }
-    val t12 = spawn("w12") { return worker(shared, 12, 150) }
-    val t13 = spawn("w13") { return worker(shared, 13, 150) }
-    val t14 = spawn("w14") { return worker(shared, 14, 150) }
-    val t15 = spawn("w15") { return worker(shared, 15, 150) }
-    val t16 = spawn("w16") { return worker(shared, 16, 150) }
+    val t1 = spawn("w1") { return worker(shared_, 1, 150) }
+    val t2 = spawn("w2") { return worker(shared_, 2, 150) }
+    val t3 = spawn("w3") { return worker(shared_, 3, 150) }
+    val t4 = spawn("w4") { return worker(shared_, 4, 150) }
+    val t5 = spawn("w5") { return worker(shared_, 5, 150) }
+    val t6 = spawn("w6") { return worker(shared_, 6, 150) }
+    val t7 = spawn("w7") { return worker(shared_, 7, 150) }
+    val t8 = spawn("w8") { return worker(shared_, 8, 150) }
+    val t9 = spawn("w9") { return worker(shared_, 9, 150) }
+    val t10 = spawn("w10") { return worker(shared_, 10, 150) }
+    val t11 = spawn("w11") { return worker(shared_, 11, 150) }
+    val t12 = spawn("w12") { return worker(shared_, 12, 150) }
+    val t13 = spawn("w13") { return worker(shared_, 13, 150) }
+    val t14 = spawn("w14") { return worker(shared_, 14, 150) }
+    val t15 = spawn("w15") { return worker(shared_, 15, 150) }
+    val t16 = spawn("w16") { return worker(shared_, 16, 150) }
     val done = (await t1) + (await t2) + (await t3) + (await t4) + (await t5) + (await t6) + (await t7) + (await t8) + (await t9) + (await t10) + (await t11) + (await t12) + (await t13) + (await t14) + (await t15) + (await t16)
     check(done == 16 * 150, "16 tasks x 150 insert+select on 8 connections ({done})")
-    val count = shared.query("SELECT COUNT(*) FROM iron_pool")
+    val count = shared_.query("SELECT COUNT(*) FROM iron_pool")
     check(is_int(count.int(0, 0), 2400), "2400 rows inserted")
-    check(shared.size() <= 8 and shared.in_use() == 0, "pool stayed within max ({shared.size()})")
+    check(shared_.size() <= 8 and shared_.in_use() == 0, "pool stayed within max ({shared_.size()})")
 
     -- Concurrent transactions keep the invariant.
-    val x1 = spawn("x1") { return transfer(shared, 1) }
-    val x2 = spawn("x2") { return transfer(shared, 2) }
-    val x3 = spawn("x3") { return transfer(shared, 3) }
-    val x4 = spawn("x4") { return transfer(shared, 4) }
+    val x1 = spawn("x1") { return transfer(shared_, 1) }
+    val x2 = spawn("x2") { return transfer(shared_, 2) }
+    val x3 = spawn("x3") { return transfer(shared_, 3) }
+    val x4 = spawn("x4") { return transfer(shared_, 4) }
     val committed = (await x1) + (await x2) + (await x3) + (await x4)
-    val sum = shared.query("SELECT SUM(balance), MAX(CASE WHEN id = 2 THEN balance END) FROM iron_acct")
+    val sum = shared_.query("SELECT SUM(balance), MAX(CASE WHEN id = 2 THEN balance END) FROM iron_acct")
     check(committed == 4 and is_int(sum.int(0, 0), 1000) and is_int(sum.int(0, 1), 4), "concurrent transactions ({committed} committed)")
 
     -- A connection released mid-transaction is rolled back.
     {
-        var conn = shared.acquire()
+        var conn = shared_.acquire()
         check(conn.ok(), "acquire")
         conn.begin()
         conn.exec("INSERT INTO iron_pool (k, task) VALUES (?, ?)", [MysqlValue.Int(-1), MysqlValue.Int(-1)])
         check(conn.in_transaction(), "in a transaction")
     }
-    val gone = shared.query("SELECT COUNT(*) FROM iron_pool WHERE k = -1")
+    val gone = shared_.query("SELECT COUNT(*) FROM iron_pool WHERE k = -1")
     check(is_int(gone.int(0, 0), 0), "uncommitted work rolled back on release")
 
     -- Acquire timeout.
@@ -279,11 +279,11 @@ func main() {
     check(ip.size() < 4, "idle connections trimmed ({ip.size()} left)")
 
     -- close.
-    shared.close()
-    check(shared.query("SELECT 1").error.code == 7010, "query after close is 7010")
-    val late = shared.acquire()
+    shared_.close()
+    check(shared_.query("SELECT 1").error.code == 7010, "query after close is 7010")
+    val late = shared_.acquire()
     check(late.error.code == 7010, "acquire after close is 7010")
-    check(shared.size() == 0, "closed pool has no connections")
+    check(shared_.size() == 0, "closed pool has no connections")
 
     -- Bad configuration fails at open.
     var bad = MysqlConfig(base.host, base.port, "nobody_xyz", "x", "")

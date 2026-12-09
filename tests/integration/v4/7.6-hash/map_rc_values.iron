@@ -9,10 +9,10 @@ object Node {
 }
 
 func main() {
-    var m = Map[String, rc Node]()
-    val a = rc Node(1)
+    var m = Map[String, shared Node]()
+    val a = shared Node(1)
     m.put("a", a)
-    m.put("b", rc Node(2))
+    m.put("b", shared Node(2))
     val back = m.get("a")
     println("{back.id} {m.get("b").id} {m.len()}")
     m.remove("b")

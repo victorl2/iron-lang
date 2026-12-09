@@ -738,18 +738,18 @@ func Mysql.parse_url(url: String) -> (MysqlConfig, MysqlError) {
     return MysqlNative.parse_url(url)
 }
 
-func Mysql.open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> rc MysqlPool {
+func Mysql.open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> shared MysqlPool {
     val h = MysqlNative.pool_open(config, options)
-    return rc MysqlPool(h, MysqlNative.pool_error(h))
+    return shared MysqlPool(h, MysqlNative.pool_error(h))
 }
 
-func Mysql.open_pool_url(url: String, options: MysqlPoolOptions) -> rc MysqlPool {
+func Mysql.open_pool_url(url: String, options: MysqlPoolOptions) -> shared MysqlPool {
     val (config, err) = MysqlNative.parse_url(url)
     if err.code != 0 {
-        return rc MysqlPool(0, err)
+        return shared MysqlPool(0, err)
     }
     val h = MysqlNative.pool_open(config, options)
-    return rc MysqlPool(h, MysqlNative.pool_error(h))
+    return shared MysqlPool(h, MysqlNative.pool_error(h))
 }
 
 -- Escape for a quoted literal assuming backslash escapes (the server

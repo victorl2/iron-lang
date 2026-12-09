@@ -14,7 +14,7 @@ object Item {
 }
 
 func main() {
-    val it = rc Item(7)
+    val it = shared Item(7)
     val xs = [10, 20, 30]
     val mid = xs[1]
     println("mid: {mid}")

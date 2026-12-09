@@ -24,8 +24,8 @@ object Holder {
 }
 
 object R {
-    var r: rc P
-    init(r: rc P) {
+    var r: shared P
+    init(r: shared P) {
         self.r = r
     }
 }
@@ -97,7 +97,7 @@ func main() {
     free h
 
     -- rc: a field pointer while a handle lives
-    val r = R(rc P(13))
+    val r = R(shared P(13))
     val rp = &r.r.hp
     println("rc {rp}")
 

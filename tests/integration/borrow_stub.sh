@@ -481,20 +481,20 @@ pub object Wrap {
     }
 }
 
-var registry: [rc Wrap] = []
+var registry: [shared Wrap] = []
 
 -- Keeps a second handle to what it is built from.
 pub object Leaky {
-    pub var r: rc Wrap
-    pub init(r: rc Wrap) {
+    pub var r: shared Wrap
+    pub init(r: shared Wrap) {
         self.r = r
         registry.push(r)
     }
 }
 
 pub object Sole {
-    pub var r: rc Wrap
-    pub init(r: rc Wrap) {
+    pub var r: shared Wrap
+    pub init(r: shared Wrap) {
         self.r = r
     }
 }

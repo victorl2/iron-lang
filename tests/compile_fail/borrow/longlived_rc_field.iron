@@ -15,12 +15,12 @@ object Hub {
 }
 
 //iron:borrow
-func attach(h: rc Hub) {
+func attach(h: shared Hub) {
     val x = P(1)
     h.p = &x
 }
 
 func main() {
-    val h = rc Hub()
+    val h = shared Hub()
     attach(h)
 }

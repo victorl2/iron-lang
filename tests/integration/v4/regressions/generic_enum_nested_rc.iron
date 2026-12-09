@@ -25,7 +25,7 @@ func tag[T](o: Opt[T]) -> String {
 
 func main() {
     {
-        val q = rc Item(1)
+        val q = shared Item(1)
         val o = Opt.Some(Opt.Some(q))
         println("{tag(o)}")
     }

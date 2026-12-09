@@ -141,9 +141,9 @@ def ts(t):
     if k in ('Int', 'String', 'Bool', 'Pt'):
         return k
     if k == 'RcPt':
-        return 'rc Pt'
+        return 'shared Pt'
     if k == 'RcCell':
-        return 'rc Cell[Int]'
+        return 'shared Cell[Int]'
     if k == 'List':
         return f'[{ts(t[1])}]'
     return f'{k}[' + ', '.join(ts(a) for a in t[1:]) + ']'

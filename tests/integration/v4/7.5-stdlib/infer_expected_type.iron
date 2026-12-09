@@ -113,11 +113,11 @@ func main() {
     println("calls {m2.len()} {s.size()} {pm.len()} {k} {total(Set())} {size_of(Stack())} {b.n} {intake.n} {r.m.len()} {mk().len()}")
 
     -- rc, T?, list elements
-    val shared: rc Map[String, Int] = rc Map()
-    shared.put("x", 1)
+    val shared_: shared Map[String, Int] = shared Map()
+    shared_.put("x", 1)
     val opt: Map[String, Int]? = Map()
     val sets: [Set[Int]] = [Set(), Set()]
-    println("wrapped {shared.len()} {opt != null} {len(sets)}")
+    println("wrapped {shared_.len()} {opt != null} {len(sets)}")
 
     -- explicit type arguments still apply
     val e: Channel[Int] = Channel[Int](1)

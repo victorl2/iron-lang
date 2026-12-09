@@ -26,8 +26,8 @@ object Container {
 func main() {
     -- two independent rc allocations; non-transitivity means each is
     -- governed by its own refcount, not by a containing scope's policy.
-    val outer = rc Container(7)
-    val inner = rc Inner(42)
+    val outer = shared Container(7)
+    val inner = shared Inner(42)
     println("inner value: {inner.value}")
     println("outer tag: {outer.tag}")
 }

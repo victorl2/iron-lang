@@ -39,11 +39,11 @@ func first(xs: [Int]) -> Int {
     return xs[0]
 }
 
-func shared(x: Int) -> rc Ref {
-    return rc Ref(x)
+func shared_(x: Int) -> shared Ref {
+    return shared Ref(x)
 }
 
-func ref_id(r: rc Ref) -> Int {
+func ref_id(r: shared Ref) -> Int {
     return r.id
 }
 
@@ -100,7 +100,7 @@ func main() {
     val xs = [1, 2, 3]
     println("{xs.map(text).map(text_size).sum()}")
     println("{xs.map(wrapped).map(first).sum()}")
-    println("{xs.map(shared).map(ref_id).sum()}")
+    println("{xs.map(shared_).map(ref_id).sum()}")
     println("{xs.map(maybe).map(or_zero).sum()}")
 
     // The stage that reads an owned value fuses with what follows it when

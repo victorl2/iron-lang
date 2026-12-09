@@ -7,13 +7,13 @@
 
 object Node {
     val id: Int
-    var children: [rc Node]
-    var parent: weak rc Node
+    var children: [shared Node]
+    var parent: weak Node
 
     init(id: Int) {
         self.id = id
         self.children = []
-        self.parent = weak rc null
+        self.parent = weak null
     }
 
     drop {
@@ -21,15 +21,15 @@ object Node {
     }
 }
 
-func add_child(parent: rc Node, child: rc Node) {
-    child.parent = parent.downgrade()
+func add_child(parent: shared Node, child: shared Node) {
+    child.parent = parent.weak()
     parent.children.push(child)
 }
 
 func main() {
-    val n1 = rc Node(1)
-    val n2 = rc Node(2)
-    val n3 = rc Node(3)
+    val n1 = shared Node(1)
+    val n2 = shared Node(2)
+    val n3 = shared Node(3)
 
     add_child(n1, n2)
     add_child(n2, n3)

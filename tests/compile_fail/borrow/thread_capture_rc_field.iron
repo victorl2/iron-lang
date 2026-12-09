@@ -7,7 +7,7 @@ object Counter {
 }
 
 object Holder {
-    val counter: rc Counter
+    val counter: shared Counter
 }
 
 func touch(h: Holder) {
@@ -16,7 +16,7 @@ func touch(h: Holder) {
 
 //iron:borrow
 func main() {
-    val h = Holder(rc Counter())
+    val h = Holder(shared Counter())
     spawn("worker") {
         touch(h)
         return 0

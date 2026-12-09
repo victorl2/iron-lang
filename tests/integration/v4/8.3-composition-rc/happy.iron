@@ -12,14 +12,14 @@ object Texture {
 
 object AssetManager {
     var paths: [String]
-    var textures: [rc Texture]
+    var textures: [shared Texture]
 
     init() {
         self.paths = []
         self.textures = []
     }
 
-    func load_texture(path: String) -> rc Texture {
+    func load_texture(path: String) -> shared Texture {
         var i = 0
         while i < self.paths.len() {
             if self.paths[i] == path {
@@ -27,7 +27,7 @@ object AssetManager {
             }
             i = i + 1
         }
-        val tex = rc Texture(path)
+        val tex = shared Texture(path)
         self.paths.push(path)
         self.textures.push(tex)
         println("loaded: {path}")
@@ -42,9 +42,9 @@ object Vec2 {
 
 object Sprite {
     var pos: Vec2
-    val texture: rc Texture
+    val texture: shared Texture
 
-    init(pos: Vec2, texture: rc Texture) {
+    init(pos: Vec2, texture: shared Texture) {
         self.pos = pos
         self.texture = texture
     }

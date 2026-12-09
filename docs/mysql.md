@@ -266,13 +266,13 @@ func main() {
 
 ## Connection pools
 
-A service that handles requests concurrently shares an `rc MysqlPool`. Any
+A service that handles requests concurrently shares a `shared MysqlPool`. Any
 number of tasks may use it at once; each borrows its own connection.
 
 ```iron
 import http
 
-func handle(db: rc MysqlPool, connection: HttpConnection) -> Int {
+func handle(db: shared MysqlPool, connection: HttpConnection) -> Int {
     val request = HttpConnection.read_request(connection, 65536, 1048576, 5000)
     var status = 404
     var body = "\{\"error\":\"not found\"\}"
@@ -324,7 +324,7 @@ transaction; it goes back to the pool when its binding goes out of scope,
 and a transaction still open then is rolled back.
 
 ```iron
-func move_stock(db: rc MysqlPool, item: Int) -> Bool {
+func move_stock(db: shared MysqlPool, item: Int) -> Bool {
     var conn = db.acquire()
     if conn.error.failed() {
         return false

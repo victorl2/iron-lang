@@ -22,7 +22,7 @@ func keep(p: *P) {
     saved = p
 }
 
-func attach(h: rc Hub, p: *P) {
+func attach(h: shared Hub, p: *P) {
     h.p = p
 }
 
@@ -51,10 +51,10 @@ func main() {
     saved = &origin
     all.push(&origin)
     keep(&origin)
-    val h = rc Hub()
+    val h = shared Hub()
     h.p = &origin
     attach(h, &origin)
-    val r = rc Ref(&origin)
+    val r = shared Ref(&origin)
     val g = &origin
     hooks.push(func() -> Int {
         return g.hp

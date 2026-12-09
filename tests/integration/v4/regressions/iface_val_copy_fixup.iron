@@ -13,7 +13,7 @@ object Inner {
 
 object Ta impl Shape {
     val id: Int
-    val r: rc Inner
+    val r: shared Inner
     readonly func area() -> Int {
         return self.id + self.r.id
     }
@@ -21,13 +21,13 @@ object Ta impl Shape {
 }
 
 func main() {
-    val a = Ta(1, rc Inner(7))
+    val a = Ta(1, shared Inner(7))
     {
         val t: Shape = a
         println("t {t.area()}")
     }
     println("a {a.area()}")
-    var s: Shape = Ta(2, rc Inner(8))
+    var s: Shape = Ta(2, shared Inner(8))
     s = a
     println("s {s.area()}")
 }

@@ -15,7 +15,7 @@ object Cell[T] {
 }
 object Hold {
     val c: Cell[Int]?
-    val r: rc Cell[String]
+    val r: shared Cell[String]
     val o: Opt[Map[String, Int]]
     val l: [Set[Int]]?
 }
@@ -28,9 +28,9 @@ func nc(b: Bool) -> Cell[Int]? {
     }
     return null
 }
-func rcn(b: Bool) -> rc Cell[Int]? {
+func rcn(b: Bool) -> shared Cell[Int]? {
     if b {
-        return rc Cell()
+        return shared Cell()
     }
     return null
 }
@@ -81,12 +81,12 @@ func main() {
     val (t3, t4) = tupe(false)
     println("{t2 != null} {t4 == null}")
     val g: Cell[Int]? = mk()
-    val g2: rc Cell[Int] = rc mk()
-    val g3: rc Cell[Int]? = rc Cell()
+    val g2: shared Cell[Int] = shared mk()
+    val g3: shared Cell[Int]? = shared Cell()
     var h: Cell[String]? = null
     h = Cell()
-    val h2 = Hold(Cell(), rc Cell(), Opt.Some(Map()), [Set()])
-    val h3 = Hold(null, rc mk(), Opt.None, null)
+    val h2 = Hold(Cell(), shared Cell(), Opt.Some(Map()), [Set()])
+    val h3 = Hold(null, shared mk(), Opt.None, null)
     println("{g != null} {g2.n} {g3 != null} {h != null} {takes(Cell())} {takes(mk())} {takes(null)} {h2.c != null} {h3.l == null}")
     val q: [Cell[Int]?] = [Cell(), null, mk()]
     val q2: [Opt[Set[Int]]] = [Opt.Some(Set()), Opt.None]

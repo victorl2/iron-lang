@@ -11,13 +11,13 @@ object Res {
     drop { println("drop {self.n}") }
 }
 object Holder {
-    val t: rc Tex
+    val t: shared Tex
 }
 func shared_handles() {
-    val t = rc Tex("shared")
+    val t = shared Tex("shared")
     val l = [t, t]
     println(l[0].name)
-    var more = [rc Tex("fresh")]
+    var more = [shared Tex("fresh")]
     more.push(t)
     val hs = [Holder(t)]
     println("{l.len()} {more.len()} {hs.len()}")
@@ -27,8 +27,8 @@ func stack_values() {
     println("{rs[1].n}")
 }
 func weak_list() {
-    val t = rc Tex("target")
-    val ws = [t.downgrade()]
+    val t = shared Tex("target")
+    val ws = [t.weak()]
     println("{ws.len()}")
 }
 func main() {

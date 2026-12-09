@@ -156,7 +156,7 @@ class Kind:
             self.t = '[Int]'
         elif name == 'Rc':
             self.init = (r.randint(0, 9), r.choice(['r', LONG]))
-            self.t = 'rc P'
+            self.t = 'shared P'
         elif name == 'Fn':
             self.init = r.randint(0, 20)
             self.t = 'func(Int) -> Int'

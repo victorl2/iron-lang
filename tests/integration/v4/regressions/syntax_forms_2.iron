@@ -19,9 +19,9 @@ func main() {
     println("{a}{b}{c}")
     val xs = [1, 2, 3,]
     println("{xs.len()} {twice(4)}")
-    val shared: [rc Node] = [rc Node(1)]
-    val weaks: [weak rc Node] = [shared[0].downgrade()]
-    println("{shared.len()} {weaks.len()}")
+    val shared_: [shared Node] = [shared Node(1)]
+    val weaks: [weak Node] = [shared_[0].weak()]
+    println("{shared_.len()} {weaks.len()}")
     val bag: [Int, unordered] = [3, 1]
     println("{bag.len()}")
     val m: Map[String, Int]? = null

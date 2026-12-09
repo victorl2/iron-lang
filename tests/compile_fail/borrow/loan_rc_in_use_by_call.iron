@@ -6,7 +6,7 @@ object Inner {
         self.n = n
     }
     func poke(h: *var Holder) {
-        h.r = rc Outer(Inner(9))
+        h.r = shared Outer(Inner(9))
         self.n += 1
         println("{self.n}")
     }
@@ -20,8 +20,8 @@ object Outer {
 }
 
 object Holder {
-    var r: rc Outer
-    init(r: rc Outer) {
+    var r: shared Outer
+    init(r: shared Outer) {
         self.r = r
     }
 }
@@ -32,6 +32,6 @@ func reach(p: *var Inner, h: *var Holder) {
 
 //iron:borrow
 func main() {
-    var h = Holder(rc Outer(Inner(1)))
+    var h = Holder(shared Outer(Inner(1)))
     reach(&h.r.inner, &h)
 }

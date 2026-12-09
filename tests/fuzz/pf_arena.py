@@ -75,7 +75,7 @@ object Res {
 }
 
 object Hold {
-    val r: rc Res
+    val r: shared Res
     val n: Int
 }
 

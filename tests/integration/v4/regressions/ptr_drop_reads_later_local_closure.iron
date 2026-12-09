@@ -16,8 +16,8 @@ object Slot {
     }
 }
 object Guard {
-    val s: rc Slot
-    init(s: rc Slot) {
+    val s: shared Slot
+    init(s: shared Slot) {
         self.s = s
     }
     drop {
@@ -28,7 +28,7 @@ object Guard {
     }
 }
 func main() {
-    val slot = rc Slot()
+    val slot = shared Slot()
     val g = Guard(slot)
     val f = func() -> Int {
         if g.s.c == null {

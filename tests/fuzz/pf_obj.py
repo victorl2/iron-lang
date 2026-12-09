@@ -373,7 +373,7 @@ class New(Init):
             else:
                 vals.append(a.ev(m, f))
         o = construct(m, self.t, vals)
-        if self.prefix == 'rc ':
+        if self.prefix == 'shared ':
             return RcH(RcBox(o))
         return o
 
@@ -573,7 +573,7 @@ class ObjGen(Gen):
         for t in [self.ta, self.tb, self.tp, self.th]:
             out.append(f'object {t.name}{" impl Shape" if t in (self.ta, self.tb) else ""} {{')
             for n, k in t.fields:
-                typ = {'id': 'Int', 'int': 'Int', 'leaf': 'Leaf', 'rc': 'rc Ta'}[k]
+                typ = {'id': 'Int', 'int': 'Int', 'leaf': 'Leaf', 'rc': 'shared Ta'}[k]
                 out.append(f'    {"var" if k == "int" else "val"} {n}: {typ}')
             if t.init:
                 ps = ', '.join(f'{n}: {"Leaf" if k == "leaf" else "Int"}' for n, k in t.fields)
@@ -625,7 +625,7 @@ class ObjGen(Gen):
                 mu = self.visible()[n][1]
                 out.append((bind_place(n, self.uid(n)), t, mu))
         for t in (self.ta, self.tb):
-            for n in self.names('rc ' + t.name):
+            for n in self.names('shared ' + t.name):
                 out.append((bind_place(n, self.uid(n)), t, True))
         if with_int:
             out = [p for p in out if p[1].has('int')]
@@ -644,7 +644,7 @@ class ObjGen(Gen):
             elif k == 'leaf':
                 args.append(('leaf', self.oid()))
             elif k == 'rc':
-                rs = self.names('rc Ta')
+                rs = self.names('shared Ta')
                 args.append(('rc', rs[0], self.uid(rs[0])) if rs else None)
         if any(a is None for a in args):
             return None
@@ -667,7 +667,7 @@ class ObjGen(Gen):
             hs = self.names('Holder')
             if hs and r.random() < 0.5:
                 return FieldGet(bind_place(hs[0], self.uid(hs[0])), 'r.v')
-            ls = [n for t in ('[Ta]', '[Tb]', '[rc Ta]') for n in self.names(t)]
+            ls = [n for t in ('[Ta]', '[Tb]', '[shared Ta]') for n in self.names(t)]
             if ls:
                 n = r.choice(ls)
                 return Builtin('len', [self.ref(n)], lambda x: len(x.items))
@@ -704,9 +704,9 @@ class ObjGen(Gen):
         w = [('onew', 6), ('ocopy', 2 if self.obj_places() else 0),
              ('oassign', 3 if any(self.names(t.name, True) for t in self.stack_types) else 0),
              ('omut', 5 if self.obj_places(mutable=True, with_int=True) else 0),
-             ('otemp', 2), ('olist', 2), ('olop', 6 if has('[Ta]', '[Tb]', '[rc Ta]', mut=True) else 0),
-             ('orc', 3), ('oweak', 2 if has('weak rc Ta') else 0),
-             ('oheap', 1), ('oholder', 1 if has('rc Ta') else 0),
+             ('otemp', 2), ('olist', 2), ('olop', 6 if has('[Ta]', '[Tb]', '[shared Ta]', mut=True) else 0),
+             ('orc', 3), ('oweak', 2 if has('weak Ta') else 0),
+             ('oheap', 1), ('oholder', 1 if has('shared Ta') else 0),
              ('inew', 3), ('iuse', 3 if has('Shape') else 0),
              ('iassign', 2 if has('Shape', mut=True) else 0),
              ('ilist', 1), ('ilop', 3 if has('[Shape]', mut=True) else 0)]
@@ -844,7 +844,7 @@ class ObjGen(Gen):
 
     def s_olist(self, ctx, depth):
         r = self.r
-        typ = r.choice(['[Ta]', '[Tb]', '[rc Ta]'])
+        typ = r.choice(['[Ta]', '[Tb]', '[shared Ta]'])
         srcs = self.names(typ)
         c = r.random()
         if srcs and c < 0.25:
@@ -863,22 +863,22 @@ class ObjGen(Gen):
 
     def s_olop(self, ctx, depth):
         r = self.r
-        cands = [(n, t) for t in ('[Ta]', '[Tb]', '[rc Ta]') for n in self.names(t, True)]
+        cands = [(n, t) for t in ('[Ta]', '[Tb]', '[shared Ta]') for n in self.names(t, True)]
         n, typ = r.choice(cands)
         u = self.uid(n)
         k = r.randint(0, 2)
-        isrc = typ == '[rc Ta]'
-        et = {'[Ta]': self.ta, '[Tb]': self.tb, '[rc Ta]': self.ta}[typ]
+        isrc = typ == '[shared Ta]'
+        et = {'[Ta]': self.ta, '[Tb]': self.tb, '[shared Ta]': self.ta}[typ]
         L = lambda m, f: f.look(u).v
         c = r.random()
 
         def elem_init():
             if isrc:
-                hs = self.names('rc Ta')
+                hs = self.names('shared Ta')
                 if hs and r.random() < 0.6:
                     h = r.choice(hs)
                     return Simple(h, lambda m, f, hu=self.uid(h): retain(f.look(hu).v))
-                return self.new_init(self.ta, ctx, 'rc ')
+                return self.new_init(self.ta, ctx, 'shared ')
             srcs = self.names(et.name)
             if srcs and r.random() < 0.4:
                 s = r.choice(srcs)
@@ -940,34 +940,34 @@ class ObjGen(Gen):
 
     def s_orc(self, ctx, depth):
         r = self.r
-        hs = self.names('rc Ta')
+        hs = self.names('shared Ta')
         c = r.random()
         if hs and c < 0.35:
             h = r.choice(hs)
             hu = self.uid(h)
             init = Simple(h, lambda m, f, hu=hu: retain(f.look(hu).v))
         else:
-            init = self.new_init(self.ta, ctx, 'rc ')
-        out = [self.decl('rc Ta', r.random() < 0.3, init)[2]]
+            init = self.new_init(self.ta, ctx, 'shared ')
+        out = [self.decl('shared Ta', r.random() < 0.3, init)[2]]
         if r.random() < 0.4:
             # a weak handle to it, declared in this scope or reassigned
             name, uid, d = out[0].name, out[0].uid, None
-            ws = self.names('weak rc Ta', True)
+            ws = self.names('weak Ta', True)
             if ws and r.random() < 0.6:
                 w = r.choice(ws)
                 out.append(OAssign(w, self.uid(w), Simple(f'{name}.downgrade()',
                                                          lambda m, f, uid=uid: WeakH(f.look(uid).v.box))))
             else:
-                out.append(self.decl('weak rc Ta', True, Simple(f'{name}.downgrade()',
+                out.append(self.decl('weak Ta', True, Simple(f'{name}.downgrade()',
                                                                lambda m, f, uid=uid: WeakH(f.look(uid).v.box)))[2])
         return out
 
     def s_oweak(self, ctx, depth):
         r = self.r
-        w = r.choice(self.names('weak rc Ta'))
+        w = r.choice(self.names('weak Ta'))
         wu = self.uid(w)
         self.push()
-        name, uid, d = self.decl('rc Ta?', False,
+        name, uid, d = self.decl('shared Ta?', False,
                                  Simple(f'{w}.upgrade()', lambda m, f: (
                                      retain(RcH(f.look(wu).v.box)) if f.look(wu).v.box and
                                      f.look(wu).v.box.alive else None)))
@@ -1018,9 +1018,9 @@ class ObjGen(Gen):
         outlives the rc it points to."""
         r = self.r
         out = []
-        if r.random() < 0.5 and not self.names('weak rc Ta'):
-            out.append(self.decl('weak rc Ta', True, Simple('weak rc null', lambda m, f: WeakH(None)),
-                                 ann='weak rc Ta')[2])
+        if r.random() < 0.5 and not self.names('weak Ta'):
+            out.append(self.decl('weak Ta', True, Simple('weak null', lambda m, f: WeakH(None)),
+                                 ann='weak Ta')[2])
         out.append(BareBlock(self.block(ctx, r.randint(2, 4), depth - 1)))
         return out
 

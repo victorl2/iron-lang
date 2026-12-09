@@ -59,7 +59,7 @@ func main() {
     println("side {side}")
 
     // A write through an rc handle, read by the next stage.
-    val cell = rc Cell(0)
+    val cell = shared Cell(0)
     val kept = xs.map(func(x: Int) -> Int {
         cell.n = cell.n * 10 + x
         return x

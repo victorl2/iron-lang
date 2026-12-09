@@ -765,7 +765,7 @@ DECLS = '''object Cell {
 
 object Hub {
 %SLOTS%
-    var keep: [rc Cell]
+    var keep: [shared Cell]
     var f: func() -> Int
     var g: func()
     init() {

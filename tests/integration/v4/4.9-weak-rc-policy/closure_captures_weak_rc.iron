@@ -9,10 +9,10 @@ object Counter {
 }
 
 func main() {
-    val strong = rc Counter(99)
-    val observer = strong.downgrade()
+    val strong = shared Counter(99)
+    val observer = strong.weak()
     val check = func() {
-        val maybe = observer.upgrade()
+        val maybe = observer.shared()
         println("observer alive check")
     }
     check()

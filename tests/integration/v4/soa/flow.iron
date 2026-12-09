@@ -34,8 +34,8 @@ func main() {
     println("{v[0].x}")
     var gp: [Boxed[Int], layout: soa] = [Boxed[Int](9)]
     println("{gp[0].value}")
-    var shared: rc [P, layout: soa] = rc [P(20), P(21)]
-    println("{shared[0].x}")
+    var shared_: shared [P, layout: soa] = shared [P(20), P(21)]
+    println("{shared_[0].x}")
     val ch = Channel[[P, layout: soa]](1)
     ch.send(ps.copy())
     val received = ch.recv()

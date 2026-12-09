@@ -12,7 +12,7 @@ func fn0(a1: Int) {
 }
 
 func tail(k: Int) {
-    val o = rc Obj("an object with a label long enough to live on the heap", k)
+    val o = shared Obj("an object with a label long enough to live on the heap", k)
     var seen = o.n + 1
     seen = seen * 2
     println("done {seen}")

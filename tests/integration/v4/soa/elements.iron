@@ -32,10 +32,10 @@ object Big {
     var col: Color
     var opt: String?
     var optn: Int?
-    var strong: rc Res
-    var back: weak rc Res
+    var strong: shared Res
+    var back: weak Res
     var one: One
-    init(n: Int, r: rc Res) {
+    init(n: Int, r: shared Res) {
         self.a = 1
         self.b = n
         self.c = n % 2 == 0
@@ -49,7 +49,7 @@ object Big {
         self.opt = null
         self.optn = n
         self.strong = r
-        self.back = r.downgrade()
+        self.back = r.weak()
         self.one = One(n)
     }
 }
@@ -65,7 +65,7 @@ func show(bs: [Big, layout: soa]) {
     }
 }
 func main() {
-    val r = rc Res(7)
+    val r = shared Res(7)
     var bs: [Big, layout: soa] = []
     for i in range(5) { bs.push(Big(i, r)) }
     bs[1].tok = Token.Text("text payload long long long long")
@@ -112,6 +112,6 @@ func main() {
         acc -= x.b
     }
     println("{acc} {huge.len()}")
-    val up = bs[0].back.upgrade()
+    val up = bs[0].back.shared()
     println("{up != null}")
 }

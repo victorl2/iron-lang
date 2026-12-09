@@ -12,9 +12,9 @@ object Entity {
 }
 
 func main() {
-    val strong = rc Entity(10, 20)
-    val weak_ref = strong.downgrade()
-    val handle = weak_ref.upgrade()
+    val strong = shared Entity(10, 20)
+    val weak_ref = strong.weak()
+    val handle = weak_ref.shared()
     if handle != null {
         println("x: {handle.x}, y: {handle.y}")
     }

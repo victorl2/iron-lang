@@ -12,7 +12,7 @@ failing.
 Iron is a general-purpose native programming language. It is statically typed
 and compiles to C, then to a native binary. It has no garbage collector, no
 exceptions, no operator overloading and no implicit numeric conversions.
-Values live on the stack by default; explicit `heap`, `rc` and arena
+Values live on the stack by default; explicit `heap`, `shared` and arena
 allocation cover the other cases.
 
 Contents:
@@ -170,8 +170,8 @@ elif      else      enum      extends   extern    false     for       free
 func      heap      if        impl      import    in        init      interface
 is        leak      match     mut       nocopy    not       null      object
 or        parallel  patch     pool      private   pub       pure      rc
-readonly  return    self      spawn     static    super     true      unchecked
-val       var       weak      while
+readonly  return    self      shared    spawn     static    super     true
+unchecked val       var       weak      while
 ```
 
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
@@ -497,7 +497,7 @@ true null false
 ```
 
 Nullable pointers are written `?*T` (section 6.4), and a nullable weak
-reference `weak rc T?` (section 6.3).
+reference `weak T?` (section 6.3).
 
 ### 2.3 Lists, fixed arrays and bounded vectors
 
@@ -521,7 +521,7 @@ error (`E0328`): write `xs.copy()` for an independent copy or `xs.take()`
 to move the contents out and leave `xs` empty. A list or a `nocopy` value passed to a
 function is lent for the duration of the call (6.7). Growing or shrinking a
 list and writing an element require a `var` binding (`E0235`).
-`rc [T]` is a shared list (section 6.3). The list methods are listed in
+`shared [T]` is a shared list (section 6.3). The list methods are listed in
 section 9.3.
 
 A fixed array and a bounded vector are values, like objects: their
@@ -725,7 +725,7 @@ use of the old view, including a path that returns or takes a fresh view
 before the next read. A copy of the old view still borrows its source if
 it is used later. A later use can occur on the next loop iteration or in
 a deferred statement when its block exits.
-A temporary and a list or String reached through a heap, rc or pointer
+A temporary and a list or String reached through a heap, shared or pointer
 handle cannot be borrowed.
 
 ### 2.4 Tuples
@@ -790,9 +790,9 @@ These types are part of the memory model and are described in section 6:
 | `*T`, `*var T` | a checked pointer to a `T` (writable through `*var T`) |
 | `?*T` | a nullable checked pointer |
 | `*unchecked T`, `*var unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
-| `rc T` | a strong reference-counted handle to a shared `T` |
-| `weak rc T`, `weak rc T?` | a weak handle that does not keep the `T` alive |
-| `rc [T]` | a shared, reference-counted list |
+| `shared T` | a strong reference-counted handle to a shared `T` |
+| `weak T`, `weak T?` | a weak handle that does not keep the `T` alive |
+| `shared [T]` | a shared, reference-counted list |
 | `Box[T]` | an owned heap cell that hands out unchecked pointers |
 
 `heap` is not a type: a `heap T(...)` expression produces a value of type
@@ -808,8 +808,8 @@ Functions, objects and enums may take type parameters in square brackets:
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
 `val r: Result[Int, String]`). A type argument written in an expression
-may be any type: a function type, a tuple, an `rc`, `weak rc` or pointer
-type (`id[func(Int) -> Int](twice)`, `Box[rc Node](n)`,
+may be any type: a function type, a tuple, a `shared`, `weak` or pointer
+type (`id[func(Int) -> Int](twice)`, `Box[shared Node](n)`,
 `Stack[(Int, String)]()`, `p.first[*Node](a, b)`). Generic code is
 instantiated per set of type arguments at compile time. A type parameter's
 constraint also provides its static functions, called on the parameter
@@ -872,7 +872,7 @@ type, the type the value is checked against. That is the annotation of a
 `val` or `var`, the target of an assignment, the parameter at a call
 (functions, methods, constructors), the return type of the enclosing
 function, the field in an object construction, or the element of a list
-or tuple whose type is known; an `rc` or `T?` expected type gives its
+or tuple whose type is known; a `shared` or `T?` expected type gives its
 inner type. This covers the library containers (`Channel`, `Mutex`,
 `RWLock`, `Box`, `Map`, `Set`), generic objects and generic functions
 whose type parameters appear in the return type. Written type arguments
@@ -905,9 +905,9 @@ func main() {
     var seen: Set[String] = Set()
     val st: Stack[Int] = Stack()
     val xs: [Int] = empty()
-    val shared: rc Map[String, Int] = rc Map()
+    val shared_: shared Map[String, Int] = shared Map()
     ch.send(len(xs) + len(st.items))
-    println("{ch.recv()} {seen.add("a")} {counts().len()} {size(Set())} {shared.len()}")
+    println("{ch.recv()} {seen.add("a")} {counts().len()} {size(Set())} {shared_.len()}")
 }
 ```
 
@@ -978,7 +978,7 @@ Binary operators are left associative. From lowest to highest precedence:
 | 9 | `<<` `>>` |
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
-| 12 | unary `-` `not` `~` `&` `heap` `rc` `weak rc` `comptime` `await` |
+| 12 | unary `-` `not` `~` `&` `heap` `shared` `weak` `comptime` `await` |
 | 13 | postfix `.name` `[i]` `[a..b]` `(args)` |
 
 `is` binds loosest of all: `not s is Circle` parses as `(not s) is Circle`
@@ -1022,8 +1022,8 @@ Inside a string literal, `{e}` evaluates `e` and inserts its text. Any
 value that has a text form may be interpolated: numbers, booleans,
 strings, enums (the variant name), objects with a
 `readonly func to_string() -> String` method (through that method, also
-behind `rc`), the nullable forms of all of these (`null` when there is no
-value; for an object `T?` or `rc T?`, `to_string()` runs only when there is
+behind `shared`), the nullable forms of all of these (`null` when there is no
+value; for an object `T?` or `shared T?`, `to_string()` runs only when there is
 a value), and the results of calls and field accesses. Interpolating a
 value with no text form, such as an object without `to_string()`, is an
 error (`E0334`). Floats print the shortest
@@ -1057,7 +1057,7 @@ array or string (a string index yields a one-character string), and
 string; `xs[a..]` runs to the end. On a list, `xs[a..b]` and `xs[a..]`
 return a new list of those elements.
 
-A pointer, `rc` handle, `heap` value or `Box` cell is accessed with the
+A pointer, `shared` handle, `heap` value or `Box` cell is accessed with the
 same `.` syntax as the value it refers to (auto-dereference); there is no
 prefix `*` operator.
 
@@ -1087,7 +1087,7 @@ function and every closure that captured it: mutations inside the lambda
 are visible outside, and the closure may outlive the function that
 declared the `var` (a counter closure keeps its count). A lambda may
 capture a list only when it is passed directly as a call argument
-(`E0328` otherwise); to share a list with a stored closure use `rc [T]`.
+(`E0328` otherwise); to share a list with a stored closure use `shared [T]`.
 A `nocopy` value follows the same borrow rule (6.7): a lambda may capture
 one only when it is passed directly as an argument to a callee that just
 calls it during the call; it then reads the caller's binding, and the
@@ -1147,9 +1147,9 @@ clicked 3
 
 ### 3.8 Allocation expressions
 
-`heap T(args)`, `heap(in: arena) T(args)`, `rc T(args)`, `rc [a, b]`,
-`weak rc null` and `x.downgrade()` create values with an explicit
-lifecycle; they are described in section 6. `heap` and `rc` may only
+`heap T(args)`, `heap(in: arena) T(args)`, `shared T(args)`, `shared [a, b]`,
+`weak null` and `x.weak()` create values with an explicit
+lifecycle; they are described in section 6. `heap` and `shared` may only
 appear in front of an allocation expression, not in a type annotation, a
 parameter or a binding keyword position (`E0273`, `E0297`); the reserved
 `pool` keyword is rejected with `E0298`. `heap` requires an object or
@@ -1250,7 +1250,7 @@ The initializer of a `val` or `var` may be a `spawn` expression (section
 
 `target = expr` stores into a `var` binding, a field of a `var` object or
 of a `var` parameter, an element `xs[i]` of a `var` list, or a field
-reached through a pointer, `rc` handle or `heap` binding. The compound
+reached through a pointer, `shared` handle or `heap` binding. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
 operands. Assignment to a `val` parameter is an error (`E0266`); declare
@@ -1305,7 +1305,7 @@ func main() {
 ### 4.6 `for`
 
 `for name in iterable { ... }` binds `name` to each element in turn. The
-iterable may be a list, fixed array, bounded vector or `rc [T]` (elements),
+iterable may be a list, fixed array, bounded vector or `shared [T]` (elements),
 a string (one-character strings), a `Set[T]` (items) or `range(n)` (the
 integers `0` to `n - 1`); a `Map[K, V]` is iterated with two names, `for
 (key, value) in m` (section 9.10). The loop variable is immutable inside
@@ -1321,7 +1321,7 @@ elements (`xs[i] = v`) and change other lists, but adding to the iterated
 list, removing from it or replacing it in the body is an error (`E0346`):
 collect the changes and apply them after the loop, loop over `xs.copy()`,
 or use a `while` loop over indices. Where the compiler cannot see the
-change (a function or closure the body calls, another `rc` handle, a list
+change (a function or closure the body calls, another `shared` handle, a list
 reached through a field), the list is pinned while the loop runs: growing
 it past its capacity, removing, inserting, popping or clearing elements,
 or freeing it aborts with `list changed while a pointer to one of its
@@ -1739,7 +1739,7 @@ spelling of `Name(args)`.
 `var` raises its alignment to a power of two from 1 through 4096.
 `//iron:align=cacheline` means 64 bytes, or 128 on Apple arm64. An alignment
 below the natural alignment is `E0368`. Stack values, fields, fixed arrays
-and list elements honor over-alignment. Allocations with `heap`, `rc`,
+and list elements honor over-alignment. Allocations with `heap`, `shared`,
 and `heap(in: arena)` preserve the alignment of the value. Arena capacity
 includes the padding needed to reach each aligned address. Interface, closure
 and spawned-task storage still diagnose unsupported alignments with `E0368`.
@@ -2280,7 +2280,7 @@ whether or not either is `pub` (`E0201`).
 
 Iron has no garbage collector. Every value has one of five lifecycles,
 chosen at the point where the value is created: stack (the default),
-`heap`, `rc`, `weak rc`, and arena. Pointers (`*T`) and `Box[T]` refer to
+`heap`, `shared`, `weak`, and arena. Pointers (`*T`) and `Box[T]` refer to
 values without owning them. The compiler and runtime check the common
 mistakes: freeing a non-heap value, forgetting to free, escaping a heap
 value, dereferencing a stale checked pointer.
@@ -2337,8 +2337,8 @@ scheduled with `defer free x`, or declare that it is never released with
 neither freed nor leaked warns (`W0606`) and the memory and the `drop`
 block are lost. A heap value cannot leave the function that allocated it:
 returning it or storing it where it outlives the scope is an error
-(`E0207`); to share ownership use `rc`. `free` and `leak` apply only to
-heap bindings (`E0212`, `E0213`, `E0274`, `E0275`), and an `rc` handle
+(`E0207`); to share ownership use `shared`. `free` and `leak` apply only to
+heap bindings (`E0212`, `E0213`, `E0274`, `E0275`), and a `shared` handle
 cannot be leaked (`E0214`). Freeing runs `drop`. Using a value after it was
 freed, including a second `free`, is caught at run time by a generation
 check and aborts the program with a "stale pointer dereference" message.
@@ -2390,31 +2390,39 @@ func main() {
 Inside `in arena { ... }` (section 6.6) `heap` allocates from the arena
 instead and needs no `free`.
 
-### 6.3 `rc` and `weak rc`
+### 6.3 `shared` and `weak`
 
-`rc T(args)` allocates a shared, reference-counted object and yields a
-handle of type `rc T`. Copying the handle (assignment, passing, storing in
+`shared T(args)` allocates a shared, reference-counted object and yields a
+handle of type `shared T`. Copying the handle (assignment, passing, storing in
 a field or list, capturing in a closure) increments the count; destroying a
 copy decrements it, and when the last handle goes away the object's `drop`
 runs and the memory is released. All handles see the same object, and a
 field may be written, or a method that changes the object called, through
 any handle, including a `val` one. Handles
-are not nullable (`?rc T` is rejected, `E0297`) and cannot be `leak`ed
-(`E0214`). The type `rc T` may be used for fields, parameters and results.
+are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
+(`E0214`). The type `shared T` may be used for fields, parameters and results.
 
-An `rc` allocation copies an object read from an existing binding, field
+A `shared` allocation copies an object read from an existing binding, field
 or list element. To share a `nocopy` object, construct it directly in the
-allocation with `rc T(args)`. Copying an existing one is `E0286`.
+allocation with `shared T(args)`. Copying an existing one is `E0286`.
 
-`weak rc T` is a handle that does not keep the object alive. It is obtained
-with `handle.downgrade()` on an `rc` value or written as the constant
-`weak rc null`, and turned back into a usable handle with `w.upgrade()`,
-which yields a nullable strong handle, written `rc T?`, that is `null` when
+`weak T` is a handle that does not keep the object alive. It is obtained
+with `handle.weak()` on a `shared` value or written as the constant
+`weak null`, and turned back into a usable handle with `w.shared()`,
+which yields a nullable strong handle, written `shared T?`, that is `null` when
 the object has already been destroyed. A weak handle cannot be
 dereferenced directly (`E0299`). Weak handles break reference cycles, for
 example a child that points back to its parent.
 
-`rc [a, b, c]` is a shared list: every copy of the handle reaches the same
+`shared` describes ownership. It does not make concurrent writes safe.
+When tasks can write the same object, guard access as described in section
+6.9.8.
+
+The older spellings `rc T`, `weak rc T`, `weak rc null`, `.downgrade()`
+and `.upgrade()` still compile without warnings. Run
+`iron fmt --migrate-shared <file|dir>` to update existing sources.
+
+`shared [a, b, c]` is a shared list: every copy of the handle reaches the same
 list, it can be grown and indexed through any copy, and it is freed with the
 last copy. It is the way to share a list with a closure or between fields.
 
@@ -2428,45 +2436,45 @@ object Player {
 
 object Owner {
     val name: String
-    var pet: weak rc Pet
+    var pet: weak Pet
     init(name: String) {
         self.name = name
-        self.pet = weak rc null
+        self.pet = weak null
     }
 }
 
 object Pet {
-    val owner: rc Owner
+    val owner: shared Owner
     val nick: String
 }
 
 func make_counter() -> func() -> Int {
-    val seen: rc [Int] = rc [1, 2, 3]
+    val seen: shared [Int] = shared [1, 2, 3]
     return func() -> Int { return len(seen) }
 }
 
 func main() {
-    val strong = rc Player("Alice")
-    val weak_ref = strong.downgrade()
+    val strong = shared Player("Alice")
+    val weak_ref = strong.weak()
     {
         val another = strong
-        val maybe = weak_ref.upgrade()
+        val maybe = weak_ref.shared()
         if maybe != null {
             println("alive: {maybe.name}")
         }
     }
-    val owner = rc Owner("Ann")
-    val pet = rc Pet(owner, "Rex")
-    owner.pet = pet.downgrade()
-    val link: weak rc Pet = owner.pet
-    val back = link.upgrade()
+    val owner = shared Owner("Ann")
+    val pet = shared Pet(owner, "Rex")
+    owner.pet = pet.weak()
+    val link: weak Pet = owner.pet
+    val back = link.shared()
     if back != null {
         println("{back.owner.name} owns {back.nick}")
     }
-    val shared: rc [Int] = rc [1, 2]
-    val alias = shared
+    val shared_: shared [Int] = shared [1, 2]
+    val alias = shared_
     alias.push(3)
-    println("{shared.len()} {shared[2]} {make_counter()()}")
+    println("{shared_.len()} {shared_[2]} {make_counter()()}")
 }
 ```
 
@@ -2516,7 +2524,7 @@ kind of storage:
 | a global | always | |
 | a `heap` value or a field of one | the value has not been freed | `stale pointer dereference` |
 | an arena value or a field of one | the arena was not reset, restored to a save point taken before the value, or destroyed (section 6.6) | `stale pointer dereference (arena)` |
-| a field of an `rc` object | some strong handle to the object exists | `stale pointer dereference` |
+| a field of a `shared` object | some strong handle to the object exists | `stale pointer dereference` |
 | a field of `self` in a method | the receiver is valid (the rules above, for the value the method was called on) | as for the receiver |
 | a list element (only as a call argument, below) | the call has not returned | `stale pointer dereference` |
 | through another pointer (`&p.field`) | `p`'s storage is valid | as for `p` |
@@ -2566,7 +2574,7 @@ aborts with `list changed while a pointer to one of its elements is in
 use`. A `for` loop over a list pins it in the same way (section 4.6). A method called on a list element (`xs[i].m()`) pins the list in
 the same way when it might change a list.
 
-**Receivers.** A method called on an `rc` object read out of a field,
+**Receivers.** A method called on a `shared` object read out of a field,
 a list or a global keeps the object alive until the method returns, even
 if the method drops the last other handle.
 
@@ -2574,12 +2582,12 @@ if the method drops the last other handle.
 `E0295`); `&` cannot be applied to a temporary or to a place inside one,
 such as `&make().field` (`E0270`); a pointer to a local cannot be returned
 directly (`E0271`; returning the address of a global or of a place reached
-through a pointer is fine); `&` on an `rc` handle is rejected (`E0296`;
+through a pointer is fine); `&` on a `shared` handle is rejected (`E0296`;
 `&r.field` is allowed and checked as above); and `&list[i]` is restricted
 as described above (`E0330`). A checked pointer that is not `?*T` is never
 null: comparing it with `null` is a constant (`W0616`).
 
-**Limits.** A program can have 2^30 heap values, `rc` objects with a
+**Limits.** A program can have 2^30 heap values, `shared` objects with a
 pointer into them and arena segments alive at once, 4095 running threads
 that have taken the address of a local, and scopes with addressed locals
 nested 1,048,575 deep; past any of them it aborts with a
@@ -2752,7 +2760,7 @@ freed individually: `a.reset()` releases everything at once, and
 `a.save()` / `a.restore(point)` roll the arena back to an earlier mark.
 Because the arena frees in bulk, the `drop` block of an object allocated
 in it does not run, and neither does the cleanup of a field that owns
-memory outside the arena (a list, a string, a map or set, an `rc` handle,
+memory outside the arena (a list, a string, a map or set, a `shared` handle,
 a closure), which then leaks; the compiler warns about it (`W0605`) unless the
 allocation says `heap(in: a, allow_drop_skip: true) T(args)`. Accessing an
 arena value after `reset` or `restore` is a stale pointer error at run
@@ -2761,7 +2769,7 @@ time, also through a pointer kept in another object or read in a callee
 before it is: restoring to one taken before a `reset`, or before an
 earlier `restore` to an older save point, or to a save point of another
 arena, aborts with `arena restored to a stale save point`. A value allocated after a restore never reuses the
-validity of one the restore ended. `rc` allocation inside an `in arena`
+validity of one the restore ended. `shared` allocation inside an `in arena`
 block is an error (`E0301`).
 `a.used()` and `a.capacity()` report the arena's byte counts. An arena
 value releases its memory when its binding ends; a `heap Arena(bytes)` is
@@ -2802,10 +2810,10 @@ after the arena was reset, restored past it or left is a compile error
 ### 6.7 `drop`, `copy` and `nocopy`
 
 An object body may contain a `drop { ... }` block, run once when each
-instance is destroyed (stack scope exit, `free`, last `rc` handle released,
+instance is destroyed (stack scope exit, `free`, last `shared` handle released,
 list cleared), with `self` bound to the dying value. It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
-(`x.copy()` copies an object explicitly, retaining its `rc` fields and
+(`x.copy()` copies an object explicitly, retaining its `shared` fields and
 cloning its list fields). An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
@@ -2836,14 +2844,14 @@ that is not surely awaited, is `E0286`. The rule covers a `val` binding or
 parameter whose type is a `nocopy` object or holds one by value (in a
 field, a fixed array, an optional, a tuple or an enum payload). It does not
 cover a `var` binding, which a closure shares through its counted cell
-(3.7), a `heap` binding, `rc` values and pointers, or `Mutex`, `Channel`,
+(3.7), a `heap` binding, `shared` values and pointers, or `Mutex`, `Channel`,
 `RWLock` and `Arena`: these are reference counted handles, and a closure or
 thread holds its own reference to them (7.1). To share a `nocopy` value
 with a closure that is stored or returned, or with a thread that may
-outlive the block, make it reference counted, `val h = rc FileHandle.open(p)`:
+outlive the block, make it reference counted, `val h = shared FileHandle.open(p)`:
 each closure then holds its own reference and the value is dropped once,
 when the last holder is gone. Two threads that both use it guard the
-reference with a lock, `Mutex(rc Hasher.new(alg))`. Each object has at most
+reference with a lock, `Mutex(shared Hasher.new(alg))`. Each object has at most
 one `drop` and one `copy` block (`E0284`, `E0285`); `drop` may not be
 `readonly` (`E0287`) and may not `return` early (`E0288`).
 
@@ -2851,7 +2859,7 @@ A closure may capture a `nocopy` value only as a borrow: the lambda must be
 passed directly as a call argument and the callee must not keep it. A spawn
 may borrow one only when it is awaited in the same block. Binding, returning
 or storing such a closure, passing it to a callee that keeps it, or letting
-the spawn escape is `E0286`; the diagnostic names `rc` as the ownership fix.
+the spawn escape is `E0286`; the diagnostic names `shared` as the ownership fix.
 
 ```iron
 object Point {
@@ -2907,7 +2915,7 @@ func twice(f: func() -> Int) -> Int {
     return f() + f()
 }
 
-func reader(r: rc Res) -> func() -> Int {
+func reader(r: shared Res) -> func() -> Int {
     return func() -> Int { return r.id }
 }
 
@@ -2918,7 +2926,7 @@ func main() {
         return a.id * 10
     }
     println("{await t}")
-    val b = rc Res(2)
+    val b = shared Res(2)
     val get = reader(b)
     println("{get()}")
 }
@@ -2967,7 +2975,7 @@ rules, all enforced at compile time with `E0328`:
   block that started it, by a later statement that always runs (no
   `return`, `break` or `continue` before it). `nocopy` values follow the
   same rules (6.7).
-- To share a list, use `rc [T]`.
+- To share a list, use `shared [T]`.
 
 <!-- doctest-expect-error: E0328 -->
 ```iron
@@ -3254,7 +3262,7 @@ func main() {
 Diagnostics for implicit copies identify the source expression. For a
 nocopy value, `E0286` names the type and the operation that needs a second
 owner. For a list, `E0328` explains how to copy it, transfer its contents
-from a mutable place, or share ownership through `rc`.
+from a mutable place, or share ownership through `shared`.
 
 The same rule covers the other ways a binding is used up:
 
@@ -3313,7 +3321,7 @@ storage is gone (`E0376`):
   the value was allocated, and after the block of the arena;
 - for a pointer to an element of a growable list, or into one (section
   6.4), after the call it was passed to has returned;
-- for a pointer into an `rc` object, after the last local handle to the object
+- for a pointer into a `shared` object, after the last local handle to the object
   was replaced or went out of scope (below).
 
 A value returned from a function may not borrow from a local of that
@@ -3471,7 +3479,7 @@ leaves `slot` borrowing from `outer` only. The compiler finds this for a
 method that ends, on every path, by assigning a parameter to the only field
 of its object that can hold a pointer, without reading that field or using
 `self` as a whole before (`replaces(x>self)`, section 6.9.9). A setter of
-any other shape, or one called through a pointer or an `rc` handle, adds.
+any other shape, or one called through a pointer or a `shared` handle, adds.
 
 Storage of the caller outlives every local of the function, so a value
 that borrows from a local may not be left there either (`E0376`): in what a
@@ -3494,21 +3502,21 @@ returns, so it is reported where it is next used: a value the callee kept
 the pointer in (`keep(&hub, &xs[0])`, then a read of `hub`), the call's own
 result (`val q = xs[0].handle()` where `handle` returns `&self.x`), and a
 result passed straight on to another call (`show(pass(&xs[0]))`). Keeping
-such a pointer in storage of the caller, in a global or in an `rc` object
+such a pointer in storage of the caller, in a global or in a `shared` object
 is reported where it is stored. A function that does so in storage it was
 given says so in its summary (`stale(a)`, 6.9.9), so that a caller that is
 checked is told even when the function is not: the argument is reported
 where it is next used after the call, unless nothing read there can hold
 the pointer. An unchecked pointer is not followed here.
 
-**`rc` objects.** A pointer into an `rc` object is good while some handle
+**`shared` objects.** A pointer into a `shared` object is good while some handle
 keeps the object alive. The checker follows the object when it can tell
 that one local holds the only handle: the local is built in place from a
-new `rc` object (`var h = H(rc P(3))`), its type has that one handle field
+new `shared` object (`var h = H(shared P(3))`), its type has that one handle field
 and nothing else that can hold a handle, the object cannot hold one either,
 and the function only ever reaches the handle to read or write inside the
 object, to call a method of the object, or to assign the field. Then
-assigning the field (`h.r = rc P(9)`), or the end of the local's block,
+assigning the field (`h.r = shared P(9)`), or the end of the local's block,
 frees the object, and whatever points into it is not used afterwards. A
 call that is given `&h` keeps this knowledge when it has nowhere to put a
 second handle (it reads and writes no global, starts no task, and neither
@@ -3524,7 +3532,7 @@ followed.
 
 When the handles are themselves locals, the checker follows copies such as
 `val b = a` and assignments such as `b = a`. A pointer into an object
-created by `rc` stays valid while any of these handles still holds it.
+created by `shared` stays valid while any of these handles still holds it.
 Replacing the last handle or leaving its scope releases the object. A call
 can borrow a handle for its duration when the checker can establish that
 the callee keeps no copy. Storing a handle in a field, container, global
@@ -3564,10 +3572,10 @@ value ends its previous borrow. Removing an element from a list can return
 a pointer that still borrows its original storage.
 
 Some places the checker cannot follow at all, because anything may read
-them at any later time: a global, and an `rc` object, reached through any
+them at any later time: a global, and a `shared` object, reached through any
 handle or just being built. Such a place may not be given a value that
 borrows from a local (`E0378`): by assignment to it or to a field of it, by
-`push` to a list in it (`all.push(&x)`), by building the object (`rc
+`push` to a list in it (`all.push(&x)`), by building the object (`shared
 Ref(&x)`), or by a call to a function whose summary says it keeps its
 argument there (`escapes`, 6.9.9); the message then names the function and
 the line that stores it. A closure that holds such a pointer counts as the
@@ -3592,7 +3600,7 @@ func main() {
 }
 ```
 
-A long-lived place may hold pointers to globals, values and `rc` handles,
+A long-lived place may hold pointers to globals, values and `shared` handles,
 and a pointer read back out of one is used freely:
 
 ```iron
@@ -3701,7 +3709,7 @@ func main() {
 For the last case the checker knows, for every function with an Iron body,
 which lists it adds to, removes from or replaces, itself or through what it
 calls: lists reached from a `var` or pointer parameter, from `self`, from
-an `rc` handle it is given, and globals. A call in the loop body, or the
+a `shared` handle it is given, and globals. A call in the loop body, or the
 call that holds the element, is reported when one of them is the borrowed
 list, and the message names the function and the line that makes the
 change:
@@ -3722,10 +3730,10 @@ func main() {
 }
 ```
 
-A `val` that copies an `rc` handle names the same list as the handle it
-copies. A function that changes a list behind an `rc` handle it read out of
+A `val` that copies a `shared` handle names the same list as the handle it
+copies. A function that changes a list behind a `shared` handle it read out of
 a field may be changing any shared list of that element type, so a call to
-it is reported while a list of that element type behind an `rc` handle is
+it is reported while a list of that element type behind a `shared` handle is
 borrowed; the message then says `may change`.
 
 A map or a set iterated by a `for` may not lose entries in the same way:
@@ -3797,7 +3805,7 @@ shares with other threads must be safe to share (`E0379`).
   read-only pointer (`*T`) is allowed when the task is over before the code
   that started it goes on: in a parallel `for`, and in a spawn surely
   awaited in its own block.
-- **`rc` handles.** An `rc` or `weak rc` handle shares one object. When
+- **`shared` handles.** A `shared` or `weak` handle shares one object. When
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
@@ -3811,14 +3819,14 @@ shares with other threads must be safe to share (`E0379`).
   awaited before anyone looks is allowed. In a borrow-checked function this
   replaces the warning `W0604`.
 - **Channels.** A value sent on a channel may not hold a checked pointer or
-  a view, and an `rc` handle to an object that can be written may not be
+  a view, and a `shared` handle to an object that can be written may not be
   sent from a binding the sender uses again, itself or through a second
   binding of the handle. A channel that stays a local of one thread is
   exempt.
 
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and an
-`rc` handle inside a `Mutex` or `RWLock` is guarded by it.
+`shared` handle inside a `Mutex` or `RWLock` is guarded by it.
 
 <!-- doctest-expect-error: E0379 -->
 ```iron
@@ -3972,7 +3980,7 @@ given, and the caller is checked against that:
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
 | `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
-| `restructures-shared(T)` | a list of `T` reached through an `rc` handle or a global may gain, lose or move elements |
+| `restructures-shared(T)` | a list of `T` reached through a `shared` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
@@ -4143,7 +4151,7 @@ body. It is not a proof about the program, for these reasons:
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
-  - A pointer into an `rc` object whose handles may live outside the
+  - A pointer into a `shared` object whose handles may live outside the
     function or whose last local holder is uncertain (section 6.9.5).
     A sole handle in the single handle field of a local is also followed.
   - What a closure does when it runs later: one that a callee keeps, one
@@ -4159,7 +4167,7 @@ body. It is not a proof about the program, for these reasons:
     after its cell is gone when a closure that shares the cell is kept
     past the `var`'s block, in a local that ends before the function
     does.
-  - A value with a `drop` block reached through an `rc` handle, a pointer
+  - A value with a `drop` block reached through a `shared` handle, a pointer
     or a generic container, destroyed after a local it points to. One held
     by value in a field, a tuple or a list is followed.
   - A task handle in an element of a list whose index is the result of a
@@ -4237,7 +4245,7 @@ increased by a small constant (`i += 1`) between awaits. Where the compiler
 cannot tell two elements apart it treats them as the same handle: a
 computed index, two index variables, an index that a `break`, a `continue`
 or a `defer` may leave unchanged, or a list that something else can
-reorder in between (a global, a list behind an `rc` handle or a pointer, a
+reorder in between (a global, a list behind a `shared` handle or a pointer, a
 list a closure mentions, or a parameter once any function has been
 called).
 Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
@@ -4250,19 +4258,19 @@ task that blocks (on a socket, a sleep or a database call) holds a worker
 until it returns, and tasks beyond the pool's size wait their turn. Run
 long-lived loops as bound spawns, and see `Http.poller` (networking guide)
 for servers that keep many idle connections. The body may read `val` bindings of the enclosing
-function and use `Mutex`, `Channel` and `rc` values; a list captured by a
+function and use `Mutex`, `Channel` and `shared` values; a list captured by a
 spawn must be awaited in the same block (`E0328`), and so must a `nocopy`
 value (or a value holding one), which the thread borrows from its binding
 without copying or dropping it (`E0286`, 6.7). For a `nocopy` value the
 await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
-block; to hand one to a thread that may outlive the block, make it `rc`
+block; to hand one to a thread that may outlive the block, make it `shared`
 (and guard it with a `Mutex` when both threads use it). Writing a captured
 `var` from a thread is a data race and warns (`W0604`; an error, `E0379`,
 in a borrow-checked function, 6.9.8). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
 ends first (always possible for a spawn that is never awaited): it holds its
-own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `rc`
+own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `shared`
 value and `var`, borrows a captured list or `nocopy` value (which is why
 such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
@@ -4309,7 +4317,7 @@ func main() {
 is written as the type argument (`val ch = Channel[Int](4)`), since no
 argument carries it. `T` may be any type, a function type included, so a
 channel can carry closures between tasks (`Channel[func(Int) -> Int](4)`)
-and `rc` handles (`Channel[rc Job](8)`).
+and `shared` handles (`Channel[shared Job](8)`).
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and are closed when their
 owner goes out of scope; there is no explicit close and no non-blocking
@@ -4428,7 +4436,7 @@ Returning a value from an iteration is an error (`E0215`). The body must
 not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
-capture a `nocopy` value (`E0286`): share it as `rc` and guard it with a
+capture a `nocopy` value (`E0286`): share it as `shared` and guard it with a
 `Mutex`, since several worker threads may use it. The `parallel(io)` form runs the loop on the named `Pool` bound to `io`.
 
 ```iron
@@ -4471,7 +4479,7 @@ divide as unsigned, a shift by the width or more gives 0 (or the sign for
 built at compile time only when it has no `init` (positional
 construction). Method calls, field access, string concatenation,
 interpolation, reading a global, `break` and `continue`, lambdas, `match`,
-enum values, and `heap` or `rc` allocation are not available at compile
+enum values, and `heap` or `shared` allocation are not available at compile
 time (`E0231`); an error while evaluating, such as an integer division by
 zero, a shift by a negative count or an index out of range, is `E0232` (a float divided by zero is an
 infinity or NaN, as at run time, and `%` on floats is the exact remainder
@@ -4771,7 +4779,7 @@ Wörld ö 3 HeLLo, WörLd
 ### 9.3 List methods
 
 Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
-`rc [T]`). Mutating methods need a `var` list.
+`shared [T]`). Mutating methods need a `var` list.
 
 | Method | Description |
 |---|---|
@@ -4905,14 +4913,14 @@ Everything else keeps the stage out of a fused loop: any I/O, writing a
 global, a field, a list element or through a pointer, a `var` parameter,
 indexing a list, integer division or modulo by a value that is not a
 constant, a shift by a count that is not a constant, anything that builds
-a String or a list, allocation, reading through an rc, heap or pointer
+a String or a list, allocation, reading through a shared, heap or pointer
 value, optionals, closures, tasks, and every function implemented outside
 Iron (the String and list methods among them).
 
 **The values between stages.** The values one stage hands to the next must
 be numbers, `Bool`, or objects made only of those with no `copy` or `drop`
 hook and not `nocopy`. So must the accumulator of a `reduce`. A `map` that
-produces Strings, lists, rc handles, optionals, enums or objects that own
+produces Strings, lists, shared handles, optionals, enums or objects that own
 any of them really builds its list, and every such value is created,
 copied and dropped exactly as written. The stage that reads that list may
 start a new chain. The source list of a chain may hold anything; it is
@@ -4922,7 +4930,7 @@ read in place.
 (it keeps its elements per implementing type, and a loop over it must
 still visit them in list order). Every other list can be: a binding, a
 parameter, a global, a literal or call result (kept alive until the loop
-is done), an `rc [T]`, a fixed-size array, a bounded vector, a slice, a
+is done), a `shared [T]`, a fixed-size array, a bounded vector, a slice, a
 list of either layout. A `map` or `filter` at the end of a chain makes a
 list of the layout its type asks for.
 
@@ -5246,10 +5254,10 @@ integer types, `Bool` and `String` do, and an object does when it declares
 `impl Hashable` with `pure func hash() -> Int` and `pure func
 equals(other: Hashable) -> Bool` (section 5.5); two keys are the same
 entry when their hashes agree and `equals` is true. The value type may be
-anything that can be stored in a list, including lists, `rc` handles,
-closures and other maps; function, `rc` and pointer types are written as
+anything that can be stored in a list, including lists, `shared` handles,
+closures and other maps; function, `shared` and pointer types are written as
 type arguments like any other (`Map[String, func(Int) -> Int]()`,
-`Map[Int, rc Node]()`). A function type, an `rc` handle or a pointer is
+`Map[Int, shared Node]()`). A function type, a `shared` handle or a pointer is
 not `Hashable`, so it cannot be a key or a set item.
 
 | Method | Meaning |
@@ -5271,7 +5279,7 @@ A map or set owns its keys and values exactly as a list owns its elements
 copied out of a binding is retained or cloned first), `get` and `get_or`
 hand out a copy that the caller owns, `remove`, `clear` and scope exit
 drop what they remove, and a map binding is never duplicated implicitly
-(`E0328`): write `copy()` or `take()`, or share it as `rc Map[K, V]`.
+(`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value; `for x in s` visits every item. Iteration order is unspecified,
@@ -5433,7 +5441,7 @@ returns a `nocopy MysqlResult` holding every row: `row_count()`,
 (`int`, `uint`, `float`, `text`, `bytes`, `bool`, `datetime`, `time`
 returning `T?`, `get_int` and the like returning `(T, MysqlError)`, and
 `value` returning a `MysqlValue`). `Mysql.open_pool(config,
-MysqlPoolOptions(min, max))` returns an `rc MysqlPool` that any number of
+MysqlPoolOptions(min, max))` returns a `shared MysqlPool` that any number of
 tasks share (`query`, `exec`, `run`, `acquire`). Every operation reports a
 `MysqlError { code, sqlstate, message, server }` (code 0 on success) and
 none panics on a server or network failure.
@@ -5777,7 +5785,7 @@ codes cited in this manual:
 | E0203, E0234, E0235, E0266 | reassigning a `val`; writing a field of a `val`; mutating call on a `val`; writing a parameter |
 | E0204 | using a nullable value without a null check |
 | E0205, E0206 | missing interface method; unsatisfied generic constraint |
-| E0207, E0212, E0213, E0214, E0274, E0275 | heap value escapes; `free`/`leak` of a non-heap value; `leak` of an `rc`; `free`/`leak` of a non-binding |
+| E0207, E0212, E0213, E0214, E0274, E0275 | heap value escapes; `free`/`leak` of a non-heap value; `leak` of a `shared`; `free`/`leak` of a non-binding |
 | E0208 | write to an outer binding inside `parallel` |
 | E0209 | module not found |
 | E0210 | `self` outside a method |
@@ -5794,13 +5802,13 @@ codes cited in this manual:
 | E0253, E0254, E0255 | patch adds a field; patch target not found; patch redefines a method |
 | E0256, E0257 | `init` in an interface; tier mismatch with the interface |
 | E0262, E0264, E0265 | inline field default; `var` fields without an `init`; assigning a `val` field after its init |
-| E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; `&` on an `rc` |
-| E0273, E0274, E0297, E0298 | `heap`/`rc`/`pool` in an invalid position |
+| E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; `&` on a `shared` |
+| E0273, E0274, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0293 | missing return |
-| E0299, E0301 | dereferencing a `weak rc`; `rc` inside an arena block |
+| E0299, E0301 | dereferencing a `weak`; `shared` inside an arena block |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file; standalone `func Type.method` form |
@@ -5814,7 +5822,7 @@ codes cited in this manual:
 | E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
-| E0378 | a value that borrows from a local stored in a global or in an `rc` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
+| E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
@@ -6033,14 +6041,14 @@ of a tuple `primary`, an element is read as a `type` when
   `Map[String, func(func(Int) -> Int) -> Int]()` hold function types while
   `[func(x: Int) -> Int { return x }]`, `[func(x) { return x }]` and
   `[func() { }]` are lists of lambdas;
-- it starts with `rc` or `weak rc` (other than the expression
-  `weak rc null`) between the brackets of `postfix`, where nothing is
-  indexed by a handle (`Box[rc Node](n)`, `Channel[weak rc Node](8)`). In
-  a list or a tuple `rc x` is an element (`[rc p, rc Node(1)]`), so there
-  such an element is a `type` only when what follows the `rc` is one by
-  this rule (`[rc func(Int) -> Int]`, `[rc *Node]`, `[rc Node?]`); `[rc
-  Node]` stays an `rc` expression and reads as the list type where a type
-  is expected (`Map[String, [rc Node]]()`);
+- it starts with `shared` or `weak` (other than the expression
+  `weak null`) between the brackets of `postfix`, where nothing is
+  indexed by a handle (`Box[shared Node](n)`, `Channel[weak Node](8)`). In
+  a list or a tuple `shared x` is an element (`[shared p, shared Node(1)]`), so there
+  such an element is a `type` only when what follows the `shared` is one by
+  this rule (`[shared func(Int) -> Int]`, `[shared *Node]`, `[shared Node?]`); `[shared
+  Node]` stays a `shared` expression and reads as the list type where a type
+  is expected (`Map[String, [shared Node]]()`);
 - it contains `?` outside parentheses (`Map[String, Int?]()`,
   `Map[String, [Int?]]()`).
 

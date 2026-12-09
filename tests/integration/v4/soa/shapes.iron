@@ -15,19 +15,19 @@ object Shape {
     var data: [Int]
     val maybe: String?
     val token: Token
-    val strong: rc Resource
-    val back: weak rc Resource
-    init(n: Int, strong: rc Resource) {
+    val strong: shared Resource
+    val back: weak Resource
+    init(n: Int, strong: shared Resource) {
         self.nested = Leaf(n)
         self.data = [n, n + 1]
         self.maybe = "long optional string payload {n} abcdefghijklmnop"
         self.token = Token.Text("long enum payload string {n} abcdefghijklmnop")
         self.strong = strong
-        self.back = strong.downgrade()
+        self.back = strong.weak()
     }
 }
 func main() {
-    val resource = rc Resource(7)
+    val resource = shared Resource(7)
     var ps: [Shape, layout: soa] = []
     ps.push(Shape(1, resource))
     ps.push(Shape(2, resource))

@@ -14,12 +14,12 @@ func unused_callback() {
     println("{xs.len()}")
 }
 
-func empty(r: rc [Int]) { r.clear() }
+func empty(r: shared [Int]) { r.clear() }
 
 func main() {
     unused_callback()
-    val a: rc [Int] = rc [1]
-    val b: rc [Int] = rc [2]
+    val a: shared [Int] = shared [1]
+    val b: shared [Int] = shared [2]
     val (left, right) = (a, b)
     for x in left {
         empty(right)

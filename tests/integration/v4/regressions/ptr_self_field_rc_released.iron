@@ -19,16 +19,16 @@ object Q {
 }
 
 object H {
-    var r: rc Q
-    init(r: rc Q) {
+    var r: shared Q
+    init(r: shared Q) {
         self.r = r
     }
 }
 
 func main() {
-    var h = H(rc Q(4))
+    var h = H(shared Q(4))
     val v = h.r.view2()
     println("live {v.p}")
-    h.r = rc Q(5)
+    h.r = shared Q(5)
     println("{v.p}")
 }

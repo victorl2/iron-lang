@@ -12,7 +12,7 @@ object Texture {
 }
 
 func main() {
-    val outer = rc Texture("atlas.png")
+    val outer = shared Texture("atlas.png")
     println("outer alive")
     {
         val inner = outer

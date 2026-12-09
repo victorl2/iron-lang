@@ -10,14 +10,14 @@ object SharedState {
     }
 }
 
-func worker(s: rc SharedState) {
+func worker(s: shared SharedState) {
     -- worker holds its own rc copy for the duration of the task
     println("worker value: {s.value}")
     -- s drops at worker function exit; refcount decrements
 }
 
 func main() {
-    val state = rc SharedState(42)
+    val state = shared SharedState(42)
     val worker_copy = state         -- refcount = 2
     val t = spawn("worker") { worker(worker_copy) }  -- the task holds the copy
     await t                         -- deterministic output order

@@ -11,14 +11,14 @@ object Resource {
 }
 
 func main() {
-    var weak_ref: weak rc Resource = weak rc null
+    var weak_ref: weak Resource = weak null
     {
-        val strong = rc Resource(7)
-        weak_ref = strong.downgrade()
+        val strong = shared Resource(7)
+        weak_ref = strong.weak()
         println("strong alive: id={strong.id}")
     }
     -- strong dropped here
-    val maybe = weak_ref.upgrade()
+    val maybe = weak_ref.shared()
     if maybe == null {
         println("upgrade returned null")
     } else {

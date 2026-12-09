@@ -14,7 +14,7 @@ F1 = 'func(Int) -> Int'
 F0 = 'func() -> Int'
 F2 = 'func(Int, Int) -> Int'
 LF1 = '[func(Int) -> Int]'
-RCL = 'rc [Int]'
+RCL = 'shared [Int]'
 
 
 class LamFn:
