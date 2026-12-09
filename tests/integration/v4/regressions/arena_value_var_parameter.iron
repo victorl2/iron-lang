@@ -1,0 +1,15 @@
+object Item {
+    val n: Int
+    func visit(f: func()) {
+        f()
+        println("{self.n}")
+    }
+}
+
+func visit_it(var x: Item, f: func()) { x.visit(f) }
+
+func main() {
+    val a = Arena(4096)
+    var it = heap(in: a) Item(7)
+    visit_it(it, func() { println("hi") })
+}

@@ -1,0 +1,9 @@
+object Cell { val v: Int }
+func read(p: *Cell) -> Int { return p.v }
+
+func main() {
+    val c = heap Cell(1)
+    val c2 = c
+    println("{read(c2)}")
+    free c
+}

@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after `local`, which it borrows from, went out of scope

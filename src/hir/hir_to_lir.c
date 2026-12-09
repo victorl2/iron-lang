@@ -2521,7 +2521,9 @@ static bool lir_value_roots_at_alloc(IronLIR_Func *fn, IronLIR_ValueId vid,
         case IRON_LIR_GET_FIELD:   vid = def->field.object;    break;
         case IRON_LIR_GET_INDEX:   vid = def->index.array;     break;
         case IRON_LIR_PTR_OFFSET:  vid = def->ptr_offset.ptr;  break;
-        case IRON_LIR_PTR_LOAD:    vid = def->ptr_load.fp;     break;
+        /* PTR_LOAD materializes a value copy. Its address belongs to the
+         * copy's scope, even when the source pointer addresses the heap. */
+        case IRON_LIR_PTR_LOAD:    return false;
         case IRON_LIR_LOAD: {
             /* A `var` binding has the requested root only when every store
              * into its slot has that root. This handles both arena and heap
@@ -2530,7 +2532,9 @@ static bool lir_value_roots_at_alloc(IronLIR_Func *fn, IronLIR_ValueId vid,
             IronLIR_Instr *a = (slot != IRON_LIR_VALUE_INVALID &&
                                 slot < (IronLIR_ValueId)arrlen(fn->value_table))
                                ? fn->value_table[slot] : NULL;
-            if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+            if (!a || a->kind != IRON_LIR_ALLOCA || !a->alloca.alloc_type ||
+                a->alloca.alloc_type->kind != IRON_TYPE_PTR ||
+                a->alloca.alloc_type->ptr.is_unchecked) return false;
             bool any = false;
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];

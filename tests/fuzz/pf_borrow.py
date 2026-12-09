@@ -345,7 +345,11 @@ class BorrowGen:
             how = self.pick('free', 'free', 'defer')
             if how == 'defer':
                 b.line('defer free c')
-            self.store(b, h, 'c')
+            place = 'c'
+            if self.chance(0.5):
+                b.line('val c2 = c')
+                place = 'c2'
+            self.store(b, h, place)
             if not late:
                 self.use(b, h, 'here')
             if how == 'free':
@@ -509,10 +513,8 @@ class BorrowGen:
         return b
 
     def mutation(self, L, where):
-        opts = [f'{L}.clear()', f'{L}.pop()', f'{L}.remove(0)', 'grow', 'shrink', 'push64']
-        if where != 'local':
-            # (a list literal assigned to a captured local list does not compile)
-            opts.append(f'{L} = [Cell(9)]')
+        opts = [f'{L}.clear()', f'{L}.pop()', f'{L}.remove(0)',
+                'grow', 'shrink', 'push64', f'{L} = [Cell(9)]']
         if where == 'field':
             opts += ['o.wipe()', 'o.fill()']
         m = self.pick(*opts)
@@ -645,8 +647,7 @@ class BorrowGen:
             body = end
             if self.chance(0.4):
                 body = f'if cond({self.k()}) {{\n        {end}\n    }}'
-            # (a heap(in: a) value given to a var parameter does not compile)
-            via = self.pick('method', 'callee') if kind == 'heap' else 'method'
+            via = self.pick('method', 'callee')
             lam = f'func() {{\n    {body}\n}}'
             if via == 'method':
                 b.line(f'it.visit({lam})')
