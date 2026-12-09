@@ -1,0 +1,20 @@
+// B3: a callee runs a `for` loop over the map it is given and calls the
+// closure it is given in the loop; the closure removes an entry.
+func each_m(m: Map[Int, Int], f: func(Int)) {
+    for (k, v) in m {
+        f(k)
+    }
+}
+
+//iron:borrow
+func main() {
+    var m = Map[Int, Int]()
+    for i in range(5) {
+        m.put(i + 1, i + 1)
+    }
+    each_m(m, func(k: Int) {
+        if k == 3 {
+            m.remove(3)
+        }
+    })
+}

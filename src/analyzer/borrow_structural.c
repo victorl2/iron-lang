@@ -540,7 +540,8 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
     if (x->nested > 0) return true;
     if (n->kind == IRON_NODE_FOR) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
-        bool list = !fs->is_parallel && !fs->is_comptime && is_growable_list(expr_type(fs->iterable));
+        const Iron_Type *it = expr_type(fs->iterable);
+        bool list = !fs->is_parallel && !fs->is_comptime && (is_growable_list(it) || is_table(it));
         int at = list ? param_index(x->decl, fs->iterable) : -1;
         arrput(x->loops, at);
         const Iron_Node *own = list && x->depth == 0 && is_self_field(x->decl, fs->iterable)
@@ -607,7 +608,7 @@ static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_N
     return x.self_field;
 }
 
-/* Bit j: the function runs a `for` loop over its list parameter params[j]
+/* Bit j: the function runs a `for` loop over its list, map or set parameter params[j]
  * and calls the function parameter `fparam` in the loop's body, itself or
  * through a function it hands both to. A lambda given for `fparam` then
  * runs while that list is iterated. */
@@ -1653,7 +1654,8 @@ static void start_call(Structural *c, Iron_Node *call) {
              * iterates the list it holds. */
             const Iron_Type *items = args[j]->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
             if (items && is_growable_list(items)) t = items;
-            if (!is_growable_list(t) || !place_of(args[j], &it.place)) continue;
+            bool table = is_table(t);
+            if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place)) continue;
             if ((it.place.depth > 0 && is_handle(t)) || !body || !root_is_stable(&it.place, body))
                 continue;
             if (t == items) {
@@ -1664,7 +1666,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.kind = HOLD_FOR;
             it.iterator = decl;
             it.span = args[j]->span;
-            it.elem = reached(t)->array.elem;
+            it.is_table = table;
+            it.elem = table ? NULL : reached(t)->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
@@ -1678,7 +1681,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.kind = HOLD_FOR;
             it.iterator = decl;
             it.span = receiver->span;
-            it.elem = reached(expr_type(own))->array.elem;
+            it.is_table = is_table(expr_type(own));
+            it.elem = it.is_table ? NULL : reached(expr_type(own))->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
