@@ -693,8 +693,26 @@ void test_empty_list_warning_off(void) {
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_WARN_BORROW_EMPTY_LIST));
 }
 
+void test_consuming_summary(void) {
+    iron_stdlib_origin_add("src/main.iron");
+    Iron_BorrowResult *res = analyze(
+        "nocopy object Token { val id: Int }\n"
+        "//iron:summary consumes(a), consumes(b)\n"
+        "func finish(a: Token, b: Token) {}\n"
+        "func maybe(flag: Bool) -> Int {\n"
+        "    val a = Token(1)\n    val b = Token(2)\n"
+        "    if flag { finish(a, b) }\n    return b.id\n}\n"
+        "func replace() -> Int {\n"
+        "    var a = Token(1)\n    val b = Token(2)\n"
+        "    finish(a, b)\n    a = Token(3)\n    return a.id\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    expect_reason(res, "maybe", 8, "`b` is used after its resource may have been consumed");
+    expect_verified(res, "replace");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_consuming_summary);
     RUN_TEST(test_definitely_empty_list_warning);
     RUN_TEST(test_possibly_refilled_lists_do_not_warn);
     RUN_TEST(test_empty_list_warning_off);

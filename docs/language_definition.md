@@ -3975,6 +3975,7 @@ given, and the caller is checked against that:
 | `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
+| `consumes(a)` | the call releases or takes ownership of the resource in `a` (including `self`). B2 reports a later use before reassignment (6.9.4) |
 | `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
 | `restructures-shared(T)` | a list of `T` reached through a `shared` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |

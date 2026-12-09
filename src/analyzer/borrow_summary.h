@@ -42,6 +42,7 @@ typedef struct Iron_BorrowParamSummary {
     bool        escapes;
     bool        restructures;
     bool        resets;
+    bool        consumes;      /* declared: this call ends the resource in this slot */
     /* When the call returns, storage reached from it may hold a pointer to
      * an element of a growable list that was lent only to a call the
      * function made: `stale(a)`. The pointer is stale already (manual 6.4). */

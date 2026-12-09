@@ -152,7 +152,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
-            p->stale || p->calls || p->writes || p->lent || p->replaces)
+            p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
             return false;
     }
     return true;
@@ -282,6 +282,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
+        if (p->consumes && !d->consumes) { d->consumes = true; changed = true; }
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
         if (p->to_param & ~d->to_param) {
@@ -384,6 +385,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->consumes) text_add(&t, "consumes(%s)", p->name);
         if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
         if (p->writes) text_add(&t, "writes(%s)", p->name);
@@ -584,7 +586,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), "
+    "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), consumes(a), "
     "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
@@ -843,6 +845,11 @@ static void read_item(Hint *h, const char *s, size_t len) {
             int dst = src >= 0 ? slot_of(h, to, to_len) : -1;
             if (src >= 0 && dst >= 0 && dst < IRON_BORROW_SUMMARY_MAX_SLOTS)
                 sum->params[src].replaces |= (uint64_t)1 << dst;
+            return;
+        }
+        if (is_word(name, name_len, "consumes")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].consumes = true;
             return;
         }
         if (is_word(name, name_len, "writes")) {
