@@ -37,6 +37,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   comptime `comptime for` over fields and `comptime if` in an interface
            default that clears pointer fields, generic helpers, values
            computed at compile time.
+  stdlib   declared summaries of the standard library: raylib's
+           `Image.unload` (`consumes(self)`), pointers kept in a `Mutex` or
+           an `RWLock` through guards, `StringBuilder.bytes()`.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1309,6 +1312,119 @@ def area_comptime(g):
     return b
 
 
+# ------------------------------------------------------------------ stdlib summaries
+
+def area_stdlib(g):
+    """Calls whose summaries the standard library declares: a raylib
+    `Image` used after `unload()` (`consumes(self)`, B2), directly, under a
+    condition, through a `var` parameter helper (a listed gap) or by
+    `defer`; a pointer kept in a `Mutex` or an `RWLock` through a guard (a
+    `val` guard, the `lock()` call itself, a helper given the guard: a
+    listed gap) and read through a later guard after its block ended; a
+    `StringBuilder` view (`bytes()`) read after a closure grew the
+    builder."""
+    g.family = 'stdlib'
+    kind = g.pick('image', 'image', 'lock', 'lock', 'lock', 'sb')
+    g.tag(kind)
+    b = Body()
+    if kind == 'image':
+        # raylib is linked by `ironc build`, not by the cached runtime
+        g.own_build = True
+        g.imports = ['raylib']
+        b.line('var img = Image.color(Int32(2), Int32(3), WHITE)')
+        how = g.pick('direct', 'direct', 'cond', 'helper', 'defer', 'replaced')
+        g.tag('unload_' + how)
+        late = g.chance(0.65)
+        use_e = g.pick('img.width', 'img.get_color(Int32(0), Int32(0)).r', 'img.copy().height')
+        if not late:
+            b.line(f'println("{{{use_e}}}")')
+        if how == 'direct':
+            b.line('img.unload()')
+        elif how == 'cond':
+            b.open(f'if cond({g.k()})')
+            b.line('img.unload()')
+            b.close()
+        elif how == 'helper':
+            top(g, 'func finish(var i: Image) {\n    i.unload()\n}')
+            b.line('finish(img)')
+        elif how == 'defer':
+            b.line('defer img.unload()')
+        else:
+            b.line('img.unload()')
+            b.line('img = Image.color(Int32(1), Int32(1), WHITE)')
+        if late:
+            b.line(f'println("{{{use_e}}}")')
+        if how == 'replaced':
+            b.line('img.unload()')
+        broken = late and how in ('direct', 'helper')
+        g.safe = not late or how in ('defer', 'replaced')
+        # `use_e` reads memory unload() freed: no run-time check sees it
+        g.must = broken
+        if how == 'cond' and late:
+            g.safe = False
+        # the image the program forgot to unload leaks: nothing checks that
+        return b
+    if kind == 'lock':
+        lk = g.pick('mutex', 'rwlock')
+        how = g.pick('val', 'call', 'helper', 'var_guard')
+        g.tag(lk, 'guard_' + how)
+        # not `Mutex[?*Cell](null)`: a lock of a nullable type constructed
+        # from `null` is E0202 ("constructed from a value of type 'Null'"),
+        # a type checker bug; a typed `val` goes through
+        b.line('val z: ?*Cell = null')
+        b.line('val m = Mutex(z)' if lk == 'mutex' else 'val m = RWLock(z)')
+        lock = 'lock' if lk == 'mutex' else 'write'
+        read = 'lock' if lk == 'mutex' else 'read'
+        gt = 'MutexGuard[?*Cell]' if lk == 'mutex' else 'RWWriteGuard[?*Cell]'
+        late = g.chance(0.6)
+        b.open('')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        if how == 'val':
+            b.line(f'val gd = m.{lock}()')
+            b.line('gd.set(c)')
+        elif how == 'call':
+            b.line(f'm.{lock}().set(c)')
+        elif how == 'helper':
+            top(g, f'func put(gd: {gt}, q: *Cell) {{\n    gd.set(q)\n}}')
+            b.line(f'val gd = m.{lock}()')
+            b.line('put(gd, c)')
+        else:
+            b.line(f'var gd = m.{lock}()')
+            b.line('gd.set(c)')
+        if not late:
+            b.line(f'val q0 = m.{read}().get()' if how != 'val' and how != 'var_guard' and how != 'helper'
+                   else 'val q0 = gd.get()')
+            b.open('if q0 != null')
+            b.line('println("{q0.v}")')
+            b.close()
+        b.close()
+        if late:
+            b.line(f'val r = m.{read}()')
+            b.line('val q = r.get()')
+            b.open('if q != null')
+            b.line('println("{q.v}")')
+            b.close()
+        g.safe = not late
+        return b
+    # StringBuilder
+    b.line('var sb = StringBuilder()')
+    b.line('sb.push_str("abc")')
+    b.line('val bs = sb.bytes()')
+    near = g.chance(0.3)
+    g.need('apply')
+    if near:
+        b.line('println("{bs.len()}")')
+        b.line('apply(func() {\n    sb.push_str("defghijklmnopqrstuvwxyz0123456789")\n})')
+        g.tag('near')
+    else:
+        b.line('apply(func() {\n    sb.push_str("defghijklmnopqrstuvwxyz0123456789")\n})')
+        b.line('println("{bs.len()} {bs[0]}")')
+    b.line('println("{sb.finish()}")')
+    g.safe = near
+    g.must = not near
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -1363,10 +1479,11 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes, 'views': area_views, 'comptime': area_comptime}
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
+         'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2}
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 
