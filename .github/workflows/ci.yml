@@ -751,8 +751,12 @@ jobs:
       # #312, #347: nvim-dap with the Iron debug adapter (`iron dap`).
       - name: Run nvim-dap harness
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y gdb; fi
+          if [ "$RUNNER_OS" = Linux ] && ! command -v gdb >/dev/null; then
+            $(command -v sudo || true) apt-get install -y gdb
+          fi
           cmake --build build --target iron ironc --parallel 4
+          # Self-hosted runners keep the home directory between jobs.
+          rm -rf ~/.local/share/nvim/site/pack/test/start/nvim-dap
           git clone --depth 1 https://github.com/mfussenegger/nvim-dap \
             ~/.local/share/nvim/site/pack/test/start/nvim-dap
           rc=0
