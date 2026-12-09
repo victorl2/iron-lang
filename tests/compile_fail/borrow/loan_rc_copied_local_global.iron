@@ -1,0 +1,38 @@
+-- B4: a copy of the only `shared` handle into another local keeps the object
+-- no longer than the function: a pointer into it stored in a global outlives it.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object Hub {
+    var p: ?*Cell
+    init() {
+        self.p = null
+    }
+    func set(q: *Cell) {
+        self.p = q
+    }
+    func get() -> Int {
+        val q = self.p
+        if q != null {
+            return q.v
+        }
+        return -1
+    }
+}
+var gh = Hub()
+//iron:borrow
+func scenario() {
+    var s = shared Pair(Cell(2))
+    val s2 = s
+    val s3 = s2
+    gh.set(s.c)
+    s = shared Pair(Cell(0))
+    println("{s3.c.v}")
+}
+func main() {
+    scenario()
+    println("{gh.get()}")
+}
