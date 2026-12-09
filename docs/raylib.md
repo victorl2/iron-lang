@@ -267,6 +267,10 @@ grading and any post-processing. SPACE toggles between a grayscale and an
 invert shader at run time; the shaders are in
 [tests/assets/shaders](../tests/assets/shaders/).
 
+Raylib resources have one owner. Calls borrow them, and `unload()` ends
+their lifetime. Draw with a render target’s texture in place, then unload
+the render target after its last use.
+
 Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:
@@ -287,11 +291,11 @@ val rt = RenderTexture.load(Int32(800), Int32(600))
 -- An empty vertex shader path uses raylib's default full-screen quad stage.
 val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs")
 val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs")
-var active_shader = fx_grayscale
+var invert = false
 
 while not Window.should_close() {
     if Keyboard.is_pressed(KeyboardKey.SPACE) {
-        active_shader = fx_invert
+        invert = not invert
     }
 
     -- Pass 1: the 3D scene into the offscreen render texture.
@@ -306,7 +310,11 @@ while not Window.should_close() {
     -- height flips it: a render texture's origin is bottom left in OpenGL.
     Draw.begin()
     Draw.clear(BLACK)
-    Draw.begin_shader_mode(active_shader)
+    if invert {
+        Draw.begin_shader_mode(fx_invert)
+    } else {
+        Draw.begin_shader_mode(fx_grayscale)
+    }
     Texture.draw_rec(
         rt.texture,
         Rectangle(Float32(0.0), Float32(0.0), Float32(800.0), Float32(-600.0)),
@@ -316,6 +324,9 @@ while not Window.should_close() {
     Draw.end_shader_mode()
     Draw.end()
 }
+fx_invert.unload()
+fx_grayscale.unload()
+rt.unload()
 Window.close()
 ```
 

@@ -40,9 +40,9 @@ apply to; the rest were checked by signature.
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06 | connections, statements, results and pools are `Int` handles; parameters are read during the call |
-| `raylib` | 709 | 698 | 267 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 264 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. Resources (`Image`, `Texture`, `Sound`, ...) are handles held by value: see "Handles" |
+| `raylib` | 709 | 698 | 329 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
-1,082 foreign functions in all; 291 declare a summary. The count of foreign
+1,082 foreign functions in all; 353 declare a summary. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
 
 `tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs
@@ -87,7 +87,8 @@ check (or the memory error) the declaration stands for.
 | `JsonNative.own_object` | `json_own_object` |
 | `JsonNative.take_object` | `json_take_object` |
 | raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
-| raylib `main-thread` (264 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
+| raylib `consumes(self)` on resource cleanup and ownership transfers | `raylib_after_unload` |
+| raylib `main-thread` (265 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
 
 Built without enforcement, each of these but the three of raylib (which
 need an audio device) and `box_new` was run: the arena ones stop at the
@@ -127,7 +128,7 @@ run-time dangling pointer check covers that case.
 Hashers, HTTP pollers, MySQL connections, statements, results and pools,
 and JSON writers are C objects that Iron code holds as an `Int`. An item
 for "this call ends its argument" (`consumes(a)`, read by B2 as `free` is)
-was considered for their `close` and `free` stubs and not added, for three
+is unnecessary on their `close` and `free` stubs, for three
 reasons found in the C and in the wrappers:
 
 1. **Every `free` stub is called from one place, a `drop` block.**
@@ -152,12 +153,22 @@ reasons found in the C and in the wrappers:
    copy of the handle and would report a handle that is only printed after
    the close.
 
-What is left open is raylib: `Image.unload()`, `Texture.unload()` and the
-like end a resource whose handle the program still holds by value, and a
-use after that is a use after free inside raylib. That is the one place
-such an item would describe a real error. It is not decided here: the
-resources are plain values copied all over a game's code, so the rule
-could only follow one binding of many.
+Raylib resource handles are `nocopy`. A stub declares `consumes(a)` above
+its signature when it frees the resource in `a` or transfers ownership.
+B2 checks the receiver (`self`) and each named argument after evaluating
+the call. A later use before reassignment is E0375, including when only
+one branch consumed the resource.
+
+All 13 resource types declare `consumes(self)` on `unload()`.
+`Sound.unload_alias` ends an alias, and `Font.unload_data` and
+`ModelAnimation.unload_all` end the resources in their lists. Iron
+still owns the list buffers. Image and wave transforms that return the
+updated handle transfer the receiver to the result, as do texture
+mipmap generation, mesh upload and tangent generation, the music
+looping setter, and the model's mesh-material setter.
+`Model.from_mesh` takes ownership of the mesh. `Material.set_texture`
+transfers the material and texture into the returned material. Replacing
+a texture releases the previous one on the graphics thread.
 
 ## raylib and threads
 
@@ -175,10 +186,10 @@ belong to one thread.
 | Class | Stubs | Declared |
 |---|---|---|
 | Window, input and timing state (`CORE`, GLFW) | 105 | `main-thread` |
-| Graphics context (`RLGL`, GL): drawing, and loading or unloading a texture, shader, font, mesh or model | 144 | `main-thread` |
+| Graphics context (`RLGL`, GL): drawing, and loading or unloading a texture, shader, font, mesh or model | 145 | `main-thread` |
 | Both (`Draw.begin`, `Draw.end`, `Window.init`, `Window.take_screenshot`, ...) | 14 | `main-thread` |
 | `Window.get_clipboard_image`, which goes to the window system through a path the scan does not follow | 1 | `main-thread` |
-| No shared state: the vector, matrix, quaternion and color math, collision tests, `Image` and `Wave` decoding and processing, file reading and writing, UTF-8 helpers and the 26 bindings with per-call storage below | 363 | nothing |
+| No shared state: the vector, matrix, quaternion and color math, collision tests, `Image` and `Wave` decoding and processing, file reading and writing, UTF-8 helpers and the 26 bindings with per-call storage below | 362 | nothing |
 | Reads only what `Window.init` sets once (the default font, the default shader and texture ids): `Font.default`, `Font.measure_ex`, `Text.measure`, `Image.text_ex`, `Image.draw_text_ex`, `Material.default`, `Model.from_mesh`, `Window.is_ready` | 8 | nothing |
 | Audio (see below) | 54 | nothing |
 | Shared state without a lock, not tied to a thread (see below) | 9 | nothing |

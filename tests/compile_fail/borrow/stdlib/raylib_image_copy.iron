@@ -1,0 +1,7 @@
+import raylib
+
+func main() {
+    val image = Image.load("sprite.png")
+    val second = image
+    second.unload()
+}

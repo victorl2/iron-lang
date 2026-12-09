@@ -1,0 +1,1 @@
+error[E0286]: 'image' is a nocopy Image; assignment would copy it

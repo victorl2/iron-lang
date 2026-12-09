@@ -10,7 +10,7 @@ A function stamped `verified` does not, in its own body, do any of the
 following, as far as the flows listed under "Not followed" allow:
 
 1. obtain raw memory or call C directly (B5, `E0374`);
-2. use a binding after it was freed, awaited or taken (B2, `E0375`);
+2. use a binding after it was freed, consumed by a call, awaited or taken (B2, `E0375`);
 3. use or return a value that borrows from storage that has ended, or
    leave one in storage of its caller (B1, `E0376`);
 4. change a list, a map or a set, itself or through a function it calls,
@@ -263,7 +263,7 @@ closure or a spawn of its own: a lambda may be handed to the main thread,
 and a task is reported where it is started. B7 reports a call by a task
 to either, once per called function, and not a call in a lambda the task
 only builds. The label is in the report, so it is in the summary's
-signature. raylib's 264 window, input and drawing stubs carry it; the
+signature. raylib's 265 window, input and drawing stubs carry it; the
 audio play and callback registries are safe to use from tasks, and the text,
 path, hash and code export bindings use per-call storage. The full
 classification is in
@@ -438,6 +438,10 @@ The gaps, by rule; each is covered by a run-time check.
 
 ## What closing the remaining gaps would take
 
+B2 now checks resources of a C library ended by a call. Raylib declares
+its resource types `nocopy` and marks unloading or transferring an owner
+with `consumes(a)`. Using that place again before reassignment is E0375.
+
 Each row of the table above that is still open, with what the checker
 would have to know, where that knowledge could come from, the risk of
 rejecting a correct program, and a rough size. "Annotation" means a new
@@ -461,12 +465,10 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 | A global written through a pointer to it that was stored first (B7) | which global the stored pointer points to | a points-to fact per stored pointer; B4 already forbids storing a pointer to a *local* in a long-lived place, so the pointer can only be to another global or to heap storage. A summary item "`a` may point to the global `g`" would be needed for each place it is stored in | medium: any imprecision here reports a race that is not one | large |
 | A read through a callee declared `globals(r)` without names (B7) | which globals | the declaration: write `globals(r: g h)`. Nothing to infer | – | none: a documentation matter |
 | Closures, interface values and generic values counted as safe to share (B7) | what the value captures or contains | for a closure written in the same function the captures are known and are already checked; for a function value, an interface value or a `T`, the static type says nothing. A `sendable` bound on type parameters and on function types would be a language change | – | a language change |
-| Resources of a C library ended by a call (a raylib `Image` after `unload()`) | that the call ends the value | a summary item `consumes(a)` read by B2. It was left out because the standard library's own handles are plain values that are copied freely, so "used after it was consumed" would reject programs that use a copy. It is sound only for a type that cannot be copied: declaring the raylib resource types `nocopy` first makes `consumes(self)` exact | none once the type is `nocopy`; making it `nocopy` rejects programs that copy an `Image` today | small for the rule (about 80 lines in `borrow_consume.c`), plus the decision on the raylib types |
 | Strict mode: types of a format 1 stub; over-counting of `drop` and `copy` in formats 2 and 3 | the blocks of each type | rebuild the library with the current compiler (format 3). Exact stamps per block cannot be computed by the consumer from the stub's field types: a stub carries only the library's `pub` objects (`stub_emit_object` in `printer.c`), and the types whose blocks the writer joins into an object's stamp are exactly the private ones its fields name, which the consumer never sees. The join therefore has to stay in the writer (`type_blocks`); separating it needs a stub item that states the blocks of each private type a public one holds, a new stub format | none: over-counting only makes "fully verified" harder to get | medium: a format 4 item written by `type_blocks` and read by `collect_stub_blocks` |
 | Foreign code (C, `//iron:noborrow` bodies, declared summaries) | what the code does | outside the language. `--report-borrow=json` names every bodiless function the package reaches and marks those whose default summary is an assumption | – | – |
 
-Three of these are decisions and not work: unique `shared` handles, a
-`sendable` bound, and `nocopy` for C resources. The rest are extensions of
+Two decisions remain: unique `shared` handles and a `sendable` bound. The rest are extensions of
 what is there, and each can be judged the way the others were: write the
 program, see it fail at run time, add the rule, and let the trap and
 acceptance corpora say whether anything correct is now rejected.

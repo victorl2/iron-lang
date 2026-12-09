@@ -55,6 +55,8 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/types.h"
+#include "analyzer/scope.h"
+#include "analyzer/list_ownership.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -66,7 +68,7 @@ typedef struct { const Iron_Node *key; char value; } NodeSet;
 typedef struct { const Iron_Node *key; int value; } NodeIndex;
 typedef struct { const Iron_Node *key; const Iron_Node *value; } NodeNode;
 
-typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE } Kind;
+typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE, K_RESOURCE } Kind;
 
 /* A consuming operation found by the scan. */
 typedef struct { const Iron_Node *node; const Iron_Node *operand; Kind kind; } Site;
@@ -87,6 +89,7 @@ typedef struct {
     Iron_FlowBindings *table;
     int                locals;      /* bindings; the slots follow */
     Slot              *slots;       /* stb_ds */
+    NodeIndex         *resource_sites; /* call -> first of its consecutive consumed slots */
     Site              *sites;       /* stb_ds */
     bool               concurrent;  /* the function starts a task */
     NodeIndex         *spawn_decl;  /* spawn -> the handle it declares itself */
@@ -198,7 +201,8 @@ static const Iron_Node *consumed_operand(const Iron_Node *n, Kind *kind) {
     return NULL;
 }
 
-static Kind kind_of(const Iron_Node *site) {
+static Kind kind_of(Consume *c, const Iron_Node *site) {
+    if (site && hmgeti(c->resource_sites, site) >= 0) return K_RESOURCE;
     if (site && site->kind == IRON_NODE_AWAIT) return K_AWAIT;
     if (site && site->kind == IRON_NODE_METHOD_CALL &&
         ((const Iron_MethodCallExpr *)site)->is_task_take)
@@ -426,7 +430,7 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     if (idx < 0 || !iron_flow_final(f) || !test(set_of(c, state, SOME), idx)) return;
     bool all = test(set_of(c, state, ALL), idx);
-    switch (kind_of(c->site[idx])) {
+    switch (kind_of(c, c->site[idx])) {
         case K_AWAIT:
             report(c, idx, at,
                    all ? "is used after it was awaited" : "is used after it may have been awaited",
@@ -443,6 +447,12 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
                    all ? "is used after it was freed" : "is used after it may have been freed",
                    c->site[idx], "freed here",
                    "assign it a new value before this use, or free it after the last use");
+            break;
+        case K_RESOURCE:
+            report(c, idx, at,
+                   all ? "is used after its resource was consumed"
+                       : "is used after its resource may have been consumed",
+                   c->site[idx], "resource consumed here", "use the resource before this call");
             break;
         case K_BOX:
             /* A freed Box is null: only unwrapping it fails. */
@@ -587,20 +597,21 @@ static bool may_run_later(Iron_Flow *f, void *state, const Iron_Node *closure,
 static void consume(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     if (idx < 0) return;
-    Kind kind = kind_of(at);
+    Kind kind = kind_of(c, at);
     /* A handle awaited or moved a second time is E0325: that check goes by
      * the name a place starts with, so it covers fields and elements too. */
-    if (iron_flow_final(f) && kind == K_FREE) {
-        if (test(set_of(c, state, SOME), idx)) {
+    if (iron_flow_final(f) && (kind == K_FREE || kind == K_RESOURCE)) {
+        if (kind == K_FREE && test(set_of(c, state, SOME), idx)) {
             report(c, idx, at,
                    test(set_of(c, state, ALL), idx) ? "is freed twice" : "may be freed twice",
                    c->site[idx], "first freed here", "free it once");
         } else if (idx < c->locals && test(set_of(c, state, CAPTURED), idx) &&
                    !inside(at, c->capturer[idx]) &&
                    may_run_later(f, state, c->capturer[idx], at)) {
-            report(c, idx, at, "is freed while a closure that uses it may still run",
+            report(c, idx, at, kind == K_FREE ? "is freed while a closure that uses it may still run"
+                                              : "is consumed while a closure that uses it may still run",
                    c->capturer[idx], "used in this closure",
-                   "free it after the closure is no longer called");
+                   "release it after the closure is no longer called");
         }
     }
     set(set_of(c, state, SOME), idx);
@@ -634,6 +645,46 @@ static void cs_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     forget_slots_of(c, state, b);
 }
 
+/* Passing a whole resource needs its components too. A sibling field or
+ * a different list element can still be used. */
+static void use_resource_parts(Iron_Flow *f, void *state, const Iron_Node *x) {
+    Consume *c = iron_flow_ctx(f);
+    Iron_FlowPlace pl;
+    const Iron_Node *index;
+    if (!iron_flow_final(f) || !arrlen(c->slots) || !handle_place(c, x, &pl, &index)) return;
+    for (int i = 0; i < arrlen(c->slots); i++) {
+        const Slot *slot = &c->slots[i];
+        int idx = c->locals + i;
+        if (test(set_of(c, state, SOME), idx) && kind_of(c, c->site[idx]) == K_RESOURCE &&
+            iron_flow_place_is_prefix(&pl, &slot->place) &&
+            (!index || same_index(index, slot->index)))
+            use(f, state, idx, x);
+    }
+}
+
+static void consume_resource(Iron_Flow *f, void *state, const Site *site) {
+    Consume *c = iron_flow_ctx(f);
+    const Iron_Node *x = site->operand;
+    Iron_FlowPlace pl;
+    if (iron_flow_final(f) && iron_flow_place_of(x, &pl) &&
+        pl.root.decl->kind == IRON_NODE_PARAM) {
+        const Iron_Param *p = (const Iron_Param *)pl.root.decl;
+        /* Lists lend their elements too. Consuming through a pointer is
+         * governed by the pointee's ownership, not the pointer parameter. */
+        if (!p->is_var && !p->is_mut_receiver && p->resolved_type &&
+            (p->resolved_type->kind == IRON_TYPE_ARRAY || iron_lent_parameter((Iron_Node *)x))) {
+            iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_CONSUMED,
+                x->span, "cannot consume a resource lent by the caller", NULL,
+                p->span, "readonly parameter", "unload the resource in its owning scope");
+            return;
+        }
+    }
+    use_resource_parts(f, state, x);
+    int idx = target_index(c, x);
+    use(f, state, idx, x);
+    consume(f, state, idx, site->node);
+}
+
 static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     bool slots = arrlen(c->slots) > 0;
@@ -646,11 +697,36 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
         else if (slots) use_place(f, state, e);
         return;
     }
+    ptrdiff_t pos = hmgeti(c->resource_sites, (const Iron_Node *)e);
+    if (pos >= 0) {
+        for (int i = c->resource_sites[pos].value;
+             i < arrlen(c->sites) && c->sites[i].node == e; i++)
+            consume_resource(f, state, &c->sites[i]);
+        return;
+    }
     Kind kind;
     const Iron_Node *x = consumed_operand(e, &kind);
     if (x) consume(f, state, target_index(c, x), e);
-    else if (slots && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL))
+    else if (slots && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL)) {
+        if (c->resource_sites && iron_flow_final(f)) {
+            Iron_Node **args;
+            int argc;
+            if (e->kind == IRON_NODE_METHOD_CALL) {
+                Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)e;
+                args = mc->args;
+                argc = mc->arg_count;
+                if (mc->object && iron_type_lent_part(((Iron_ExprNode *)mc->object)->resolved_type))
+                    use_resource_parts(f, state, mc->object);
+            } else {
+                args = ((Iron_CallExpr *)e)->args;
+                argc = ((Iron_CallExpr *)e)->arg_count;
+            }
+            for (int i = 0; i < argc; i++)
+                if (args[i] && iron_type_lent_part(((Iron_ExprNode *)args[i])->resolved_type))
+                    use_resource_parts(f, state, args[i]);
+        }
         forget_slots(c, state, e);   /* the callee may have replaced them */
+    }
 }
 
 static void cs_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
@@ -720,6 +796,40 @@ static Iron_FlowClosureAction cs_closure(Iron_Flow *f, void *state, Iron_Node *n
     return IRON_FLOW_CLOSURE_SKIP;
 }
 
+/* A type-qualified stub can take an explicit receiver (Image.unload(img))
+ * or omit its synthetic receiver (Image.from_texture(tex)). The arity
+ * distinguishes the two. A pointer variable names a different binding
+ * from its pointee: only follow an actual place supplied by the caller. */
+static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *receiver,
+                          Iron_Node **args, int argc) {
+    const Iron_Node *decl = iron_borrow_callee_of(c->summaries, call);
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
+    if (!s) return;
+    bool explicit_self = false;
+    if (receiver && receiver->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE) {
+            explicit_self = s->has_self && argc == s->param_count;
+            receiver = NULL;
+        }
+    }
+    int first = s->has_self && !explicit_self ? 1 : 0;
+    if (argc + first != s->param_count) return;
+    int start = (int)arrlen(c->sites);
+    for (int slot = 0; slot < s->param_count; slot++) {
+        if (!s->params[slot].consumes) continue;
+        const Iron_Node *x = slot < first ? receiver : args[slot - first];
+        if (x && x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_TOK_AMP)
+            x = ((const Iron_UnaryExpr *)x)->operand;
+        if (!is_handle_place(x)) continue;
+        const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
+        if (!t || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC) continue;
+        Site site = { call, x, K_RESOURCE };
+        arrput(c->sites, site);
+    }
+    if (arrlen(c->sites) > start) hmput(c->resource_sites, call, start);
+}
+
 /* One walk before the analysis: what is consumed and in which statement,
  * which lambdas are call arguments, which identifiers are only called. */
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -734,13 +844,6 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
         Site site = { n, x, kind };
         arrput(c->sites, site);
         hmput(c->operands, x, (char)(1 + (int)kind));
-        /* The innermost statement that sits directly in a block. */
-        const Iron_Node *stmt = n;
-        for (int i = (int)arrlen(c->parents) - 1; i >= 0; i--) {
-            if (c->parents[i]->kind == IRON_NODE_BLOCK) break;
-            stmt = c->parents[i];
-        }
-        hmput(c->stmt_of, (const Iron_Node *)n, stmt);
     }
     Iron_Node **args = NULL;
     int arg_count = 0;
@@ -753,6 +856,18 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         args = ((Iron_MethodCallExpr *)n)->args;
         arg_count = ((Iron_MethodCallExpr *)n)->arg_count;
+    }
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)
+        scan_consumes(c, n, n->kind == IRON_NODE_METHOD_CALL ? ((Iron_MethodCallExpr *)n)->object : NULL,
+                      args, arg_count);
+    if (x || hmgeti(c->resource_sites, (const Iron_Node *)n) >= 0) {
+        /* The innermost statement that sits directly in a block. */
+        const Iron_Node *stmt = n;
+        for (int i = (int)arrlen(c->parents) - 1; i >= 0; i--) {
+            if (c->parents[i]->kind == IRON_NODE_BLOCK) break;
+            stmt = c->parents[i];
+        }
+        hmput(c->stmt_of, (const Iron_Node *)n, stmt);
     }
     for (int i = 0; i < arg_count; i++)
         if (args[i] && args[i]->kind == IRON_NODE_LAMBDA) {
@@ -778,6 +893,7 @@ static bool escape_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void consume_free(Consume *c) {
+    hmfree(c->resource_sites);
     hmfree(c->operands);
     hmfree(c->unwrapped);
     hmfree(c->arg_lambdas);
@@ -948,7 +1064,8 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         if (c.sites[i].kind == K_BOX) {
             if (c.concurrent || !slot_place(x, &pl)) continue;
         } else {
-            if (x->kind == IRON_NODE_IDENT || !handle_place(&c, x, &pl, &index)) continue;
+            if (x->kind == IRON_NODE_IDENT && c.sites[i].kind != K_RESOURCE) continue;
+            if (!handle_place(&c, x, &pl, &index)) continue;
             local = c.locals > 0 && local_place(&c, x);
             if (c.concurrent && !local) continue;
         }

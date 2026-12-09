@@ -361,7 +361,7 @@
       <article class="api-entry">
         <h3 id="glyphinfo"><code>object GlyphInfo</code></h3>
         <p class="signature-meta">Category: <a href="#rendering">Rendering</a> &middot; raylib: <code>struct GlyphInfo</code></p>
-        <p>Per-glyph metadata inside a loaded <code>Font</code>: codepoint, offset X/Y, advance, image. Access via <code>Font.get_glyph_info(font, codepoint)</code>.</p>
+        <p>Per-glyph metadata inside a loaded <code>Font</code>: codepoint, offset X/Y, advance, image. <code>Font.get_glyph_info(font, codepoint)</code> returns a glyph with an independent image. Call <code>g.image.unload()</code> after using it.</p>
         <pre><code class="iron"><span class="syn-kw">val</span> g = <span class="syn-ty">Font</span>.<span class="syn-fn">get_glyph_info</span>(font, <span class="syn-ty">Int32</span>(<span class="syn-nu">0x41</span>))  <span class="syn-cm">-- 'A'</span></code></pre>
         <p class="sources">
           <a href="https://www.raylib.com/cheatsheet/cheatsheet.html">raylib cheatsheet</a> &middot;

@@ -10,14 +10,14 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 291 in all. all_modules.iron sees the 24
-# outside raylib; raylib.iron sees raylib's 267 (3 that keep a callback,
-# 264 that must run on the main thread) and those 24 less the 4 of json,
+# Stubs with a declared summary: 353 in all. all_modules.iron sees the 24
+# outside raylib; raylib.iron sees raylib's 329 (callbacks, resource consumption,
+# and main-thread calls) and those 24 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 DECLARED_ALL=24
-DECLARED_RAYLIB=287
+DECLARED_RAYLIB=349
 
 report() {
     local f="$1" out
@@ -85,7 +85,12 @@ expect "${rows}" "Draw.rectangle"   "main-thread"
 expect "${rows}" "Keyboard.is_down" "main-thread"
 expect "${rows}" "Texture.load"     "main-thread"
 expect "${rows}" "Image.load"       "none"
-expect "${rows}" "Image.resize"     "none"
+expect "${rows}" "Image.resize"     "consumes(self)"
+expect "${rows}" "Image.unload"     "consumes(self)"
+expect "${rows}" "Texture.unload"   "consumes(self), main-thread"
+expect "${rows}" "Model.from_mesh"  "consumes(mesh)"
+expect "${rows}" "Material.set_texture" "consumes(material), consumes(texture), main-thread"
+expect "${rows}" "ModelAnimation.unload_all" "consumes(anims)"
 expect "${rows}" "Window.get_time"  "none"
 n="$(count_declared "${rows}")"
 [ "${n}" -eq "${DECLARED_RAYLIB}" ] || {
@@ -93,4 +98,4 @@ n="$(count_declared "${rows}")"
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 267 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 329 declared)"

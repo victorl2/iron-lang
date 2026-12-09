@@ -30,10 +30,9 @@ func main() -> Int32 {
 
     -- Try .obj load; fall back to procedural cube if asset missing / ironc
     -- invoked from non-repo-root directory.
-    val loaded = Model.load("tests/assets/models/cube.obj")
-    val loaded_ok = Model.is_valid(loaded)
-    var model = loaded
-    if not loaded_ok {
+    var model = Model.load("tests/assets/models/cube.obj")
+    if not Model.is_valid(model) {
+        model.unload()
         model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
     }
 

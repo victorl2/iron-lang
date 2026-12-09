@@ -2899,9 +2899,13 @@ static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
 }
 
 static bool lent_parameter(const IronHIR_Func *f, int i) {
-    return f && i >= 0 && i < f->param_count && !f->is_extern && !f->is_runtime_stub &&
-           !(f->param_is_var && f->param_is_var[i]) &&
-           !(i == 0 && (f->is_mut_receiver_method || f->is_init)) &&
+    if (!f || i < 0 || i >= f->param_count || f->is_extern) return false;
+    if (f->param_is_var && f->param_is_var[i]) return false;
+    /* Native methods keep their receiver and collection ABIs. An explicit
+     * nocopy object parameter borrows through a const pointer in the shim. */
+    if (f->is_runtime_stub)
+        return is_nocopy_object(f->params[i].type) && strcmp(f->params[i].name, "self") != 0;
+    return !(i == 0 && (f->is_mut_receiver_method || f->is_init)) &&
            iron_type_lent_part(f->params[i].type);
 }
 

@@ -32,7 +32,7 @@ func main() -> Int32 {
 
 -- ── MODEL-01: Model load / from_mesh / is_valid / unload ─────────
     val cube_mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
-    val model_a = Model.from_mesh(cube_mesh)
+    var model_a = Model.from_mesh(cube_mesh)
     val m01_valid = Model.is_valid(model_a)
     val _k_m01 = m01_valid
     print("MODEL-01: from_mesh + is_valid exercised")
@@ -110,11 +110,9 @@ func main() -> Int32 {
     -- set_texture: use a procedural 2x2 placeholder texture
     val place_img = Image.color(Int32(2), Int32(2), RED)
     val place_tex = Image.to_texture(place_img)
-    mat = Material.set_texture(mat, MaterialMapIndex.ALBEDO, place_tex)
     -- set_mesh_material: reassign mesh 0's material index on model_a
-    var model_b = model_a
-    model_b = Model.set_mesh_material(model_b, Int32(0), Int32(0))
-    print("MODEL-07: set_texture + set_mesh_material exercised")
+    model_a = Model.set_mesh_material(model_a, Int32(0), Int32(0))
+    print("MODEL-07: set_mesh_material exercised")
 
 -- ── MODEL-08: Model animations ──────────────────────────────────
     -- Attempt to load a nonexistent .iqm — expect empty list (see RESEARCH.md
@@ -152,20 +150,22 @@ func main() -> Int32 {
     Draw.end()
     print("MODEL-10: Draw.bounding_box exercised")
 
-    -- Keep-alive block — prevents DCE of procedural artifacts (Phase 68 precedent)
-    val _k0  = m_poly
-    val _k1  = m_plane
-    val _k2  = m_cube2
-    val _k3  = m_sphere
-    val _k4  = m_hemi
-    val _k5  = m_cyl
-    val _k6  = m_cone
-    val _k7  = m_torus
-    val _k8  = m_knot
-    val _k9  = m_height
-    val _k10 = m_cubic
-    val _k11 = model_b
-    val _k12 = mat
+    mat = Material.set_texture(mat, MaterialMapIndex.ALBEDO, place_tex)
+    mat.unload()
+    mat_default.unload()
+    place_img.unload()
+    hm_img.unload()
+    m_poly.unload()
+    m_plane.unload()
+    m_cube2.unload()
+    m_sphere.unload()
+    m_hemi.unload()
+    m_cyl.unload()
+    m_cone.unload()
+    m_torus.unload()
+    m_knot.unload()
+    m_height.unload()
+    m_cubic.unload()
 
     -- Cleanup
     Mesh.unload(work_mesh)

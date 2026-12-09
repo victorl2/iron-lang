@@ -2814,7 +2814,7 @@ cloning its list fields). An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
-`RWLock` and `FileHandle` guarantee a single owner. A list of `nocopy`
+`RWLock`, `FileHandle` and raylib resources (9.13) guarantee a single owner. A list of `nocopy`
 objects moves its elements (`take()`, `pop()`, `remove()`) and lends them
 (field reads, `for`, methods), but anything that would duplicate one is
 `E0286` too: `copy()`, a slice, `filter`, and binding an element or a
@@ -3219,6 +3219,8 @@ block ends (section 6.2), is not read, written, passed, captured or freed a
 second time until it is assigned a new value (`E0375`). This holds on every
 path: a binding freed in one branch of an `if`, or in a loop body, counts
 as freed after it, and the message then says it *may* have been freed.
+The same rule applies when a stub declares `consumes(a)`, such as a
+raylib resource’s `unload()` method (9.13).
 
 <!-- doctest-expect-error: E0375 -->
 ```iron
@@ -3975,6 +3977,7 @@ given, and the caller is checked against that:
 | `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
+| `consumes(a)` | the call releases or takes ownership of the resource in `a` (including `self`). B2 reports a later use before reassignment (6.9.4) |
 | `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
 | `restructures-shared(T)` | a list of `T` reached through a `shared` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
@@ -5489,10 +5492,21 @@ functions as `snake_case` methods on namespace objects (`Window.init`,
 The full binding list is `src/stdlib/raylib.iron`, and the graphics guide at
 [ironlang.dev/raylib](https://ironlang.dev/raylib/) shows complete programs.
 
+The resource types `Image`, `Texture`, `RenderTexture`, `Font`, `Mesh`,
+`Shader`, `Material`, `Model`, `ModelAnimation`, `Wave`, `AudioStream`,
+`Sound` and `Music` are `nocopy` (6.7). Ordinary calls borrow their
+arguments. For example, `Draw.begin_texture_mode(target)` lends the
+render texture. Its color and depth attachments belong to the target.
+Unload the owner once, after its last use. An update that returns the
+same resource transfers ownership to the result, as in
+`image = image.resize(w, h)`. Use `Image.copy()` or `Wave.copy()` for
+independent data. Release a sound alias with `unload_alias()` before
+unloading the source sound.
+
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
 `Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread
-that opened the window: 264 of the bindings are declared `main-thread`, and
+that opened the window: 265 of the bindings are declared `main-thread`, and
 a task that calls one is an error in a borrow-checked function (6.9.8).
 A task may decode, filter and draw into an `Image`, load a `Wave`, read
 and write files and do vector math, and hand the result to the main thread.
@@ -5815,7 +5829,7 @@ codes cited in this manual:
 | E0370 | a view source is not borrowable or is changed while the view is live |
 | E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
-| E0375 | a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
+| E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |

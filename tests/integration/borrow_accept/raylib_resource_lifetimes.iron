@@ -1,0 +1,78 @@
+import raylib
+
+-- A readonly parameter can lend the same owner to a second binding.
+func red_channel(image: Image) -> UInt8 {
+    return image.get_color(Int32(0), Int32(0)).r
+}
+
+-- Supply a font and an animated model to exercise the device-backed path.
+func devices(font_path: String, model_path: String) {
+    Window.init(Int32(128), Int32(128), "resources")
+    Audio.init()
+
+    val target = RenderTexture.load(Int32(64), Int32(64))
+    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    Draw.begin_texture_mode(target)
+    Draw.begin_shader_mode(shader)
+    Draw.clear(WHITE)
+    Draw.end_shader_mode()
+    Draw.end_texture_mode()
+    shader.unload()
+    target.unload()
+
+    val bytes = Files.load_data(font_path)
+    val glyphs = Font.load_data(bytes, Int32(bytes.len()), Int32(16), [Int32(65)], Int32(0))
+    println("{glyphs.len()}")
+    Font.unload_data(glyphs)
+
+    val font = Font.load(font_path)
+    val glyph = font.get_glyph_info(Int32(65))
+    font.unload()
+    println("{glyph.image.width}")
+    glyph.image.unload()
+
+    val mesh = Mesh.cube(Float32(1), Float32(1), Float32(1))
+    println("{mesh.vertexCount}")
+    mesh.unload()
+
+    val model = Model.load(model_path)
+    val animations = ModelAnimation.load(model_path)
+    for animation in animations {
+        println("{model.animation_valid(animation)}")
+    }
+    ModelAnimation.unload_all(animations)
+    model.unload()
+
+    val image = Image.color(Int32(4), Int32(4), WHITE)
+    val texture = image.to_texture()
+    image.unload()
+    var material = Material.default()
+    material = Material.set_texture(material, MaterialMapIndex.ALBEDO, texture)
+    println("{material.is_valid()}")
+    material.unload()
+
+    val wave = Wave.load("tests/assets/bounce.wav")
+    val sound = Sound.from_wave(wave)
+    wave.unload()
+    println("{sound.is_valid()}")
+    sound.unload()
+    val stream = AudioStream.load(UInt32(44100), UInt32(32), UInt32(2))
+    println("{stream.is_valid()}")
+    stream.unload()
+    val music = Music.load("tests/assets/loop.ogg")
+    println("{music.is_valid()}")
+    music.unload()
+    Audio.close()
+    Window.close()
+}
+
+func main(args: [String]) {
+    var image = Image.color(Int32(1), Int32(1), WHITE)
+    val duplicate = image.copy()
+    image = image.alpha_mask(duplicate)
+    image = image.resize(Int32(2), Int32(2))
+    image.unload()
+    println("{red_channel(duplicate)}")
+    duplicate.unload()
+    if args.len() == 2 { devices(args[0], args[1]) }
+}

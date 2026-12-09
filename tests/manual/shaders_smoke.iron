@@ -53,7 +53,6 @@ func main() -> Int32 {
     -- source type-checks + links.
     val fs_src: String = "#version 330\nvoid main() \{ gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); \}"
     val sh_inline = Shader.load_from_memory("", fs_src)
-    val _k_inline = sh_inline
     Shader.unload(sh_inline)
 
 -- ── SHADER-02: Shader.get_location / get_location_attrib / set_location ─
