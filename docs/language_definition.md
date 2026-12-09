@@ -905,9 +905,9 @@ func main() {
     var seen: Set[String] = Set()
     val st: Stack[Int] = Stack()
     val xs: [Int] = empty()
-    val shared_: shared Map[String, Int] = shared Map()
+    val table: shared Map[String, Int] = shared Map()
     ch.send(len(xs) + len(st.items))
-    println("{ch.recv()} {seen.add("a")} {counts().len()} {size(Set())} {shared_.len()}")
+    println("{ch.recv()} {seen.add("a")} {counts().len()} {size(Set())} {table.len()}")
 }
 ```
 
@@ -2471,10 +2471,10 @@ func main() {
     if back != null {
         println("{back.owner.name} owns {back.nick}")
     }
-    val shared_: shared [Int] = shared [1, 2]
-    val alias = shared_
+    val nums: shared [Int] = shared [1, 2]
+    val alias = nums
     alias.push(3)
-    println("{shared_.len()} {shared_[2]} {make_counter()()}")
+    println("{nums.len()} {nums[2]} {make_counter()()}")
 }
 ```
 

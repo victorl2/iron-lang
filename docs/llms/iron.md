@@ -405,8 +405,8 @@ func main() {
     val local = Record(1)
     val owned = heap Record(2)
     defer free owned
-    val shared_ = shared Record(3)
-    val also = shared_
+    val common = shared Record(3)
+    val also = common
     println("local={local.id} owned={owned.id} shared={also.id}")
 }
 ```

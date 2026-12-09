@@ -966,8 +966,8 @@
     <span class="kw">val</span> local = <span class="ty">Record</span>(1)
     <span class="kw">val</span> owned = <span class="kw">heap</span> <span class="ty">Record</span>(2)
     <span class="kw">defer</span> <span class="kw">free</span> owned
-    <span class="kw">val</span> shared = <span class="kw">rc</span> <span class="ty">Record</span>(3)
-    <span class="kw">val</span> also = shared
+    <span class="kw">val</span> common = <span class="kw">shared</span> <span class="ty">Record</span>(3)
+    <span class="kw">val</span> also = common
     println(<span class="st">"local={local.id} owned={owned.id} shared={also.id}"</span>)
 }</pre>
           </div>
