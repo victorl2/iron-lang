@@ -52,6 +52,7 @@
  * callee without a summary. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/types.h"
@@ -68,7 +69,7 @@ typedef struct { const Iron_Node *key; char value; } NodeSet;
 typedef struct { const Iron_Node *key; int value; } NodeIndex;
 typedef struct { const Iron_Node *key; const Iron_Node *value; } NodeNode;
 
-typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE, K_RESOURCE } Kind;
+typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE, K_RESOURCE, K_VAR_RESOURCE } Kind;
 
 /* A consuming operation found by the scan. */
 typedef struct { const Iron_Node *node; const Iron_Node *operand; Kind kind; } Site;
@@ -89,7 +90,7 @@ typedef struct {
     Iron_FlowBindings *table;
     int                locals;      /* bindings; the slots follow */
     Slot              *slots;       /* stb_ds */
-    NodeIndex         *resource_sites; /* call -> first of its consecutive consumed slots */
+    NodeIndex         *call_sites; /* call -> first of its consecutive consumed slots */
     Site              *sites;       /* stb_ds */
     bool               concurrent;  /* the function starts a task */
     NodeIndex         *spawn_decl;  /* spawn -> the handle it declares itself */
@@ -97,6 +98,7 @@ typedef struct {
     const Iron_Node  **site;        /* per binding: where it was last consumed */
     const Iron_Node  **capturer;    /* per binding: the closure that mentions it */
     uint64_t          *reported;    /* per binding: one report is enough */
+    NodeSet           *var_args;    /* a var call can replace the old resource before reading it */
     NodeSet           *operands;    /* the `x` of `free x`, `x.free()`, `await x` */
     NodeSet           *unwrapped;   /* the `b` of `b.unwrap()` */
     NodeSet           *arg_lambdas; /* lambdas written as a call argument */
@@ -117,7 +119,7 @@ typedef struct {
 
 /* The state: sets of bindings, one after the other. AWAITED: a task
  * handle that was awaited on every path, so its task has ended. */
-enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, SETS = 4 };
+enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, CALL_END = 4, SETS = 5 };
 
 static uint64_t *set_of(const Consume *c, void *state, int which) {
     return (uint64_t *)state + (size_t)which * (size_t)c->words;
@@ -144,7 +146,7 @@ static bool cs_join(Iron_Flow *f, void *dst, const void *src) {
         const uint64_t *s = set_of(c, (void *)src, which);
         for (int i = 0; i < c->words; i++) {
             /* Consumed on every path only if it is on both. */
-            uint64_t next = which == ALL || which == AWAITED ? (d[i] & s[i]) : (d[i] | s[i]);
+            uint64_t next = which == ALL || which == AWAITED || which == CALL_END ? (d[i] & s[i]) : (d[i] | s[i]);
             if (next != d[i]) { d[i] = next; changed = true; }
         }
     }
@@ -202,7 +204,8 @@ static const Iron_Node *consumed_operand(const Iron_Node *n, Kind *kind) {
 }
 
 static Kind kind_of(Consume *c, const Iron_Node *site) {
-    if (site && hmgeti(c->resource_sites, site) >= 0) return K_RESOURCE;
+    ptrdiff_t at = site ? hmgeti(c->call_sites, site) : -1;
+    if (at >= 0) return c->sites[c->call_sites[at].value].kind;
     if (site && site->kind == IRON_NODE_AWAIT) return K_AWAIT;
     if (site && site->kind == IRON_NODE_METHOD_CALL &&
         ((const Iron_MethodCallExpr *)site)->is_task_take)
@@ -250,20 +253,39 @@ static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
             b->op == IRON_TOK_SLASH) ? b : NULL;
 }
 
-static bool integer_formula(const Iron_FuncDecl *fn, const Iron_Node *expr) {
+static int param_number(const Iron_FuncDecl *fn, const Iron_Node *expr) {
+    const Iron_Node *d = iron_flow_ident_binding(expr).decl;
+    for (int i = 0; d && i < fn->param_count; i++)
+        if (fn->params[i] == d) return i + 1;
+    return 0;
+}
+
+static bool integer_formula(const Iron_FuncDecl *fn, const Iron_Node *expr,
+                            const Iron_BorrowSummaries *table, int preceding) {
     if (!expr || !iron_type_is_integer(((const Iron_ExprNode *)expr)->resolved_type)) return false;
     if (expr->kind == IRON_NODE_INT_LIT) return true;
     if (expr->kind == IRON_NODE_IDENT) {
         const Iron_Node *binding = iron_flow_ident_binding(expr).decl;
-        for (int i = 0; i < fn->param_count; i++)
-            if (fn->params[i] == binding) return true;
+        if (param_number(fn, expr)) return true;
+        const Iron_Block *body = (const Iron_Block *)fn->body;
+        for (int i = 0; i < preceding; i++)
+            if (binding == body->stmts[i]) return true;
         return false;
     }
+    if (expr->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)expr;
+        const Iron_Node *d = iron_borrow_callee_of(table, expr);
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);
+        if (!s || !s->integer_function || s->param_count != call->arg_count) return false;
+        for (int i = 0; i < call->arg_count; i++)
+            if (!integer_formula(fn, call->args[i], table, preceding)) return false;
+        return true;
+    }
     const Iron_BinaryExpr *b = index_arith(expr);
-    return b && integer_formula(fn, b->left) && integer_formula(fn, b->right);
+    return b && integer_formula(fn, b->left, table, preceding) && integer_formula(fn, b->right, table, preceding);
 }
 
-bool iron_borrow_integer_function(const Iron_Node *decl) {
+bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummaries *table) {
     if (decl->kind != IRON_NODE_FUNC_DECL) return false;
     const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
     if (!fn->body || fn->body->kind != IRON_NODE_BLOCK || fn->generic_param_count ||
@@ -273,8 +295,43 @@ bool iron_borrow_integer_function(const Iron_Node *decl) {
         if (!p || p->is_var || !iron_type_is_integer(p->resolved_type)) return false;
     }
     const Iron_Block *body = (const Iron_Block *)fn->body;
-    return body->stmt_count == 1 && body->stmts[0]->kind == IRON_NODE_RETURN &&
-           integer_formula(fn, ((const Iron_ReturnStmt *)body->stmts[0])->value);
+    for (int i = 0; i < body->stmt_count; i++) {
+        const Iron_Node *n = body->stmts[i];
+        if (n->kind == IRON_NODE_RETURN)
+            return i == body->stmt_count - 1 && integer_formula(fn, ((const Iron_ReturnStmt *)n)->value, table, i);
+        if (n->kind != IRON_NODE_VAL_DECL) return false;
+        const Iron_ValDecl *v = (const Iron_ValDecl *)n;
+        if (v->binding_count || !integer_formula(fn, v->init, table, i)) return false;
+    }
+    return false;
+}
+
+/* Transferring a ticket out of a list consumes that element at the
+ * call, even if the caller waits on the returned ticket much later. */
+void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s) {
+    if (decl->kind != IRON_NODE_FUNC_DECL || s->has_self) return;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1 ||
+        body->stmts[0]->kind != IRON_NODE_RETURN) return;
+    const Iron_Node *value = ((const Iron_ReturnStmt *)body->stmts[0])->value;
+    Kind kind;
+    const Iron_Node *x = value ? consumed_operand(value, &kind) : NULL;
+    if (!x || kind != K_MOVE || x->kind != IRON_NODE_INDEX) return;
+    const Iron_IndexExpr *ix = (const Iron_IndexExpr *)x;
+    int list = param_number(fn, ix->object);
+    if (!list || !ix->index || !iron_type_is_integer(((const Iron_ExprNode *)ix->index)->resolved_type))
+        return;
+    const Iron_Type *t = ((const Iron_Param *)fn->params[list - 1])->resolved_type;
+    if (!t || t->kind != IRON_TYPE_ARRAY) return;
+    int index = param_number(fn, ix->index);
+    if (!index && ix->index->kind != IRON_NODE_INT_LIT) return;
+    if (index && ((const Iron_Param *)fn->params[index - 1])->is_var) return;
+    /* No extra argument can change the caller's index after evaluation. */
+    if (fn->param_count != (index ? 2 : 1)) return;
+    s->take_list = list;
+    s->take_index = index;
+    s->take_literal = index ? NULL : ix->index;
 }
 
 static bool integer_call(const Consume *c, const Iron_Node *expr) {
@@ -484,8 +541,10 @@ static void report(Consume *c, int idx, const Iron_Node *at, const char *text,
 
 static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     Consume *c = (Consume *)iron_flow_ctx(f);
-    if (idx < 0 || !iron_flow_final(f) || !test(set_of(c, state, SOME), idx)) return;
-    bool all = test(set_of(c, state, ALL), idx);
+    if (idx < 0 || !iron_flow_final(f)) return;
+    bool ended = test(set_of(c, state, CALL_END), idx);
+    if (!test(set_of(c, state, SOME), idx) && (!ended || hmgeti(c->var_args, at) >= 0)) return;
+    bool all = ended || test(set_of(c, state, ALL), idx);
     switch (kind_of(c, c->site[idx])) {
         case K_AWAIT:
             report(c, idx, at,
@@ -504,6 +563,7 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
                    c->site[idx], "freed here",
                    "assign it a new value before this use, or free it after the last use");
             break;
+        case K_VAR_RESOURCE:
         case K_RESOURCE:
             report(c, idx, at,
                    all ? "is used after its resource was consumed"
@@ -721,6 +781,16 @@ static void use_resource_parts(Iron_Flow *f, void *state, const Iron_Node *x) {
 static void consume_resource(Iron_Flow *f, void *state, const Site *site) {
     Consume *c = iron_flow_ctx(f);
     const Iron_Node *x = site->operand;
+    if (site->kind == K_VAR_RESOURCE) {
+        /* The caller receives a consumed value. The wrapper might first
+         * have replaced its incoming value, so passing it need not read it. */
+        int idx = target_index(c, x);
+        if (idx >= 0 && !c->concurrent) {
+            set(set_of(c, state, CALL_END), idx);
+            c->site[idx] = site->node;
+        }
+        return;
+    }
     Iron_FlowPlace pl;
     if (iron_flow_final(f) && iron_flow_place_of(x, &pl) &&
         pl.root.decl->kind == IRON_NODE_PARAM) {
@@ -746,25 +816,46 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     bool slots = arrlen(c->slots) > 0;
     if (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS ||
         (slots && e->kind == IRON_NODE_INDEX)) {
-        if (hmgeti(c->operands, (const Iron_Node *)e) >= 0) return;   /* the free decides */
+        if (hmgeti(c->operands, (const Iron_Node *)e) >= 0) {
+            /* E0325 sees lexical moves. A move inside a returning call
+             * is visible only here, before the next take or await. */
+            int idx = target_index(c, e);
+            if (idx >= 0 && test(set_of(c, state, CALL_END), idx)) use(f, state, idx, e);
+            return;
+        }
         int idx = e->kind == IRON_NODE_IDENT
                       ? iron_flow_binding_index(c->table, iron_flow_ident_binding(e)) : -1;
         if (idx >= 0) use(f, state, idx, e);
         else if (slots) use_place(f, state, e);
         return;
     }
-    ptrdiff_t pos = hmgeti(c->resource_sites, (const Iron_Node *)e);
+    ptrdiff_t pos = hmgeti(c->call_sites, (const Iron_Node *)e);
+    bool transfer = pos >= 0 && c->sites[c->call_sites[pos].value].kind == K_MOVE;
+    /* A call may repair the resource or reorder the tickets through an
+     * alias. A proven transfer changes only its selected ticket. */
+    if (!transfer && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL || e->kind == IRON_NODE_CONSTRUCT))
+        memset(set_of(c, state, CALL_END), 0, sizeof(uint64_t) * (size_t)c->words);
     if (pos >= 0) {
-        for (int i = c->resource_sites[pos].value;
-             i < arrlen(c->sites) && c->sites[i].node == e; i++)
-            consume_resource(f, state, &c->sites[i]);
+        for (int i = c->call_sites[pos].value;
+             i < arrlen(c->sites) && c->sites[i].node == e; i++) {
+            const Site *site = &c->sites[i];
+            if (site->kind != K_MOVE) consume_resource(f, state, site);
+            else {
+                int idx = target_index(c, site->operand);
+                use(f, state, idx, e);
+                if (idx >= 0) {
+                    set(set_of(c, state, CALL_END), idx);
+                    c->site[idx] = e;
+                }
+            }
+        }
         return;
     }
     Kind kind;
     const Iron_Node *x = consumed_operand(e, &kind);
     if (x) consume(f, state, target_index(c, x), e);
     else if (slots && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL)) {
-        if (c->resource_sites && iron_flow_final(f)) {
+        if (c->call_sites && iron_flow_final(f)) {
             Iron_Node **args;
             int argc;
             if (e->kind == IRON_NODE_METHOD_CALL) {
@@ -793,6 +884,7 @@ static void cs_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_ASSIGN) {
         Iron_AssignStmt *a = (Iron_AssignStmt *)n;
         if (!a->target) return;
+        memset(set_of(c, state, CALL_END), 0, sizeof(uint64_t) * (size_t)c->words);
         if (a->target->kind != IRON_NODE_IDENT) {
             /* A write through a field or an index: it may reach any slot. */
             forget_slots(c, state, a->target);
@@ -856,11 +948,8 @@ static Iron_FlowClosureAction cs_closure(Iron_Flow *f, void *state, Iron_Node *n
  * or omit its synthetic receiver (Image.from_texture(tex)). The arity
  * distinguishes the two. A pointer variable names a different binding
  * from its pointee: only follow an actual place supplied by the caller. */
-static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *receiver,
-                          Iron_Node **args, int argc) {
-    const Iron_Node *decl = iron_borrow_callee_of(c->summaries, call);
-    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
-    if (!s) return;
+static const Iron_Node *resource_operand(const Iron_BorrowSummary *s, int slot,
+                                         const Iron_Node *receiver, Iron_Node **args, int argc) {
     bool explicit_self = false;
     if (receiver && receiver->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
@@ -870,20 +959,140 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         }
     }
     int first = s->has_self && !explicit_self ? 1 : 0;
-    if (argc + first != s->param_count) return;
+    if (argc + first != s->param_count) return NULL;
+    const Iron_Node *x = slot < first ? receiver : args[slot - first];
+    if (x && x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
+        x = ((const Iron_UnaryExpr *)x)->operand;
+    if (!is_handle_place(x)) return NULL;
+    const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
+    return t && t->kind != IRON_TYPE_PTR && t->kind != IRON_TYPE_RC ? x : NULL;
+}
+
+static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *receiver,
+                          Iron_Node **args, int argc) {
+    const Iron_Node *decl = iron_borrow_callee_of(c->summaries, call);
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
     int start = (int)arrlen(c->sites);
-    for (int slot = 0; slot < s->param_count; slot++) {
-        if (!s->params[slot].consumes) continue;
-        const Iron_Node *x = slot < first ? receiver : args[slot - first];
-        if (x && x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
-            x = ((const Iron_UnaryExpr *)x)->operand;
-        if (!is_handle_place(x)) continue;
-        const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
-        if (!t || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC) continue;
-        Site site = { call, x, K_RESOURCE };
-        arrput(c->sites, site);
+    Iron_Node **params = NULL;
+    int count = 0;
+    if (decl && decl->kind == IRON_NODE_FUNC_DECL) {
+        params = ((const Iron_FuncDecl *)decl)->params;
+        count = ((const Iron_FuncDecl *)decl)->param_count;
+    } else if (decl && decl->kind == IRON_NODE_METHOD_DECL) {
+        params = ((const Iron_MethodDecl *)decl)->params;
+        count = ((const Iron_MethodDecl *)decl)->param_count;
     }
-    if (arrlen(c->sites) > start) hmput(c->resource_sites, call, start);
+    for (int i = 0; s && i < count; i++) {
+        int slot = iron_borrow_summary_slot(s, decl, i);
+        if (slot < 0 || !((const Iron_Param *)params[i])->is_var) continue;
+        const Iron_Node *x = resource_operand(s, slot, receiver, args, argc);
+        if (x) hmput(c->var_args, x, 1);
+    }
+    for (int slot = 0; s && slot < s->param_count; slot++) {
+        if (!s->params[slot].consumes) continue;
+        const Iron_Node *x = resource_operand(s, slot, receiver, args, argc);
+        if (x) {
+            Site site = { call, x, hmgeti(c->var_args, x) >= 0 ? K_VAR_RESOURCE : K_RESOURCE };
+            arrput(c->sites, site);
+        }
+    }
+    if (s && s->take_list && argc == s->param_count) {
+        Iron_Node *list = args[s->take_list - 1];
+        if (list->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)list)->op == IRON_OP_IMPLICIT_ADDRESS)
+            list = ((Iron_UnaryExpr *)list)->operand;
+        if (list && list->kind == IRON_NODE_IDENT) {
+            Iron_IndexExpr *ix = iron_arena_alloc(c->arena, sizeof(*ix), _Alignof(Iron_IndexExpr));
+            if (!ix) iron_oom_abort("borrow returned task");
+            *ix = (Iron_IndexExpr){ .span = call->span, .kind = IRON_NODE_INDEX, .object = list,
+                .index = s->take_index ? args[s->take_index - 1] : (Iron_Node *)s->take_literal };
+            Site site = { call, (Iron_Node *)ix, K_MOVE };
+            arrput(c->sites, site);
+        }
+    }
+    if (arrlen(c->sites) > start) hmput(c->call_sites, call, start);
+}
+
+/* "consumes" promises the resource is gone on every returning path.
+ * The flow engine joins returns after unwinding their defers. A write or
+ * another call may repair a parameter through a second alias. */
+typedef struct {
+    const Iron_BorrowSummaries *table;
+    const Iron_Node *params[IRON_BORROW_SUMMARY_MAX_SLOTS];
+    uint64_t ended;
+} ResourceExit;
+
+static void resource_init(Iron_Flow *f, void *state) {
+    (void)f;
+    *(uint64_t *)state = 0;
+}
+
+static void resource_copy(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    *(uint64_t *)dst = *(const uint64_t *)src;
+}
+
+static bool resource_join(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    uint64_t before = *(uint64_t *)dst;
+    *(uint64_t *)dst &= *(const uint64_t *)src;
+    return before != *(uint64_t *)dst;
+}
+
+static void resource_call(Iron_Flow *f, void *state, Iron_Node *e) {
+    const Iron_MethodCallExpr *mc = e->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)e : NULL;
+    if (!mc && e->kind != IRON_NODE_CALL && e->kind != IRON_NODE_CONSTRUCT) return;
+    ResourceExit *r = iron_flow_ctx(f);
+    *(uint64_t *)state = 0;
+    if (!mc && e->kind != IRON_NODE_CALL) return;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
+    const Iron_Node *d = iron_borrow_callee_of(r->table, e);
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, d);
+    for (int k = 0; s && k < s->param_count; k++) {
+        if (!s->params[k].consumes) continue;
+        const Iron_Node *x = resource_operand(s, k, mc ? mc->object : NULL,
+                                              mc ? mc->args : ce->args,
+                                              mc ? mc->arg_count : ce->arg_count);
+        if (!x || x->kind != IRON_NODE_IDENT) continue;
+        const Iron_Node *param = iron_flow_ident_binding(x).decl;
+        for (int i = 0; param && i < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
+            if (r->params[i] == param) *(uint64_t *)state |= UINT64_C(1) << i;
+    }
+}
+
+static void resource_write(Iron_Flow *f, void *state, Iron_Node *n) {
+    (void)f;
+    if (n->kind == IRON_NODE_ASSIGN) *(uint64_t *)state = 0;
+}
+
+static void resource_exit(Iron_Flow *f, const void *state) {
+    ((ResourceExit *)iron_flow_ctx(f))->ended = *(const uint64_t *)state;
+}
+
+void iron_borrow_resource_exit(const Iron_Node *decl, Iron_BorrowSummary *s,
+                               const Iron_BorrowSummaries *table, const _Atomic bool *cancel) {
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+    bool method = decl->kind == IRON_NODE_METHOD_DECL;
+    Iron_Node **params = method ? md->params : fn->params;
+    ResourceExit r = { .table = table };
+    bool any = false;
+    for (int i = 0; i < (method ? md->param_count : fn->param_count); i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        int slot = iron_borrow_summary_slot(s, decl, i);
+        if (slot >= 0 && slot < IRON_BORROW_SUMMARY_MAX_SLOTS && p->is_var) {
+            r.params[slot] = params[i];
+            any = true;
+        }
+    }
+    if (!any) return;
+    Iron_Arena scratch = iron_arena_create(4096);
+    Iron_FlowClient flow = { .ctx = &r, .state_size = sizeof(uint64_t),
+        .init = resource_init, .copy = resource_copy, .join = resource_join,
+        .expr = resource_call, .stmt = resource_write, .func_exit = resource_exit };
+    if (iron_flow_run(&flow, (Iron_Node *)decl, &scratch, cancel))
+        for (int i = 0; i < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
+            if ((r.ended >> i) & 1u) s->params[i].consumes = true;
+    iron_arena_free(&scratch);
 }
 
 /* One walk before the analysis: what is consumed and in which statement,
@@ -916,7 +1125,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)
         scan_consumes(c, n, n->kind == IRON_NODE_METHOD_CALL ? ((Iron_MethodCallExpr *)n)->object : NULL,
                       args, arg_count);
-    if (x || hmgeti(c->resource_sites, (const Iron_Node *)n) >= 0) {
+    if (x || hmgeti(c->call_sites, (const Iron_Node *)n) >= 0) {
         /* The innermost statement that sits directly in a block. */
         const Iron_Node *stmt = n;
         for (int i = (int)arrlen(c->parents) - 1; i >= 0; i--) {
@@ -949,7 +1158,8 @@ static bool escape_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void consume_free(Consume *c) {
-    hmfree(c->resource_sites);
+    hmfree(c->var_args);
+    hmfree(c->call_sites);
     hmfree(c->operands);
     hmfree(c->unwrapped);
     hmfree(c->arg_lambdas);

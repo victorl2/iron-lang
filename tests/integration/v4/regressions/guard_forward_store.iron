@@ -1,0 +1,23 @@
+// @expect-panic: dangling stack pointer
+// Manual 6.4: `forward` hands the guard of `b` and a pointer to `inner` to
+// `store`, which puts the pointer in the lock. `inner` ends with its block,
+// and the pointer read back from `b` is dangling. Both helpers inherit the
+// exact replacement relation of `MutexGuard.set`, so B1 reports it (E0376).
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func store(g: MutexGuard[*P], p: *P) { g.set(p) }
+func forward(p: *P, guard: MutexGuard[*P]) { store(guard, p) }
+func main() {
+    val first = P(1)
+    val a = Mutex(pointer(first))
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        var g = a.lock()
+        g = b.lock()
+        forward(inner, g)
+    }
+    val guard = b.lock()
+    val back: *P = guard.get()
+    println("{back.hp}")
+}

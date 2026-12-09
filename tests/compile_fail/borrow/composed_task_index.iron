@@ -1,0 +1,24 @@
+func half(n: Int) -> Int { return n / 2 }
+func pick(n: Int) -> Int {
+    val k = half(n)
+    return k + 0
+}
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") {
+        return n
+    }
+    return h.take()
+}
+
+func finish(var task: Task[Int]) -> Int {
+    val t = task.take()
+    return await t
+}
+
+//iron:borrow
+func main() {
+    var jobs = [start(7), start(9)]
+    val i = 2
+    val a = await jobs[pick(i / 1)]
+    println("{a} {finish(jobs[pick(i / 1)])}")
+}

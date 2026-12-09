@@ -206,12 +206,24 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (x.nodes[i].body && !x.nodes[i].symbolic) {
             Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
-            iron_borrow_guard_setter(x.nodes[i].decl, s, table);
+            iron_borrow_handle_replacement(x.nodes[i].decl, s);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
-            s->integer_function = iron_borrow_integer_function(x.nodes[i].decl);
+            iron_borrow_list_operations(x.nodes[i].decl, s, table);
+            iron_borrow_returned_task(x.nodes[i].decl, s);
         }
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
+
+    /* A helper that forwards a guard, or an integer formula that calls
+     * another, reads its callee's fact: callees first. */
+    for (int k = 0; k < (int)arrlen(order); k++) {
+        InferNode *n = &x.nodes[order[k]];
+        if (n->body && !n->symbolic) {
+            Iron_BorrowSummary *s = iron_borrow_summary_mut(table, n->decl);
+            s->integer_function = iron_borrow_integer_function(n->decl, table);
+            iron_borrow_guard_setter(n->decl, s, table);
+        }
+    }
 
     /* When each function calls the functions it is given: read off the
      * body and off the summaries of the callees it hands them to, callees
@@ -289,6 +301,13 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     }
     arrfree(work);
 
+    /* Definite effects belong to a concrete callee. A different interface
+     * implementation can leave its parameter live. */
+    for (int k = 0; k < (int)arrlen(order); k++) {
+        InferNode *n = &x.nodes[order[k]];
+        if (n->body && !n->symbolic)
+            iron_borrow_resource_exit(n->decl, iron_borrow_summary_mut(table, n->decl), table, cancel_flag);
+    }
     arrfree(order);
     arrfree(queue);
     for (int i = 0; i < (int)arrlen(x.nodes); i++) {

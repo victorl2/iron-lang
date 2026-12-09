@@ -4022,11 +4022,12 @@ given, and the caller is checked against that:
 | `&a>result`, `&a>self`, `&a>b`, `escapes(&a)` | the same for a pointer to `a` itself: the result points into the receiver or into a `var` argument, as `Mutex.lock()` does. For a pointer or a view parameter the plain form already says this |
 | `escapes(a)` | `a` may be stored in a place that outlives the call, such as a global |
 | `restructures(a)` | a list reached from `a` may gain, lose or move elements |
+| `releases(a)` | the function replaces the whole `var` shared handle on return without keeping the old handle. B1 checks whether the caller held the last reference |
 | `consumes(a)` | the call releases or takes ownership of the resource in `a` (including `self`). B2 reports a later use before reassignment (6.9.4) |
 | `resets(a)` | the arena `a` may be reset, or the arena save point `a` may be restored |
 | `restructures-shared(T)` | a list of `T` reached through a `shared` handle or a global may gain, lose or move elements |
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
-| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
+| `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name. The thread rule follows only named globals, so name them when they are known; the standard library always does |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
 | `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |

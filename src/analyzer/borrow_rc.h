@@ -17,6 +17,7 @@ size_t iron_rc_bytes(const Iron_RcLocals *rc);
 void iron_rc_init(const Iron_RcLocals *rc, void *state);
 bool iron_rc_join(const Iron_RcLocals *rc, void *dst, const void *src);
 void iron_rc_use(Iron_RcLocals *rc, void *state, const Iron_Node *ident);
+const Iron_Node *iron_rc_release_arg(Iron_RcLocals *rc, const Iron_Node *arg);
 bool iron_rc_copy(Iron_RcLocals *rc, const Iron_Node *ident);
 bool iron_rc_access(Iron_RcLocals *rc, const Iron_Node *ident);
 int iron_rc_identity(Iron_RcLocals *rc, void *state, const Iron_Node *decl);

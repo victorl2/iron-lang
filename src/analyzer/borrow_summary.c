@@ -159,7 +159,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
-            p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
+            p->releases || p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
             return false;
     }
     return true;
@@ -309,7 +309,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (direct & ~d->direct) { d->direct |= direct; changed = true; }
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
-        if (p->consumes && !d->consumes) { d->consumes = true; changed = true; }
+        /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
         if (p->to_param & ~d->to_param) {
@@ -417,6 +417,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->releases) text_add(&t, "releases(%s)", p->name);
         if (p->consumes) text_add(&t, "consumes(%s)", p->name);
         if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
@@ -550,19 +551,31 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
     if (decl->kind != IRON_NODE_FUNC_DECL || !s) return;
     const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
     const Iron_Block *body = (const Iron_Block *)fn->body;
-    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1 ||
-        body->stmts[0]->kind != IRON_NODE_METHOD_CALL) return;
-    const Iron_MethodCallExpr *call = (const Iron_MethodCallExpr *)body->stmts[0];
-    if (!call->object || call->object->kind != IRON_NODE_IDENT || call->arg_count != 1 ||
-        call->args[0]->kind != IRON_NODE_IDENT) return;
-    const Iron_Node *method = iron_borrow_callee_of(table, body->stmts[0]);
-    const Iron_BorrowSummary *effect = iron_borrow_summary_of(table, method);
-    if (!method || method->kind != IRON_NODE_METHOD_DECL || !effect || !effect->declared ||
-        !effect->has_self || !(iron_borrow_summary_param(effect, 1)->replaces & 1u)) return;
-    const char *guard = ((const Iron_MethodDecl *)method)->type_name;
-    if (!guard || (strcmp(guard, "MutexGuard") && strcmp(guard, "RWWriteGuard"))) return;
-    const Iron_Symbol *receiver = ((const Iron_Ident *)call->object)->resolved_sym;
-    const Iron_Symbol *value = ((const Iron_Ident *)call->args[0])->resolved_sym;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1) return;
+    const Iron_Node *call = body->stmts[0];
+    const Iron_Node *callee = iron_borrow_callee_of(table, call);
+    const Iron_BorrowSummary *effect = iron_borrow_summary_of(table, callee);
+    if (!effect || effect->param_count != 2) return;
+    const Iron_Node *g, *p;
+    if (call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        if (!effect->has_self || !effect->declared || callee->kind != IRON_NODE_METHOD_DECL ||
+            mc->arg_count != 1 || !(effect->params[1].replaces & 1u)) return;
+        const char *guard = ((const Iron_MethodDecl *)callee)->type_name;
+        if (!guard || (strcmp(guard, "MutexGuard") && strcmp(guard, "RWWriteGuard"))) return;
+        g = mc->object;
+        p = mc->args[0];
+    } else if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        if (effect->has_self || ce->arg_count != 2) return;
+        int src = effect->params[0].replaces == 2 ? 0 : 1;
+        if (!(effect->params[src].replaces & (1u << (1 - src)))) return;
+        g = ce->args[1 - src];
+        p = ce->args[src];
+    } else return;
+    if (!g || !p || g->kind != IRON_NODE_IDENT || p->kind != IRON_NODE_IDENT) return;
+    const Iron_Symbol *receiver = ((const Iron_Ident *)g)->resolved_sym;
+    const Iron_Symbol *value = ((const Iron_Ident *)p)->resolved_sym;
     if (!receiver || !value) return;
     int from = -1, to = -1;
     for (int i = 0; i < fn->param_count; i++) {
@@ -663,7 +676,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), "
+    "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
@@ -970,6 +983,11 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
                                       summary_string(h->arena, arg, arg_len), h->span, h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "releases")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].releases = true;
             return;
         }
         if (is_word(name, name_len, "consumes")) {

@@ -37,6 +37,7 @@ tests/integration/v4/regressions/for_list_grown_by_callee.iron | list-changed | 
 tests/integration/v4/regressions/for_list_rc_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/guard_changes_lock.iron | dangling | E0376
+tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_parameter_store.iron | dangling | E0376
 tests/integration/v4/regressions/heap_capture_after_free.iron | stale | E0375
 tests/integration/v4/regressions/heap_mut_method_after_free.iron | stale | E0375
@@ -116,8 +117,8 @@ tests/integration/v4/regressions/ptr_self_field_rc_released.iron | stale | E0376
 tests/integration/v4/regressions/ptr_self_field_through_param_block.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_self_field_through_param_escapes.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_self_return.iron | dangling | E0376
-tests/integration/v4/regressions/ptr_shared_in_list_released.iron | stale | missed: checker-gap
-tests/integration/v4/regressions/ptr_shared_released_by_var_param.iron | stale | missed: checker-gap
+tests/integration/v4/regressions/ptr_shared_in_list_released.iron | stale | E0376
+tests/integration/v4/regressions/ptr_shared_released_by_var_param.iron | stale | E0376
 tests/integration/v4/regressions/ptr_store_through_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_thread_reads_dead_frame.iron | dangling | E0379
 tests/integration/v4/regressions/ptr_variable_reassigned_dangling.iron | dangling | E0376

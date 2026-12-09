@@ -19,6 +19,7 @@ enum { ABSENT = 1, PRESENT = 2 }; /* at a join a row can contain both bits */
 
 struct Iron_RcLocals {
     Index *row, *site, *use, *captured, *copied;
+    struct { const Iron_Node *key, *value; } *release_args; /* argument -> local identifier */
     const Iron_Node **owners;
     /* `h2 = h` between two local handles: the pairs, in order. */
     const Iron_Node **copies;
@@ -48,10 +49,42 @@ typedef struct {
     Iron_RcLocals *rc;
     const Iron_BorrowSummaries *summaries;
     const Iron_Node *root, *task;
+    bool has_weak;
     const Iron_Node **parents;
     const Iron_Node **closures;
     struct { const Iron_Node *key, *value; } *home;
 } Scan;
+
+typedef struct {
+    const Iron_Node *param;
+    bool mentioned;
+} ParamUse;
+
+static bool mentions_param(Iron_Visitor *v, Iron_Node *n) {
+    ParamUse *use = v->ctx;
+    if (binding(n) == use->param) use->mentioned = true;
+    return !use->mentioned;
+}
+
+/* A fresh allocation on the right excludes self-assignment. Referring to
+ * the old handle there could retain it in the newly allocated value. */
+void iron_borrow_handle_replacement(const Iron_Node *decl, Iron_BorrowSummary *s) {
+    if (decl->kind != IRON_NODE_FUNC_DECL || s->has_self) return;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1 ||
+        body->stmts[0]->kind != IRON_NODE_ASSIGN) return;
+    const Iron_AssignStmt *a = (const Iron_AssignStmt *)body->stmts[0];
+    if (a->op != IRON_TOK_ASSIGN || !a->value || a->value->kind != IRON_NODE_RC) return;
+    for (int i = 0; i < fn->param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)fn->params[i];
+        if (binding(a->target) != fn->params[i] || !p->is_var || !local_handle(fn->params[i])) continue;
+        ParamUse use = { fn->params[i], false };
+        Iron_Visitor v = { &use, mentions_param, NULL };
+        iron_ast_walk(a->value, &v);
+        if (!use.mentioned) s->params[i].releases = true;
+    }
+}
 
 /* `h.weak()` on the handle `h`. */
 static bool takes_weak(const Iron_Node *call, const Iron_Node *h) {
@@ -116,8 +149,25 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     if (local && owner->kind != IRON_NODE_PARAM &&
         (n->kind == IRON_NODE_RC || (s->task && iron_loan_rc_factory(s->summaries, n))))
         site(s, n, owner);
+    if (!s->task && n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)n;
+        const Iron_Node *callee = iron_borrow_callee_of(s->summaries, n);
+        const Iron_BorrowSummary *sum = iron_borrow_summary_of(s->summaries, callee);
+        for (int i = 0; sum && !sum->has_self && call->arg_count == sum->param_count &&
+                        i < call->arg_count; i++) {
+            const Iron_Node *arg = call->args[i];
+            const Iron_Node *id = arg;
+            if (arg->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)arg)->op == IRON_OP_IMPLICIT_ADDRESS)
+                id = ((const Iron_UnaryExpr *)arg)->operand;
+            if (sum->params[i].releases && local_handle(binding(id)))
+                hmput(rc->release_args, arg, id);
+        }
+    }
     if (n->kind == IRON_NODE_IDENT && local_handle(binding(n))) {
         const Iron_Node *d = binding(n);
+        bool release = hmgeti(rc->release_args, n) >= 0 ||
+                       (parent && hmget(rc->release_args, parent) == n);
+        if (takes_weak(parent, n)) s->has_weak = true;
         int use = 0;
         if (null_test(parent, n) || local ||
             (parent && parent->kind == IRON_NODE_ASSIGN &&
@@ -127,7 +177,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                              ((const Iron_FieldAccess *)parent)->object == n) ||
                             (parent->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)parent)->object == n)))
             use = ACCESS;
-        else if (takes_weak(parent, n))
+        else if (release || takes_weak(parent, n))
             /* A weak handle keeps nothing alive. A strong handle made from
              * it later is not counted as a holder: the object may then be
              * reported released while that handle still keeps it, a
@@ -151,7 +201,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         if (scope != s->root && hmget(s->home, d) != scope &&
             !(scope == s->task && (use == ACCESS || use == ARGUMENT)))
             hmput(rc->captured, d, 1);
-        if (parent && parent->kind == IRON_NODE_UNARY &&
+        if (!release && parent && parent->kind == IRON_NODE_UNARY &&
             ((const Iron_UnaryExpr *)parent)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
             hmput(rc->captured, d, 1);
     }
@@ -167,6 +217,7 @@ static void leave(Iron_Visitor *v, Iron_Node *n) {
 
 static void dispose(void *data) {
     Iron_RcLocals *rc = data;
+    hmfree(rc->release_args);
     hmfree(rc->row);
     hmfree(rc->site);
     hmfree(rc->captured);
@@ -182,6 +233,11 @@ Iron_RcLocals *iron_rc_locals(Iron_Node *root, const Iron_Node *task,
     Scan s = { .rc = rc, .summaries = summaries, .root = root, .task = task };
     Iron_Visitor v = { &s, visit, leave };
     iron_ast_walk(root, &v);
+    /* A weak upgrade can keep the old allocation alive across a releasing
+     * call. Without its identity, give up the last-holder proof. */
+    if (s.has_weak)
+        for (ptrdiff_t i = 0; i < hmlen(rc->release_args); i++)
+            hmput(rc->captured, binding(rc->release_args[i].value), 1);
     arrfree(s.parents);
     arrfree(s.closures);
     hmfree(s.home);
@@ -241,6 +297,10 @@ bool iron_rc_single(Iron_RcLocals *rc, int site) {
 }
 int iron_rc_site(Iron_RcLocals *rc, const Iron_Node *value) {
     return rc ? index_of(rc->site, value) : -1;
+}
+
+const Iron_Node *iron_rc_release_arg(Iron_RcLocals *rc, const Iron_Node *arg) {
+    return rc && rc->release_args ? hmget(rc->release_args, arg) : NULL;
 }
 
 bool iron_rc_copy(Iron_RcLocals *rc, const Iron_Node *id) {

@@ -771,9 +771,14 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix(h, (s->has_self ? 1u : 0u) | (s->has_result ? 2u : 0u) | (s->reads_globals ? 4u : 0u) |
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
-                   (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u));
+                   (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
+                   (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
+                   (s->returns_pointer_arg ? 2048u : 0u));
     /* The label is in the text of the report. */
     h = mix_str(h, s->calls_field);
+    h = mix(h, (uint64_t)s->take_list);
+    h = mix(h, (uint64_t)s->take_index);
+    if (s->take_literal) h = mix_str(h, ((const Iron_IntLit *)s->take_literal)->value);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -781,7 +786,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, (p->to_result ? 1u : 0u) | (p->escapes ? 2u : 0u) | (p->restructures ? 4u : 0u) |
                        (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) | (p->stale ? 32u : 0u) |
                        (p->writes ? 64u : 0u) | (p->lent ? 128u : 0u) |
-                       (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
+                       (p->releases ? 262144u : 0u) | (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
         if (p->task.line) {
             h = mix(h, p->task.line);
             h = mix_str(h, p->task.filename);

@@ -1,0 +1,12 @@
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func get(var jobs: [Task[Int]]) -> Task[Int] { return jobs[0].take() }
+//iron:borrow
+func main() {
+    var jobs = [start(2), start(3)]
+    val a = await get(jobs)
+    val b = await jobs[0]
+    println("{a} {b}")
+}
