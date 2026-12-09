@@ -1,0 +1,1 @@
+error[E0370]: cannot assign to 'xs' while a view of it is in use (view taken at line 3)

@@ -1,0 +1,15 @@
+func main() {
+    var xs = [1, 2, 3]
+    if xs.len() == 3 {
+        val v = xs.view()
+        defer xs[0] = 4
+        defer println("{v[0]}")
+    }
+    println("{xs[0]}")
+    val v = xs.view()
+    defer {
+        println("{v.len()}")
+        xs.push(5)
+        println("{xs.len()}")
+    }
+}

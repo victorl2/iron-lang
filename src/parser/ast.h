@@ -954,6 +954,9 @@ typedef struct {
      * (Plan 20-02b) reads this bit to emit a fat-pointer literal at the call
      * site. Default false (arena zero-init covers non-auto-address idents). */
     bool                is_auto_address_target;
+    /* The type checker resolved this use to an integer parameter. */
+    bool                integer_value_arg;
+    bool                integer_writeback_arg;
 } Iron_Ident;
 
 typedef struct {
@@ -1034,6 +1037,7 @@ typedef struct {
     /* Set by typecheck.c on a generated `T.__fields(v1, ..., vn)`: built
      * from its field values in declaration order, without any init. */
     bool               is_memberwise : 1;
+    bool               is_builtin_len : 1;  /* list or hash container length, without user code */
     bool               is_task_take : 1;  /* consumes a Task[T] ticket */
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place

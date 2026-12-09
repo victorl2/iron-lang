@@ -10,7 +10,10 @@ func main() {
     for k in range(3) { jobs.push(start(k)) }
     var i: UInt8 = 0
     val a = await jobs[i]
-    var n = 0
+    -- Advance once even if the loop is skipped. Only the narrow width
+    -- can now bring the index back to the awaited element.
+    i += 1
+    var n = 1
     while n < 256 {
         i += 1
         n += 1

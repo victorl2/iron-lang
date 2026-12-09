@@ -175,6 +175,100 @@ void test_second_await_stays_e0325(void) {
     TEST_ASSERT_EQUAL_INT(0, find(res, "moved")->violations);
 }
 
+void test_user_len_between_awaits(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "var queue: [Task[Int]] = []\n"
+        "object Size { val n: Int\n"
+        "    readonly func len() -> Int { queue.reverse()\n"
+        "        return self.n }\n"
+        "}\n"
+        "func collect(jobs: [Task[Int]], s: Size) -> Int {\n"
+        "    val a = await jobs[0]\n"
+        "    val n = s.len()\n"
+        "    return a + n + await jobs[1]\n"
+        "}\n"
+        "func collect_builtin(jobs: [Task[Int]]) -> Int {\n"
+        "    val a = await jobs[0]\n"
+        "    val n = jobs.len()\n"
+        "    return a + n + await jobs[1]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_AWAIT_TWICE));
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+}
+
+void test_await_index_outlives_a_shadow(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func collect(jobs: [Task[Int]], flag: Bool) -> Int {\n"
+        "    var i = 0\n"
+        "    val a = await jobs[i]\n"
+        "    if flag { val i = 0 }\n"
+        "    i += 1\n"
+        "    return a + await jobs[i]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+}
+
+void test_deferred_await_reads_the_index_on_each_exit(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func early(jobs: [Task[Int]], stop: Bool) -> Int {\n"
+        "    var i = 0\n"
+        "    defer await jobs[i]\n"
+        "    i += 1\n"
+        "    if stop { return await jobs[i] }\n"
+        "    return 0\n"
+        "}\n"
+        "func loop_exit(stop: Bool) {\n"
+        "    while true {\n"
+        "        val h = spawn(\"h\") { return 1 }\n"
+        "        if stop {\n"
+        "            defer await h\n"
+        "            await h\n"
+        "            break\n"
+        "        }\n"
+        "        defer await h\n"
+        "        await h\n"
+        "        continue\n"
+        "    }\n"
+        "}\n");
+    unsigned lines[] = { 3, 12, 16 };
+    TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_AWAIT_TWICE));
+    int at = 0;
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == IRON_ERR_AWAIT_TWICE)
+            TEST_ASSERT_EQUAL_UINT(lines[at++], diags.items[i].span.line);
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_CONSUMED));
+}
+
+void test_await_index_passed_by_value_or_writeback(void) {
+    iron_borrow_config_set_default(IRON_BORROW_ON);
+    analyze(
+        "func observe(n: Int) -> Int { return n }\n"
+        "func reset(var n: Int) { n = 0 }\n"
+        "func collect() -> Int {\n"
+        "    var jobs: [Task[Int]] = []\n"
+        "    val first = spawn(\"one\") { return 1 }\n"
+        "    val second = spawn(\"two\") { return 2 }\n"
+        "    jobs.push(first.take())\n"
+        "    jobs.push(second.take())\n"
+        "    var i = 0\n"
+        "    val a = await jobs[i]\n"
+        "    i += 1\n"
+        "    val n = observe(i)\n"
+        "    val b = await jobs[i]\n"
+        "    i += 1\n"
+        "    reset(i)\n"
+        "    return a + b + n + await jobs[i]\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_AWAIT_TWICE));
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].code == IRON_ERR_AWAIT_TWICE)
+            TEST_ASSERT_EQUAL_UINT(16, diags.items[i].span.line);
+}
+
 /* ── What does not consume ───────────────────────────────────────────────── */
 
 void test_list_take_and_leak_do_not_consume(void) {
@@ -532,6 +626,10 @@ int main(void) {
     RUN_TEST(test_handle_uses_that_are_fine);
     RUN_TEST(test_handle_diagnostic_points_at_the_await);
     RUN_TEST(test_second_await_stays_e0325);
+    RUN_TEST(test_user_len_between_awaits);
+    RUN_TEST(test_await_index_outlives_a_shadow);
+    RUN_TEST(test_deferred_await_reads_the_index_on_each_exit);
+    RUN_TEST(test_await_index_passed_by_value_or_writeback);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);

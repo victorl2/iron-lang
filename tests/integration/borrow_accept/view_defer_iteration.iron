@@ -1,0 +1,8 @@
+func main() {
+    var xs = [1, 2]
+    defer {
+        for x in xs.view() { println("{x}") }
+        xs.push(3)
+        println("{xs.len()}")
+    }
+}
