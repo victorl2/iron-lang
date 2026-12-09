@@ -1,0 +1,4 @@
+-- Take the unchecked address of a binding, field or element.
+-- The pointer remains valid only while the addressed storage lives.
+//iron:summary &x>result
+func Ptr.of[T](x: T) -> *unchecked T {}
