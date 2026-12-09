@@ -1,0 +1,30 @@
+-- B3: a lambda handed on through a function to a method during a loop
+-- changes a list the loop does not iterate.
+object Cell {
+    val v: Int
+}
+
+object Runner {
+    val n: Int
+    func run(f: func()) {
+        f()
+    }
+}
+
+func via(var r: Runner, f: func()) {
+    r.run(f)
+}
+
+func main() {
+    var r = Runner(1)
+    val xs: [Cell] = [Cell(1), Cell(2), Cell(3)]
+    var ys: [Cell] = [Cell(1)]
+    for x in xs {
+        if x.v == 2 {
+            via(r, func() {
+                ys.push(Cell(4))
+            })
+        }
+    }
+    println("{xs.len()} {ys.len()}")
+}
