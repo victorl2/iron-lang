@@ -671,7 +671,7 @@ def run(ironc, outdir, area, seeds, mode='plain', rtlib=None, quiet=False, jobs=
 
 def _borrow_job(a):
     import pf_borrow
-    ironc, outdir, seed = a
+    ironc, outdir, seed, rtlib = a
     name = f'borrow_{seed}'
     d = os.path.join(outdir, name)
     try:
@@ -679,13 +679,17 @@ def _borrow_job(a):
         src = g.render()
     except RuntimeError as e:
         return seed, {'status': 'nogen', 'detail': str(e)}
-    res = pf_borrow.classify(ironc, d, name, src, safe=g.safe)
+    build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \
+        if rtlib else None
+    res = pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build)
     res.pop('stamps', None)
     res['tags'] = [g.family] + g.tags
+    if res['status'] == 'disagree' and pf_borrow.known_gap(g.tags):
+        res['status'] = 'known_gap'
     return seed, res
 
 
-def run_borrow(ironc, outdir, seeds, jobs=1):
+def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     """The borrow area: no expected output; pf_borrow.classify compares the
     stamps with the run. Prints a line per failure and the totals, appends
     every result to OUTDIR/borrow_results.jsonl and keeps failing,
@@ -693,7 +697,7 @@ def run_borrow(ironc, outdir, seeds, jobs=1):
     OUTDIR/fail/, OUTDIR/false_reject/ and OUTDIR/site_verified/."""
     import pf_borrow
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s) for s in seeds]
+    work = [(ironc, outdir, s, rtlib) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = ProcessPoolExecutor(jobs).map(_borrow_job, work, chunksize=1)
@@ -736,21 +740,23 @@ def run_borrow(ironc, outdir, seeds, jobs=1):
     return bad
 
 
-def reduce_borrow(ironc, outdir, seed, path=None):
+def reduce_borrow(ironc, outdir, seed, path=None, rtlib=None):
     """Shrink a disagreement: delete lines and brace-balanced blocks while
     the program still stops at the same pointer check with every function
     stamped verified. Writes OUTDIR/reduced_borrow_SEED.iron."""
     import pf_borrow
     src = open(path).read() if path else make_gen('borrow', seed).render()
     d = os.path.join(outdir, f'reduce_borrow_{seed}')
-    first = pf_borrow.classify(ironc, d, 'r', src)
+    build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \
+        if rtlib else None
+    first = pf_borrow.classify(ironc, d, 'r', src, build=build)
     if first['status'] != 'disagree':
         print(f'not a disagreement: {first["status"]} {first.get("detail", "")}')
         return 1
     want = first['panic']
 
     def same(text):
-        r = pf_borrow.classify(ironc, d, 'r', text)
+        r = pf_borrow.classify(ironc, d, 'r', text, build=build)
         return r['status'] == 'disagree' and r['panic'] == want
 
     lines = src.split('\n')
@@ -869,10 +875,10 @@ def main(argv):
     count = int(args[4]) if len(args) > 4 else 1
     if area == 'borrow':
         if reduce:
-            return reduce_borrow(ironc, outdir, seed, args[4] if len(args) > 4 else None)
+            return reduce_borrow(ironc, outdir, seed, args[4] if len(args) > 4 else None, rtlib)
         seed = int(os.environ.get('PF_BORROW_SEED', seed))
         count = int(os.environ.get('PF_BORROW_COUNT', count))
-        return 1 if run_borrow(ironc, outdir, range(seed, seed + count), jobs) else 0
+        return 1 if run_borrow(ironc, outdir, range(seed, seed + count), jobs, rtlib) else 0
     if reduce:
         return reduce_program(ironc, outdir, area, seed, mode, rtlib, jobs=max(jobs, 8))
     bad = run(ironc, outdir, area, range(seed, seed + count), mode, rtlib,

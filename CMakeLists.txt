@@ -2077,6 +2077,15 @@ if(Python3_EXECUTABLE)
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_reflection
             reflect)
     set_tests_properties(prog_fuzz_reflection PROPERTIES LABELS "codegen;reflection" TIMEOUT 900)
+    # The borrow checker's stamps against the run-time pointer checks
+    # (docs/dev/BORROW-CHECK.md, "The randomized differential test"): fixed
+    # seeds; PF_BORROW_COUNT and PF_BORROW_SEED select the long mode.
+    add_test(NAME prog_fuzz_borrow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
+    set_tests_properties(prog_fuzz_borrow PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.
     add_test(NAME prog_fuzz_conc

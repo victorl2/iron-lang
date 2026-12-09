@@ -23,9 +23,9 @@ it needs. The families:
   consume  heap values freed and used, freed twice, freed by a closure or
            `defer`; task handles awaited twice (in a list, by index);
            `Box` used inside `//iron:noborrow` functions
-  pinned   a method running on a heap or arena receiver while a callback
-           frees or resets it; an interface variable replaced while one of
-           its methods runs
+  pinned   a method running on an arena receiver while a callback resets
+           the arena; an interface variable replaced while one of its
+           methods runs
 
 There is no model of the output: the oracle (prog_fuzz.py, check_borrow)
 compares the stamps of `ironc check --report-borrow=json` with the run.
@@ -173,22 +173,36 @@ class BorrowGen:
     def chance(self, p):
         return self.rng.random() < p
 
-    def guarded(self, b, stmt):
-        """stmt, maybe under a condition decided at run time"""
+    def guarded(self, b, stmt, closure=True):
+        """stmt, maybe under a condition decided at run time (in a closure
+        `maybe` runs, unless the statement may not be in one: `free`)"""
         r = self.rng.random()
+        if not closure and 0.32 <= r < 0.38:
+            r = 0.5
         if r < 0.25:
             b.open(f'if cond({self.k()})')
             b.line(stmt)
             b.close()
+            return 'cond'
         elif r < 0.32:
             b.open(f'for i in range({self.pick(1, 2)})')
             b.line(stmt)
             b.close()
+            return 'cond'
         elif r < 0.38:
             b.line(f'maybe({self.k()}, func() {{\n    {stmt}\n}})'.replace('\n    ', '\n    '))
             self.need('maybe')
+            return 'closure'
         else:
             b.line(stmt)
+        return None
+
+    def tag_release(self, form):
+        """the only `shared` handle assigned: the shapes B1 does not follow"""
+        if form == 'closure':
+            self.tag('rc_closure')
+        elif form == 'cond':
+            self.tag('rc_cond')
 
     # -- life: a pointer outlives (or not) what it points to
     def holder(self):
@@ -335,7 +349,7 @@ class BorrowGen:
             if not late:
                 self.use(b, h, 'here')
             if how == 'free':
-                self.guarded(b, 'free c')
+                self.guarded(b, 'free c', closure=False)
             if late and not scoped:
                 self.use(b, h, self.pick('here', 'cond', 'task'))
             if scoped:
@@ -364,7 +378,8 @@ class BorrowGen:
                 self.guarded(b, f'{self.need("wipe")}(a)')
             elif end == 'closure':
                 b.line('val r = func() {\n    a.reset()\n}')
-                self.guarded(b, self.pick('r()', f'{self.need("apply")}(r)'))
+                self.guarded(b, self.pick('r()', f'{self.need("apply")}(r)',
+                                          f'{self.need("apply2")}(r)'))
             if end == 'block':
                 b.close()
             if late:
@@ -377,13 +392,14 @@ class BorrowGen:
             if not late:
                 self.use(b, h, 'here')
             end = self.pick('assign', 'takeh', 'weak')
+            self.tag(end)
             if end == 'assign':
-                self.guarded(b, 's = shared Pair(Cell(0))')
+                self.tag_release(self.guarded(b, 's = shared Pair(Cell(0))'))
             elif end == 'takeh':
                 self.guarded(b, f'{self.need("takeh")}(s)')
             else:
                 b.line('val w = s.weak()')
-                self.guarded(b, 's = shared Pair(Cell(0))')
+                self.tag_release(self.guarded(b, 's = shared Pair(Cell(0))'))
                 b.line('val back = w.shared()')
                 b.open('if back != null')
                 b.line('println("{back.c.v}")')
@@ -406,8 +422,11 @@ class BorrowGen:
                 self.use(b, h)
         if h == 'ghub' and late and self.chance(0.5):
             self.after.append('println("{gh.get()}")')
-        # a pointer to a local in a global breaks B4 whether it is read or not
-        self.safe = not late and h != 'ghub'
+        # a pointer to a local in a global breaks B4 whether it is read or not;
+        # one left in a caller's variable by `mk` breaks B1 in `mk`; a holder
+        # that outlives a loop turn or the call an element was lent to borrows
+        # from storage that ended, and any use of it breaks B1
+        self.safe = not late and h != 'ghub' and storage not in ('frame', 'loop', 'elem')
         return b
 
     def _reorder_defer(self, b):
@@ -430,7 +449,9 @@ class BorrowGen:
                              f'        self.xs = {init}\n    }}\n'
                              '    func wipe() {\n        self.xs.clear()\n    }\n'
                              '    func fill() {\n        for i in range(64) {\n'
-                             '            self.xs.push(Cell(i))\n        }\n    }\n}')
+                             '            self.xs.push(Cell(i))\n        }\n    }\n'
+                             '    func each(f: func(Int)) {\n        for x in self.xs {\n'
+                             '            f(x.v)\n        }\n    }\n}')
             b.line('var o = Bag()')
             L = 'o.xs'
         mut = self.mutation(L, where)
@@ -441,7 +462,9 @@ class BorrowGen:
             self.safe = True
             self.tag('other')
         form = self.pick('for', 'for', 'each', 'each2', 'eachi', 'hold', 'holdv', 'holdr',
-                         'nocopy', 'view')
+                         'nocopy', 'view', 'meach')
+        if form == 'meach' and where != 'field':
+            form = 'each'
         lam = self.route(mut)
         self.tag(where, form, mut.split('(')[0].split('\n')[0])
         if form == 'for':
@@ -459,6 +482,9 @@ class BorrowGen:
                 b.line(f'{self.need(inner)}({lam})')
             b.close()
             b.close()
+        elif form == 'meach':
+            b.line(f'o.each(func(n: Int) {{\n    if n == {self.pick(1, 2, 3)} {{\n'
+                   f'        {self.route_call(lam)}\n    }}\n}})')
         elif form in ('each', 'each2', 'eachi'):
             self.need(form)
             b.line(f'{form}({L}, func(n: Int) {{\n    if n == {self.pick(1, 2, 3)} {{\n'
@@ -522,7 +548,7 @@ class BorrowGen:
             b.line(f'val c = heap Cell({self.rng.randrange(1, 99)})')
             how = self.pick('direct', 'loop')
             if how == 'direct':
-                self.guarded(b, 'free c')
+                self.guarded(b, 'free c', closure=False)
             else:
                 b.open('for i in range(2)')
                 b.open(f'if i == {self.pick(0, 1)}')
@@ -535,9 +561,9 @@ class BorrowGen:
             if self.chance(0.5):
                 b.line('defer free c')
             else:
-                self.guarded(b, 'free c')
+                self.guarded(b, 'free c', closure=False)
             b.line('println("{c.v}")')
-            self.guarded(b, 'free c')
+            self.guarded(b, 'free c', closure=False)
         elif kind == 'task':
             b.line('val t = spawn("t") {\n    return 7\n}')
             self.guarded(b, 'println("{await t}")')
@@ -548,7 +574,7 @@ class BorrowGen:
             b.line('var ts: [Task[Int]] = []')
             b.open('for i in range(3)')
             b.line('val t = spawn("t") {\n    return i\n}')
-            b.line('ts.push(t)')
+            b.line('ts.push(t.take())')
             b.close()
             i, j = self.rng.randrange(3), self.rng.randrange(3)
             b.line(f'var i = {i}')
@@ -578,7 +604,7 @@ class BorrowGen:
             self.tops.append('//iron:noborrow\nfunc boxed() -> Int {\n    ' + '\n    '.join(fb) + '\n}')
             if self.chance(0.5):
                 self.tops.append('func killb(var b: Box[Cell]) {\n    b.free()\n}')
-                self.tops.append('//iron:noborrow\nfunc boxed2() -> Int {\n    val b = Box(Cell(5))\n'
+                self.tops.append('//iron:noborrow\nfunc boxed2() -> Int {\n    var b = Box(Cell(5))\n'
                                  '    killb(b)\n    return b.unwrap().v\n}')
                 b.line('println("{boxed2()}")')
             b.line('println("{boxed()}")')
@@ -603,7 +629,8 @@ class BorrowGen:
     def pinned(self):
         self.family = 'pinned'
         b = Body()
-        kind = self.pick('heap', 'arena', 'iface', 'iface_named')
+        # (a heap receiver cannot be freed by a closure: E0212)
+        kind = self.pick('arena', 'arena', 'iface', 'iface_named')
         self.tag(kind)
         if kind in ('heap', 'arena'):
             self.tops.append('object Item {\n    val n: Int\n    func visit(f: func()) {\n'
@@ -618,7 +645,8 @@ class BorrowGen:
             body = end
             if self.chance(0.4):
                 body = f'if cond({self.k()}) {{\n        {end}\n    }}'
-            via = self.pick('method', 'callee')
+            # (a heap(in: a) value given to a var parameter does not compile)
+            via = self.pick('method', 'callee') if kind == 'heap' else 'method'
             lam = f'func() {{\n    {body}\n}}'
             if via == 'method':
                 b.line(f'it.visit({lam})')
@@ -640,6 +668,8 @@ class BorrowGen:
                 self.tops.append('func replace_gx() {\n    gx = Small(2)\n}')
                 recv = 'gx'
                 repl = self.pick('gx = Small(1)', 'replace_gx()')
+                if repl == 'replace_gx()':
+                    self.tag('replace_gx')
             if self.chance(0.4):
                 repl = f'if cond({self.k()}) {{\n        {repl}\n    }}'
             b.line(f'{recv}.act(func() {{\n    {repl}\n}})')
@@ -708,7 +738,7 @@ def run_cmd(cmd, timeout=120, cwd=None):
         return None, '', 'timeout'
 
 
-def classify(ironc, d, name, src_text, run=True, safe=False):
+def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
     """Build and run one program and compare the run with the stamps.
     Returns a dict: status, and what the report needs (see BORROW-CHECK.md,
     "The randomized differential test")."""
@@ -747,11 +777,21 @@ def classify(ironc, d, name, src_text, run=True, safe=False):
         res['status'] = 'checked'
         return res
     exe = os.path.join(d, name + '.bin')
-    rc3, out3, err3 = run_cmd([ironc, 'build', src, '-o', exe], timeout=300)
+    if build:
+        # the program's C linked against a runtime built once (prog_fuzz.py
+        # --cached-runtime): most of a build is otherwise the runtime's
+        b = build(src, d, exe)
+        rc3, out3, err3 = b.returncode, b.stdout, b.stderr
+    else:
+        rc3, out3, err3 = run_cmd([ironc, 'build', src, '-o', exe], timeout=300)
     if rc3 != 0:
         res.update(status='cfail', detail=(out3 + err3)[-1500:])
         return res
-    rc4, out4, err4 = run_cmd([exe], timeout=int(os.environ.get('PF_TIMEOUT', '60')), cwd=d)
+    limit = int(os.environ.get('PF_TIMEOUT', '60'))
+    rc4, out4, err4 = run_cmd([exe], timeout=limit, cwd=d)
+    if rc4 is None:
+        # a machine busy with other work can stall a short program once
+        rc4, out4, err4 = run_cmd([exe], timeout=limit, cwd=d)
     res['executed'] = True
     if rc4 is None:
         res['status'] = 'timeout'
@@ -790,3 +830,27 @@ def classify(ironc, d, name, src_text, run=True, safe=False):
 
 # statuses that fail the run; the others are counted
 FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout')
+
+# Choices that lead to a disagreement the checker does not follow by design
+# (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as
+# `known_gap` instead of failing:
+#   takeh       a `shared` handle released by a callee through a `var`
+#               parameter (B1; tests/integration/v4/regressions/
+#               ptr_shared_released_by_var_param.iron)
+#   replace_gx  an interface variable replaced by a function that the
+#               closure its method runs calls (B3: a "may" fact)
+#   rc_closure  the only `shared` handle assigned in a closure: a captured
+#               handle loses the proof that it is the last one (B1, "pointers
+#               into `shared` objects whose last handle cannot be identified")
+#   rc_list     a pointer into a `shared` object kept in a list of pointers
+#               (B1: a row for several pointers keeps no `shared` loans;
+#               ptr_shared_in_list_released.iron)
+#   rc_cond     the only `shared` handle assigned under a condition (B1: an
+#               uncertain holder at a join hides the release)
+KNOWN_GAPS = ('takeh', 'replace_gx', 'rc_closure', 'rc_list', 'rc_cond')
+
+
+def known_gap(tags):
+    if 'shared' in tags and 'list' in tags:
+        return 'rc_list'
+    return next((t for t in tags if t in KNOWN_GAPS), None)

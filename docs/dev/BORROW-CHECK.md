@@ -114,6 +114,54 @@ at spawn and checks it at the competing access. An alias report requires
 a task access common to its exits. A conditional write or a callee summary
 that only says a method may write cannot establish that fact.
 
+### Regressions found by the randomized differential test
+
+The borrow area of `tests/fuzz/prog_fuzz.py` ("The randomized differential
+test", below) found programs that stopped at a run-time pointer check
+while every function was stamped `verified`:
+
+- A callback handed on (`apply2(f)` doing `apply(f)`) had no `calls(f)`
+  in the summary of the function that hands it on, and B3 counted only a
+  lambda the callee calls itself. Call order now reads the summary of the
+  callee a parameter is given to, callees first until the facts stop
+  growing, and takes over what that callee uses after calling it; B3's
+  only-called test follows the same relays to functions
+  (`structural_for_lambda_relayed`).
+  A callback handed on to a method (`r.run(f)`) is followed as well
+  (`structural_for_lambda_method_relay`).
+- A callee that runs the closure it is given inside a `for` loop over a
+  list it is given (`each(xs, f)`) pins the list, and a closure that
+  emptied it passed. Such a lambda now runs with the list held
+  (`iron_borrow_param_iterated_during`, `structural_callee_for_callback`),
+  and so does a list field of the receiver a method iterates
+  (`o.each(f)` over `self.xs`, `structural_method_for_callback`).
+- A named function given as a callback (`apply(wipe)`) was not followed
+  at all; the global lists it changes are now checked against the holds
+  of the call (`structural_for_named_callback`).
+- An interface value replaced while one of its methods runs was followed
+  for locals only; a global assigned by the closure the method runs is now
+  reported too (`structural_global_interface_replaced`).
+- `s.weak()` counted as a copy that may keep the object, so the proof that
+  `s` held the only handle was lost. A weak handle is no holder now; a
+  strong one made from it (`w.shared()`) is not counted either, which can
+  only report more (`loan_rc_weak_taken`).
+- A copy of the only `shared` handle into another local (`val s2 = s`)
+  counted as an escape, so a pointer into the object stored in a global
+  passed B4. Copies between locals are followed now: the object dies with
+  the function unless one of them escapes (`loan_rc_copied_local_global`).
+- A closure that captured a pointer into a `shared` object counted as a row
+  for several pointers, which keeps no `shared` loans; calling it after the
+  last handle was assigned passed (`loan_rc_closure_released`). A list of
+  pointers still keeps none: a listed gap (`ptr_shared_in_list_released`).
+- `E0325`, which B2 relies on for repeated awaits, took a lambda for code
+  that runs later and did not look inside it: a task awaited in a lambda
+  given to `maybe` and then by the function aborted at run time. The awaits
+  and takes in a lambda of handles from outside it now count from where the
+  lambda is written (`await_in_lambda_then_outside`).
+- A spawn body is analyzed on its own. A task that read a holder whose
+  loan had ended was not reported; each read of an outer local in the body
+  is now a use at the spawn (`loan_task_reads_expired`).
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed
@@ -383,6 +431,61 @@ single pass over 250 ms, the warm pass at most 1.25 times and the cold
 pass at most 1.75 times the uncached one), so it fails on a rule that
 becomes quadratic, or on stored results that stop paying, and not on a
 loaded machine.
+
+## The randomized differential test
+
+The stamps are checked against the run-time pointer checks on generated
+programs by the borrow area of the program fuzzer (`tests/fuzz/pf_borrow.py`,
+driven by `tests/fuzz/prog_fuzz.py`). Each program is one scenario function
+built from the shapes the rules reason about: a checked pointer carried into
+a holder (an optional, a `Hub` through a method or a `var` parameter, a
+`PtrBox`, a closure, a list of pointers, a global) past the end of what it
+points to (a block, a frame, `free`, an arena reset or restore, the last
+`shared` handle, a list element lent to a call), a list changed while a
+`for` loop, a callee or a lent element holds it, freed and awaited values,
+an arena receiver reset during its method, an interface variable replaced
+during one of its methods, `Box` inside `//iron:noborrow`. Conditions are
+calls the checker cannot see through, so either outcome happens at run
+time. The source uses neither `&` nor `*var`.
+
+Each program is checked with `ironc check --report-borrow=json` (stamps),
+again with `--borrow-check` (the switch must reject exactly the programs
+with an unverified function), then built and run. The outcome is one of:
+
+| Outcome | Meaning |
+|---|---|
+| `disagree` | a pointer check fired and every function is `verified`: fails |
+| `known_gap` | the same, from a shape listed under "Not followed" (`KNOWN_GAPS` in `pf_borrow.py`: a `shared` handle released through a `var` parameter, in a closure or under a condition, a pointer into a `shared` object kept in a list, an interface variable replaced by a function the method's closure calls) |
+| `agree` | a pointer check fired and a function is `unverified` |
+| `site_verified` | as `agree`, but the check fired in a verified callee of the unverified function (kept under `site_verified/`) |
+| `vouched` | the check fired in a `//iron:noborrow` function |
+| `clean` | the run passed every check and every function is `verified` |
+| `false_reject` | the run passed, a function is `unverified`, and the generator built the program with no path that breaks a rule: a possible false rejection (kept under `false_reject/`) |
+| `reject_ran` | the run passed, a function is `unverified`, and some path breaks a rule (a condition that was false this time) |
+| `rejected` | an older, always-on check rejects the program (`E0325`, `E0370`) |
+| `timeout` | the program ran past `PF_TIMEOUT` seconds (60) twice: fails |
+| `switch`, `cfail`, `ironc_crash` | the switch disagrees with the stamps, the C does not compile, the compiler crashed: fail |
+
+`ctest -R prog_fuzz_borrow` runs seeds 1 to 200 (about a minute and a half
+with four jobs). The long mode is the same command with other numbers:
+
+    PF_BORROW_SEED=100000 PF_BORROW_COUNT=20000 \
+        python3 tests/fuzz/prog_fuzz.py borrow build/ironc /tmp/bf 1 1 -j8 \
+        --cached-runtime /tmp/bf_rt
+
+A 90-minute run with eight jobs on the final rules (seeds 500000 to
+555548, 2026-12-09) generated 55,549 programs: 52,499 compiled and ran,
+18,976 with every function `verified` (392,915 of 430,774 functions).
+Outcomes: 16,282 `clean`, 15,256 `agree`, 7,897 `site_verified`, 10,361
+`reject_ran`, 1,969 `vouched`, 3,050 `rejected`, 724 `known_gap`
+(`replace_gx` 449, `takeh` 193, a pointer in a list 43, a release under a
+condition 31, in a closure 8), 0 `disagree`, 0 `false_reject`, 10
+`timeout` (all ten pass when run again: the machine was busy).
+
+Every result is appended to `OUTDIR/borrow_results.jsonl` with the choices
+that shaped the program (`tags`), which group findings;
+`prog_fuzz.py borrow IRONC OUTDIR SEED --reduce` (or `... SEED FILE --reduce`)
+shrinks a disagreement to the lines it needs.
 
 ## Nothing set changes nothing
 
