@@ -7,6 +7,13 @@
  * body may still use once it returned. Both are read off the body and kept
  * in the summary (`calls`, `then_uses`).
  *
+ * A parameter handed on to a callee whose summary says it calls that
+ * parameter is called there too (`apply2(f)` that does `apply(f)`), and
+ * what that callee uses after calling it, the caller's arguments for it,
+ * are used after it. So the facts of a function depend on those of its
+ * callees: the driver (borrow_infer.c) runs this over the call graph,
+ * callees first, until nothing changes.
+ *
  * The flow engine evaluates calls after their arguments and executes
  * registered defers at each exit. Nested task and lambda bodies have a
  * separate invocation and do not contribute to this summary. */
@@ -25,6 +32,8 @@
 typedef struct {
     const Iron_Node    *decl;
     Iron_BorrowSummary *s;
+    const Iron_BorrowSummaries *table;
+    bool                changed;   /* a fact was added in the final pass */
     Iron_Node         **params;
     int                 param_count;
     int                 words;   /* of the state: one bit per summary slot */
@@ -73,18 +82,75 @@ static bool any_called(const Order *x, const uint64_t *called) {
     return false;
 }
 
+static void set_calls(Order *x, Iron_Flow *f, uint64_t *called, int slot) {
+    called[slot / 64] |= (uint64_t)1 << (slot % 64);
+    if (iron_flow_final(f) && !x->s->params[slot].calls) {
+        x->s->params[slot].calls = true;
+        x->changed = true;
+    }
+}
+
+static void add_then_uses(Order *x, int slot, uint64_t used) {
+    if ((x->s->params[slot].then_uses | used) == x->s->params[slot].then_uses) return;
+    x->s->params[slot].then_uses |= used;
+    x->changed = true;
+}
+
+/* A call that hands one of the function's parameters on to a callee that
+ * calls it: the parameter is called during this call, and what the callee
+ * uses after calling it is used after it, through the arguments the
+ * callee is given for those slots. */
+static void relay(Order *x, Iron_Flow *f, uint64_t *called, const Iron_Node *n) {
+    const Iron_Node *decl = iron_borrow_callee_of(x->table, n);
+    if (!decl) return;
+    const Iron_BorrowSummary *cs = iron_borrow_summary_of(x->table, decl);
+    if (!cs) return;
+    Iron_Node **args;
+    int argc, first = 0;
+    if (n->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)n)->args;
+        argc = ((const Iron_CallExpr *)n)->arg_count;
+    } else {
+        args = ((const Iron_MethodCallExpr *)n)->args;
+        argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+        if (decl->kind == IRON_NODE_METHOD_DECL)
+            first = ((const Iron_MethodDecl *)decl)->param_count - argc;
+        if (first < 0) return;
+    }
+    for (int i = 0; i < argc; i++) {
+        const Iron_Node *a = args[i];
+        int mine = a && a->kind == IRON_NODE_IDENT ? slot_of_ident(x, a) : -1;
+        if (mine < 0 || mine >= x->s->param_count) continue;
+        const Iron_BorrowParamSummary *p =
+            iron_borrow_summary_param(cs, iron_borrow_summary_slot(cs, decl, first + i));
+        if (!p->calls) continue;
+        set_calls(x, f, called, mine);
+        if (!iron_flow_final(f)) continue;
+        for (int j = 0; j < argc; j++) {
+            int theirs = iron_borrow_summary_slot(cs, decl, first + j);
+            if (j == i || theirs < 0 || theirs >= IRON_BORROW_SUMMARY_MAX_SLOTS ||
+                !((p->then_uses >> theirs) & 1u))
+                continue;
+            const Iron_Node *b = args[j];
+            int used = b && b->kind == IRON_NODE_IDENT ? slot_of_ident(x, b) : -1;
+            if (used >= 0 && used < IRON_BORROW_SUMMARY_MAX_SLOTS && used != mine)
+                add_then_uses(x, mine, (uint64_t)1 << used);
+        }
+    }
+}
+
 static void order_event(Iron_Flow *f, void *state, Iron_Node *n) {
     Order *x = iron_flow_ctx(f);
     uint64_t *called = state;
-    if (n->kind == IRON_NODE_CALL) {
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
+        relay(x, f, called, n);
+        if (n->kind == IRON_NODE_METHOD_CALL) goto uses;
         const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
         int slot = callee && callee->kind == IRON_NODE_IDENT ? slot_of_ident(x, callee) : -1;
-        if (slot >= 0 && slot < x->s->param_count) {
-            called[slot / 64] |= (uint64_t)1 << (slot % 64);
-            if (iron_flow_final(f)) x->s->params[slot].calls = true;
-        }
+        if (slot >= 0 && slot < x->s->param_count) set_calls(x, f, called, slot);
         return;
     }
+uses:
     if (!iron_flow_final(f) || !any_called(x, called)) return;
     const Iron_Node *use = n->kind == IRON_NODE_ASSIGN ? ((const Iron_AssignStmt *)n)->target : n;
     if (!use || use->kind != IRON_NODE_IDENT) return;
@@ -92,7 +158,7 @@ static void order_event(Iron_Flow *f, void *state, Iron_Node *n) {
     if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) return;
     uint64_t used = (uint64_t)1 << slot;
     for (int i = 0; i < x->s->param_count; i++)
-        if (i != slot && (called[i / 64] >> (i % 64) & 1u)) x->s->params[i].then_uses |= used;
+        if (i != slot && (called[i / 64] >> (i % 64) & 1u)) add_then_uses(x, i, used);
 }
 
 static bool constructs_local(const Iron_Node *init) {
@@ -150,12 +216,14 @@ static void local_callback_args(const Order *x, const Iron_Block *body) {
     }
 }
 
-void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) {
-    if (!decl || !s || s->declared) return;
+bool iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                  const Iron_BorrowSummaries *table) {
+    if (!decl || !s || s->declared) return false;
     Order x;
     memset(&x, 0, sizeof(x));
     x.decl = decl;
     x.s = s;
+    x.table = table;
     Iron_Node *body;
     if (decl->kind == IRON_NODE_FUNC_DECL) {
         x.params = ((const Iron_FuncDecl *)decl)->params;
@@ -166,7 +234,7 @@ void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) 
         x.param_count = ((const Iron_MethodDecl *)decl)->param_count;
         body = ((const Iron_MethodDecl *)decl)->body;
     } else {
-        return;
+        return false;
     }
     bool any = false;
     for (int i = 0; i < x.param_count && !any; i++) {
@@ -175,7 +243,7 @@ void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) 
         if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
         any = t && t->kind == IRON_TYPE_FUNC;
     }
-    if (!any || !body || s->param_count <= 0) return;
+    if (!any || !body || s->param_count <= 0) return false;
     if (body->kind == IRON_NODE_BLOCK) local_callback_args(&x, (const Iron_Block *)body);
     x.words = (s->param_count + 63) / 64;
     Iron_FlowClient client = { &x, sizeof(uint64_t) * (size_t)x.words, order_init, order_copy, order_join,
@@ -183,6 +251,7 @@ void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) 
     Iron_Arena scratch = iron_arena_create(32768);
     (void)iron_flow_run(&client, (Iron_Node *)decl, &scratch, NULL);
     iron_arena_free(&scratch);
+    return x.changed;
 }
 
 /* Only a forwarding body proves that the field is still the entry value

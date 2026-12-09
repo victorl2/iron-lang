@@ -202,16 +202,30 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (x.nodes[i].template) add_edge(&x, x.nodes[i].template);
     }
 
-    /* When each function calls the functions it is given: read off the
-     * body once, nothing in it depends on another summary. */
+    int *order = NULL, *queue = NULL;
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (x.nodes[i].body && !x.nodes[i].symbolic) {
             Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
             iron_borrow_guard_setter(x.nodes[i].decl, s, table);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
             s->integer_function = iron_borrow_integer_function(x.nodes[i].decl);
-            iron_borrow_call_order_infer(x.nodes[i].decl, s);
         }
+    for (int i = 0; i < (int)arrlen(x.nodes); i++)
+        if (!x.nodes[i].visited) post_order(&x, i, &order);
+
+    /* When each function calls the functions it is given: read off the
+     * body and off the summaries of the callees it hands them to, callees
+     * first, until no fact is added (the facts only grow). */
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int k = 0; k < (int)arrlen(order); k++) {
+            int i = order[k];
+            if (x.nodes[i].body && !x.nodes[i].symbolic &&
+                iron_borrow_call_order_infer(x.nodes[i].decl,
+                                             iron_borrow_summary_mut(table, x.nodes[i].decl), table))
+                changed = true;
+        }
+    }
 
     /* A setter that replaces all its receiver held: read off the body too. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
@@ -222,9 +236,6 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* What is declared, or default, is known from the start. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++) join_sigs(&x, i, arena, NULL);
 
-    int *order = NULL, *queue = NULL;
-    for (int i = 0; i < (int)arrlen(x.nodes); i++)
-        if (!x.nodes[i].visited) post_order(&x, i, &order);
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);

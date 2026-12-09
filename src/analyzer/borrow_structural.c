@@ -367,9 +367,24 @@ typedef struct {
     const Iron_Node *param;
     NodeSet         *callees;   /* identifiers that are the callee of a call */
     int              nested;    /* lambdas and spawns entered */
+    int              depth;     /* relays followed to get here */
     bool             other_use;
     bool             called;    /* called at least once, in the body itself */
 } OnlyCalled;
+
+static bool only_called_at(const Iron_Node *decl, const Iron_Node *param, int depth);
+
+/* The function a call names directly, with a body: where a parameter
+ * handed on as an argument can be followed. */
+static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
+    if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_FUNC_DECL)
+        return NULL;
+    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sym->decl_node;
+    return fd->body && fd->param_count == ce->arg_count ? fd : NULL;
+}
 
 static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
     OnlyCalled *x = (OnlyCalled *)v->ctx;
@@ -378,6 +393,18 @@ static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
         if (ce->callee && ce->callee->kind == IRON_NODE_IDENT)
             hmput(x->callees, (const Iron_Node *)ce->callee, 1);
+        /* Handed on to a function that does nothing with it but call it
+         * (`apply(f)` in `apply2`): called during this call too. */
+        const Iron_FuncDecl *fd = x->nested == 0 && x->depth < 8 ? direct_callee(ce) : NULL;
+        for (int i = 0; fd && i < ce->arg_count; i++) {
+            const Iron_Node *a = ce->args[i];
+            if (!a || a->kind != IRON_NODE_IDENT ||
+                ((const Iron_Ident *)a)->resolved_sym == NULL ||
+                ((const Iron_Ident *)a)->resolved_sym->decl_node != x->param)
+                continue;
+            if (only_called_at((const Iron_Node *)fd, fd->params[i], x->depth + 1))
+                hmput(x->callees, a, 1);
+        }
     } else if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->decl_node == x->param) {
@@ -395,15 +422,20 @@ static void only_called_leave(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
 }
 
-/* Does the callee call this parameter, in its own body, and do nothing
- * else with it? Then a lambda passed for it runs during the call and not
- * after. A parameter the callee never mentions is not called at all: the
+/* Does the callee call this parameter, in its own body or through a
+ * function it hands it to that does the same, and do nothing else with
+ * it? Then a lambda passed for it runs during the call and not after. A
+ * parameter the callee never mentions is not called at all: the
  * lambda does not run, and nothing in it happens during the call. */
 bool iron_borrow_param_only_called(const Iron_Node *decl, const Iron_Node *param) {
+    return only_called_at(decl, param, 0);
+}
+
+static bool only_called_at(const Iron_Node *decl, const Iron_Node *param, int depth) {
     Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
                                                         : ((const Iron_MethodDecl *)decl)->body;
     if (!body || !param || param->kind != IRON_NODE_PARAM) return false;
-    OnlyCalled x = { param, NULL, 0, false, false };
+    OnlyCalled x = { param, NULL, 0, depth, false, false };
     Iron_Visitor v = { &x, only_called_visit, only_called_leave };
     iron_ast_walk(body, &v);
     hmfree(x.callees);
