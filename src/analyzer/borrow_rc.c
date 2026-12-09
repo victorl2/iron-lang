@@ -51,6 +51,13 @@ typedef struct {
     struct { const Iron_Node *key, *value; } *home;
 } Scan;
 
+/* `h.weak()` on the handle `h`. */
+static bool takes_weak(const Iron_Node *call, const Iron_Node *h) {
+    if (!call || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    return mc->object == h && mc->arg_count == 0 && mc->method && strcmp(mc->method, "weak") == 0;
+}
+
 static const Iron_Node *destination(const Iron_Node *n, const Iron_Node *value) {
     if (!n) return NULL;
     if (n->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)n)->init == value) return n;
@@ -118,6 +125,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                              ((const Iron_FieldAccess *)parent)->object == n) ||
                             (parent->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)parent)->object == n)))
             use = ACCESS;
+        else if (takes_weak(parent, n))
+            /* A weak handle keeps nothing alive. A strong handle made from
+             * it later is not counted as a holder: the object may then be
+             * reported released while that handle still keeps it, a
+             * rejection on the safe side. */
+            use = ARGUMENT;
         else if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL) &&
                  iron_loan_rc_local_call(s->summaries, parent, n))
             /* A non-keeping call preserves the handle. Its summary says

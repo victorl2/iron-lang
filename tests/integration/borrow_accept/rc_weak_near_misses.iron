@@ -1,0 +1,26 @@
+-- B1: a pointer into a `shared` object read while its strong handle still
+-- holds it, a weak handle taken meanwhile and upgraded after the release.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func main() {
+    var s = shared Pair(Cell(68))
+    val q = ptr(s.c)
+    val w = s.weak()
+    println("{q.v}")
+    s = shared Pair(Cell(0))
+    val back = w.shared()
+    if back == null {
+        println("released")
+    }
+    println("{s.c.v}")
+}

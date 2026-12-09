@@ -1,0 +1,26 @@
+-- B1: a weak handle taken from the only strong one keeps nothing alive;
+-- assigning the strong handle releases the object a pointer points into.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(68))
+    val q = ptr(s.c)
+    val w = s.weak()
+    s = shared Pair(Cell(0))
+    val back = w.shared()
+    if back != null {
+        println("{back.c.v}")
+    }
+    println("{q.v}")
+}
