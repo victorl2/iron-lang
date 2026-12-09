@@ -262,7 +262,12 @@ static int param_number(const Iron_FuncDecl *fn, const Iron_Node *expr) {
 
 static bool integer_formula(const Iron_FuncDecl *fn, const Iron_Node *expr,
                             const Iron_BorrowSummaries *table, int preceding) {
-    if (!expr || !iron_type_is_integer(((const Iron_ExprNode *)expr)->resolved_type)) return false;
+    if (!expr) return false;
+    /* Only these expression kinds can form the formula. Check the kind
+     * before reading the type: other nodes have no resolved_type. */
+    if (expr->kind != IRON_NODE_INT_LIT && expr->kind != IRON_NODE_IDENT &&
+        expr->kind != IRON_NODE_CALL && expr->kind != IRON_NODE_BINARY) return false;
+    if (!iron_type_is_integer(((const Iron_ExprNode *)expr)->resolved_type)) return false;
     if (expr->kind == IRON_NODE_INT_LIT) return true;
     if (expr->kind == IRON_NODE_IDENT) {
         const Iron_Node *binding = iron_flow_ident_binding(expr).decl;
