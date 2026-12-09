@@ -696,6 +696,7 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
             h = mix(h, type_sig(k, t->view.elem, depth + 1));
             break;
         case IRON_TYPE_FUNC:
+            h = mix(h, t->func.is_threadsafe);
             h = mix(h, (uint64_t)t->func.param_count);
             for (int i = 0; i < t->func.param_count; i++)
                 h = mix(h, type_sig(k, t->func.param_types[i], depth + 1));
@@ -776,11 +777,13 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, (p->to_result ? 1u : 0u) | (p->escapes ? 2u : 0u) | (p->restructures ? 4u : 0u) |
                        (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) | (p->stale ? 32u : 0u) |
                        (p->writes ? 64u : 0u) | (p->lent ? 128u : 0u) |
-                       (p->consumes ? 65536u : 0u) | ((uint64_t)p->direct << 8));
+                       (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
         h = mix(h, p->to_param);
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
     }
+    for (int i = 0; i < s->task_fact_count; i++)
+        h = mix_str(mix(h, (uint64_t)s->task_facts[i].kind), s->task_facts[i].name);
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
     /* The thread rule names the global and the function that touches it. */
@@ -802,9 +805,13 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
 /* The positions a diagnostic quotes from a summary. */
 static uint64_t summary_causes(const Iron_BorrowSummary *s, uint64_t h) {
     if (!s) return h;
+    for (int i = 0; i < s->task_fact_count; i++) {
+        Iron_Span at = s->task_facts[i].at;
+        h = mix(mix_str(h, at.filename), ((uint64_t)at.line << 32) | at.col);
+    }
     for (int i = 0; i < s->param_count; i++) {
-        for (int f = 0; f < IRON_BORROW_FACT_COUNT; f++) {
-            Iron_Span c = s->params[i].cause[f];
+        for (int f = 0; f <= IRON_BORROW_FACT_COUNT; f++) {
+            Iron_Span c = f == IRON_BORROW_FACT_COUNT ? s->params[i].task : s->params[i].cause[f];
             if (c.line == 0) continue;
             h = mix_str(h, c.filename);
             h = mix(h, ((uint64_t)c.line << 32) | c.col);

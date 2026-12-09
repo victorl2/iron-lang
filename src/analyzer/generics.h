@@ -24,6 +24,7 @@
 #include <stdbool.h>
 
 /* Forget every instance (start of an analysis). */
+struct Iron_Scope;
 void iron_generics_reset(void);
 
 /* Is `decl` a user generic template (function, object, or a method of a
@@ -48,6 +49,6 @@ int iron_generics_materialize(Iron_Program *program, Iron_Arena *arena,
                               Iron_DiagList *diags);
 
 /* Remove templates from the program (after the last type-check round). */
-void iron_generics_drop_templates(Iron_Program *program);
+void iron_generics_drop_templates(Iron_Program *program, struct Iron_Scope *scope, Iron_Arena *arena);
 
 #endif /* IRON_ANALYZER_GENERICS_H */

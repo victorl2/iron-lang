@@ -2,19 +2,19 @@
 #include "analyzer/borrow_stub.h"
 
 #include "analyzer/types.h"
+#include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
 #include <string.h>
 
-static bool is_library_stub(const char *filename) {
-    size_t len = filename ? strlen(filename) : 0;
-    return len >= 10 && strcmp(filename + len - 10, ".iron-stub") == 0;
+bool iron_borrow_is_library_stub(const char *filename) {
+    return iron_origin_is_library_stub(filename);
 }
 
 bool iron_borrow_stub_unreadable(const char *filename) {
-    return is_library_stub(filename) &&
+    return iron_borrow_is_library_stub(filename) &&
            iron_stub_borrow_version(filename) > IRON_STUB_BORROW_VERSION;
 }
 
@@ -97,7 +97,7 @@ static int parse_block_stamp(const char *text, Iron_BorrowStamp *stamp, bool *fu
 
 int iron_borrow_stub_blocks(const Iron_Node *decl,
                             Iron_BorrowStubBlock out[IRON_BORROW_STUB_BLOCKS]) {
-    if (!decl || decl->kind != IRON_NODE_OBJECT_DECL || !is_library_stub(decl->span.filename))
+    if (!decl || decl->kind != IRON_NODE_OBJECT_DECL || !iron_borrow_is_library_stub(decl->span.filename))
         return 0;
     if (iron_borrow_stub_unreadable(decl->span.filename)) return 0;
     int version = iron_stub_borrow_version(decl->span.filename);
@@ -123,7 +123,7 @@ int iron_borrow_stub_blocks(const Iron_Node *decl,
 }
 
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full) {
-    if (!decl || !is_library_stub(decl->span.filename)) return false;
+    if (!decl || !iron_borrow_is_library_stub(decl->span.filename)) return false;
     if (decl->kind == IRON_NODE_OBJECT_DECL) return false;
     if (iron_borrow_stub_unreadable(decl->span.filename)) return false;
     int count = 0, stated = 0;
@@ -183,7 +183,7 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
         for (int k = 0; k < count; k++) {
             const char *text = stamp_text(&dirs[k]);
             if (!text || dirs[k].trailing) continue;
-            if (!is_library_stub(file)) {
+            if (!iron_borrow_is_library_stub(file)) {
                 stamp_error(arena, diags, d, dirs[k].line,
                             "`//iron:stamp` outside a library stub",
                             "the compiler writes it in the `.iron-stub` of a library; a "
@@ -376,7 +376,16 @@ static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FI
     const Iron_BorrowFunc *fn = NULL;
     for (int i = 0; i < result->count; i++)
         if (result->funcs[i].decl == decl) { fn = &result->funcs[i]; break; }
-    if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    if (!fn) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(result->summaries, decl);
+        if (s && !iron_borrow_summary_is_default(s)) {
+            Iron_Arena scratch = iron_arena_create(1024);
+            fprintf(out, "%s//iron:summary %s\n", indent, iron_borrow_summary_text(s, &scratch));
+            iron_arena_free(&scratch);
+        }
+        return;
+    }
+    if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
             fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
     if (fn->summary && strcmp(fn->summary, "none") != 0)

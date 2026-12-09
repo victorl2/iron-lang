@@ -500,6 +500,13 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         fputc('\n', out);
         if (f->summary_declared || (f->summary && strcmp(f->summary, "none") != 0))
             fprintf(out, "            summary: %s\n", f->summary ? f->summary : "none");
+        const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, f->decl);
+        for (int j = 0; summary && j < summary->task_fact_count; j++) {
+            const Iron_TaskFact *fact = &summary->task_facts[j];
+            if (fact->kind != IRON_TASK_TYPE)
+                fprintf(out, "            note: %s `%s` reaches a task (line %u)\n",
+                        fact->kind == IRON_TASK_FIELD ? "field" : "interface", fact->name, fact->at.line);
+        }
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");

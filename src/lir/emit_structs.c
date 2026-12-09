@@ -2464,7 +2464,7 @@ void emit_type_decls(EmitCtx *ctx) {
  * which target the user picked.
  */
 /* Arena stub glue: src/stdlib/arena.iron declares Arena.new (the target of
- * the `Arena(bytes)` construct) / threadsafe / save / restore / reset / used / capacity
+ * the `Arena(bytes)` construct) / synchronized / save / restore / reset / used / capacity
  * as EMPTY-BODY stubs, so their calls mangle to Iron_arena_* symbols that no
  * C file implements — the real API is the iron_arena_rt_* runtime substrate
  * (src/runtime/iron_arena_rt.h, included by every generated TU). Emitting a
@@ -2492,7 +2492,7 @@ static bool ir_emit_arena_stub_glue(EmitCtx *ctx, IronLIR_Func *fn,
         arg1 = "size";
         body = "    (void)self;\n"
                "    return iron_arena_rt_new((uint64_t)size, false, \"arena\");\n";
-    } else if (strcmp(m, "threadsafe") == 0 && fn->param_count == 2) {
+    } else if (strcmp(m, "synchronized") == 0 && fn->param_count == 2) {
         arg1 = "size";
         body = "    (void)self;\n"
                "    return iron_arena_rt_new((uint64_t)size, true, \"arena\");\n";

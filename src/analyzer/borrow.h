@@ -188,6 +188,8 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
                                  Iron_DiagList *diags);
 /* B7: what a task captures, sends and reaches must be safe to use from
  * another thread (borrow_threads.c). */
+void iron_borrow_task_calls(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
+                            Iron_Arena *arena, Iron_DiagList *diags);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);

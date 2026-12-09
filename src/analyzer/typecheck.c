@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/typecheck.h"
+#include "analyzer/thread_safety.h"
 #include "analyzer/list_ownership.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/generics.h"
@@ -1606,6 +1607,12 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
         return (!decl_t->array.storage_align ||
                  decl_t->array.storage_align == init_t->array.storage_align) &&
                iron_type_equals(decl_t->array.elem, init_t->array.elem);
+    if (decl_t->kind == IRON_TYPE_FUNC && init_t->kind == IRON_TYPE_FUNC &&
+        decl_t->func.is_threadsafe != init_t->func.is_threadsafe) {
+        Iron_Type shape = *init_t;
+        shape.func.is_threadsafe = decl_t->func.is_threadsafe;
+        if (iron_type_equals(decl_t, &shape)) return true;
+    }
     if (iron_type_equals(decl_t, init_t)) return true;
     /* No implicit numeric conversion, Int32 -> Int included (manual 2):
      * `a *= b` with a: Int and b: Int32 built while `b *= a` did not. */
@@ -1663,7 +1670,12 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
                               decl_t->func.return_type->kind == IRON_TYPE_VOID);
             bool init_void = (!init_t->func.return_type ||
                               init_t->func.return_type->kind == IRON_TYPE_VOID);
-            if (decl_void && init_void) return true;
+            if (decl_void && init_void) {
+                for (int i = 0; i < decl_t->func.param_count; i++)
+                    if (!iron_type_equals(decl_t->func.param_types[i], init_t->func.param_types[i]))
+                        return false;
+                return true;
+            }
         }
     }
     /* Interface assignment: a concrete object type is assignable to an interface
@@ -2199,6 +2211,13 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
  * concrete_types: array of Iron_Type* for each param
  * concrete_count: number of concrete types provided
  * span: source span for error reporting */
+static Iron_Type *generic_parameter_type(Iron_Arena *arena, const Iron_Ident *param) {
+    Iron_Type *type = iron_type_make_generic_param(arena, param->name, NULL);
+    if (type) type->generic_param.is_threadsafe = param->constraint_name &&
+                                                 strcmp(param->constraint_name, "ThreadSafe") == 0;
+    return type;
+}
+
 static void check_generic_constraints(TypeCtx *ctx,
                                        Iron_Node **generic_params,
                                        int generic_param_count,
@@ -2218,6 +2237,17 @@ static void check_generic_constraints(TypeCtx *ctx,
         if (!gp->constraint_name) continue;
 
         Iron_Type *concrete = concrete_types[i];
+        if (strcmp(gp->constraint_name, "ThreadSafe") == 0) {
+            Iron_ThreadPart part;
+            if (iron_thread_unsafe_type(concrete, false, true, &part)) {
+                char why[320], msg[640];
+                iron_describe_thread_part(ctx->arena, &part, why, sizeof(why));
+                snprintf(msg, sizeof(msg), "type argument `%s` for `%s: ThreadSafe` is not thread-safe: %s",
+                         iron_type_to_string(concrete, ctx->arena), gp->name, why);
+                emit_error(ctx, IRON_ERR_THREADSAFE, span, msg, NULL);
+            }
+            continue;
+        }
         if (!type_satisfies_constraint(ctx, concrete, gp->constraint_name)) {
             char msg[512];
             const char *type_str = concrete
@@ -2685,6 +2715,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             : iron_type_make_primitive(IRON_TYPE_VOID);
 
         base = iron_type_make_func(ctx->arena, param_types, param_count, ret);
+        if (base) base->func.is_threadsafe = ann->is_threadsafe;
         /* HARD-09 CR-02: propagate NULL from OOM to IRON_TYPE_ERROR poison. */
         if (!base) base = iron_type_make_primitive(IRON_TYPE_ERROR);
 
@@ -2929,6 +2960,9 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                     for (int i = 0; i < ann->generic_arg_count; i++) {
                         type_args[i] = resolve_type_annotation(ctx, ann->generic_args[i]);
                     }
+
+                    check_generic_constraints(ctx, ed->generic_params, ed->generic_param_count,
+                                              type_args, ed->generic_param_count, ann_node->span);
 
                     /* Build mangled name: "Iron_Option_Int", "Iron_Result_Int_String" */
                     Iron_StrBuf sb = iron_strbuf_create(64);
@@ -4207,6 +4241,7 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         }
         if (pt && pt->kind != IRON_TYPE_ERROR && !type_mentions_generic(pt) &&
             (pt->kind == IRON_TYPE_PTR || pt->kind == IRON_TYPE_NULLABLE ||
+             (pt->kind == IRON_TYPE_FUNC && pt->func.is_threadsafe) ||
              !arg_resolved || arg_resolved->kind == IRON_TYPE_ERROR ||
              /* `rc Cell()` typed before its instance existed */
              (arg_resolved->kind == IRON_TYPE_RC && arg_resolved->rc.inner &&
@@ -4272,6 +4307,33 @@ static bool generated_val_field_write(TypeCtx *ctx, Iron_FieldAccess *tfa,
 
 /* `T.__fields(args)`: returns the type (Error after a report), or NULL
  * when the call is not that form. */
+static Iron_ThreadSafetyCheck *thread_store(TypeCtx *ctx, Iron_Node *value) {
+    Iron_ThreadSafetyCheck *check = ARENA_ALLOC(ctx->arena, Iron_ThreadSafetyCheck);
+    if (!check) iron_oom_abort("thread-safety obligation");
+    *check = (Iron_ThreadSafetyCheck){ .next = ctx->program->thread_checks, .value = value };
+    ctx->program->thread_checks = check;
+    return check;
+}
+
+/* A value stored into a field, checked against the field's type. The
+ * expression in `slot` may be replaced by its address (section 6.4). */
+static Iron_Type *check_field_value(TypeCtx *ctx, const char *owner, const Iron_Field *field,
+                                    Iron_Node **slot, Iron_Type *expected,
+                                    const char *destination) {
+    Iron_ThreadSafetyCheck *previous = ctx->program->thread_checks;
+    Iron_Node *original = *slot;
+    Iron_Type *actual = check_expected(ctx, slot, expected, destination, false);
+    Iron_Node *value = *slot;
+    if (value && field && field->is_threadsafe) {
+        Iron_ThreadSafetyCheck *c = ctx->program->thread_checks;
+        while (c != previous && c->value != value && c->value != original) c = c->next;
+        if (c == previous) c = thread_store(ctx, value);
+        c->field = field;
+        c->owner = owner;
+    }
+    return actual;
+}
+
 static Iron_Type *check_generated_fields_call(TypeCtx *ctx, Iron_MethodCallExpr *mc) {
     if (!mc->method || strcmp(mc->method, GENERATED_FIELDS_NAME) != 0) return NULL;
     if (!mc->object || mc->object->kind != IRON_NODE_IDENT) return NULL;
@@ -4303,7 +4365,7 @@ static Iron_Type *check_generated_fields_call(TypeCtx *ctx, Iron_MethodCallExpr 
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type
                                               : resolve_type_annotation(ctx, f->type_ann))
                           : NULL;
-        Iron_Type *at = check_expected(ctx, &mc->args[i], ft, f->name, false);
+        Iron_Type *at = check_field_value(ctx, od->name, f, &mc->args[i], ft, f->name);
         if (at && ft && at->kind != IRON_TYPE_ERROR && ft->kind != IRON_TYPE_ERROR &&
             !types_assignable(ft, at) && !is_int_literal_narrowing(ft, at, mc->args[i]) &&
             !literal_range_error(ctx, ft, at, mc->args[i])) {
@@ -4635,7 +4697,8 @@ static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *para
 static Iron_Type *intr_arg(TypeCtx *ctx, Iron_MethodCallExpr *mc, int i, Iron_Type *pt) {
     Iron_Node *a = mc->args[i];
     Iron_Type *at = ((Iron_ExprNode *)a)->resolved_type;
-    if (!at) at = check_expected(ctx, &mc->args[i], pt, "the parameter", true);
+    if (!at || (pt && pt->kind == IRON_TYPE_FUNC && pt->func.is_threadsafe))
+        at = check_expected(ctx, &mc->args[i], pt, "the parameter", true);
     a = mc->args[i];
     if (!at || at->kind == IRON_TYPE_ERROR || !pt || pt->kind == IRON_TYPE_ERROR) return at;
     if (intr_coerce_view_arg(ctx, &mc->args[i], pt))
@@ -6002,6 +6065,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     }
     bool all = ngp <= 16;
     for (int gi = 0; gi < ngp && all; gi++) if (!bind[gi]) all = false;
+    if (all) check_generic_constraints(ctx, gmd->generic_params, ngp, bind, ngp, mc->span);
     const char *gm = all
         ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
         : NULL;
@@ -7232,7 +7296,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         for (int i = 0; i < ce->arg_count; i++) {
                             Iron_Field *fld = (Iron_Field *)od->fields[i];
                             Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
-                            Iron_Type *arg_t = check_expected(ctx, &ce->args[i], fld_t, fld->name, false);
+                            Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                             if (arg_t && fld_t &&
                                 arg_t->kind  != IRON_TYPE_ERROR &&
                                 fld_t->kind  != IRON_TYPE_ERROR &&
@@ -7702,7 +7766,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 char msg[256], hint[256];
                 snprintf(msg, sizeof(msg), "'%s' has no method '%s'", tn, mc->method);
                 if (strcmp(mc->method, "new_threadsafe") == 0)
-                    snprintf(hint, sizeof(hint), "write Arena.threadsafe(bytes)");
+                    snprintf(hint, sizeof(hint), "write Arena.synchronized(bytes)");
                 else if (strcmp(tn, "Arena") == 0)
                     snprintf(hint, sizeof(hint), "construct it: Arena(bytes)");
                 else if (strcmp(tn, "Channel") == 0)
@@ -9674,7 +9738,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     for (int i = 0; i < ce->arg_count; i++) {
                         Iron_Field *fld = (Iron_Field *)od->fields[i];
                         Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
-                        Iron_Type *arg_t = check_expected(ctx, &ce->args[i], fld_t, fld->name, false);
+                        Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                         if (arg_t && fld_t &&
                             arg_t->kind  != IRON_TYPE_ERROR &&
                             fld_t->kind  != IRON_TYPE_ERROR &&
@@ -10569,6 +10633,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     for (int gi = 0; gi < ed->generic_param_count; gi++)
                         inferred_args[gi] = exp_inst->enu.type_args[gi];
 
+                check_generic_constraints(ctx, ed->generic_params, ed->generic_param_count,
+                                          inferred_args, ed->generic_param_count, ec->span);
+
                 /* Build mangled name from inferred args.
                  * Use type_mangle_component to ensure C-identifier-safe names
                  * for nested generic types (e.g. Option[Int] -> "Option_Int"). */
@@ -10786,6 +10853,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
  */
 static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
                                             Iron_Type *expected) {
+    if (node && expected && expected->kind == IRON_TYPE_FUNC && expected->func.is_threadsafe) {
+        thread_store(ctx, node);
+    }
     /* HARD-05: cancel poll at expected-type walker entry. */
     if (iron_cancel_requested(ctx->cancel_flag)) {
         return iron_type_make_primitive(IRON_TYPE_VOID);
@@ -11645,7 +11715,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             ctx->cur_assign_target = prev_assign_target;
             /* The value is read before the assignment: still narrowed. */
             if (narrowed_to) narrowing_set(ctx, narrowed_name, narrowed_to);
-            Iron_Type *value_type  = check_expected(ctx, &as->value, target_type, place_name(as->target), false);
+            const char *owner = NULL;
+            const Iron_Field *field = as->target && as->target->kind == IRON_NODE_FIELD_ACCESS
+                ? iron_thread_field((Iron_FieldAccess *)as->target, &owner) : NULL;
+            Iron_Type *value_type = check_field_value(ctx, owner, field, &as->value, target_type,
+                                                      place_name(as->target));
 
             if (narrowed_to) {
                 if (value_type && value_type->kind != IRON_TYPE_NULLABLE &&
@@ -13672,7 +13746,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
             if (!gp || !gp->name) continue;
             Iron_Symbol *gsym = iron_symbol_create(ctx->arena, gp->name,
                 IRON_SYM_TYPE, NULL, (Iron_Span){0, 0, 0, 0, 0});
-            gsym->type = iron_type_make_generic_param(ctx->arena, gp->name, NULL);
+            gsym->type = generic_parameter_type(ctx->arena, gp);
             iron_scope_define(gen_scope, ctx->arena, gsym);
         }
         ctx->global_scope = gen_scope;
@@ -13853,7 +13927,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
             if (!gp || !gp->name) continue;
             Iron_Symbol *gsym = iron_symbol_create(ctx->arena, gp->name,
                 IRON_SYM_TYPE, NULL, (Iron_Span){0, 0, 0, 0, 0});
-            gsym->type = iron_type_make_generic_param(ctx->arena, gp->name, NULL);
+            gsym->type = generic_parameter_type(ctx->arena, gp);
             iron_scope_define(gen_scope, ctx->arena, gsym);
         }
         ctx->global_scope = gen_scope;
@@ -14593,7 +14667,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     if (!gp || !gp->name) continue;
                     Iron_Symbol *gsym = iron_symbol_create(ctx.arena, gp->name,
                         IRON_SYM_TYPE, NULL, (Iron_Span){0, 0, 0, 0, 0});
-                    gsym->type = iron_type_make_generic_param(ctx.arena, gp->name, NULL);
+                    gsym->type = generic_parameter_type(ctx.arena, gp);
                     iron_scope_define(gs, ctx.arena, gsym);
                 }
                 ctx.global_scope = gs;
@@ -14646,7 +14720,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     if (!gp || !gp->name) continue;
                     Iron_Symbol *gsym = iron_symbol_create(ctx.arena, gp->name,
                         IRON_SYM_TYPE, NULL, (Iron_Span){0, 0, 0, 0, 0});
-                    gsym->type = iron_type_make_generic_param(ctx.arena, gp->name, NULL);
+                    gsym->type = generic_parameter_type(ctx.arena, gp);
                     iron_scope_define(gs, ctx.arena, gsym);
                 }
                 ctx.global_scope = gs;
@@ -14959,9 +15033,19 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-        if (iron_generics_is_template(program, d)) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         if (od->is_patch) continue;
+        Iron_Scope *outer = ctx.global_scope;
+        if (iron_generics_is_template(program, d)) {
+            if (!od->is_threadsafe && !iron_thread_interface(od, outer)) continue;
+            ctx.global_scope = iron_scope_create(arena, outer, IRON_SCOPE_BLOCK);
+            for (int k = 0; k < od->generic_param_count; k++) {
+                Iron_Ident *gp = (Iron_Ident *)od->generic_params[k];
+                Iron_Symbol *sym = iron_symbol_create(arena, gp->name, IRON_SYM_TYPE, NULL, gp->span);
+                sym->type = generic_parameter_type(arena, gp);
+                iron_scope_define(ctx.global_scope, arena, sym);
+            }
+        }
         for (int fi = 0; fi < od->field_count; fi++) {
             Iron_Field *f = (Iron_Field *)od->fields[fi];
             /* (An ERROR from an earlier round names a generic instance
@@ -14971,7 +15055,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 (!f->resolved_type || stale_signature_type(f->resolved_type, 0)))
                 f->resolved_type = resolve_type_annotation(&ctx, f->type_ann);
         }
+        ctx.global_scope = outer;
     }
+    iron_thread_check_declarations(program, global_scope, arena, diags);
 
     /* Check all func and method decls (generic templates are checked
      * through their instances) */

@@ -19,6 +19,7 @@
  * HARD-05: cancel_flag (NULL = never cancel) is polled at pass entry and
  * inside recursive walkers. On cancel the pass returns early with partial
  * resolved_sym annotations intact. */
+void iron_resolve_template_bindings(Iron_Node *decl, Iron_Scope *scope, Iron_Arena *arena);
 Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
                           Iron_DiagList *diags,
                           const _Atomic bool *cancel_flag);

@@ -73,6 +73,7 @@ static const KeywordEntry kw_table[] = {
     { "spawn",      IRON_TOK_SPAWN      },
     { "static",     IRON_TOK_STATIC     },
     { "super",      IRON_TOK_SUPER      },
+    { "threadsafe", IRON_TOK_THREADSAFE },
     { "true",       IRON_TOK_TRUE       },
     { "unchecked",  IRON_TOK_UNCHECKED  },  /* Phase 16: v4 unchecked pointer regime keyword */
     { "val",        IRON_TOK_VAL        },
@@ -128,6 +129,7 @@ static const char *kw_kind_names[IRON_TOK_COUNT] = {
     [IRON_TOK_LEAK]          = "IRON_TOK_LEAK",
     [IRON_TOK_MATCH]         = "IRON_TOK_MATCH",
     [IRON_TOK_MUT]           = "IRON_TOK_MUT",
+    [IRON_TOK_THREADSAFE] = "IRON_TOK_THREADSAFE",
     [IRON_TOK_NOCOPY]        = "IRON_TOK_NOCOPY",
     [IRON_TOK_NOT]           = "IRON_TOK_NOT",
     [IRON_TOK_NULL_KW]       = "IRON_TOK_NULL_KW",

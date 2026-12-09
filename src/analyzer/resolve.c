@@ -2117,6 +2117,16 @@ static void validate_imports(ResolveCtx *ctx, Iron_Program *program) {
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
+/* Bind names for the symbolic task summary after materialization. Type-dependent
+ * names in a template are diagnosed when its concrete instance is resolved. */
+void iron_resolve_template_bindings(Iron_Node *decl, Iron_Scope *scope, Iron_Arena *arena) {
+    Iron_DiagList deferred = iron_diaglist_create();
+    ResolveCtx ctx = { .arena = arena, .diags = &deferred, .global_scope = scope,
+                       .current_scope = scope };
+    resolve_node(&ctx, decl);
+    iron_diaglist_free(&deferred);
+}
+
 Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
                           Iron_DiagList *diags,
                           const _Atomic bool *cancel_flag) {

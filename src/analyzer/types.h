@@ -133,6 +133,7 @@ typedef struct Iron_Type {
             struct Iron_Type         **param_types;
             int                        param_count;
             struct Iron_Type          *return_type;
+            bool                       is_threadsafe;
         } func;
 
         /* IRON_TYPE_ARRAY */
@@ -168,6 +169,7 @@ typedef struct Iron_Type {
         struct {
             const char                *name;
             struct Iron_Type          *constraint;  /* NULL if unconstrained */
+            bool                       is_threadsafe;
         } generic_param;
 
         /* IRON_TYPE_TUPLE — Phase 59 01d */

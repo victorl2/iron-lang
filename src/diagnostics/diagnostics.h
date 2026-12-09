@@ -439,6 +439,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_DROP_DUPLICATE              284  /* DROP-01 duplicate drop block (Plan 24-01) */
 #define IRON_ERR_COPY_DUPLICATE              285  /* DROP-06 duplicate copy block (Plan 24-01) */
 #define IRON_ERR_COPY_OF_NOCOPY_TYPE         286  /* DROP-08 copy/assign/pass-by-value of nocopy type (Plan 24-01) */
+/* Written thread-safety promises use the memory-model extension of this range. */
+#define IRON_ERR_THREADSAFE                  840
 #define IRON_ERR_DROP_NOT_READONLY           287  /* drop body marked readonly — incompatible (Plan 24-01) */
 #define IRON_ERR_DROP_NO_EARLY_RETURN        288  /* drop body uses `return` early — incompatible with field-destructor sweep (Plan 24-01, CONTEXT Area 5) */
 

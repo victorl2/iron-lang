@@ -13,6 +13,7 @@
  * Facts are only ever added and there are finitely many, so it ends. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/generics.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_summary.h"
 #include "vendor/stb_ds.h"
@@ -25,6 +26,8 @@ typedef struct {
     int              *callees;   /* stb_ds */
     int              *callers;   /* stb_ds */
     const Iron_Node **sigs;      /* stb_ds: interface signatures the method implements */
+    const Iron_Node  *template;
+    bool              symbolic;
     bool              queued;
     bool              visited;
 } InferNode;
@@ -153,6 +156,15 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         }
     }
 
+    for (int i = 0; i < program->generic_template_count; i++) {
+        Iron_Node *d = program->generic_templates[i];
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);
+        if (!s) continue;
+        Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)d)->body :
+                                                         ((Iron_MethodDecl *)d)->body;
+        add_node(&x, d, s->declared ? NULL : body);
+        x.nodes[arrlen(x.nodes) - 1].symbolic = true;
+    }
     /* Which signatures each method implements. */
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
@@ -183,18 +195,23 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (!x.nodes[i].body) continue;
         x.cur = i;
         iron_ast_walk(x.nodes[i].body, &edges);
+        const Iron_Node *d = x.nodes[i].decl;
+        const char *name = d->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)d)->name :
+                                                           ((const Iron_MethodDecl *)d)->method_name;
+        x.nodes[i].template = iron_generics_instance_of(name, NULL, NULL);
+        if (x.nodes[i].template) add_edge(&x, x.nodes[i].template);
     }
 
     /* When each function calls the functions it is given: read off the
      * body once, nothing in it depends on another summary. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
-        if (x.nodes[i].body)
+        if (x.nodes[i].body && !x.nodes[i].symbolic)
             iron_borrow_call_order_infer(x.nodes[i].decl,
                                          iron_borrow_summary_mut(table, x.nodes[i].decl));
 
     /* A setter that replaces all its receiver held: read off the body too. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
-        if (x.nodes[i].body)
+        if (x.nodes[i].body && !x.nodes[i].symbolic)
             iron_borrow_replaces_infer(x.nodes[i].decl,
                                        iron_borrow_summary_mut(table, x.nodes[i].decl), program);
 
@@ -212,8 +229,12 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         int at = arrpop(queue);
         x.nodes[at].queued = false;
         Iron_Arena scratch = iron_arena_create(32 * 1024);
-        bool changed = iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
+        bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
+        if (x.nodes[at].template)
+            changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
+                                                iron_borrow_summary_of(table, x.nodes[at].template), arena);
+        changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
         iron_arena_free(&scratch);
         if (!changed) continue;
         join_sigs(&x, at, arena, &queue);
