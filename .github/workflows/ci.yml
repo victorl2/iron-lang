@@ -172,7 +172,7 @@ jobs:
             fi
             for i in $(seq 1 90); do sudo mysqladmin ping --silent 2>/dev/null && break; sleep 2; done
             sudo mysql -e "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED WITH mysql_native_password BY 'ironci';
-              GRANT ALL ON *.* TO 'root'@'127.0.0.1'; DROP DATABASE IF EXISTS iron_test; CREATE DATABASE iron_test;"
+              GRANT ALL ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; DROP DATABASE IF EXISTS iron_test; CREATE DATABASE iron_test;"
             sudo cp /var/lib/mysql/ca.pem "$RUNNER_TEMP/mysql-ca.pem" && sudo chmod 644 "$RUNNER_TEMP/mysql-ca.pem"
           fi
           echo "IRON_MYSQL_URL=mysql://root:ironci@127.0.0.1:3306/iron_test" >> "$GITHUB_ENV"

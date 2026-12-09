@@ -72,21 +72,25 @@ func main() {
     }
     var e = admin.run(create_native)
     check(e.ok(), "create native user: {e.message}")
-    admin.run("GRANT ALL ON {db}.* TO 'iron_native'@'%'")
+    e = admin.run("GRANT ALL ON {db}.* TO 'iron_native'@'%'")
+    check(e.ok(), "grant iron_native: {e.message}")
     if not mariadb {
         e = admin.run("CREATE USER 'iron_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'sha2_pw'")
         check(e.ok(), "create caching_sha2 user: {e.message}")
-        admin.run("GRANT ALL ON {db}.* TO 'iron_sha2'@'%'")
+        e = admin.run("GRANT ALL ON {db}.* TO 'iron_sha2'@'%'")
+        check(e.ok(), "grant iron_sha2: {e.message}")
         e = admin.run("CREATE USER 'iron_sha256'@'%' IDENTIFIED WITH sha256_password BY 'sha256_pw'")
         check(e.ok(), "create sha256 user: {e.message}")
-        admin.run("GRANT ALL ON {db}.* TO 'iron_sha256'@'%'")
+        e = admin.run("GRANT ALL ON {db}.* TO 'iron_sha256'@'%'")
+        check(e.ok(), "grant iron_sha256: {e.message}")
         e = admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED WITH caching_sha2_password BY ''")
         check(e.ok(), "create empty-password user: {e.message}")
     } else {
         e = admin.run("CREATE USER 'iron_empty'@'%' IDENTIFIED BY ''")
         check(e.ok(), "create empty-password user: {e.message}")
     }
-    admin.run("GRANT ALL ON {db}.* TO 'iron_empty'@'%'")
+    e = admin.run("GRANT ALL ON {db}.* TO 'iron_empty'@'%'")
+    check(e.ok(), "grant iron_empty: {e.message}")
 
     -- mysql_native_password. On MySQL 8 the handshake offers
     -- caching_sha2_password, so this goes through an auth switch.
