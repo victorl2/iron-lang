@@ -781,7 +781,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, (p->to_result ? 1u : 0u) | (p->escapes ? 2u : 0u) | (p->restructures ? 4u : 0u) |
                        (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) | (p->stale ? 32u : 0u) |
                        (p->writes ? 64u : 0u) | (p->lent ? 128u : 0u) |
-                       (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
+                       (p->releases ? 262144u : 0u) | (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
         if (p->task.line) {
             h = mix(h, p->task.line);
             h = mix_str(h, p->task.filename);

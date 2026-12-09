@@ -206,6 +206,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (x.nodes[i].body && !x.nodes[i].symbolic) {
             Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
+            iron_borrow_handle_replacement(x.nodes[i].decl, s);
             iron_borrow_guard_setter(x.nodes[i].decl, s, table);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
             s->integer_function = iron_borrow_integer_function(x.nodes[i].decl);

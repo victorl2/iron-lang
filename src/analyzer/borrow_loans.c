@@ -2588,6 +2588,13 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
     for (int i = 0; i < argc; i++) {
         const Iron_Node *x = args[i];
         if (!x) continue;
+        const Iron_Node *id = iron_rc_release_arg(c->rc_locals, x);
+        if (id) {
+            int released = iron_rc_bind(c->rc_locals, rc_sets(c, state), iron_flow_ident_binding(id).decl, NULL);
+            if (released >= 0)
+                end_handle(c, state, binding_of(c, id), c->rc_first + released, e->span, IRON_LOAN_END_HANDLE);
+            continue;
+        }
         const Iron_Node *root = x;
         if (x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
             root = ((const Iron_UnaryExpr *)x)->operand;

@@ -400,7 +400,7 @@ class BorrowGen:
             if end == 'assign':
                 self.tag_release(self.guarded(b, 's = shared Pair(Cell(0))'))
             elif end == 'takeh':
-                self.guarded(b, f'{self.need("takeh")}(s)')
+                self.tag_release(self.guarded(b, f'{self.need("takeh")}(s)'))
             else:
                 b.line('val w = s.weak()')
                 self.tag_release(self.guarded(b, 's = shared Pair(Cell(0))'))
@@ -835,9 +835,6 @@ FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout')
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as
 # `known_gap` instead of failing:
-#   takeh       a `shared` handle released by a callee through a `var`
-#               parameter (B1; tests/integration/v4/regressions/
-#               ptr_shared_released_by_var_param.iron)
 #   replace_gx  an interface variable replaced by a function that the
 #               closure its method runs calls (B3: a "may" fact)
 #   rc_closure  the only `shared` handle assigned in a closure: a captured
@@ -848,7 +845,7 @@ FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout')
 #               ptr_shared_in_list_released.iron)
 #   rc_cond     the only `shared` handle assigned under a condition (B1: an
 #               uncertain holder at a join hides the release)
-KNOWN_GAPS = ('takeh', 'replace_gx', 'rc_closure', 'rc_list', 'rc_cond')
+KNOWN_GAPS = ('replace_gx', 'rc_closure', 'rc_list', 'rc_cond')
 
 
 def known_gap(tags):

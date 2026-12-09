@@ -159,7 +159,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
-            p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
+            p->releases || p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
             return false;
     }
     return true;
@@ -417,6 +417,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
+        if (p->releases) text_add(&t, "releases(%s)", p->name);
         if (p->consumes) text_add(&t, "consumes(%s)", p->name);
         if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
@@ -663,7 +664,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), "
+    "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
@@ -970,6 +971,11 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
                                       summary_string(h->arena, arg, arg_len), h->span, h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "releases")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].releases = true;
             return;
         }
         if (is_word(name, name_len, "consumes")) {
