@@ -8,6 +8,9 @@ on:
   # Workflow-level path filters leave docs-only PRs waiting forever (#116).
   pull_request:
     branches: [main]
+  # A manual run selects every suite, for a release candidate whose last
+  # push changed only workflows or documentation.
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
