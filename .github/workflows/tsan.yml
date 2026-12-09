@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   tsan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
 
     steps:

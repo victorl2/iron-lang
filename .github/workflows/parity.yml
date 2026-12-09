@@ -35,7 +35,7 @@ jobs:
       !cancelled() &&
       (needs.scope.result != 'success' || !needs.scope.outputs.suites ||
        contains(fromJSON(needs.scope.outputs.suites), 'parity'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - name: Require a successful scope classification

@@ -1,0 +1,33 @@
+# GitHub Actions runner for victorl2/iron-lang: the iron-dev toolchain plus the runner.
+FROM localhost/learntohack-runner:latest AS dist
+FROM localhost/iron-dev:latest
+COPY --from=dist /opt/runner-dist /opt/runner-dist
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      sudo jq unzip zip xz-utils file ca-certificates gnupg lsb-release locales tzdata \
+      libasound2-dev libgl1-mesa-dev libssl-dev libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \
+      llvm ninja-build pkg-config xvfb gdb neovim clang python3-pip python3-venv mysql-server \
+    && /opt/runner-dist/bin/installdependencies.sh \
+    && rm -rf /var/lib/apt/lists/*
+# GitHub's images also provide `python`, the libraries Electron (VS Code e2e)
+# loads, and a login $SHELL (the Zed installer reads it).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python-is-python3 libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+      libcups2t64 libgtk-3-0t64 libgbm1 libxss1 libxkbfile1 libsecret-1-0 \
+      libdrm2 libxcomposite1 libxdamage1 libxfixes3 libxshmfence1 libasound2t64 \
+    && rm -rf /var/lib/apt/lists/*
+ENV SHELL=/bin/bash
+# Node.js, preinstalled on GitHub's images; some jobs npm-install tools globally.
+ARG NODE_VERSION=22.21.1
+RUN curl -fsSL https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+      | tar -xJ -C /usr/local --strip-components=1 \
+    && node --version && npm --version
+# The workflows pip-install into the system Python, as GitHub's images allow (PEP 668).
+RUN printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
+ENV RUNNER_ALLOW_RUNASROOT=1 \
+    ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup.sh \
+    ImageOS=ubuntu24 \
+    AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
+    RUNNER_TOOL_CACHE=/opt/hostedtoolcache
+COPY runner-entrypoint runner-job-cleanup.sh /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
+CMD ["run"]

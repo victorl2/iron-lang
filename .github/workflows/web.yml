@@ -118,8 +118,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-2025]
       fail-fast: false
 
-    runs-on: ${{ matrix.os }}
-
+    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     defaults:
       run:
         shell: bash
