@@ -2800,11 +2800,11 @@ if(NOT WIN32)
 
     # E0296 extension: message updated to name both rc and weak rc per
     # Phase 27 CONTEXT.md GA4 — no new diagnostic code. The substring
-    # `rc/weak rc` is what proves the extension landed (the bare phrase
+    # `shared/weak` is what proves the extension landed (the bare phrase
     # `address of rc` matched the Phase 26 message too).
     add_test(
         NAME v4_fail_4.9-weak-rc-policy_amp_on_weak_rc
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.9-weak-rc-policy/amp_on_weak_rc.iron 2>&1 | grep -qF 'rc/weak rc'"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.9-weak-rc-policy/amp_on_weak_rc.iron 2>&1 | grep -qF 'shared/weak'"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_fail_4.9-weak-rc-policy_amp_on_weak_rc PROPERTIES

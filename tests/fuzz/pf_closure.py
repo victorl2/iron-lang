@@ -335,7 +335,7 @@ class ClosureGen(Gen):
         fu = self.bind(fn, 'func(Int)', False)
         out = [Decl(sn, Raw(f'shared [{r.randint(0, 9)}]', None), False, ann=RCL, uid=su),
                Decl(fn, lam, False, uid=fu)]
-        v0 = int(out[0].expr.text[4:-1])
+        v0 = int(out[0].expr.text.split("[", 1)[1][:-1])
         out[0].expr.fn = lambda m, f, v0=v0: ListV([v0])
         for _ in range(r.randint(1, 3)):
             out.append(ExprStmt(CallValue(Var(fn, fu), [self.int_expr(1, ctx)])))

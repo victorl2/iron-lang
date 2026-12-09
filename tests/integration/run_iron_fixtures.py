@@ -14,12 +14,14 @@ def run(compiler, source):
     with subprocess.Popen([compiler, "run", source], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as proc:
         try:
-            stdout, stderr = proc.communicate(timeout=20)
+            # The limit covers compiling too: a program importing raylib
+            # compiles the bindings, which takes over 20 seconds on a busy host.
+            stdout, stderr = proc.communicate(timeout=120)
         except subprocess.TimeoutExpired:
             # ironc waits for the executable. Terminate both on a deadlock.
             os.killpg(proc.pid, signal.SIGKILL)
             stdout, stderr = proc.communicate()
-            reason = "timed out after 20 seconds"
+            reason = "timed out after 120 seconds"
         else:
             reason = None
             if proc.returncode:
