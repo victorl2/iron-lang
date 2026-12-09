@@ -24,9 +24,12 @@ WORKFLOW_SUITES = {
 }
 # These workflows select their own PR inputs and include their own file.
 SELF_TRIGGERED_WORKFLOWS = {
-    "doc-test.yml", "docs-check.yml", "install-smoke.yml", "slos.yml",
+    "doc-test.yml", "docs-check.yml", "install-smoke.yml",
     "soak.yml", "tsan.yml", "web.yml",
 }
+# Performance measurements run after a release is published, or by hand.
+# Editing one selects no pull request suite.
+RELEASE_ONLY_WORKFLOWS = {"slos.yml"}
 
 JSON_WEB_INPUTS = {
     ".emsdk-version", "src/cli/build_web.c", "src/lir/emit_c.c", "src/lir/emit_web.c",
@@ -40,7 +43,7 @@ def suites_for_path(path):
         workflow = path.removeprefix(".github/workflows/")
         if workflow in WORKFLOW_SUITES:
             return {WORKFLOW_SUITES[workflow]}
-        if workflow in SELF_TRIGGERED_WORKFLOWS:
+        if workflow in SELF_TRIGGERED_WORKFLOWS | RELEASE_ONLY_WORKFLOWS:
             return set()
     if path in {"editors/vscode/package.json", "editors/vscode/package-lock.json"}:
         return {"vscode"}

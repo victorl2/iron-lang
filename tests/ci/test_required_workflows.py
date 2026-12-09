@@ -59,7 +59,7 @@ class RequiredWorkflowTests(unittest.TestCase):
         self.assertIn("grammars/tree-sitter/iron/src/parser.c", tree)
 
     def test_required_workflows_accept_every_main_pr_change(self):
-        for name in ("ci.yml", "release.yml", "build-time.yml"):
+        for name in ("ci.yml", "release.yml"):
             with self.subTest(workflow=name):
                 events = read_workflow(name)["on"]
                 self.assertIn("pull_request", events)
@@ -158,7 +158,6 @@ class RequiredWorkflowTests(unittest.TestCase):
     def test_platform_required_checks_report_selected_work_and_scope_errors(self):
         for workflow, reporter, workload, suite in (
             ("release.yml", "build", "package", "release"),
-            ("build-time.yml", "build-time", "measure", "build_time"),
         ):
             jobs = read_workflow(workflow)["jobs"]
             report = jobs[reporter]
@@ -215,7 +214,7 @@ class RequiredWorkflowTests(unittest.TestCase):
             self.assertEqual(success, result.returncode == 0, (suites, windows, unix))
 
     def test_scoped_workflows_share_the_same_planner(self):
-        for workflow in ("ci", "release", "build-time", "benchmark", "parity",
+        for workflow in ("ci", "release", "benchmark", "parity",
                          "v4-acceptance", "coverage"):
             with self.subTest(workflow=workflow):
                 scope = read_workflow(workflow + ".yml")["jobs"]["scope"]
@@ -261,20 +260,30 @@ class RequiredWorkflowTests(unittest.TestCase):
                 self.assertIn(package, install)
 
     def test_superseded_pr_commits_share_a_cancellable_group(self):
-        for name in ("build-time", "soak"):
+        for name in ("soak",):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
                 self.assertIn("github.ref", concurrency["group"])
                 self.assertIn("github.event_name == 'pull_request'", concurrency["cancel-in-progress"])
         # These run on every push as well; a newer commit on the same ref,
         # main included, replaces the older run.
-        for name in ("parity", "v4-acceptance", "slos", "tsan"):
+        for name in ("parity", "v4-acceptance", "tsan"):
             with self.subTest(workflow=name):
                 concurrency = read_workflow(name + ".yml")["concurrency"]
                 self.assertEqual("${{ github.workflow }}-${{ github.ref }}", concurrency["group"])
                 self.assertEqual("true", str(concurrency["cancel-in-progress"]).lower())
-        self.assertIn("github.event_name == 'push' && 'main'",
-                      read_workflow("build-time.yml")["concurrency"]["group"])
+
+    def test_performance_runs_after_a_release_and_never_blocks(self):
+        for name in ("benchmark.yml", "build-time.yml", "slos.yml"):
+            with self.subTest(workflow=name):
+                workflow = read_workflow(name)
+                self.assertEqual({"release", "workflow_dispatch"}, set(workflow["on"]))
+                self.assertEqual(["published"], workflow["on"]["release"]["types"])
+                self.assertEqual("false", str(workflow["concurrency"]["cancel-in-progress"]).lower())
+                for job_name, job in workflow["jobs"].items():
+                    if "uses" in job:
+                        continue
+                    self.assertEqual("true", str(job.get("continue-on-error")).lower(), job_name)
 
     def test_contract_tests_run_on_every_ci_event(self):
         job = read_workflow("ci.yml")["jobs"]["changes"]
