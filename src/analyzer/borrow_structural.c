@@ -377,7 +377,7 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
         strcmp(((const Iron_Param *)md->params[0])->name, "self") == 0)
         skip = 1;
     if (md->param_count != mc->arg_count + skip) return NULL;
-    *params = md->params + skip;
+    *params = md->params ? md->params + skip : NULL;
     *param_count = md->param_count - skip;
     return found;
 }

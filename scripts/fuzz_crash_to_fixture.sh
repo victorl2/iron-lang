@@ -85,9 +85,13 @@ done
 
 [[ -n "$CRASH_DIR" && -n "$TARGET" && -n "$RUN_ID" && -n "$SHA" ]] || usage
 case "$TARGET" in
-    parser|typecheck|hir_to_lir|lsp_frame|lsp_json|lsp_dispatch|lsp_didChange) ;;
+    parser|typecheck|hir_to_lir|check|comments|lsp_frame|lsp_json|lsp_dispatch|lsp_didChange) ;;
     *) echo "invalid --target: $TARGET" >&2; exit 2;;
 esac
+
+if [[ "${OPEN_ISSUE}" -eq 1 ]] && ! command -v gh >/dev/null 2>&1; then
+    echo "--open-issue needs the gh command" >&2; exit 2
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INTEG_DIR="${REPO_ROOT}/tests/integration"

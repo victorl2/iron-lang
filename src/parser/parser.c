@@ -960,7 +960,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
     if (iron_check(p, IRON_TOK_WEAK)) {
         Iron_Token *weak_tok = iron_current(p);
         iron_advance(p);  /* consume `weak` */
-        Iron_Node *inner_ann = iron_parse_type_annotation_impl(p);
+        Iron_Node *inner_ann = iron_parse_type_annotation(p);
         Iron_TypeAnnotation *outer = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
         if (!outer) {
             p->in_error_recovery = true;
@@ -996,7 +996,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
     if (iron_check(p, IRON_TOK_SHARED)) {
         Iron_Token *rc_tok = iron_current(p);
         iron_advance(p);  /* consume `shared` */
-        Iron_Node *inner_ann = iron_parse_type_annotation_impl(p);
+        Iron_Node *inner_ann = iron_parse_type_annotation(p);
         Iron_TypeAnnotation *outer = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
         if (!outer) {
             p->in_error_recovery = true;
@@ -1029,9 +1029,9 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
             iron_advance(p);  /* consume `shared`; recover by parsing inner */
             /* Already reported: return the inner type so the leading-`?`
              * check below does not add a second error. */
-            return iron_parse_type_annotation_impl(p);
+            return iron_parse_type_annotation(p);
         }
-        Iron_Node *inner = iron_parse_type_annotation_impl(p);
+        Iron_Node *inner = iron_parse_type_annotation(p);
         if (inner && inner->kind == IRON_NODE_TYPE_ANNOTATION) {
             Iron_TypeAnnotation *ia = (Iron_TypeAnnotation *)inner;
             if (ia->is_pointer && ia->is_nullable) {
@@ -1156,7 +1156,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                    iron_check(p, IRON_TOK_LBRACKET) || iron_check(p, IRON_TOK_STAR) ||
                    iron_check(p, IRON_TOK_LPAREN)) {
             /* Element with its own structure: [shared T], [[Int]], [*T], [(A, B)] */
-            ann->array_elem_ann = iron_parse_type_annotation_impl(p);
+            ann->array_elem_ann = iron_parse_type_annotation(p);
             ann->name = NULL;
         } else if (!iron_check(p, IRON_TOK_IDENTIFIER)) {
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
@@ -1175,7 +1175,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                 /* A generic instance element: [Pair[Int]], [Map[String, Int]],
                  * or a nullable one: [Int?], [Pair[Int]?]. */
                 p->pos = saved_pos;
-                ann->array_elem_ann = iron_parse_type_annotation_impl(p);
+                ann->array_elem_ann = iron_parse_type_annotation(p);
                 ann->name = NULL;
             } else {
                 ann->name = iron_arena_strdup(p->arena, name_tok->value,
