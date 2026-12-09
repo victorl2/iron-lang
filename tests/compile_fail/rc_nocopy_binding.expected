@@ -1,1 +1,1 @@
-'original' is a nocopy Token and cannot be copied
+'original' is a nocopy Token; rc allocation would copy it

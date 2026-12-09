@@ -1,1 +1,1 @@
-'this element' is a nocopy Token and cannot be copied
+'tokens.get(0)' is a nocopy Token; rc allocation would copy it
