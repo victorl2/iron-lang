@@ -16,7 +16,7 @@ languages = ["Iron"]
 # The ironls versions this extension works with. src/config.rs
 # (COMPATIBLE_IRONLS) must agree; test/dev-load/extension_test.rs checks it.
 [version_constraints]
-ironls = ">= 5.0.0, < 6.0.0"
+ironls = ">= 6.0.0, < 7.0.0"
 
 # Debugging (#312, #347): the `Iron` debug adapter runs `iron dap`, the
 # adapter shared with VS Code and Neovim (src/debug.rs). Its launch

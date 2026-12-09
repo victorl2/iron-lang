@@ -3,6 +3,30 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
+## v6.0.0-alpha: An Optional Borrow Checker, and Pointers Without `&` (2026-12-09)
+
+- **Borrow checker:** optional and off by default. Enable it with
+  `//iron:borrow` / `//iron:noborrow`, `borrow_check = "on"` or `"strict"`,
+  or `--borrow-check`. Rules B1-B5 and B7 report E0374-E0382.
+  `iron check --report-borrow` lists each function's status. Summaries
+  are inferred across calls, and stubs carry stamps, so checked libraries
+  stay checked. Run-time checks are unchanged.
+- **Breaking:** `rc`/`weak rc` are now `shared`/`weak`; `&` and `*var T`
+  are gone (addresses come from context, `var` parameters pass by
+  reference); `RawPtr` is now `*unchecked Void` with `Ptr.of`;
+  `Arena.synchronized`; `pub` is required on interfaces and externs used
+  across files; an extern `Int` is `int64_t`; raylib resources are
+  `nocopy`. No migration tool.
+- **Language:** `threadsafe` types and inferred task boundaries; `nocopy`
+  values are lent to read-only parameters; every dereference is checked
+  against a generation table; compile-time field reflection; static
+  functions; type arguments inferred from the expected type; SIMD; views
+  and scalar intrinsics; soa lists.
+- **Standard library:** json, mysql, crypto and encoding modules.
+- **Fixes:** bugs found by program fuzzers across the compiler, runtime,
+  stdlib and tools; debug builds show `var` parameters at the caller's
+  location. Editors accept ironls 6.x.
+
 ## v5.0.0-alpha: One Debugger Everywhere, and 22 Bugs Fuzzed Out (2026-10-10)
 
 - **Debugging:** Windows debugs through `iron dap` with LLVM's lldb-dap
