@@ -1,0 +1,12 @@
+-- @expect-panic: dangling stack pointer
+object P { val hp: Int }
+var kept: ?*P = null
+func visit(f: func(*P)) {
+    val x = P(17)
+    f(x)
+}
+func main() {
+    visit(func(p: *P) { kept = p })
+    val q = kept
+    if q != null { println("{q.hp}") }
+}

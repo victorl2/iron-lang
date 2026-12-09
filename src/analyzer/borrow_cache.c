@@ -787,6 +787,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
             h = mix_str(h, p->task.filename);
         }
         h = mix(h, p->to_param);
+        h = mix(h, p->short_args);
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
     }

@@ -64,6 +64,8 @@ typedef struct Iron_BorrowParamSummary {
      * `calls(f: a b)`, which is how they reach the stub of a library. */
     bool        calls;
     uint64_t    then_uses;
+    /* Callback argument i is a pointer lent for this invocation only. */
+    uint64_t    short_args;
     /* A field of what it is rooted at may be assigned (the receiver of a
      * method that sets a field, what a pointer parameter points to):
      * `writes(a)`. Only B7 reads it: called on a global, the global is

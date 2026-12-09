@@ -127,6 +127,7 @@ typedef struct {
     NodeSet            *list_escapes; /* uses that may change which elements it contains */
     int                 cols, col_words;
     size_t              state_bytes;
+    bool                checks_short_args;
     bool                track_call_pointers;
     uint64_t           *stable_ptrs; /* immutable local pointer bindings */
     size_t              expired_offset; /* word offset of definitely expired pointer rows */
@@ -2155,6 +2156,20 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
         if (fslot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k->s, fslot);
         if (!p->calls) continue;
+        if (p->short_args && iron_flow_final(f)) {
+            const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
+            for (int j = 0; j < le->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++) {
+                if (!((p->short_args >> j) & 1u)) continue;
+                const char *global = direct_global_store(c, le, le->params[j]);
+                if (!global) continue;
+                char msg[320];
+                snprintf(msg, sizeof(msg), "a callback stores a pointer lent by `%s` in the global `%s`, "
+                         "which outlives the call", decl_name(c, k->decl), global);
+                iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_LONG_LIVED,
+                    e->span, msg, NULL, lambda->span, "the callback keeps this parameter",
+                    "copy the pointed-to value before storing it");
+            }
+        }
         if (lambda == args[i]) iron_flow_invoke_lambda(f, state, args[i]);
         else apply_lambda_ends(c, state, lambda);
         if (!iron_flow_final(f)) continue;
@@ -3203,6 +3218,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
             int to = root_slot(c, x, &shared);
             if (to >= 0) fact(c, to, IRON_BORROW_FACT_STALE, -1, false, n->span);
         }
+        if (p->short_args && !c->infer) c->checks_short_args = true;
         bool flows = p->to_result || p->to_param || p->escapes;
         if (!flows && !p->restructures && !p->resets && !p->writes) continue;
         /* The summary may speak of the argument's own storage: it needs a
@@ -4317,8 +4333,9 @@ static void loans_run(Loans *c) {
     }
     if (arrlenu(c->col_owner) > INT_MAX) iron_oom_abort("borrow loan columns");
     c->cols = (int)arrlen(c->col_owner);
-    if (c->cols == 0) return;
+    if (c->cols == 0 && !c->checks_short_args) return;
     c->col_words = c->cols / 64 + (c->cols % 64 != 0);
+    if (!c->col_words) c->col_words = 1;  /* a callback check can run without any caller loans */
     /* The common-element sets of lists follow the matrix, one column set each. */
     c->state_bytes = iron_loan_state_bytes(rows + (size_t)hmlen(c->item_sets), (size_t)c->col_words,
                                            (size_t)c->row_words);

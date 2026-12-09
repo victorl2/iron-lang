@@ -27,6 +27,7 @@ tests/integration/v4/4.2-checked-ptr/closure_var_pointer_capture.iron | dangling
 tests/integration/v4/regressions/arena_restore_foreign_save_point.iron | stale | E0376
 tests/integration/v4/regressions/arena_restore_no_revival.iron | stale | E0376
 tests/integration/v4/regressions/arena_stale_field.iron | stale | E0376
+tests/integration/v4/regressions/callback_stores_local.iron | dangling | E0378
 tests/integration/v4/regressions/for_list_cleared_by_lambda.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_cleared_by_method.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E0377

@@ -1,0 +1,14 @@
+object P { val hp: Int }
+var outer = P(5)
+var kept: ?*P = null
+func stable(f: func(*P)) { f(outer) }
+func local(f: func(*P)) {
+    val x = P(9)
+    f(x)
+}
+func main() {
+    stable(func(p: *P) { kept = p })
+    local(func(p: *P) { println("{p.hp}") })
+    val q = kept
+    if q != null { println("{q.hp}") }
+}

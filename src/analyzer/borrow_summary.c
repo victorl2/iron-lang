@@ -420,6 +420,8 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         if (p->consumes) text_add(&t, "consumes(%s)", p->name);
         if (p->stale) text_add(&t, "stale(%s)", p->name);
         if (p->calls) text_calls(&t, s, p);
+        for (int j = 0; j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
+            if ((p->short_args >> j) & 1u) text_add(&t, "calls-local(%s %d)", p->name, j);
         if (p->writes) text_add(&t, "writes(%s)", p->name);
         if (p->lent) text_add(&t, "result>%s", p->name);
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
@@ -627,7 +629,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), "
-    "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
@@ -861,6 +863,25 @@ static void read_item(Hint *h, const char *s, size_t len) {
         }
         if (is_word(name, name_len, "globals") && is_word(arg, arg_len, "guarded")) {
             sum->touches_guarded = true;
+            return;
+        }
+        if (is_word(name, name_len, "calls-local")) {
+            const char *space = memchr(arg, ' ', arg_len);
+            const char *pos = space ? space + 1 : arg + arg_len;
+            size_t digits = (size_t)(arg + arg_len - pos);
+            trim(&pos, &digits);
+            int j = 0;
+            for (size_t i = 0; i < digits && j < IRON_BORROW_SUMMARY_MAX_SLOTS; i++)
+                j = pos[i] >= '0' && pos[i] <= '9' ? 10 * j + pos[i] - '0' : IRON_BORROW_SUMMARY_MAX_SLOTS;
+            if (!space || !digits || j >= IRON_BORROW_SUMMARY_MAX_SLOTS) {
+                hint_error(h, ITEMS_HELP, "invalid callback argument in `%.*s`", shown, s);
+                return;
+            }
+            int slot = slot_of(h, arg, (size_t)(space - arg));
+            if (slot >= 0) {
+                sum->params[slot].calls = true;
+                sum->params[slot].short_args |= UINT64_C(1) << j;
+            }
             return;
         }
         if (is_word(name, name_len, "calls")) {

@@ -17,6 +17,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 
+#include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
 #include <string.h>
@@ -94,6 +95,61 @@ static void order_event(Iron_Flow *f, void *state, Iron_Node *n) {
         if (i != slot && (called[i / 64] >> (i % 64) & 1u)) x->s->params[i].then_uses |= used;
 }
 
+static bool constructs_local(const Iron_Node *init) {
+    if (!init) return false;
+    if (init->kind == IRON_NODE_CONSTRUCT || init->kind == IRON_NODE_INT_LIT) return true;
+    if (init->kind != IRON_NODE_CALL) return false;
+    const Iron_Node *callee = ((const Iron_CallExpr *)init)->callee;
+    if (!callee || callee->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)callee)->resolved_sym;
+    return sym && sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* A straight-line call with a loan ending here. Stop at a branch: which
+ * actual callback a caller supplies may depend on that same condition.
+ * Do not infer this must fact for a cell or an alias to heap storage. */
+static void local_callback_args(const Order *x, const Iron_Block *body) {
+    for (int i = 0; i < body->stmt_count; i++) {
+        const Iron_Node *st = body->stmts[i];
+        if (st->kind == IRON_NODE_VAL_DECL || st->kind == IRON_NODE_VAR_DECL) continue;
+        if (st->kind == IRON_NODE_RETURN) st = ((const Iron_ReturnStmt *)st)->value;
+        if (!st || st->kind != IRON_NODE_CALL) break;
+        const Iron_CallExpr *call = (const Iron_CallExpr *)st;
+        if (!call->callee || call->callee->kind != IRON_NODE_IDENT) break;
+        int slot = slot_of_ident(x, call->callee);
+        const Iron_Node *binding = iron_flow_ident_binding(call->callee).decl;
+        if (slot < 0 || slot >= x->s->param_count || !binding || binding->kind != IRON_NODE_PARAM ||
+            ((const Iron_Param *)binding)->is_var) break;
+        const Iron_Type *fn = ((const Iron_Ident *)call->callee)->resolved_type;
+        if (!fn || fn->kind != IRON_TYPE_FUNC) break;
+        for (int j = 0; j < call->arg_count && j < fn->func.param_count &&
+                        j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++) {
+            const Iron_Type *pt = fn->func.param_types[j];
+            if (!pt || pt->kind != IRON_TYPE_PTR) continue;
+            const Iron_Node *v = call->args[j];
+            if (v->kind != IRON_NODE_UNARY || ((const Iron_UnaryExpr *)v)->op != IRON_OP_IMPLICIT_ADDRESS)
+                continue;
+            v = ((const Iron_UnaryExpr *)v)->operand;
+            if (v->kind == IRON_NODE_INDEX) {
+                const Iron_Node *obj = ((const Iron_IndexExpr *)v)->object;
+                const Iron_Type *t = obj ? ((const Iron_ExprNode *)obj)->resolved_type : NULL;
+                if (t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0)
+                    x->s->params[slot].short_args |= UINT64_C(1) << j;
+            } else {
+                const Iron_Node *binding = iron_flow_ident_binding(v).decl;
+                /* A value declared here, initialized in its own storage. */
+                for (int k = 0; k < i; k++) {
+                    if (body->stmts[k] != binding || binding->kind != IRON_NODE_VAL_DECL) continue;
+                    const Iron_Node *init = ((const Iron_ValDecl *)binding)->init;
+                    if (constructs_local(init))
+                        x->s->params[slot].short_args |= UINT64_C(1) << j;
+                }
+            }
+        }
+        break;
+    }
+}
+
 void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) {
     if (!decl || !s || s->declared) return;
     Order x;
@@ -120,6 +176,7 @@ void iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s) 
         any = t && t->kind == IRON_TYPE_FUNC;
     }
     if (!any || !body || s->param_count <= 0) return;
+    if (body->kind == IRON_NODE_BLOCK) local_callback_args(&x, (const Iron_Block *)body);
     x.words = (s->param_count + 63) / 64;
     Iron_FlowClient client = { &x, sizeof(uint64_t) * (size_t)x.words, order_init, order_copy, order_join,
                                NULL, order_event, order_event, NULL, NULL, NULL };
