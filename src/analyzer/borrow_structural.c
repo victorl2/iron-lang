@@ -1179,23 +1179,53 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, bool
 
 /* ── The walk ────────────────────────────────────────────────────────────── */
 
-typedef struct { const Iron_Symbol *sym; bool found; } AssignedCtx;
+typedef struct { const Iron_Symbol *sym; bool found; const Iron_Node *at; } AssignedCtx;
 
 static bool assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     AssignedCtx *x = (AssignedCtx *)v->ctx;
     if (n->kind == IRON_NODE_ASSIGN) {
         const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
-        if (t && t->kind == IRON_NODE_IDENT && ((const Iron_Ident *)t)->resolved_sym == x->sym)
+        if (t && t->kind == IRON_NODE_IDENT && ((const Iron_Ident *)t)->resolved_sym == x->sym) {
             x->found = true;
+            x->at = n;
+        }
     }
     return !x->found;
+}
+
+/* `g.m(func() { g = ... })` on a global interface variable `g`: the value
+ * the method runs on is replaced while it runs (a local is borrow_loans.c's,
+ * which follows it by row). */
+static void global_receiver_replaced(Structural *c, const Iron_Node *call, const Iron_Node *receiver,
+                                     const Iron_Node *decl, const Iron_Node *lambda) {
+    if (!receiver || receiver->kind != IRON_NODE_IDENT) return;
+    const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_VAR_DECL || !((const Iron_VarDecl *)d)->is_global) return;
+    const Iron_Type *t = reached(expr_type(receiver));
+    if (!t || t->kind != IRON_TYPE_INTERFACE) return;
+    AssignedCtx x = { sym, false, NULL };
+    Iron_Visitor v = { &x, assigned_visit, NULL };
+    iron_ast_walk((Iron_Node *)((const Iron_LambdaExpr *)lambda)->body, &v);
+    if (!x.found || hmgeti(c->reported, call) >= 0) return;
+    hmput(c->reported, call, 1);
+    char msg[400], who[120], label[160];
+    callee_text(decl, who, sizeof(who));
+    const char *name = ((const Iron_Ident *)receiver)->name;
+    snprintf(msg, sizeof(msg),
+             "`%s` is assigned by a closure that `%s` runs, while that method is still running "
+             "on the value `%s` held", name, who, name);
+    snprintf(label, sizeof(label), "`%s` is assigned here", name);
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span,
+                                  msg, NULL, x.at->span, label,
+                                  "assign it after the call, or let the method return the new value");
 }
 
 /* A handle that is pointed elsewhere under the hold names another list
  * from then on: such a hold is not started. */
 static bool root_is_stable(const Place *place, Iron_Node *within) {
     if (!place->root || !place->root_is_handle) return true;
-    AssignedCtx x = { place->root, false };
+    AssignedCtx x = { place->root, false, NULL };
     Iron_Visitor v = { &x, assigned_visit, NULL };
     iron_ast_walk(within, &v);
     return !x.found;
@@ -1426,6 +1456,19 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
     check_kept_body(c, call, iron_borrow_summary_of(c->summaries, decl), elements);
+
+    /* A method of a global interface variable, given a lambda it calls. */
+    const Iron_Node *sig = call->kind == IRON_NODE_METHOD_CALL && receiver &&
+                                   receiver->kind == IRON_NODE_IDENT
+                               ? iron_borrow_callee_of(c->summaries, call) : NULL;
+    for (int i = 0; sig && i < arg_count; i++) {
+        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
+        const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, sig);
+        int first = sig->kind == IRON_NODE_METHOD_DECL
+                        ? ((const Iron_MethodDecl *)sig)->param_count - arg_count : 0;
+        if (iron_borrow_summary_param(summary, iron_borrow_summary_slot(summary, sig, first + i))->calls)
+            global_receiver_replaced(c, call, receiver, sig, args[i]);
+    }
 
     for (int i = 0; decl && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;

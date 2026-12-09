@@ -1,0 +1,32 @@
+-- B3: a global interface variable assigned after its method returned, or
+-- by a closure the method is given but does not run.
+interface Act {
+    func act(f: func())
+    func keep(f: func())
+}
+
+object Small impl Act {
+    val n: Int
+    func act(f: func()) {
+        f()
+        println("small {self.n}")
+    }
+    func keep(f: func()) {
+        println("kept {self.n}")
+    }
+}
+
+var active: Act = Small(7)
+
+func main() {
+    active.act(func() {
+        println("in")
+    })
+    active.keep(func() {
+        active = Small(2)
+    })
+    active = Small(3)
+    active.act(func() {
+        println("again")
+    })
+}

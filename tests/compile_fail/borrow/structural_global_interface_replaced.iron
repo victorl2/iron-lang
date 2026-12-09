@@ -1,0 +1,22 @@
+-- B3: a method runs on a global interface variable, and the closure it
+-- runs assigns that variable.
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    val n: Int
+    func act(f: func()) {
+        f()
+        println("small {self.n}")
+    }
+}
+
+var active: Act = Small(7)
+
+//iron:borrow
+func main() {
+    active.act(func() {
+        active = Small(1)
+    })
+}
