@@ -1,0 +1,1 @@
+error[E0376]: the `var` parameter `m` still borrows from `c` when the function returns, and its final value is the caller's

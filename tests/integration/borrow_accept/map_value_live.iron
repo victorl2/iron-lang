@@ -1,0 +1,28 @@
+// B1: pointers kept in a map as values and read while what they point to
+// lives; the map's get and its loop hand out what the map holds. A map
+// that holds a pointer to a block's local ends in that block.
+object Cell {
+    val v: Int
+}
+
+func total(m: Map[Int, *Cell]) -> Int {
+    var n = 0
+    for (k, p) in m {
+        n += p.v
+    }
+    return n
+}
+
+func main() {
+    val a = Cell(3)
+    var m = Map[Int, *Cell]()
+    m.put(1, a)
+    {
+        val b = Cell(4)
+        var inner = Map[Int, *Cell]()
+        inner.put(1, a)
+        inner.put(2, b)
+        println("{total(inner)}")
+    }
+    println("{m.get(1).v} {m.get_or(1, a).v}")
+}
