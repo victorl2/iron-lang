@@ -124,6 +124,8 @@ typedef struct {
     int                 n;           /* bindings; row n is the returned value */
     int                 rows, row_words;
     NodeIndex          *item_sets;  /* list declaration -> common-element set in state */
+    NodeIndex          *rc_list_pushes; /* one append, or -1 if an untracked use exists */
+    bool                has_weak_handle;
     NodeSet            *list_escapes; /* uses that may change which elements it contains */
     int                 cols, col_words;
     size_t              state_bytes;
@@ -3784,6 +3786,90 @@ static bool original_mark_use(Loans *c, const Iron_Node *id, const Iron_Node *pa
     return false;
 }
 
+/* A may-flow from pointer to result or list is insufficient for a
+ * definite shared origin. Identify the operations with exact effects. */
+void iron_borrow_list_operations(const Iron_Node *decl, Iron_BorrowSummary *s,
+                                 const Iron_BorrowSummaries *table) {
+    if (decl->kind != IRON_NODE_FUNC_DECL || s->has_self) return;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    if (!body || body->kind != IRON_NODE_BLOCK || !body->stmt_count || !fn->param_count) return;
+    const Iron_Node *first = body->stmts[0];
+    if (body->stmt_count == 1 && fn->param_count == 1 && first->kind == IRON_NODE_RETURN &&
+        s->params[0].pointer) {
+        const Iron_Node *v = ((const Iron_ReturnStmt *)first)->value;
+        s->returns_pointer_arg = iron_flow_ident_binding(v).decl == fn->params[0];
+    }
+    const Iron_Type *t = ((const Iron_Param *)fn->params[0])->resolved_type;
+    if (!t || t->kind != IRON_TYPE_ARRAY || !t->array.elem || t->array.elem->kind != IRON_TYPE_PTR) return;
+    if (body->stmt_count == 1 && fn->param_count == 2 && first->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)first;
+        s->appends_element = m->arg_count == 1 && m->method && !strcmp(m->method, "push") &&
+            !iron_borrow_method_decl(table, "__Array", m->method) &&
+            iron_flow_ident_binding(m->object).decl == fn->params[0] &&
+            iron_flow_ident_binding(m->args[0]).decl == fn->params[1];
+    }
+    /* A scalar reduction: its unconditional loop reads a field through
+     * each pointer. It neither reorders the list nor exits early. */
+    if (fn->param_count != 1 || body->stmt_count != 3 || first->kind != IRON_NODE_VAR_DECL ||
+        body->stmts[1]->kind != IRON_NODE_FOR || body->stmts[2]->kind != IRON_NODE_RETURN) return;
+    const Iron_VarDecl *acc = (const Iron_VarDecl *)first;
+    const Iron_ForStmt *loop = (const Iron_ForStmt *)body->stmts[1];
+    const Iron_Block *block = (const Iron_Block *)loop->body;
+    if (!acc->init || acc->init->kind != IRON_NODE_INT_LIT || !iron_type_is_integer(acc->declared_type) ||
+        loop->is_parallel || loop->var_name2 || iron_flow_ident_binding(loop->iterable).decl != fn->params[0] ||
+        !block || block->kind != IRON_NODE_BLOCK || block->stmt_count != 1 ||
+        block->stmts[0]->kind != IRON_NODE_ASSIGN ||
+        iron_flow_ident_binding(((const Iron_ReturnStmt *)body->stmts[2])->value).decl != first) return;
+    const Iron_AssignStmt *step = (const Iron_AssignStmt *)block->stmts[0];
+    if (iron_flow_ident_binding(step->target).decl != first ||
+        !step->value || step->value->kind != IRON_NODE_FIELD_ACCESS) return;
+    const Iron_FieldAccess *field = (const Iron_FieldAccess *)step->value;
+    s->reads_elements = field->is_auto_deref &&
+                        iron_flow_ident_binding(field->object).decl == body->stmts[1];
+}
+
+/* Keep the list row's shared origin only for an empty local populated
+ * once and observed through proven element reads. A different projection,
+ * second append, replacement or escape makes the entire row imprecise. */
+static void rc_list_use(Loans *c, Iron_FlowBinding b, const Iron_Node *id) {
+    if (c->infer || b.decl->kind != IRON_NODE_VAR_DECL || hmget(c->rc_list_pushes, b.decl) < 0) return;
+    const Iron_VarDecl *list = (const Iron_VarDecl *)b.decl;
+    if (list->is_global || !list->init || list->init->kind != IRON_NODE_ARRAY_LIT ||
+        ((const Iron_ArrayLit *)list->init)->element_count) return;
+    int i = (int)arrlen(c->parents) - 1;
+    const Iron_Node *arg = id;
+    if (i >= 0 && c->parents[i]->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)c->parents[i])->op == IRON_OP_IMPLICIT_ADDRESS)
+        arg = c->parents[i--];
+    const Iron_Node *call = i >= 0 ? c->parents[i] : NULL;
+    const Iron_Node *value = NULL;
+    if (call && call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, iron_borrow_callee_of(c->summaries, call));
+        if (s && s->reads_elements && ce->arg_count == 1 && ce->args[0] == arg && !arrlen(c->closures)) return;
+        if (s && s->appends_element && ce->arg_count == 2 && ce->args[0] == arg) value = ce->args[1];
+    } else if (call && call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        if (mc->object == id && mc->arg_count == 1 && mc->method && !strcmp(mc->method, "push") &&
+            !iron_borrow_method_decl(c->summaries, "__Array", mc->method)) value = mc->args[0];
+    }
+    if (value && value->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)value;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, iron_borrow_callee_of(c->summaries, value));
+        value = s && s->returns_pointer_arg && ce->arg_count == 1 ? ce->args[0] : NULL;
+    }
+    /* The append is an ordinary statement of the function body and the
+     * element directly addresses a field of the shared allocation. */
+    bool direct = i >= 2 && c->parents[i - 2] == c->root && c->parents[i - 1]->kind == IRON_NODE_BLOCK;
+    const Iron_Node *place = value && value->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)value)->op == IRON_OP_IMPLICIT_ADDRESS ? ((const Iron_UnaryExpr *)value)->operand : NULL;
+    const Iron_Node *owner = place && place->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)place)->object : NULL;
+    const Iron_Type *t = owner && owner->kind == IRON_NODE_IDENT ? expr_type(owner) : NULL;
+    int seen = hmget(c->rc_list_pushes, b.decl);
+    hmput(c->rc_list_pushes, b.decl, direct && t && t->kind == IRON_TYPE_RC && seen == 0 ? 1 : -1);
+}
+
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     switch ((int)n->kind) {
@@ -3810,7 +3896,9 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!original_mark_use(c, n, parent)) hmput(c->changed_marks, b.decl, 1);
             }
             const Iron_Type *list = expr_type(n);
+            if (list && list->kind == IRON_TYPE_WEAK_RC) c->has_weak_handle = true;
             if (list && list->kind == IRON_TYPE_ARRAY && can_carry(list->array.elem, 0)) {
+                rc_list_use(c, b, n);
                 const Iron_Node *parent = arrlen(c->parents) ? c->parents[arrlen(c->parents)-1] : NULL;
                 const Iron_MethodCallExpr *mc = parent && parent->kind == IRON_NODE_METHOD_CALL
                                                  ? (const Iron_MethodCallExpr *)parent : NULL;
@@ -4144,6 +4232,7 @@ static void loans_free(Loans *c) {
     hmfree(c->queued);
     hmfree(c->constructs);
     hmfree(c->item_sets);
+    hmfree(c->rc_list_pushes);
     hmfree(c->list_escapes);
     hmfree(c->field_of);
     arrfree(c->frows);
@@ -4455,6 +4544,8 @@ static void loans_run(Loans *c) {
         for (int row = 0; row < c->rows; row++) {
             if (row == c->n) continue;
             const Iron_Type *t = is_frow(c, row) ? c->frows[row - c->frow_base].type : c->type[row];
+            const Iron_Node *d = row < c->n ? iron_flow_binding_at(c->table, row).decl : NULL;
+            if (d && !c->has_weak_handle && hmget(c->rc_list_pushes, d) == 1) continue;
             if (rc_aggregate(t, 0)) arrput(c->rc_aggregates, row);
         }
     }
