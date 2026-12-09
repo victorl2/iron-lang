@@ -47,7 +47,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           # Base toolchain + raylib link deps (see comment in ci.yml).
           sudo apt-get install -y cmake ninja-build clang \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
@@ -102,7 +102,7 @@ jobs:
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang
 
       - name: Install dependencies (macOS)
@@ -444,7 +444,7 @@ jobs:
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang llvm binutils file qemu-user
           llvm-config --bindir >> "$GITHUB_PATH"
 

@@ -49,7 +49,7 @@ jobs:
 
       - name: Install deps
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y ninja-build clang cmake
 
       - name: Driver self-test

@@ -71,7 +71,7 @@ jobs:
 
       - name: Install deps (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang cmake
+        run: (sudo apt-get update -o Acquire::Retries=3 || true) && sudo apt-get install -y ninja-build clang cmake
 
       - name: Install deps (macOS)
         if: matrix.os == 'macos-latest'

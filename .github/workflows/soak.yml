@@ -43,7 +43,7 @@ jobs:
       - uses: ./.github/actions/toolchain
       - name: Install build deps (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang cmake
+        run: (sudo apt-get update -o Acquire::Retries=3 || true) && sudo apt-get install -y ninja-build clang cmake
       - name: Install build deps (macOS)
         if: matrix.os == 'macos-latest'
         run: brew install ninja cmake
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/toolchain
       - name: Install build deps
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang cmake
+        run: (sudo apt-get update -o Acquire::Retries=3 || true) && sudo apt-get install -y ninja-build clang cmake
       - name: Configure + build ironls Release
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRON_BUILD_LSP=ON

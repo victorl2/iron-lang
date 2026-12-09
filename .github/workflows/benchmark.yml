@@ -48,7 +48,7 @@ jobs:
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang python3 time
 
       - name: Install dependencies (macOS)

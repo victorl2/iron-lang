@@ -85,7 +85,7 @@ jobs:
       - name: Install dependencies (Linux)
         if: needs.changes.outputs.ci == 'true' && runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           # Base build toolchain + raylib link deps. The raylib deps
           # (libgl, libx11*, libasound2) are needed by the manual smoke
           # suite (@compile-only tests that exercise the raylib stdlib
@@ -311,7 +311,7 @@ jobs:
 
       - name: Install dependencies (Linux)
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang gdb \
             openssl libssl-dev \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
@@ -588,7 +588,7 @@ jobs:
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang xvfb \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
@@ -701,7 +701,7 @@ jobs:
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          (sudo apt-get update -o Acquire::Retries=3 || true)
           sudo apt-get install -y cmake ninja-build clang \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
