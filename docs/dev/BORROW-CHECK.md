@@ -162,6 +162,36 @@ while every function was stamped `verified`:
   loan had ended was not reported; each read of an outer local in the body
   is now a use at the spawn (`loan_task_reads_expired`).
 
+The areas added for the whole language (`tests/fuzz/pf_borrow_areas.py`)
+found five more:
+
+- `Map` and `Set` methods had built-in summaries (`put` stores its value
+  into the map, `get` returns what the map holds) that B1 never read: a
+  pointer put into a map outlived its local unreported, also through a
+  `var` parameter. B1 now reads them as it reads a callee's summary
+  (`loan_map_value_expired`, `loan_map_var_param`; accepted:
+  `map_value_live`). As for a list, removing the entry does not end the
+  loan: see "B1, the other way".
+- A tuple or an enum holding one pointer counted as an aggregate, which
+  keeps no `shared` loans; a pointer into a `shared` object kept in one was
+  read after the last handle was gone (`loan_rc_tuple_released`,
+  `loan_rc_enum_released`; accepted: `rc_tuple_enum_live`).
+- B7 counted a method call on a `shared` handle as no access of the object:
+  a task that called `c.bump()` while its starter wrote through another
+  handle (`val mine = c`), or the other way round, passed
+  (`thread_rc_alias_method_task`, `thread_rc_alias_method_starter`;
+  accepted: `thread_rc_alias_method`). A method is a read of the object; a
+  certain write only when it changes a list, map or set receiver, since a
+  method's own writes are a "may" fact.
+- A callee that iterates the `shared [T]` list it is given (`for x in xs`
+  reads `xs.items`) and runs a closure in the loop was not seen to iterate
+  it, so a closure that emptied the list passed
+  (`structural_callee_for_shared_list`, trap and accepted sibling).
+- The same callee over a map or a set it is given was not followed at
+  all: a closure that removed an entry passed. A `Set` has no run-time
+  check for it, so the program read on silently
+  (`structural_callee_for_map`, trap and accepted sibling).
+
 ## I1. Analysis and enforcement are separate
 
 Every unit (function, method, test block, global initializer) is analyzed
@@ -448,6 +478,22 @@ during one of its methods, `Box` inside `//iron:noborrow`. Conditions are
 calls the checker cannot see through, so either outcome happens at run
 time. The source uses neither `&` nor `*var`.
 
+Most programs come from the areas of `tests/fuzz/pf_borrow_areas.py`, which
+cover the rest of the language: generic objects, interfaces, enums with
+payloads, tuples, nested objects, maps, narrowed nullables, closures that are
+kept, `var` parameters, recursion and call chains (`lang`); lists, `soa`
+lists, `shared` lists, maps and sets changed during a loop or a callee's loop
+(`iter2`); tasks, channels, locks, `threadsafe` and `shared` handles (`conc`);
+loops with `break`, `continue` and early returns, and large functions
+(`shapes`); views (`views`); `comptime` field loops (`comptime`); and the
+declared summaries of raylib, `Mutex`, `RWLock` and `StringBuilder`
+(`stdlib`). `PF_BORROW_AREAS=lang,conc` restricts a run to some of them.
+The areas the issue asked for that are not generated are listed, with the
+reason, in `NOT_GENERATED` there. A gap listed below that the generator can
+hit is counted as `known_gap` under its name (`area_gap`, `KNOWN_REJECTS`),
+also when it rejects a correct program (`store_adds`) or leaves a function
+unfinished (`unfinished`).
+
 Each program is checked with `ironc check --report-borrow=json` (stamps),
 again with `--borrow-check` (the switch must reject exactly the programs
 with an unverified function), then built and run. The outcome is one of:
@@ -463,11 +509,12 @@ with an unverified function), then built and run. The outcome is one of:
 | `false_reject` | the run passed, a function is `unverified`, and the generator built the program with no path that breaks a rule: a possible false rejection (kept under `false_reject/`) |
 | `reject_ran` | the run passed, a function is `unverified`, and some path breaks a rule (a condition that was false this time) |
 | `rejected` | an older, always-on check rejects the program (`E0325`, `E0370`) |
+| `missed` | every function is `verified`, the run passed, and the generator built the program to break a rule on every run where no run-time check looks (a data race, a pointer to a local left in a global, an image read after `unload()`, a set changed during its loop, a view read after its list changed): fails |
 | `timeout` | the program ran past `PF_TIMEOUT` seconds (60) twice: fails |
 | `switch`, `cfail`, `ironc_crash` | the switch disagrees with the stamps, the C does not compile, the compiler crashed: fail |
 
-`ctest -R prog_fuzz_borrow` runs seeds 1 to 200 (about a minute and a half
-with four jobs). The long mode is the same command with other numbers:
+`ctest -R prog_fuzz_borrow` runs seeds 1 to 200 (about forty seconds with
+four jobs on an idle machine). The long mode is the same command with other numbers:
 
     PF_BORROW_SEED=100000 PF_BORROW_COUNT=20000 \
         python3 tests/fuzz/prog_fuzz.py borrow build/ironc /tmp/bf 1 1 -j8 \
@@ -481,6 +528,19 @@ Outcomes: 16,282 `clean`, 15,256 `agree`, 7,897 `site_verified`, 10,361
 (`replace_gx` 449, `takeh` 193, a pointer in a list 43, a release under a
 condition 31, in a closure 8), 0 `disagree`, 0 `false_reject`, 10
 `timeout` (all ten pass when run again: the machine was busy).
+
+A 65-minute run with eight jobs after the areas were added (seeds 600000
+to 654917, 2026-12-09, all areas and families) generated 54,918 programs:
+52,210 compiled and ran, 23,232 with every function `verified` (440,155 of
+470,882 functions). By family: `lang` 10,047, `life` 8,322, `iter2` 6,546,
+`iter` 4,962, `conc` 4,932, `shapes` 4,861, `views` 3,428, `comptime`
+3,374, `stdlib` 3,366, `consume` 3,405, `pinned` 1,675. Outcomes: 20,694
+`clean`, 7,742 `agree`, 8,641 `site_verified`, 11,959 `reject_ran`, 675
+`vouched`, 2,708 `rejected`, 2,499 `known_gap` (`view_callee` 824,
+`store_adds` 636, `narrow_setter` 257, `rc_aggregate` 174, `replace_gx`
+154, `rc_list_field` 137, `consume_var_param` 119, a `shared` release in
+`life` 91, `method_writes` 79, `iface_effects` 28), 0 `disagree`, 0
+`missed`, 0 `false_reject`, 0 `timeout`.
 
 Every result is appended to `OUTDIR/borrow_results.jsonl` with the choices
 that shaped the program (`tags`), which group findings;
@@ -527,11 +587,12 @@ The table includes missed diagnostics and rejections of correct programs.
 | Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch. Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
 | Heap ownership before B2 | After freeing a heap binding, assigning it a new allocation in each of two exhaustive match arms can still raise E0207 on the second arm. The separate heap checker in `escape.c` tracks releases in lexical order. It would need the release state at each branch entry and a join over its exits. Its W0607 warning also counts a `free` in an unreachable conditional. |
 | Linking a checked stub consumer | The `shapes` library in `borrow_stub.sh` and a packed consumer that only calls `stronger` both emit `Iron_slot_init`. Strict checking succeeds, then linking the consumer with `libshapes.a` reports a duplicate definition. Constructor emission for public stub types needs to agree with the library archive on which side supplies the definition. |
-| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, or the `lock()` call itself (`lent_from`); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or a known callback installed on a local keeper and invoked by a forwarding method; unknown keepers are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`), in a function that takes no weak handle; a call-scoped pointer into a narrowed variable stored through an unknown setter or alias; a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block: `find_dying_cells`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
-| B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, a `shared` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written |
+| B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, or the `lock()` call itself (`lent_from`); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), or a known callback installed on a local keeper and invoked by a forwarding method; unknown keepers are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`), in a function that takes no weak handle; a call-scoped pointer into a narrowed variable stored by a call (an unknown setter, an alias, a `var` parameter, a keeper or a map), read after the variable is given another value: a pointer to the whole payload is then stale at run time while a pointer to one of its fields is not, and B1 does not tell them apart (`narrow_setter` in the generated test); a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block: `find_dying_cells`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value) |
+| B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, a `shared` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written. Removing an entry from a list or a map (`pop`, `remove`, `clear`) does not end the loans of what it held either (`store_adds` in the generated test) |
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle returned by a call other than a direct `return list[i].take()` of a list parameter at a literal or value-parameter index; a lambda kept by a function value or by a callee without a body or a declared summary |
-| B3 | callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs (a function that closure calls is read through its summary, whose `globals(w: g)` is a "may" fact: see the gap table); lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver |
+| B3 | a list a method changes when it is called through an interface (`gpoke.poke()` with `Wiper.poke` popping a global list) while a loop or a lent element holds the list: B3 reads what a body changes, and the signature has no body; its summary's `globals(w: g)` also counts element and field writes, so reading it would reject a method that only assigns `g[0].v` (`iface_effects` in the generated test); a `shared` list in a field iterated by a `for` loop and changed in its body: the field may be given another list (`start_for`; `rc_list_field` in the generated test); callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs (a function that closure calls is read through its summary, whose `globals(w: g)` is a "may" fact: see the gap table); lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver |
+| The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
