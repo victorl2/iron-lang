@@ -1,0 +1,27 @@
+-- B3: the callee runs the closure it is given inside a `for` loop over the
+-- list it is given (here through a second function), and the closure
+-- empties that list.
+object Cell {
+    val v: Int
+}
+
+func each(xs: [Cell], f: func(Int)) {
+    for x in xs {
+        f(x.v)
+    }
+}
+
+func each2(xs: [Cell], f: func(Int)) {
+    each(xs, f)
+}
+
+//iron:borrow
+func main() {
+    var xs: [Cell] = [Cell(1), Cell(2), Cell(3)]
+    each2(xs, func(n: Int) {
+        if n == 2 {
+            xs.clear()
+        }
+    })
+    println("{xs.len()}")
+}

@@ -891,6 +891,7 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
             if (!pt || pt->kind != IRON_TYPE_FUNC) continue;
             h = mix(h, 0x6f6300u + (iron_borrow_param_only_called(d, pn) ? 1u : 0u));
+            h = mix(h, iron_borrow_param_iterated_during(d, pn));
         }
     }
     /* B3 also reads which lists a callee changes, through what it calls. */
