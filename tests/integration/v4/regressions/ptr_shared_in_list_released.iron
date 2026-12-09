@@ -1,0 +1,35 @@
+-- @expect-panic: stale pointer dereference
+-- Manual 6.4, 6.9.5: a list of pointers keeps a pointer into a `shared`
+-- object after the only handle to it is assigned. The run-time check
+-- catches the read; the borrow checker does not keep the loans of a
+-- `shared` object on a row that stands for several pointers (a list, an
+-- object with more than one pointer field), which cannot tell the stale
+-- element from a live one (docs/dev/BORROW-CHECK.md, "Not followed", B1),
+-- so `main` is stamped verified. Found by the borrow area of prog_fuzz.py.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+func main() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    s = shared Pair(Cell(0))
+    println("{total(ps)}")
+}
