@@ -1422,6 +1422,77 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
     return false;
 }
 
+/* `apply(mutate)`: a named function given for a parameter the callee only
+ * calls runs during the call, so the globals it changes are changed while
+ * the holds of the call are in force (its parameters are the callee's to
+ * fill, and are not followed). */
+static void function_value_restructures(Structural *c, const Iron_Node *call, const Iron_Node *decl,
+                                        Iron_Node **params, int param_count, int i,
+                                        const Hold *own, int own_count) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)(call->kind == IRON_NODE_CALL
+                                                       ? ((const Iron_CallExpr *)call)->args[i]
+                                                       : ((const Iron_MethodCallExpr *)call)->args[i]))
+                                 ->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)sym->decl_node)->body)
+        return;
+    const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, decl);
+    int first = decl->kind == IRON_NODE_METHOD_DECL
+                    ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
+    int slot = iron_borrow_summary_slot(summary, decl, first + i);
+    if (!iron_borrow_summary_param(summary, slot)->calls ||
+        !iron_borrow_param_only_called(c->summaries, decl, params[i]))
+        return;
+    /* The lists the callee iterates while it calls it, besides the
+     * elements the call borrows. */
+    Hold *held = NULL;
+    for (int k = 0; k < own_count; k++) arrput(held, own[k]);
+    uint64_t iterated = iron_borrow_param_iterated_during(decl, params[i]);
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(call, &receiver, &args, &arg_count);
+    for (int j = 0; iterated && j < arg_count && j < 64; j++) {
+        if (!((iterated >> j) & 1u) || !args[j]) continue;
+        const Iron_Type *t = expr_type(args[j]);
+        Hold it;
+        memset(&it, 0, sizeof(it));
+        if (!is_growable_list(t) || !place_of(args[j], &it.place) ||
+            (it.place.depth > 0 && is_handle(t)))
+            continue;
+        it.kind = HOLD_FOR;
+        it.iterator = decl;
+        it.span = args[j]->span;
+        it.elem = reached(t)->array.elem;
+        it.lambda_depth = c->lambda_depth;
+        arrput(held, it);
+    }
+    own = held;
+    own_count = (int)arrlen(held);
+    if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) { arrfree(held); return; }
+    const Iron_Node *fn = sym->decl_node;
+    const Effect *effects = effects_of(fn);
+    for (int e = 0; e < (int)arrlen(effects); e++) {
+        Place place;
+        bool table;
+        if (effects[e].root != ROOT_GLOBAL || !effect_place(&effects[e], call, fn, &place, &table))
+            continue;
+        for (int k = 0; k < own_count; k++)
+            if (effect_hits(&effects[e], &place, table, &own[k])) {
+                report_call(c, call, fn, &effects[e], &own[k]);
+                arrfree(held);
+                return;
+            }
+        for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
+            if (effect_hits(&effects[e], &place, table, &c->holds[k])) {
+                report_call(c, call, fn, &effects[e], &c->holds[k]);
+                arrfree(held);
+                return;
+            }
+    }
+    arrfree(held);
+}
+
 /* The elements a call borrows, and the holds it gives to the lambdas
  * written as its arguments: every `for` hold in force and those elements. */
 static void direct_change(Structural *c, Iron_Node *n);
@@ -1513,6 +1584,10 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
     check_kept_body(c, call, iron_borrow_summary_of(c->summaries, decl), elements);
+    for (int i = 0; decl && i < arg_count; i++)
+        if (args[i] && args[i]->kind == IRON_NODE_IDENT)
+            function_value_restructures(c, call, decl, params, param_count, i, elements,
+                                        (int)arrlen(elements));
 
     /* A method of a global interface variable, given a lambda it calls. */
     const Iron_Node *sig = call->kind == IRON_NODE_METHOD_CALL && receiver &&

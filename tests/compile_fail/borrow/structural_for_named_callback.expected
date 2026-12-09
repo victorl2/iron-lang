@@ -1,0 +1,1 @@
+error[E0377]: cannot call `wipe`, which changes list `cells`, while a `for` loop over it is running
