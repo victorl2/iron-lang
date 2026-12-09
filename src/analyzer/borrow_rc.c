@@ -186,8 +186,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         else if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL) &&
                  iron_loan_rc_local_call(s->summaries, parent, n))
             /* A non-keeping call preserves the handle. Its summary says
-             * what it may do, so it cannot establish a payload access. */
-            use = ARGUMENT;
+             * what it may do, so it cannot establish a payload access;
+             * a method called on the handle does reach the object, as
+             * `self`. */
+            use = parent->kind == IRON_NODE_METHOD_CALL &&
+                          ((const Iron_MethodCallExpr *)parent)->object == n
+                      ? ACCESS : ARGUMENT;
         if (owner && local && use == COPY && owner != d) {
             arrput(rc->copies, d);
             arrput(rc->copies, owner);

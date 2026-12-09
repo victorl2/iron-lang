@@ -116,7 +116,10 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           'arena restored to a stale save point', 'list changed while',
           'interface value was replaced while', 'interface parameter rebound',
           'while one of its methods is running', 'double free detected',
-          'unwrap() on null Box', 'task has already been moved or awaited')
+          'unwrap() on null Box', 'task has already been moved or awaited',
+          # a map loop reaching an entry removed during it (no generated
+          # program reads a key it did not put)
+          'key not found in map')
 
 
 class Body:
@@ -677,6 +680,12 @@ class BorrowGen:
         return b
 
     def program(self):
+        # the areas of pf_borrow_areas.py, or one of the families above
+        import pf_borrow_areas
+        area = pf_borrow_areas.choose(self)
+        if area is not None:
+            self.body = area(self)
+            return
         fam = self.rng.choices(('life', 'iter', 'consume', 'pinned'), (5, 3, 2, 1))[0]
         self.body = getattr(self, fam)()
 
@@ -830,7 +839,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
 
 
 # statuses that fail the run; the others are counted
-FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout')
+FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout', 'missed')
 
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as

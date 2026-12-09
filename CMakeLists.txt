@@ -1742,7 +1742,7 @@ if(NOT WIN32)
     )
     # The runner reports failures by exit status and prints the program's
     # output for diagnosis. Give the suite room for the per-program deadlines.
-    set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 600)
+    set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 1200)
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

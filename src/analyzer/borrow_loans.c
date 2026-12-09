@@ -588,6 +588,52 @@ static bool list_result(const Iron_MethodCallExpr *mc) {
     return b && strstr(b->summary, "self>result") && b->summary[0] != '&';
 }
 
+/* The built-in table a `Map` or a `Set` receiver resolves its methods in,
+ * or -1 for any other type. */
+static int table_recv(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return -1;
+    if (strcmp(t->object.decl->name, "Map") == 0) return IRON_BORROW_BUILTIN_MAP;
+    if (strcmp(t->object.decl->name, "Set") == 0) return IRON_BORROW_BUILTIN_SET;
+    return -1;
+}
+
+/* Does the summary text of a built-in say `from>to`? */
+static bool builtin_flows(const char *summary, const char *from, const char *to) {
+    size_t fl = strlen(from), tl = strlen(to);
+    for (const char *p = summary; p && *p;) {
+        while (*p == ' ' || *p == ',') p++;
+        const char *end = strchr(p, ',');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len == fl + 1 + tl && strncmp(p, from, fl) == 0 && p[fl] == '>' &&
+            strncmp(p + fl + 1, to, tl) == 0)
+            return true;
+        p = end;
+    }
+    return false;
+}
+
+/* The name the built-in gives argument `arg` ("self" for the receiver). */
+static bool builtin_param(const Iron_BorrowBuiltin *b, int arg, char *out, size_t size) {
+    if (arg == IRON_LOAN_RECEIVER) {
+        snprintf(out, size, "self");
+        return true;
+    }
+    const char *p = b->params;
+    for (int i = 0; p && *p; i++) {
+        while (*p == ' ' || *p == ',') p++;
+        const char *end = strchr(p, ',');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (i == arg) {
+            if (len == 0 || len >= size) return false;
+            memcpy(out, p, len);
+            out[len] = '\0';
+            return true;
+        }
+        p = end;
+    }
+    return false;
+}
+
 /* What does `call` do with argument `arg` (IRON_LOAN_RECEIVER for the
  * receiver)? The callee's summary answers. Three operations of the
  * language itself have no declaration: positional construction stores each
@@ -618,6 +664,21 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             /* `map`, `filter`, `reduce`: declared by the library, read
              * below like any other callee. */
             if (!iron_borrow_method_decl(c->summaries, "__Array", mc->method)) return e;
+        }
+        /* `Map` and `Set` methods have no declaration: their summaries are
+         * the built-in table's. `m.put(k, p)` keeps `p` in `m`, `m.get(k)`
+         * hands out what `m` holds. */
+        int table = rt && mc->method ? table_recv(rt) : -1;
+        const Iron_BorrowBuiltin *b =
+            table >= 0 ? iron_borrow_builtin((Iron_BorrowBuiltinRecv)table, mc->method) : NULL;
+        if (b && !iron_borrow_call_target(c->summaries, call)) {
+            char name[32];
+            if (builtin_param(b, arg, name, sizeof(name))) {
+                e.to_receiver = arg != IRON_LOAN_RECEIVER && builtin_flows(b->summary, name, "self");
+                e.to_result = builtin_flows(b->summary, name, "result");
+                e.plain = e.to_receiver || e.to_result;
+            }
+            return e;
         }
     }
     /* A pointer sent to another thread is the thread rule's report (B7,
@@ -4425,6 +4486,37 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
     if (t->kind == IRON_TYPE_PTR || !can_carry(t, depth)) return false;
     /* A closure is read as a whole: when it runs, by what it captured. */
     if (t->kind == IRON_TYPE_FUNC) return false;
+    /* A tuple with one part that can hold a pointer, and an enum none of
+     * whose variants has more than one such payload, hold one pointer at a
+     * time: the row is that pointer's. */
+    if (t->kind == IRON_TYPE_TUPLE) {
+        const Iron_Type *slot = NULL;
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            if (!can_carry(t->tuple.elem_types[i], depth + 1)) continue;
+            if (slot) return true;
+            slot = t->tuple.elem_types[i];
+        }
+        return slot && rc_aggregate(slot, depth + 1);
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !t->enu.variant_payload_types) return true;
+        for (int v = 0; v < ed->variant_count; v++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+            if (!ev || ev->kind != IRON_NODE_ENUM_VARIANT) return true;
+            if (ev->payload_count && !t->enu.variant_payload_types[v]) return true;
+            const Iron_Type *slot = NULL;
+            for (int p = 0; p < ev->payload_count; p++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[v][p];
+                if (!pt) return true;
+                if (!can_carry(pt, depth + 1)) continue;
+                if (slot) return true;
+                slot = pt;
+            }
+            if (slot && rc_aggregate(slot, depth + 1)) return true;
+        }
+        return false;
+    }
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem || t->object.elem2)
         return true;
     const Iron_Type *slot = NULL;

@@ -1,0 +1,43 @@
+// B7: methods called on a `shared` object through another handle before
+// the task starts and after it is awaited, and a task that only calls a
+// method while the starter only reads.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+    readonly func get() -> Int {
+        return self.n
+    }
+}
+
+func after_await() {
+    val c = shared Counter()
+    val mine = c
+    mine.bump()
+    val t = spawn("w") {
+        c.bump()
+        return 0
+    }
+    await t
+    mine.bump()
+    println("{mine.n}")
+}
+
+func both_read() {
+    val c = shared Counter()
+    val mine = c
+    val t = spawn("r") {
+        return c.get()
+    }
+    val n = mine.get()
+    println("{n + await t}")
+}
+
+func main() {
+    after_await()
+    both_read()
+}

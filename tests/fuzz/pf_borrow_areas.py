@@ -1,0 +1,1547 @@
+"""The areas of the borrow generator beyond the first templates (#1111).
+
+pf_borrow.py's families (life, iter, consume, pinned) carry a pointer to a
+`Cell` through a handful of fixed holders. The areas here build programs out
+of the rest of the language, each a function of the generator `g` (a
+pf_borrow.BorrowGen) that returns the body of `scenario()`:
+
+  lang     a pointer to storage of one kind carried into a holder built from
+           the type system: a generic object (`Holder[T]`, a `Bag[T]` of
+           `[*T]`), a `Map[Int, *Cell]`, an enum payload (`Ref`, the generic
+           `Opt[*Cell]`), a tuple, a nested object (a value field of object
+           type, written directly, through a `patch` method or a `var`
+           parameter), an interface value or a list of them, a closure
+           returned by a function or kept by an object; the pointer goes
+           through generic functions, tuples and deeper call chains, the
+           store through `var` parameter helpers, recursion and mutual
+           recursion. Storage: a block, a loop turn, heap, arena, `shared`,
+           a list element or a narrowed nullable `var` lent to one call, a
+           callee's frame, a captured `var` whose cell a closure keeps or
+           not. Near misses keep the storage alive (a restore to a later
+           save point, a second `shared` handle, a kept closure) or put a
+           live pointer back before the read.
+  iter2    a list (plain, soa, `shared`), a map or a set changed while a
+           `for` loop, a callee given a closure, an element method or a
+           nested loop holds it; the change comes from a lambda, a named
+           function, a `var` parameter, a generic, a method, an interface
+           method or a chain of calls.
+  conc     what a task shares (B7): captured `var`s, globals through call
+           chains, `shared` objects through two handles, pointers captured
+           or sent on channels, `task(a)` helpers, `threadsafe` types and
+           bounds, locks.
+  shapes   loops with break, continue and early return, nested matches,
+           deep call chains and recursion, large functions made of
+           pf_stmt's scalar statements around a `lang` scenario.
+  views    `view()`, `slice()`, `view_mut()` of a local or global list
+           changed while the view is live, and views passed to calls.
+  comptime `comptime for` over fields and `comptime if` in an interface
+           default that clears pointer fields, generic helpers, values
+           computed at compile time.
+  stdlib   declared summaries of the standard library: raylib's
+           `Image.unload` (`consumes(self)`), pointers kept in a `Mutex` or
+           an `RWLock` through guards, `StringBuilder.bytes()`.
+
+The oracle is pf_borrow.classify. Two things are added to what a run can
+tell (see `settle`):
+  - a program the generator built so that a rule is broken on every run
+    where no run-time check looks (a pointer to a local stored in a global or
+    a `shared` object and never read, a data race) sets `g.must`; when every
+    function is then `verified` the outcome is `missed`, which fails;
+  - a known gap that rejects correct code (`KNOWN_REJECTS`) turns a
+    `false_reject` into `known_gap`, by name, as the gaps of KNOWN_GAPS do
+    for disagreements.
+
+Areas of the issue that are not generated, and why, are listed in
+NOT_GENERATED at the end.
+"""
+from pf_borrow import Body
+
+# ------------------------------------------------------------------ declarations
+
+DECLS = {
+    'Holder': '''object Holder[T] {
+    var p: ?*T
+    init() {
+        self.p = null
+    }
+    func set(q: *T) {
+        self.p = q
+    }
+}''',
+    'hset': 'func hset[T](var h: Holder[T], q: *T) {\n    h.p = q\n}',
+    'Bag': '''object Bag[T] {
+    var ps: [*T]
+    init() {
+        self.ps = []
+    }
+    func add(p: *T) {
+        self.ps.push(p)
+    }
+    readonly func sum(f: func(*T) -> Int) -> Int {
+        var n = 0
+        for p in self.ps {
+            n += f(p)
+        }
+        return n
+    }
+}''',
+    'Ref': 'enum Ref {\n    Some(*Cell),\n    None,\n}',
+    'Opt': 'enum Opt[T] {\n    Some(T),\n    None,\n}',
+    'gcell': 'val gcell = Cell(0)',
+    'Inner': '''object Inner {
+    var p: ?*Cell
+    init() {
+        self.p = null
+    }
+}''',
+    'Outer': '''object Outer {
+    var inn: Inner
+    var n: Int
+    init() {
+        self.inn = Inner()
+        self.n = 0
+    }
+    static func make() -> Outer {
+        return Outer()
+    }
+}''',
+    'patchInner': '''patch object Inner {
+    func put(q: *Cell) {
+        self.p = q
+    }
+    readonly func peek() -> Int {
+        val q = self.p
+        if q != null {
+            return q.v
+        }
+        return -1
+    }
+}''',
+    'iset': 'func iset(var i: Inner, q: *Cell) {\n    i.p = q\n}',
+    'Src': '''interface Src {
+    readonly func get() -> Int
+}
+
+object PSrc impl Src {
+    val p: *Cell
+    readonly func get() -> Int {
+        return self.p.v
+    }
+}
+
+object KSrc impl Src {
+    val k: Int
+    readonly func get() -> Int {
+        return self.k
+    }
+}''',
+    'zero': 'func zero() -> Int {\n    return 0\n}',
+    'mkf': 'func mkf(p: *Cell) -> func() -> Int {\n    return func() -> Int {\n        return p.v\n    }\n}',
+    'Keeper': '''object Keeper {
+    var cb: func() -> Int
+    init() {
+        self.cb = zero
+    }
+    func install(f: func() -> Int) {
+        self.cb = f
+    }
+    readonly func run() -> Int {
+        return self.cb()
+    }
+}''',
+    'idg': 'func idg[T](p: *T) -> *T {\n    return p\n}',
+    'swap2': 'func swap2(a: *Cell, b: *Cell) -> (*Cell, *Cell) {\n    return (b, a)\n}',
+    'via_tuple': 'func via_tuple(a: *Cell) -> *Cell {\n    val (x, y) = swap2(a, gcell)\n    return y\n}',
+    'via_rec': 'func via_rec(a: *Cell, n: Int) -> *Cell {\n    if n <= 0 {\n        return a\n    }\n'
+               '    return via_rec(a, n - 1)\n}',
+    'via_opt': 'func via_opt(a: *Cell) -> *Cell {\n    val o: Opt[*Cell] = Opt.Some(a)\n    match o {\n'
+               '        Opt.Some(p) -> return p\n        Opt.None -> return gcell\n    }\n    return gcell\n}',
+}
+
+# what each declaration needs first
+DECL_DEPS = {'hset': ('Holder',), 'patchInner': ('Inner',), 'Outer': ('Inner',),
+             'iset': ('Inner',), 'Keeper': ('zero',), 'via_tuple': ('swap2', 'gcell'),
+             'via_opt': ('Opt', 'gcell')}
+
+
+def decl(g, *names):
+    for n in names:
+        for d in DECL_DEPS.get(n, ()):
+            decl(g, d)
+        text = DECLS[n]
+        if text not in g.tops:
+            g.tops.append(text)
+
+
+def top(g, text):
+    if text not in g.tops:
+        g.tops.append(text)
+
+
+def ind(text, n=1):
+    return text.replace('\n', '\n' + '    ' * n)
+
+
+# ------------------------------------------------------------------ holders
+#
+# A holder is a place that can keep a `*Cell`. Each has a type, an initial
+# value, direct stores (`{H}` the holder, `{P}` the place), the body of a
+# helper that stores through a `var` parameter `h` (`q` the pointer), the
+# body of a reader of a value parameter `h`, and whether a store replaces
+# what the holder kept (a live pointer stored after a stale one hides it).
+
+HOLDERS = {
+    'gen': dict(decls=('Holder', 'hset'), type='Holder[Cell]', init='Holder[Cell]()',
+                stores=('{H}.set({P})', '{H}.p = {P}', 'hset({H}, {P})'),
+                keep='h.set(q)', replaces=True,
+                read='val q = h.p\nif q != null {\n    return q.v\n}\nreturn -1'),
+    'bag': dict(decls=('Bag',), type='Bag[Cell]', init='Bag[Cell]()',
+                stores=('{H}.add({P})',), keep='h.add(q)', replaces=False,
+                read='return h.sum(func(p: *Cell) -> Int {\n    return p.v\n})',
+                read2='var n = 0\nfor p in h.ps {\n    n += p.v\n}\nreturn n'),
+    'map': dict(decls=(), type='Map[Int, *Cell]', init='Map[Int, *Cell]()',
+                stores=('{H}.put(1, {P})',), keep='h.put(1, q)', replaces=True,
+                read='var n = 0\nfor (k, p) in h {\n    n += p.v\n}\nreturn n',
+                read2='if h.has(1) {\n    return h.get(1).v\n}\nreturn -1'),
+    'enum': dict(decls=('Ref',), type='Ref', init='Ref.None',
+                 stores=('{H} = Ref.Some({P})',), keep='h = Ref.Some(q)', replaces=True,
+                 read='match h {\n    Ref.Some(p) -> return p.v\n    Ref.None -> return -1\n}\nreturn 0'),
+    'opt': dict(decls=('Opt',), type='Opt[*Cell]', init='Opt.None',
+                stores=('{H} = Opt.Some({P})',), keep='h = Opt.Some(q)', replaces=True,
+                read='match h {\n    Opt.Some(p) -> {\n        val n = p.v\n        return n\n    }\n'
+                     '    Opt.None -> return -1\n}\nreturn 0'),
+    'tuple': dict(decls=('gcell',), type='(*Cell, Int)', init='(gcell, 0)',
+                  stores=('{H} = ({P}, 1)',), keep='h = (q, 1)', replaces=True,
+                  read='val (p, n) = h\nreturn p.v + n'),
+    'nested': dict(decls=('Outer', 'patchInner', 'iset'), type='Outer', init='Outer.make()',
+                   stores=('{H}.inn.p = {P}', '{H}.inn.put({P})', 'iset({H}.inn, {P})'),
+                   keep='h.inn.put(q)', replaces=True,
+                   read='return h.inn.peek()',
+                   read2='val q = h.inn.p\nif q != null {\n    return q.v\n}\nreturn -1'),
+    'iface': dict(decls=('Src',), type='Src', init='KSrc(0)',
+                  stores=('{H} = PSrc({P})',), keep='h = PSrc(q)', replaces=True,
+                  read='return h.get()'),
+    'ilist': dict(decls=('Src',), type='[Src]', init='[]',
+                  stores=('{H}.push(PSrc({P}))',), keep='h.push(PSrc(q))', replaces=False,
+                  read='var n = 0\nfor s in h {\n    n += s.get()\n}\nreturn n'),
+    'clo': dict(decls=('zero', 'mkf'), type='func() -> Int', init='zero',
+                stores=('{H} = mkf({P})',), keep='h = mkf(q)', replaces=True,
+                read='return h()'),
+    'keeper': dict(decls=('Keeper', 'mkf'), type='Keeper', init='Keeper()',
+                   stores=('{H}.install(mkf({P}))', '{H}.cb = mkf({P})'),
+                   keep='h.install(mkf(q))', replaces=True,
+                   read='return h.run()'),
+}
+
+
+class Holder:
+    def __init__(self, g, kind, name='h'):
+        self.g = g
+        self.kind = kind
+        self.spec = HOLDERS[kind]
+        self.name = name
+        decl(g, *self.spec['decls'])
+
+    @property
+    def type(self):
+        return self.spec['type']
+
+    def decl(self, b):
+        b.line(f'var {self.name}: {self.type} = {self.spec["init"]}')
+
+    def keeper_fn(self, depth=0):
+        """A helper that stores `q` in its `var` parameter: directly, through
+        a chain of `depth` more helpers, or through (mutual) recursion."""
+        g, k = self.g, self.kind
+        base = f'keep_{k}'
+        top(g, f'func {base}(var h: {self.type}, q: *Cell) {{\n    {ind(self.spec["keep"])}\n}}')
+        if depth == 0:
+            return base
+        shape = g.pick('chain', 'chain', 'rec', 'mutual')
+        g.tag(f'keep_{shape}')
+        if shape == 'chain':
+            prev = base
+            for i in range(1, depth + 1):
+                name = f'{base}_{i}'
+                top(g, f'func {name}(var h: {self.type}, q: *Cell) {{\n    {prev}(h, q)\n}}')
+                prev = name
+            return prev
+        if shape == 'rec':
+            name = f'{base}_rec'
+            top(g, f'func {name}(var h: {self.type}, q: *Cell, n: Int) {{\n    if n <= 0 {{\n'
+                   f'        {base}(h, q)\n        return\n    }}\n    {name}(h, q, n - 1)\n}}')
+            return f'{name}@{depth}'
+        a, c = f'{base}_ma', f'{base}_mb'
+        top(g, f'func {a}(var h: {self.type}, q: *Cell, n: Int) {{\n    if n <= 0 {{\n'
+               f'        {base}(h, q)\n        return\n    }}\n    {c}(h, q, n - 1)\n}}')
+        top(g, f'func {c}(var h: {self.type}, q: *Cell, n: Int) {{\n    {a}(h, q, n - 1)\n}}')
+        return f'{a}@{depth}'
+
+    def call_store(self, place, depth=0):
+        fn = self.keeper_fn(depth)
+        if '@' in fn:
+            fn, d = fn.split('@')
+            return f'{fn}({self.name}, {place}, {d})'
+        return f'{fn}({self.name}, {place})'
+
+    def store(self, b, place, call_only=False):
+        """Carry a pointer to `place` into the holder. A list element or a
+        narrowed `var` may only be a call argument."""
+        g = self.g
+        depth = g.pick(0, 0, 0, 1, 2, 3)
+        if call_only or g.chance(0.35):
+            b.line(self.call_store(place, depth))
+            return 'call'
+        st = g.pick(*self.spec['stores'])
+        b.line(st.format(H=self.name, P=self.through(place)))
+        # a method or a function stores; an assignment replaces
+        return 'direct' if st.startswith('{H} =') or st.startswith('{H}.p =') or \
+            st.startswith('{H}.inn.p =') or st.startswith('{H}.cb =') else 'call'
+
+    def through(self, place):
+        """The place, or a pointer to it handed through functions."""
+        g = self.g
+        r = g.rng.random()
+        if r < 0.55:
+            return place
+        how = g.pick('idg', 'via_tuple', 'via_rec', 'via_opt')
+        decl(g, how)
+        g.tag(how)
+        if how == 'via_rec':
+            return f'via_rec({place}, {g.pick(0, 1, 3)})'
+        return f'{how}({place})'
+
+    def reader(self):
+        g, k = self.g, self.kind
+        body = self.spec['read']
+        name = f'read_{k}'
+        if 'read2' in self.spec and g.chance(0.5):
+            body = self.spec['read2']
+            name = f'read2_{k}'
+        top(g, f'func {name}(h: {self.type}) -> Int {{\n    {ind(body)}\n}}')
+        if g.chance(0.25):
+            # a deeper chain of readers
+            top(g, f'func {name}_c(h: {self.type}) -> Int {{\n    return {name}(h) + 0\n}}')
+            name += '_c'
+        return name
+
+    def expr(self):
+        return f'{self.reader()}({self.name})'
+
+
+def use(g, b, e, how=None, task_ok=True):
+    """A statement that reads expression e: here, under a condition, in a
+    task or in a deferred print."""
+    how = how or g.pick('here', 'here', 'cond', 'task', 'defer')
+    if how == 'task' and not task_ok:
+        how = 'here'
+    g.tag('use_' + how)
+    if how == 'cond':
+        b.open(f'if cond({g.k()})')
+        b.line(f'println("{{{e}}}")')
+        b.close()
+    elif how == 'task':
+        b.line(f'val t = spawn("u") {{\n    return {e}\n}}')
+        b.line('println("{await t}")')
+    elif how == 'defer':
+        b.line(f'defer println("{{{e}}}")')
+    else:
+        b.line(f'println("{{{e}}}")')
+
+
+# ------------------------------------------------------------------ storage
+
+def area_lang(g):
+    """A pointer to storage of one kind carried into a holder built from the
+    type system, and read before or after the storage ended."""
+    g.family = 'lang'
+    storage = g.pick('block', 'block', 'loop', 'heap', 'arena', 'arena', 'shared', 'shared',
+                     'elem', 'narrow', 'frame', 'cell')
+    kind = g.pick(*HOLDERS)
+    # (a closure holding a pointer may not reach a task: E0379)
+    h = Holder(g, kind)
+    b = Body()
+    g.tag(storage, kind)
+    late = g.chance(0.6)
+    ended = True        # the storage really ends before the late read
+    repaired = False    # a live pointer replaced the stale one before the read
+    n = g.rng.randrange(1, 99)
+    task_ok = kind not in ('clo', 'keeper', 'iface', 'ilist')
+    h.decl(b)
+    if storage == 'block':
+        b.open(g.pick('', f'if cond({g.k()})', 'if true').strip())
+        b.line(f'val c = Cell({n})')
+        h.store(b, 'c')
+        if not late or g.chance(0.3):
+            use(g, b, h.expr(), 'here')
+        b.close()
+    elif storage == 'loop':
+        b.open(f'for i in range({g.pick(1, 2, 3)})')
+        if late:
+            use(g, b, h.expr(), g.pick('here', 'cond'))
+        b.line('val c = Cell(i + 1)')
+        h.store(b, 'c')
+        if not late:
+            use(g, b, h.expr(), 'here')
+        b.close()
+    elif storage == 'heap':
+        b.line(f'val c = heap Cell({n})')
+        h.store(b, 'c')
+        if not late:
+            use(g, b, h.expr(), 'here')
+        if g.chance(0.2):
+            # a near miss: another heap value is freed
+            b.line('val d = heap Cell(2)')
+            g.guarded(b, 'free d', closure=False)
+            ended = False
+            g.tag('near_free')
+            if late:
+                use(g, b, h.expr(), g.pick('here', 'cond'))
+            b.line('free c')
+            late = False
+        else:
+            g.guarded(b, 'free c', closure=False)
+    elif storage == 'arena':
+        b.line('val a = Arena(4096)')
+        end = g.pick('reset', 'restore', 'restore', 'wipe', 'closure')
+        g.tag(end)
+        if end == 'restore':
+            near = g.chance(0.4)
+            if near:
+                # the save point is taken after the value: restore keeps it
+                b.line(f'val c = heap(in: a) Cell({n})')
+                b.line('val m = a.save()')
+                b.line('val d = heap(in: a) Cell(1)')
+                ended = False
+                g.tag('near_restore')
+            else:
+                b.line('val m = a.save()')
+                b.line(f'val c = heap(in: a) Cell({n})')
+            h.store(b, 'c')
+            if not late:
+                use(g, b, h.expr(), 'here')
+            g.guarded(b, 'a.restore(m)')
+        else:
+            b.line(f'val c = heap(in: a) Cell({n})')
+            h.store(b, 'c')
+            if not late:
+                use(g, b, h.expr(), 'here')
+            if end == 'reset':
+                g.guarded(b, 'a.reset()')
+            elif end == 'wipe':
+                g.guarded(b, f'{g.need("wipe")}(a)')
+            else:
+                b.line('val r = func() {\n    a.reset()\n}')
+                g.guarded(b, g.pick('r()', f'{g.need("apply")}(r)'))
+    elif storage == 'shared':
+        how = g.pick('assign', 'scope', 'second', 'second_both', 'listed')
+        g.tag('sh_' + how)
+        if how == 'scope':
+            b.open('')
+            b.line(f'val s = shared Pair(Cell({n}))')
+            h.store(b, 's.c')
+            if not late:
+                use(g, b, h.expr(), 'here')
+            b.close()
+        else:
+            b.line(f'var s = shared Pair(Cell({n}))')
+            if how == 'second':
+                # a second local handle keeps the object: a near miss
+                b.line('val s2 = s')
+                ended = False
+            elif how == 'second_both':
+                b.line('var s2 = s')
+            elif how == 'listed':
+                # a handle kept in a list keeps the object: a near miss
+                b.line('var hs: [shared Pair] = []')
+                b.line('hs.push(s)')
+                ended = False
+            h.store(b, 's.c')
+            if not late:
+                use(g, b, h.expr(), 'here')
+            b.line('s = shared Pair(Cell(0))')
+            if how == 'second_both':
+                b.line('s2 = shared Pair(Cell(0))')
+            if how == 'second':
+                b.line('println("{s2.c.v}")')
+    elif storage == 'elem':
+        b.line(f'var xs: [Cell] = [Cell({n}), Cell(2)]')
+        h.store(b, f'xs[{g.pick(0, 1)}]', call_only=True)
+        late = True
+    elif storage == 'narrow':
+        b.line(f'var oc: Cell? = Cell({n})')
+        b.open('if oc != null')
+        h.store(b, 'oc', call_only=True)
+        b.close()
+        end = g.pick('null', 'other', 'none')
+        g.tag('narrow_' + end)
+        if end == 'null':
+            b.line('oc = null')
+        elif end == 'other':
+            b.line('oc = Cell(7)')
+        else:
+            ended = False
+        late = True
+    elif storage == 'frame':
+        fb = Body()
+        fb.line(f'val c = Cell({n})')
+        h.name = 'x'
+        h.store(fb, 'c')
+        h.name = 'h'
+        top(g, f'func mk(var x: {h.type}) {{\n' + '\n'.join(fb.lines) + '\n}')
+        b.line('mk(h)')
+        late = g.chance(0.6)
+    elif storage == 'cell':
+        # a pointer to a captured `var`: its cell lives while a closure that
+        # shares it is kept
+        keep = g.chance(0.5)
+        b.line('var f: func() -> Int = zero')
+        decl(g, 'zero')
+        b.open('')
+        b.line(f'var c = Cell({n})')
+        b.line('val g = func() -> Int {\n    return c.v\n}')
+        if keep:
+            b.line('f = g')
+            ended = False
+            g.tag('cell_kept')
+        h.store(b, 'c')
+        if not late:
+            use(g, b, h.expr(), 'here')
+        b.close()
+        b.line('println("{f()}")')
+    if late and storage not in ('elem', 'narrow', 'frame') and ended and g.chance(0.15) \
+            and h.spec['replaces'] and storage != 'loop':
+        # a near miss: a live pointer replaces the stale one first
+        decl(g, 'gcell')
+        repaired = True
+        g.tag('repair_' + h.store(b, 'gcell'))
+    if late:
+        use(g, b, h.expr(), task_ok=task_ok)
+    if storage in ('frame',):
+        unsafe = True
+    elif storage in ('elem', 'narrow'):
+        unsafe = ended and not repaired
+    elif storage == 'loop':
+        unsafe = True
+    else:
+        unsafe = late and ended and not repaired
+    g.safe = not unsafe
+    return b
+
+
+# ------------------------------------------------------------------ iteration
+
+# A structure of each kind: its type, a statement that makes it (`{L}` its
+# name), what a loop over it binds, its removals and near misses
+STRUCTS = {
+    'list': dict(type='[Cell]', make='var {L}: [Cell] = [Cell(1), Cell(2), Cell(3)]',
+                 gmake='var {L}: [Cell] = [Cell(1), Cell(2), Cell(3)]',
+                 loop='for x in {L}', hit='x.v == {i}',
+                 muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                       'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                 near=('{L}[0] = Cell(9)',)),
+    'soa': dict(type='[Cell, layout: soa]',
+                make='var {L}: [Cell, layout: soa] = [Cell(1), Cell(2), Cell(3)]',
+                gmake='var {L}: [Cell, layout: soa] = [Cell(1), Cell(2), Cell(3)]',
+                loop='for x in {L}', hit='x.v == {i}',
+                muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                      'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                near=('{L}[1] = Cell(8)',)),
+    'shared': dict(type='shared [Cell]', make='val {L}: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]',
+                   gmake='val {L}: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]',
+                   loop='for x in {L}', hit='x.v == {i}',
+                   muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                         'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                   near=('{L}[0] = Cell(9)',)),
+    'map': dict(type='Map[Int, Int]', make='var {L} = Map[Int, Int]()',
+                gmake='var {L} = Map[Int, Int]()',
+                fill='for i in range(5) {{\n    {L}.put(i + 1, i + 1)\n}}',
+                loop='for (k, x) in {L}', hit='k == {i}',
+                muts=('{L}.clear()', '{L}.remove({i})', '{L}.remove(1)'),
+                near=('{L}.put({i}, 9)',)),
+    'set': dict(type='Set[Int]', make='var {L} = Set[Int]()', gmake='var {L} = Set[Int]()',
+                fill='for i in range(5) {{\n    {L}.add(i + 1)\n}}',
+                loop='for x in {L}', hit='x == {i}',
+                muts=('{L}.clear()', '{L}.remove({i})', '{L}.remove(1)'),
+                near=('{L}.add({i})',)),
+}
+
+ITER_DECLS = {
+    'each_l': 'func each_l(xs: [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n    }\n}',
+    'each_m': 'func each_m(m: Map[Int, Int], f: func(Int)) {\n    for (k, v) in m {\n        f(k)\n'
+              '    }\n}',
+    'each_s': 'func each_s(s: Set[Int], f: func(Int)) {\n    for x in s {\n        f(x)\n    }\n}',
+    'each_sh': 'func each_sh(xs: shared [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n'
+               '    }\n}',
+    'visit': 'patch object Cell {\n    readonly func visit(f: func()) -> Int {\n        f()\n'
+             '        return self.v\n    }\n}',
+    'Poker': 'interface Poker {\n    readonly func poke()\n}',
+    'apply': 'func apply_a(f: func()) {\n    f()\n}',
+}
+
+
+def iter_decl(g, name):
+    top(g, ITER_DECLS[name])
+
+
+def area_iter(g):
+    """A list (plain, soa, `shared`), a map or a set changed while a `for`
+    loop, a callee's loop, a lent element or a method of an element holds
+    it: directly in a closure, through a named function, a `var` parameter
+    helper (generic or not), a method of its owner, an interface method or a
+    chain of calls. Near misses change another structure, write an element
+    in place, put a key that is there or iterate a copy."""
+    g.family = 'iter2'
+    kind = g.pick('list', 'soa', 'shared', 'map', 'map', 'set', 'set')
+    sp = STRUCTS[kind]
+    where = g.pick('local', 'local', 'global', 'field')
+    b = Body()
+    i = g.pick(1, 2, 3)
+    if where == 'local':
+        L = 'xs'
+        b.line(sp['make'].format(L=L))
+    elif where == 'global':
+        L = 'gxs'
+        top(g, sp['gmake'].format(L=L))
+    else:
+        L = 'o.xs'
+        init = sp['make'].split('= ', 1)[1]
+        top(g, f'object Owner {{\n    var xs: {sp["type"]}\n    init() {{\n        self.xs = {init}\n'
+               f'    }}\n    func wipe() {{\n        {ind(sp["muts"][0].format(L="self.xs", i=i), 2)}\n    }}\n}}')
+        b.line('var o = Owner()')
+    if 'fill' in sp:
+        b.line(sp['fill'].format(L=L))
+    near = g.chance(0.25)
+    other = not near and g.chance(0.12)
+    mut = g.pick(*(sp['near'] if near else sp['muts'])).format(L=L, i=i)
+    target = L
+    if other:
+        # a near miss: the change is to another structure of the same kind
+        b.line(sp['make'].format(L='ys'))
+        if 'fill' in sp:
+            b.line(sp['fill'].format(L='ys'))
+        mut = g.pick(*sp['muts']).format(L='ys', i=i)
+        target = 'ys'
+    if (kind == 'shared' or where == 'local') and mut.startswith(f'{L} ='):
+        mut = sp['muts'][0].format(L=L, i=i)
+    route = g.pick('lam', 'lam', 'named', 'varp', 'generic', 'method', 'iface', 'chain')
+    if route in ('named', 'chain', 'iface') and target != 'gxs':
+        route = 'lam'
+    if route == 'method' and not (where == 'field' and target == L):
+        route = 'lam'
+    if route == 'generic' and kind not in ('list', 'soa'):
+        route = 'varp'
+    if route == 'varp' and (kind == 'shared' or target == 'o.xs' and g.chance(0.5)):
+        route = 'lam'
+    g.tag(kind, where, route, 'near' if near else 'other' if other else 'mut')
+    # the statement that changes the structure, through the route
+    guard = g.chance(0.25)
+    stmt = route_stmt(g, route, mut, target, kind, sp, i)
+    if guard:
+        stmt = f'if cond({g.k()}) {{\n    {ind(stmt)}\n}}'
+    form = g.pick('for', 'for', 'callee', 'elem', 'emethod', 'nested', 'copy')
+    if form in ('elem', 'emethod') and kind not in ('list', 'soa'):
+        form = 'for'
+    if form == 'callee' and kind == 'soa':
+        form = 'for'
+    g.tag(form)
+    lam = f'func() {{\n    {ind(stmt)}\n}}'
+    if form == 'for' or form == 'copy':
+        src = L + '.copy()' if form == 'copy' and kind != 'shared' else L
+        if form == 'copy' and kind == 'shared':
+            form = 'for'
+        b.open(sp['loop'].format(L=src))
+        b.open('if ' + sp['hit'].format(i=i))
+        b.line(stmt)
+        b.close()
+        b.close()
+    elif form == 'nested':
+        b.open(sp['loop'].format(L=L))
+        b.open('for j in range(2)')
+        b.open('if j == 1 and ' + sp['hit'].format(i=i))
+        b.line(stmt)
+        b.close()
+        b.close()
+        b.close()
+    elif form == 'callee':
+        name = {'list': 'each_l', 'map': 'each_m', 'set': 'each_s', 'shared': 'each_sh'}[kind]
+        iter_decl(g, name)
+        b.line(f'{name}({L}, func(n: Int) {{\n    if n == {i} {{\n        {ind(stmt, 2)}\n    }}\n}})')
+    elif form == 'elem':
+        g.need('hold')
+        b.line(f'val r = hold({L}[{g.pick(0, 1)}], {lam})')
+        b.line('println("{r}")')
+    elif form == 'emethod':
+        iter_decl(g, 'visit')
+        b.line(f'val r = {L}[{g.pick(0, 1)}].visit({lam})')
+        b.line('println("{r}")')
+    b.line(f'println("{{{L}.len()}}")')
+    breaks = not near and not other and form != 'copy'
+    g.safe = not breaks and route != 'iface'
+    # a change that surely runs while the structure is held breaks B3 on
+    # every run, also where no run-time check looks (a set)
+    g.must = breaks and not guard and route != 'iface' and \
+        not (form == 'elem' and kind != 'list' and kind != 'soa')
+    return b
+
+
+def route_stmt(g, route, mut, target, kind, sp, i):
+    """A statement that makes the change `mut` to `target` through `route`."""
+    if route == 'lam':
+        how = g.pick('apply', 'apply2', 'direct')
+        if how == 'direct':
+            iter_decl(g, 'apply')
+            return f'apply_a(func() {{\n    {ind(mut)}\n}})'
+        g.need(how)
+        return f'{how}(func() {{\n    {ind(mut)}\n}})'
+    if route == 'named':
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        return g.pick('mutate()', f'{g.need("apply")}(mutate)')
+    if route == 'chain':
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        depth = g.pick(1, 2, 3)
+        prev = 'mutate'
+        for d in range(1, depth + 1):
+            top(g, f'func mutate_{d}() {{\n    {prev}()\n}}')
+            prev = f'mutate_{d}'
+        if g.chance(0.3):
+            top(g, 'func mutate_rec(n: Int) {\n    if n <= 0 {\n        mutate()\n        return\n    }\n'
+                   '    mutate_rec(n - 1)\n}')
+            return f'mutate_rec({g.pick(0, 2)})'
+        return f'{prev}()'
+    if route in ('varp', 'generic'):
+        pmut = mut.replace(target + '.', 'xs.').replace(target + '[', 'xs[')
+        if route == 'generic':
+            pmut = pmut.replace('Cell(i)', 'xs[0]').replace('Cell(9)', 'xs[1]').replace('Cell(8)', 'xs[0]')
+            top(g, f'func change[T](var xs: [T]) {{\n    {ind(pmut)}\n}}')
+            return f'change({target})'
+        top(g, f'func change(var xs: {sp["type"]}) {{\n    {ind(pmut)}\n}}')
+        return f'change({target})'
+    if route == 'method':
+        if mut == sp['muts'][0].format(L=target, i=i):
+            return 'o.wipe()'
+        iter_decl(g, 'apply')
+        return f'apply_a(func() {{\n    {ind(mut)}\n}})'
+    if route == 'iface':
+        iter_decl(g, 'Poker')
+        top(g, f'object Wiper impl Poker {{\n    val n: Int\n    readonly func poke() {{\n        {ind(mut, 2)}\n'
+               f'    }}\n}}')
+        top(g, 'object Nop impl Poker {\n    val n: Int\n    readonly func poke() {\n        val k = self.n + 1\n'
+               '    }\n}')
+        g.tops.append(f'val gpoke: Poker = {g.pick("Wiper(1)", "Nop(2)")}')
+        return 'gpoke.poke()'
+    raise ValueError(route)
+
+
+# ------------------------------------------------------------------ tasks (B7)
+
+CONC_DECLS = {
+    'Counter': 'object Counter {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+               '    func bump() {\n        self.n = self.n + 1\n    }\n}',
+    'Frozen': 'threadsafe object Frozen {\n    val n: Int\n}',
+    'run_ts': 'func run_ts[T: ThreadSafe](x: T, f: func(T) -> Int) -> Int {\n    val t = spawn("ts") {\n'
+              '        return f(x)\n    }\n    val r = await t\n    return r\n}',
+    'Job': 'threadsafe interface Job {\n    readonly func run() -> Int\n}\n\n'
+           'threadsafe object Count impl Job {\n    val n: Int\n    readonly func run() -> Int {\n'
+           '        return self.n\n    }\n}',
+    'invoke': 'func invoke(job: threadsafe func() -> Int) -> Int {\n    val t = spawn("inv") {\n'
+              '        return job()\n    }\n    val r = await t\n    return r\n}',
+}
+
+
+def conc_decl(g, *names):
+    for n in names:
+        top(g, CONC_DECLS[n])
+
+
+def area_conc(g):
+    """What a task shares (B7): a captured `var`, a global written or read
+    through a chain of calls, a `shared` object written through one handle
+    and used through another, a checked pointer captured or sent on a
+    channel, a task started by a helper given the handle (`task(a)`),
+    `threadsafe` types, `T: ThreadSafe` and `threadsafe func` arguments,
+    locks. Each program either races on every run (`g.must`: no run-time
+    check sees a race) or is safe by construction (`g.safe`); a task that
+    reads a pointer to a local of a block that ended aborts at run time."""
+    g.family = 'conc'
+    kind = g.pick('capvar', 'capvar', 'global', 'global', 'sharedw', 'sharedw', 'pointer',
+                  'channel', 'helper', 'tsafe', 'locked')
+    b = Body()
+    g.tag(kind)
+    racy = g.chance(0.55)
+    safe = not racy
+    if kind == 'capvar':
+        # the task writes a captured `var` the code around it reads, or the
+        # other way round
+        b.line(f'var n = {g.rng.randrange(9)}')
+        task_writes = g.chance(0.5)
+        body = 'n = 7\n    return 1' if task_writes else 'return n + 1'
+        b.line(f'val t = spawn("w") {{\n    {body}\n}}')
+        if racy:
+            b.line('println("{n}")' if task_writes else 'n = 3')
+        b.line('println("{await t}")')
+        if not racy:
+            b.line('println("{n}")' if task_writes else 'n = 3')
+        g.tag('task_writes' if task_writes else 'task_reads')
+    elif kind == 'global':
+        top(g, 'var gcount = 0')
+        top(g, 'func bump() {\n    gcount = gcount + 1\n}')
+        top(g, 'func peek() -> Int {\n    return gcount\n}')
+        depth = g.pick(0, 1, 2)
+        prev = 'bump'
+        for d in range(1, depth + 1):
+            top(g, f'func bump_{d}() {{\n    {prev}()\n}}')
+            prev = f'bump_{d}'
+        if racy:
+            task_body = g.pick(f'{prev}()', 'val x = peek()\n    println("{x}")')
+            b.line(f'val t = spawn("w") {{\n    {ind(task_body)}\n    return 0\n}}')
+            b.line(f'{prev}()')
+            b.line('await t')
+        else:
+            # only the initializer writes it: free to read; or a lock guards it
+            top(g, 'val glock = Mutex(0)')
+            how = g.pick('read_only', 'locked')
+            if how == 'read_only':
+                top(g, 'val gconst = 41')
+                b.line('val t = spawn("w") {\n    return gconst + 1\n}')
+            else:
+                b.line('val t = spawn("w") {\n    val gg = glock.lock()\n    gg.set(gg.get() + 1)\n'
+                       '    return 0\n}')
+                # the guard is released before the await: held across it,
+                # the task could never take the lock
+                b.open('if true')
+                b.line('val gm = glock.lock()')
+                b.line('gm.set(gm.get() + 2)')
+                b.close()
+            b.line('println("{await t}")')
+            g.tag(how)
+    elif kind == 'sharedw':
+        conc_decl(g, 'Counter')
+        b.line('val c = shared Counter()')
+        alias = g.chance(0.5)
+        if alias:
+            b.line('val mine = c')
+        other = 'mine' if alias else 'c'
+        how = g.pick('field', 'method')
+        write = 'c.n = c.n + 1' if how == 'field' else 'c.bump()'
+        b.line(f'val t = spawn("w") {{\n    {write}\n    return 0\n}}')
+        if racy:
+            race = g.pick('write', 'call', 'read')
+            g.tag('race_' + race)
+            b.line({'write': f'{other}.n = 5', 'call': f'{other}.bump()',
+                    'read': f'println("{{{other}.n}}")'}[race])
+        b.line('await t')
+        if not racy:
+            b.line(f'{other}.n = 5')
+        b.line(f'println("{{{other}.n}}")')
+        g.tag('alias' if alias else 'same', how)
+    elif kind == 'pointer':
+        # a read-only pointer captured by a task: allowed when the task is
+        # surely awaited in its own block
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        b.line('val p: *Cell = c')
+        if racy:
+            how = g.pick('unawaited', 'cond_await', 'returned')
+            g.tag(how)
+            if how == 'unawaited':
+                b.line('spawn("w") {\n    println("{p.v}")\n}')
+            elif how == 'cond_await':
+                b.line('val t = spawn("w") {\n    return p.v\n}')
+                b.open(f'if cond({g.k()})')
+                b.line('println("{await t}")')
+                b.close()
+            else:
+                top(g, 'func start(q: *Cell) -> Task[Int] {\n    val t = spawn("w") {\n'
+                       '        return q.v\n    }\n    return t.take()\n}')
+                b.line('val t = start(p)')
+                b.line('println("{await t}")')
+            safe = False
+        else:
+            b.line('val t = spawn("w") {\n    return p.v\n}')
+            b.line('println("{await t}")')
+    elif kind == 'channel':
+        what = g.pick('pointer', 'frozen', 'shared_reused', 'shared_moved')
+        g.tag('ch_' + what)
+        if what == 'pointer':
+            b.line(f'val item = Cell({g.rng.randrange(1, 99)})')
+            b.line('val ch = Channel[*Cell](1)')
+            b.line('val t = spawn("r") {\n    val p: *Cell = ch.recv()\n    return p.v + 1\n}')
+            b.line('ch.send(item)')
+            b.line('println("{await t}")')
+            racy = True
+        elif what == 'frozen':
+            conc_decl(g, 'Frozen')
+            b.line('val ch = Channel[Frozen](1)')
+            b.line('val t = spawn("r") {\n    val x: Frozen = ch.recv()\n    return x.n\n}')
+            b.line('ch.send(Frozen(3))')
+            b.line('println("{await t}")')
+            racy = False
+        else:
+            conc_decl(g, 'Counter')
+            b.line('val ch = Channel[shared Counter](1)')
+            b.line('val t = spawn("r") {\n    val x: shared Counter = ch.recv()\n    x.bump()\n'
+                   '    return x.n\n}')
+            b.line('val c = shared Counter()')
+            b.line('ch.send(c)')
+            racy = what == 'shared_reused'
+            if racy:
+                b.line('c.bump()')
+            b.line('println("{await t}")')
+        safe = not racy
+    elif kind == 'helper':
+        # a function given a handle starts the task: `task(a)`
+        conc_decl(g, 'Counter')
+        top(g, 'func start(c: shared Counter) -> Task[Int] {\n    val t = spawn("w") {\n'
+               '        c.bump()\n        return c.n\n    }\n    return t.take()\n}')
+        if g.chance(0.4):
+            top(g, 'func start2(c: shared Counter) -> Task[Int] {\n    val t = start(c)\n'
+                   '    return t.take()\n}')
+            fn = 'start2'
+        else:
+            fn = 'start'
+        b.line('val c = shared Counter()')
+        b.line(f'val t = {fn}(c)')
+        if racy:
+            b.line(g.pick('c.bump()', 'c.n = 4'))
+        b.line('println("{await t}")')
+        b.line('println("{c.n}")')
+        # `task(a)` on a handle to an object both threads can write: E0379
+        # by the rule even when the caller waits before touching it
+        safe = False
+    elif kind == 'tsafe':
+        how = g.pick('generic', 'iface', 'func', 'generic_bad')
+        g.tag(how)
+        if how == 'generic':
+            conc_decl(g, 'Frozen', 'run_ts')
+            b.line('val r = run_ts(Frozen(4), func(x: Frozen) -> Int {\n    return x.n + 1\n})')
+            racy = False
+        elif how == 'iface':
+            conc_decl(g, 'Job')
+            b.line('val j: Job = Count(5)')
+            b.line('val t = spawn("j") {\n    return j.run()\n}')
+            b.line('val r = await t')
+            racy = False
+        elif how == 'func':
+            conc_decl(g, 'invoke')
+            b.line('val k = 6')
+            b.line('val r = invoke(func() -> Int {\n    return k * 2\n})')
+            racy = False
+        else:
+            # a writable shared object through a generic task: `task(T)`
+            conc_decl(g, 'Counter')
+            top(g, 'func run_any[T](x: T, f: func(T) -> Int) -> Int {\n    val t = spawn("ts") {\n'
+                   '        return f(x)\n    }\n    return 0 + await t\n}')
+            b.line('val c = shared Counter()')
+            b.line('val r = run_any(c, func(x: shared Counter) -> Int {\n    x.bump()\n'
+                   '    return x.n\n})')
+            racy = False
+        b.line('println("{r}")')
+        # `task(T)` with T a writable `shared` object is E0379 by the rule
+        safe = how != 'generic_bad'
+    elif kind == 'locked':
+        # a lock guards what both threads change
+        b.line('val m = Mutex(0)')
+        b.line('val t = spawn("w") {\n    for i in range(10) {\n        val gg = m.lock()\n'
+               '        gg.set(gg.get() + 1)\n    }\n    return 0\n}')
+        b.open('for i in range(10)')
+        b.line('val gg = m.lock()')
+        b.line('gg.set(gg.get() + 1)')
+        b.close()
+        b.line('await t')
+        b.line('println("{m.lock().get()}")')
+        racy = False
+        safe = True
+    g.safe = safe and not racy
+    g.must = racy
+    return b
+
+
+# ------------------------------------------------------------------ shapes
+
+def filler(g, n, scoped=True):
+    """n statements of scalar code from pf_stmt's generator (declarations,
+    loops with break and continue, matches on its enums, defers, calls of
+    its functions), to make a function large. Their output is not checked."""
+    import pf_stmt
+    sg = getattr(g, 'stmt_gen', None)
+    if sg is None:
+        sg = pf_stmt.Gen(g.rng)
+        sg.gen_enums()
+        sg.push()
+        for i in range(g.rng.randint(1, 3)):
+            sg.gen_func(i)
+        g.stmt_gen = sg
+        for e in sg.enums:
+            top(g, '\n'.join(e.lines()))
+        for fd, _ in sg.funcs:
+            top(g, '\n'.join(fd.lines()))
+    if scoped:
+        sg.push()
+    out = []
+    ctx = pf_stmt.Ctx(None)
+    for _ in range(n):
+        for st in sg.stmt(ctx, 2):
+            out.extend(st.lines(''))
+    if scoped:
+        sg.pop()
+    return out
+
+
+def area_shapes(g):
+    """The pointer of `lang` inside the shapes that stress the analysis:
+    loops left by `break`, `continue` and an early `return`, `while` loops,
+    nested matches, recursion and mutual recursion that pass pointers down
+    and back up (safe), and large functions (scalar code from pf_stmt, the
+    scenario nested in loops) where the analysis may not finish."""
+    g.family = 'shapes'
+    shape = g.pick('break', 'continue', 'while', 'early', 'nestmatch', 'deep', 'deep', 'big', 'big')
+    g.tag(shape)
+    if shape == 'big':
+        core = area_lang(g)
+        g.family = 'shapes'
+        b = Body()
+        for ln in filler(g, g.rng.randint(5, 40)):
+            b.line(ln)
+        wraps = g.rng.randint(0, 4)
+        for w in range(wraps):
+            b.open(g.pick('for z{0} in range(1)', 'if true', '').format(w).strip())
+        # the scenario's own lines, one level deeper per wrapper
+        for ln in core.lines:
+            b.lines.append('    ' * wraps + ln)
+        for w in range(wraps):
+            b.close()
+        for ln in filler(g, g.rng.randint(5, 40)):
+            b.line(ln)
+        return b
+    if shape == 'deep':
+        return deep_safe(g)
+    kind = g.pick('gen', 'enum', 'opt', 'tuple', 'nested', 'iface', 'clo')
+    if shape == 'nestmatch':
+        kind = g.pick('enum', 'opt')
+    h = Holder(g, kind)
+    g.tag(kind)
+    b = Body()
+    h.decl(b)
+    n, s, x = g.rng.randint(1, 5), g.rng.randint(0, 5), g.rng.randint(0, 5)
+    stored = True
+    if shape in ('break', 'continue', 'while'):
+        if shape == 'while':
+            b.line('var i = 0')
+            b.open(f'while i < {n}')
+        else:
+            b.open(f'for i in range({n})')
+        for ln in filler(g, g.rng.randint(0, 4)):
+            b.line(ln)
+        if shape != 'while':
+            b.open(f'if i == {x}')
+            b.line(shape)
+            b.close()
+        b.open(f'if i == {s}')
+        b.line('val c = Cell(i + 1)')
+        h.store(b, 'c')
+        use(g, b, h.expr(), 'here')
+        b.close()
+        if shape == 'while':
+            b.line('i += 1')
+        b.close()
+        if shape == 'break':
+            stored = s < n and not (x < n and x <= s)
+        elif shape == 'continue':
+            stored = s < n and s != x
+        else:
+            stored = s < n
+    elif shape == 'early':
+        b.open('')
+        b.line(f'val c = Cell({n})')
+        h.store(b, 'c')
+        b.close()
+        if g.chance(0.5):
+            b.open(f'if cond({g.k()})')
+            b.line('return')
+            b.close()
+        else:
+            b.open(f'for i in range({n})')
+            b.open(f'if i == {x}')
+            b.line('return')
+            b.close()
+            b.close()
+    else:
+        b.open('')
+        b.line(f'val c = Cell({n})')
+        h.store(b, 'c')
+        b.close()
+    if shape == 'nestmatch':
+        en = 'Ref' if kind == 'enum' else 'Opt'
+        b.open(f'match {x} % 3')
+        b.line('0 -> println("zero")')
+        b.open('else ->')
+        b.open('match h')
+        b.line(f'{en}.Some(p) -> println("{{p.v}}")')
+        b.line(f'{en}.None -> println("none")')
+        b.close()
+        b.close()
+        b.close()
+    else:
+        use(g, b, h.expr(), g.pick('here', 'defer', 'cond'))
+    g.tag('stored' if stored else 'not_stored')
+    g.safe = False
+    return b
+
+
+def deep_safe(g):
+    """Pointers passed down a recursion (or a mutual recursion) to the
+    frames of the callers, and handed back up: every pointer is to storage
+    of a caller that is still running. Safe."""
+    which = g.pick('walk', 'mutual', 'pick', 'hub')
+    g.tag(which)
+    b = Body()
+    d = g.pick(1, 3, 6)
+    if which == 'walk':
+        top(g, 'func walk(p: *Cell, n: Int) -> Int {\n    if n <= 0 {\n        return p.v\n    }\n'
+               '    val c = Cell(n)\n    return walk(c, n - 1) + p.v\n}')
+        b.line(f'val c = Cell({d})')
+        b.line(f'println("{{walk(c, {d})}}")')
+    elif which == 'mutual':
+        top(g, 'func ping(p: *Cell, n: Int) -> Int {\n    if n <= 0 {\n        return p.v\n    }\n'
+               '    val c = Cell(n)\n    return pong(c, p, n - 1)\n}')
+        top(g, 'func pong(p: *Cell, q: *Cell, n: Int) -> Int {\n    val c = Cell(n + q.v)\n'
+               '    return ping(c, n) + p.v\n}')
+        b.line(f'val c = Cell({d})')
+        b.line(f'println("{{ping(c, {d})}}")')
+    elif which == 'pick':
+        top(g, 'func pick_rec(a: *Cell, b: *Cell, n: Int) -> *Cell {\n    if n <= 0 {\n'
+               '        return a\n    }\n    return pick_rec(b, a, n - 1)\n}')
+        b.line('val a = Cell(1)')
+        b.line('val c = Cell(2)')
+        b.line(f'val q = pick_rec(a, c, {d})')
+        b.line('println("{q.v}")')
+    else:
+        # a hub of the caller filled with a pointer to the caller's own cell
+        # by a recursion, read after it returns
+        decl(g, 'Holder')
+        top(g, 'func fill_h(var h: Holder[Cell], p: *Cell, n: Int) {\n    if n <= 0 {\n'
+               '        h.set(p)\n        return\n    }\n    fill_h(h, p, n - 1)\n}')
+        top(g, 'func hread(h: Holder[Cell]) -> Int {\n    val q = h.p\n    if q != null {\n'
+               '        return q.v\n    }\n    return -1\n}')
+        b.line(f'val c = Cell({d})')
+        b.line('var h = Holder[Cell]()')
+        b.line(f'fill_h(h, c, {d})')
+        b.line('println("{hread(h)}")')
+    g.safe = True
+    return b
+
+
+# ------------------------------------------------------------------ views
+
+def area_views(g):
+    """A view (`View`, `ViewMut`, a slice, `Bytes` of a String) of a list
+    that is changed while the view is live, then read (here, in a callee,
+    in a `defer`): through a closure, a named function on a global, a
+    method, a callee given the closure. The direct changes are `E0370` on
+    every build; these are the ones it does not see. Near misses read the
+    view before the change, or change another list."""
+    g.family = 'views'
+    where = g.pick('local', 'global')
+    L = 'xs' if where == 'local' else 'gxs'
+    b = Body()
+    if where == 'local':
+        b.line('var xs: [Int] = [1, 2, 3, 4]')
+    else:
+        top(g, 'var gxs: [Int] = [1, 2, 3, 4]')
+    vk = g.pick('view', 'slice', 'mut', 'pass')
+    g.tag(where, vk)
+    if vk == 'view':
+        b.line(f'val vw = {L}.view()')
+    elif vk == 'slice':
+        b.line(f'val vw = {L}.view().slice(1, 3)')
+    elif vk == 'mut':
+        b.line(f'val vw = {L}.view_mut()')
+    else:
+        top(g, 'func mid(v: View[Int]) -> View[Int] {\n    return v.slice(1, v.len())\n}')
+        b.line(f'val vw = mid({L})')
+    mut = g.pick(f'{L}.clear()', f'{L}.pop()', f'for i in range(64) {{\n    {L}.push(i)\n}}')
+    near = g.chance(0.25)
+    route = g.pick('lam', 'named', 'named', 'chain')
+    if route != 'lam' and where != 'global':
+        route = 'lam'
+    if near:
+        # another list changes; a named function sees only a global one
+        if route == 'lam':
+            b.line('var ys: [Int] = [5]')
+            mut = 'ys.clear()'
+        else:
+            top(g, 'var gys: [Int] = [5]')
+            mut = 'gys.clear()'
+    g.tag(route, 'near' if near else 'mut')
+    early = near or g.chance(0.15)
+    if early and not near:
+        # read the view before the change, never after: fine
+        b.line('println("{vw.len()}")')
+    if route == 'lam':
+        g.need('apply')
+        b.line(f'apply(func() {{\n    {ind(mut)}\n}})')
+    else:
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        if route == 'chain':
+            top(g, 'func mutate_1() {\n    mutate()\n}')
+            b.line('mutate_1()')
+        else:
+            b.line('mutate()')
+    if not early or near:
+        how = g.pick('len', 'index', 'defer', 'callee', 'loop')
+        g.tag('read_' + how)
+        if how == 'len':
+            b.line('println("{vw.len()}")')
+        elif how == 'index':
+            b.open('if vw.len() > 0')
+            b.line('println("{vw[0]}")')
+            b.close()
+        elif how == 'defer':
+            b.line('defer println("{vw.len()}")')
+        elif how == 'callee':
+            top(g, 'func vsum(v: View[Int]) -> Int {\n    var n = 0\n    for x in v {\n'
+                   '        n += x\n    }\n    return n\n}')
+            b.line('println("{vsum(vw.as_view())}")' if vk == 'mut' else 'println("{vsum(vw)}")')
+        else:
+            b.open('for x in vw')
+            b.line('println("{x}")')
+            b.close()
+    g.safe = near or early
+    g.must = not g.safe
+    return b
+
+
+# ------------------------------------------------------------------ comptime
+
+ABSORB = '''interface Absorb {
+    func absorb(p: *Cell) {
+        comptime for f in fields(Self) {
+            comptime if f.is_nullable {
+                self.(f) = p
+            }
+        }
+    }
+    readonly func total() -> Int {
+        var n = 0
+        comptime for f in fields(Self) {
+            comptime if f.is_nullable {
+                val q = self.(f)
+                if q != null {
+                    n += q.v
+                }
+            }
+        }
+        return n
+    }
+}'''
+
+CLEAR_PTRS = '''func clear_ptrs[T](var x: T) {
+    comptime for f in fields(T) {
+        comptime if f.is_nullable {
+            x.(f) = null
+        }
+    }
+}'''
+
+
+def area_comptime(g):
+    """Code the compiler writes: an interface default that stores a pointer
+    in every nullable field of the object (`comptime for f in fields(Self)`,
+    `comptime if f.is_nullable`, `self.(f) = p`) and one that reads them
+    back, a generic function that clears them (`fields(T)`), and loop
+    bounds from `comptime` calls. The pointer is to a block local, heap or
+    an arena value, read before or after it ended."""
+    g.family = 'comptime'
+    nf = g.rng.randint(1, 3)
+    fields = []
+    for i in range(nf + g.rng.randint(0, 2)):
+        fields.append((f'f{i}', '?*Cell' if i < nf else 'Int'))
+    g.rng.shuffle(fields)
+    top(g, ABSORB)
+    top(g, CLEAR_PTRS)
+    params = ', '.join(f'{n}: {t}' for n, t in fields)
+    assigns = '\n'.join(f'        self.{n} = {n}' for n, t in fields)
+    flds = '\n'.join(f'    var {n}: {t}' for n, t in fields)
+    top(g, f'object Rec impl Absorb {{\n{flds}\n    init({params}) {{\n{assigns}\n    }}\n}}')
+    top(g, 'func steps(n: Int) -> Int {\n    var k = 0\n    for i in range(n) {\n        k += i\n'
+           '    }\n    return k\n}')
+    top(g, f'val NSTEP = comptime steps({g.pick(1, 2, 3)})')
+    args = ', '.join('null' if t == '?*Cell' else str(g.rng.randrange(9)) for n, t in fields)
+    b = Body()
+    b.line(f'var r = Rec({args})')
+    storage = g.pick('block', 'heap', 'arena')
+    late = g.chance(0.6)
+    repair = None
+    g.tag(storage)
+    if storage == 'block':
+        turns = g.chance(0.4)
+        b.open('for i in range(NSTEP + 1)' if turns else '')
+        if turns:
+            # each turn's absorb() puts a live pointer back: the store adds
+            g.tag('turns')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        b.close()
+    elif storage == 'heap':
+        b.line(f'val c = heap Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        g.guarded(b, 'free c', closure=False)
+    else:
+        b.line('val a = Arena(4096)')
+        b.line(f'val c = heap(in: a) Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        g.guarded(b, 'a.reset()')
+    if late and g.chance(0.25):
+        repair = g.pick('call', 'direct')
+        if repair == 'call':
+            b.line('clear_ptrs(r)')
+        else:
+            for n, t in fields:
+                if t == '?*Cell':
+                    b.line(f'r.{n} = null')
+        g.tag('repair_' + repair)
+    if late:
+        use(g, b, 'r.total()', g.pick('here', 'here', 'defer', 'cond'))
+    g.safe = not late or repair is not None
+    return b
+
+
+# ------------------------------------------------------------------ stdlib summaries
+
+def area_stdlib(g):
+    """Calls whose summaries the standard library declares: a raylib
+    `Image` used after `unload()` (`consumes(self)`, B2), directly, under a
+    condition, through a `var` parameter helper (`consumes(a)`) or by
+    `defer`; a pointer kept in a `Mutex` or an `RWLock` through a guard (a
+    `val` guard, the `lock()` call itself, a helper given the guard) and
+    read through a later guard after its block ended; a
+    `StringBuilder` view (`bytes()`) read after a closure grew the
+    builder."""
+    g.family = 'stdlib'
+    kind = g.pick('image', 'image', 'lock', 'lock', 'lock', 'sb')
+    g.tag(kind)
+    b = Body()
+    if kind == 'image':
+        # raylib is linked by `ironc build`, not by the cached runtime
+        g.own_build = True
+        g.imports = ['raylib']
+        b.line('var img = Image.color(Int32(2), Int32(3), WHITE)')
+        how = g.pick('direct', 'direct', 'cond', 'helper', 'defer', 'replaced')
+        g.tag('unload_' + how)
+        late = g.chance(0.65)
+        use_e = g.pick('img.width', 'img.get_color(Int32(0), Int32(0)).r', 'img.copy().height')
+        if not late:
+            b.line(f'println("{{{use_e}}}")')
+        if how == 'direct':
+            b.line('img.unload()')
+        elif how == 'cond':
+            b.open(f'if cond({g.k()})')
+            b.line('img.unload()')
+            b.close()
+        elif how == 'helper':
+            top(g, 'func finish(var i: Image) {\n    i.unload()\n}')
+            b.line('finish(img)')
+        elif how == 'defer':
+            b.line('defer img.unload()')
+        else:
+            b.line('img.unload()')
+            b.line('img = Image.color(Int32(1), Int32(1), WHITE)')
+        if late:
+            b.line(f'println("{{{use_e}}}")')
+        if how == 'replaced':
+            b.line('img.unload()')
+        broken = late and how in ('direct', 'helper')
+        g.safe = not late or how in ('defer', 'replaced')
+        # `use_e` reads memory unload() freed: no run-time check sees it
+        g.must = broken
+        if how == 'cond' and late:
+            g.safe = False
+        # the image the program forgot to unload leaks: nothing checks that
+        return b
+    if kind == 'lock':
+        lk = g.pick('mutex', 'rwlock')
+        how = g.pick('val', 'call', 'helper', 'var_guard')
+        g.tag(lk, 'guard_' + how)
+        # not `Mutex[?*Cell](null)`: a lock of a nullable type constructed
+        # from `null` is E0202 ("constructed from a value of type 'Null'"),
+        # a type checker bug; a typed `val` goes through
+        b.line('val z: ?*Cell = null')
+        b.line('val m = Mutex(z)' if lk == 'mutex' else 'val m = RWLock(z)')
+        lock = 'lock' if lk == 'mutex' else 'write'
+        read = 'lock' if lk == 'mutex' else 'read'
+        gt = 'MutexGuard[?*Cell]' if lk == 'mutex' else 'RWWriteGuard[?*Cell]'
+        late = g.chance(0.6)
+        b.open('')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        if how == 'val':
+            b.line(f'val gd = m.{lock}()')
+            b.line('gd.set(c)')
+        elif how == 'call':
+            b.line(f'm.{lock}().set(c)')
+        elif how == 'helper':
+            top(g, f'func put(gd: {gt}, q: *Cell) {{\n    gd.set(q)\n}}')
+            b.line(f'val gd = m.{lock}()')
+            b.line('put(gd, c)')
+        else:
+            b.line(f'var gd = m.{lock}()')
+            b.line('gd.set(c)')
+        if not late:
+            b.line(f'val q0 = m.{read}().get()' if how != 'val' and how != 'var_guard' and how != 'helper'
+                   else 'val q0 = gd.get()')
+            b.open('if q0 != null')
+            b.line('println("{q0.v}")')
+            b.close()
+        b.close()
+        if late:
+            b.line(f'val r = m.{read}()')
+            b.line('val q = r.get()')
+            b.open('if q != null')
+            b.line('println("{q.v}")')
+            b.close()
+        g.safe = not late
+        return b
+    # StringBuilder
+    b.line('var sb = StringBuilder()')
+    b.line('sb.push_str("abc")')
+    b.line('val bs = sb.bytes()')
+    near = g.chance(0.3)
+    g.need('apply')
+    if near:
+        b.line('println("{bs.len()}")')
+        b.line('apply(func() {\n    sb.push_str("defghijklmnopqrstuvwxyz0123456789")\n})')
+        g.tag('near')
+    else:
+        b.line('apply(func() {\n    sb.push_str("defghijklmnopqrstuvwxyz0123456789")\n})')
+        b.line('println("{bs.len()} {bs[0]}")')
+    b.line('println("{sb.finish()}")')
+    g.safe = near
+    g.must = not near
+    return b
+
+
+# ------------------------------------------------------------------ the oracle's additions
+
+# A known gap that rejects a correct program: a `false_reject` of a program
+# with one of these tags is counted as `known_gap` under that name.
+#   store_adds   a store by a call (a `var` parameter helper, `Map.put`, a
+#                generic setter) is added to what the destination held, so a
+#                live pointer stored after a stale one does not hide it
+#                (BORROW-CHECK.md, "B1, the other way")
+KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds'}
+
+
+# A disagreement (or a `missed` rule) from a shape listed under "Not
+# followed" in BORROW-CHECK.md: counted as `known_gap` under the name.
+#   rc_aggregate  a pointer into a `shared` object kept in a row that stands
+#                 for several pointers: a list, a map, an object whose field
+#                 is a list, an interface value (B1, `forget_aggregate_rc`)
+#   narrow_setter a call-scoped pointer into a narrowed variable stored by a
+#                 call, read after the variable is given another value (B1)
+#   rc_list_field a `shared` list in a field changed while it is iterated: the
+#                 field may be given another list (B3, `start_for`)
+#   iface_effects a list changed by the implementation of an interface method
+#                 called while the list is held: B3 reads the effects of a
+#                 body, and a call through an interface has none (B3)
+#   method_writes a task that writes a `shared` object only inside a method
+#                 it calls: what a method writes is a "may" fact, so B7
+#                 counts the call as a read (B7, "a second holder")
+#   view_callee   a view of a global list changed by a function the code
+#                 calls by name (the always-on view check follows direct
+#                 changes, `var` arguments and lambdas only)
+def area_gap(tags):
+    t = set(tags)
+    if {'iter2', 'iface'} <= t:
+        return 'iface_effects'
+    if {'sharedw', 'method'} <= t and t & {'race_call', 'race_read'}:
+        return 'method_writes'
+    if t & {'shared'} and t & {'bag', 'map', 'ilist', 'iface'}:
+        return 'rc_aggregate'
+    if {'narrow', 'narrow_other'} <= t:
+        return 'narrow_setter'
+    if {'iter2', 'shared', 'field'} <= t:
+        return 'rc_list_field'
+    if {'views', 'global'} <= t and t & {'named', 'chain'}:
+        return 'view_callee'
+    return None
+
+
+def known_reject(tags):
+    return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
+
+
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
+         'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
+# against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
+# pinned 1)
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
+OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
+
+
+def choose(g):
+    """The area of this program: a function of g, or None for one of
+    pf_borrow's own families. PF_BORROW_AREAS=a,b restricts the choice."""
+    import os
+    only = [a for a in os.environ.get('PF_BORROW_AREAS', '').split(',') if a]
+    names = [a for a in list(OLD) + list(AREAS) if not only or a in only]
+    w = [OLD.get(a) or WEIGHTS[a] for a in names]
+    a = g.rng.choices(names, w)[0]
+    if a in OLD:
+        g.family = a
+        return lambda g_: getattr(g_, a)()
+    return AREAS[a]
+
+
+def classify(g, ironc, d, name, build=None):
+    """pf_borrow.classify on g's program, then settle(). A program that
+    imports a library (raylib) is built by `ironc build`, which links it:
+    the cached runtime does not."""
+    import pf_borrow
+    src = g.render()
+    imports = getattr(g, 'imports', None)
+    if imports:
+        src = ''.join(f'import {m}\n' for m in imports) + '\n' + src
+    if getattr(g, 'own_build', False):
+        build = None
+    return settle(g, pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build))
+
+
+def settle(g, res):
+    """The outcome after the generator's own knowledge: a definite violation
+    no run-time check sees, and the listed gaps that reject correct code."""
+    st = res['status']
+    if st == 'clean' and getattr(g, 'must', False):
+        res['status'] = 'missed'
+        res['detail'] = 'every function is verified and the program breaks a rule ' \
+                        f'no run-time check sees ({",".join(g.tags)})'
+    tags = [g.family] + g.tags
+    if res['status'] in ('disagree', 'missed'):
+        k = area_gap(tags)
+        if k:
+            res['status'] = 'known_gap'
+            res['gap'] = k
+    if res['status'] == 'false_reject':
+        # a function the analysis did not finish is unverified with no
+        # reason: "unfinished means unverified" (manual 6.9.2)
+        k = known_reject(tags) or ('unfinished' if res.get('code') is None else None)
+        if k:
+            res['status'] = 'known_gap'
+            res['gap'] = k
+    return res
+
+
+# Areas of #1111 that are not generated, with the reason.
+NOT_GENERATED = {
+    'library boundary': 'a library built with `ironc build` and a consumer of its stub '
+                        'under `--borrow-check=strict`: two builds and a link per program, '
+                        'and a consumer of a checked stub fails to link today (duplicate '
+                        'constructors, "Linking a checked stub consumer" in BORROW-CHECK.md); '
+                        'tests/integration/borrow_stub.sh covers the shapes by hand',
+    'weak handles, nocopy lending': 'generated by pf_borrow.py (life: `takeh`, `weak`; '
+                                    'iter: `nocopy`), not again here',
+}

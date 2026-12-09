@@ -1,0 +1,16 @@
+// B1: a function leaves a pointer to its own local in the map its caller
+// gave it as a `var` parameter.
+object Cell {
+    val v: Int
+}
+
+//iron:borrow
+func stash(var m: Map[Int, *Cell]) {
+    val c = Cell(25)
+    m.put(1, c)
+}
+
+func main() {
+    var m = Map[Int, *Cell]()
+    stash(m)
+}

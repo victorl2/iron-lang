@@ -1,0 +1,32 @@
+// B3: a callee iterates the map and the set it is given while running the
+// closure; the closure updates the value of a key that is present, which
+// changes no entry, and adds to and removes from other tables.
+func each_m(m: Map[Int, Int], f: func(Int)) {
+    for (k, v) in m {
+        f(k)
+    }
+}
+
+func each_s(s: Set[Int], f: func(Int)) {
+    for x in s {
+        f(x)
+    }
+}
+
+func main() {
+    var m = Map[Int, Int]()
+    var other = Set[Int]()
+    var s = Set[Int]()
+    for i in range(5) {
+        m.put(i + 1, i + 1)
+        s.add(i + 1)
+    }
+    each_m(m, func(k: Int) {
+        m.put(k, k * 10)
+        other.add(k)
+    })
+    each_s(s, func(x: Int) {
+        other.remove(x)
+    })
+    println("{m.get(3)} {other.len()} {s.len()}")
+}

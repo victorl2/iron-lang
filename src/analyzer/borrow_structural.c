@@ -122,6 +122,22 @@ static bool is_growable_list(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
 }
 
+/* The list a `shared [T]` handle holds in its `items` field; NULL for any
+ * other type. */
+static const Iron_Type *rc_list_items(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    const Iron_Type *in = t && t->kind == IRON_TYPE_RC ? t->rc.inner : NULL;
+    if (!in || in->kind != IRON_TYPE_OBJECT || !in->object.decl || !in->object.decl->name ||
+        strncmp(in->object.decl->name, "__RcList__", 10) != 0)
+        return NULL;
+    const Iron_ObjectDecl *od = in->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->name && strcmp(f->name, "items") == 0) return f->resolved_type;
+    }
+    return NULL;
+}
+
 static bool is_table(const Iron_Type *t) {
     t = reached(t);
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
@@ -487,6 +503,16 @@ static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
 static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fparam, int depth);
 
 static int param_index(const Iron_Node *decl, const Iron_Node *ident) {
+    /* A `shared` list is iterated as `xs.items`, the list in its handle. */
+    if (ident && ident->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)ident;
+        const Iron_Type *ot = fa->object ? expr_type(fa->object) : NULL;
+        const Iron_Type *in = ot && ot->kind == IRON_TYPE_RC ? ot->rc.inner : NULL;
+        if (fa->field && strcmp(fa->field, "items") == 0 && in && in->kind == IRON_TYPE_OBJECT &&
+            in->object.decl && in->object.decl->name &&
+            strncmp(in->object.decl->name, "__RcList__", 10) == 0)
+            ident = fa->object;
+    }
     if (!ident || ident->kind != IRON_NODE_IDENT) return -1;
     const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
     if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_PARAM) return -1;
@@ -514,7 +540,8 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
     if (x->nested > 0) return true;
     if (n->kind == IRON_NODE_FOR) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
-        bool list = !fs->is_parallel && !fs->is_comptime && is_growable_list(expr_type(fs->iterable));
+        const Iron_Type *it = expr_type(fs->iterable);
+        bool list = !fs->is_parallel && !fs->is_comptime && (is_growable_list(it) || is_table(it));
         int at = list ? param_index(x->decl, fs->iterable) : -1;
         arrput(x->loops, at);
         const Iron_Node *own = list && x->depth == 0 && is_self_field(x->decl, fs->iterable)
@@ -581,7 +608,7 @@ static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_N
     return x.self_field;
 }
 
-/* Bit j: the function runs a `for` loop over its list parameter params[j]
+/* Bit j: the function runs a `for` loop over its list, map or set parameter params[j]
  * and calls the function parameter `fparam` in the loop's body, itself or
  * through a function it hands both to. A lambda given for `fparam` then
  * runs while that list is iterated. */
@@ -1623,13 +1650,24 @@ static void start_call(Structural *c, Iron_Node *call) {
             const Iron_Type *t = expr_type(args[j]);
             Hold it;
             memset(&it, 0, sizeof(it));
-            if (!is_growable_list(t) || !place_of(args[j], &it.place)) continue;
+            /* A `shared` list handle given by a local name: the callee
+             * iterates the list it holds. */
+            const Iron_Type *items = args[j]->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
+            if (items && is_growable_list(items)) t = items;
+            bool table = is_table(t);
+            if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place)) continue;
             if ((it.place.depth > 0 && is_handle(t)) || !body || !root_is_stable(&it.place, body))
                 continue;
+            if (t == items) {
+                /* The list is changed as `xs.items`, as a local loop holds it. */
+                it.place.path[it.place.depth++] = "items";
+                it.place.root_is_list_handle = true;
+            }
             it.kind = HOLD_FOR;
             it.iterator = decl;
             it.span = args[j]->span;
-            it.elem = reached(t)->array.elem;
+            it.is_table = table;
+            it.elem = table ? NULL : reached(t)->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
@@ -1643,7 +1681,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             it.kind = HOLD_FOR;
             it.iterator = decl;
             it.span = receiver->span;
-            it.elem = reached(expr_type(own))->array.elem;
+            it.is_table = is_table(expr_type(own));
+            it.elem = it.is_table ? NULL : reached(expr_type(own))->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
