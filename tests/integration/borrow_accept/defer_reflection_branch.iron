@@ -1,0 +1,18 @@
+func cleanup[T]() {
+    defer {
+        comptime if true {
+            println("selected if")
+            defer println("leave if")
+        }
+        println("after if")
+        comptime match T {
+            Int -> {
+                println("selected match")
+                defer println("leave match")
+            }
+            else -> { println("other") }
+        }
+        println("after match")
+    }
+}
+func main() { cleanup[Int]() }

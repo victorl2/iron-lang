@@ -938,12 +938,6 @@ static bool comptime_error(ExpandCtx *ctx, Iron_Node *n) {
     return true;
 }
 
-static void append_block_statements(Iron_Node ***out, Iron_Node *body) {
-    if (!body || body->kind != IRON_NODE_BLOCK) return;
-    Iron_Block *b = (Iron_Block *)body;
-    for (int i = 0; i < b->stmt_count; i++) arrput(*out, b->stmts[i]);
-}
-
 static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
     if (!stmt) return;
     if (ctx->defer_unresolved &&
@@ -1004,7 +998,7 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             Iron_Node *copy = clone_block(ctx, chosen,
                                           ctx->field ? ctx->field->span : s->span);
             expand_block(ctx, copy);
-            append_block_statements(out, copy);
+            if (copy) arrput(*out, copy);
         }
         ctx->changed++;
         return;
@@ -1045,7 +1039,7 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             ctx->binding_count = (int)arrlen(all);
         }
         expand_block(ctx, copy);
-        append_block_statements(out, copy);
+        if (copy) arrput(*out, copy);
         if (ctx->bindings != old) arrfree(ctx->bindings);
         ctx->bindings = old;
         ctx->binding_count = old_count;

@@ -416,7 +416,8 @@ so no library function was rewritten and no benchmark can move.
 
 The rules see a separate block for each expanded `comptime for` field.
 Forward flow leaves that block and runs its defers before entering the next
-one. This also applies when the field loop itself runs during cleanup.
+one. Each selected compile-time conditional arm is a block as well. These
+scope exits also apply during cleanup.
 
 The gaps, by rule; each is covered by a run-time check.
 

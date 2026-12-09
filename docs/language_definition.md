@@ -2987,6 +2987,8 @@ The ownership rules of section 6.7 apply in every mode, including
 Field reflection (section 8.1) expands before borrow checking. Each
 iteration has its own locals, and its deferred work runs before the next
 iteration begins, including when the loop itself runs inside a deferred body.
+A selected `comptime if` or `comptime match` arm also ends its locals and
+runs its deferred work when control leaves the arm.
 
 The check is per function. Every function of a program is analyzed on
 every build, and the result is recorded as its *stamp* (6.9.2). Turning the
