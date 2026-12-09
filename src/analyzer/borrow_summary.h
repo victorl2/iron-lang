@@ -151,6 +151,10 @@ typedef struct Iron_BorrowSummary {
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
+    /* Body-backed proof for return list[index].take(). One-based argument
+     * slots, with the literal used when there is no index argument. */
+    int                      take_list, take_index;
+    const Iron_Node         *take_literal;
     /* The method forwards its arguments in order to its entry value of
      * this function field. Not joined across interface implementations. */
     const char              *calls_field;
@@ -283,7 +287,8 @@ Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_
 void iron_borrow_resource_exit(const Iron_Node *decl, Iron_BorrowSummary *s,
                                const Iron_BorrowSummaries *table, const _Atomic bool *cancel);
 
-bool iron_borrow_integer_function(const Iron_Node *decl);
+bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummaries *table);
+void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s);
 
 /* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
  * (a function or a method with a body) in its summary `s`. */

@@ -1,0 +1,27 @@
+// Two elements picked by a composed integer function of different
+// operands: each is taken once.
+func half(n: Int) -> Int { return n / 2 }
+func pick(n: Int) -> Int {
+    val k = half(n)
+    return k + 0
+}
+func start(n: Int) -> Task[Int] {
+    val h = spawn("job") {
+        return n
+    }
+    return h.take()
+}
+
+func finish(var task: Task[Int]) -> Int {
+    val t = task.take()
+    return await t
+}
+
+func main() {
+    var jobs = [start(7), start(9)]
+    var i = 0
+    val a = await jobs[pick(i)]
+    i = 2
+    val b = finish(jobs[pick(i)])
+    println("{a} {b}")
+}
