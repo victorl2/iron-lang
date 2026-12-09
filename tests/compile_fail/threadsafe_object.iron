@@ -1,0 +1,2 @@
+threadsafe object Cursor { val p: *Int }
+func main() {}

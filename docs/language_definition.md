@@ -1871,6 +1871,32 @@ func main() {
 65 66
 ```
 
+#### 5.3.1 The `threadsafe` modifier
+
+A written thread-safety promise is checked on every build. A
+`threadsafe object` must have thread-safe fields. Each object implementing
+a `threadsafe interface` must meet the same requirement. A
+`threadsafe func(A) -> R` accepts a named function or a closure whose
+captures are all thread-safe and immutable. The parameter and result types
+describe calls to the function. They are independent of its captures.
+
+A field can carry a promise, for example `var job: threadsafe func() -> Int`.
+Every initialization and subsequent store must meet it. A type parameter
+constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
+concrete type at each call or construction. These promises are part of a
+library's public signatures. A failed promise is `E0840`.
+
+```iron
+threadsafe interface Job { func run() -> Int }
+
+threadsafe object Count impl Job {
+    val n: Int
+    func run() -> Int { return self.n }
+}
+
+func invoke(job: threadsafe func() -> Int) -> Int { return job() }
+```
+
 ### 5.4 `patch object`
 
 `patch object Name { ... }` adds methods and initializers to an existing
@@ -3786,7 +3812,24 @@ worker stays local to that worker. Passing a global as a `var` argument
 in a task counts as a write to that global.
 
 What a task (the body of a `spawn` or of a parallel `for`, section 7.1)
-shares with other threads must be safe to share (`E0379`).
+shares with other threads must be **thread-safe** (`E0379`). Scalars and
+strings qualify. For an object, list, map, set, optional, tuple or enum,
+the checker examines its fields, elements and payloads. Checked pointers,
+views and `heap` values refer to another owner's storage. A closure must
+capture only immutable bindings of thread-safe values.
+
+If a parameter reaches a task via a spawn, parallel loop, channel or
+another function, its function summary records `task(parameter)`. A type
+parameter can similarly acquire `task(T)`. At a call the checker can see
+the argument's concrete type or the captures of a closure. An error there
+names the parameter, the function giving it to a task and the unsafe
+part of the argument. The timing exceptions below require the actual task
+to be visible. Library stubs carry these summaries across package boundaries.
+
+A field or interface fact covers every instance of that type, including
+instances never shared. Such facts appear in `--report-borrow`. Checking
+stores to a field or implementations of an interface requires a written
+`threadsafe` promise (5.3.1).
 
 - **Pointers and views.** A value the task captures may not hold a checked
   pointer or a view, which point into storage another thread owns. A
@@ -3973,6 +4016,8 @@ given, and the caller is checked against that:
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
+| `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
+| `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
@@ -4076,7 +4121,7 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 3`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 4`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
@@ -5223,7 +5268,7 @@ no argument carries the element type and no expected type gives it
 | Type | API |
 |---|---|
 | `Box[T]` (nocopy) | `Box(v)` or `Box[T](v) -> Box[T]`, `Box.null() -> Box[T]`, `b.unwrap() -> *unchecked T`, `b.is_null() -> Bool`, `b.free()` |
-| `Arena` | `Arena(bytes)`, `Arena.threadsafe(bytes)`, `a.save() -> ArenaSave`, `a.restore(p: ArenaSave)`, `a.reset()`, `a.used() -> Int`, `a.capacity() -> Int` |
+| `Arena` | `Arena(bytes)`, `Arena.synchronized(bytes)`, `a.save() -> ArenaSave`, `a.restore(p: ArenaSave)`, `a.reset()`, `a.used() -> Int`, `a.capacity() -> Int` |
 | `RawPtr` | `RawPtr.of(x) -> RawPtr`, `Ptr.cast[T](raw) -> *unchecked T` |
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
 | `Mutex[T]`, `MutexGuard[T]` (nocopy) | `Mutex(v)` or `Mutex[T](v)`, `m.lock() -> MutexGuard[T]`, `g.get() -> T`, `g.set(v: T)` |
@@ -5805,6 +5850,7 @@ codes cited in this manual:
 | E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; address of a `shared` handle |
 | E0273, E0274, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
+| E0840 | a written thread-safety promise fails (5.3.1) |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0293 | missing return |
@@ -5823,7 +5869,7 @@ codes cited in this manual:
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
-| E0379 | a task captures, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
+| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
@@ -5905,7 +5951,7 @@ program        ::= { decl }
 decl           ::= import_decl
                  | val_decl
                  | var_decl
-                 | [ 'pub' ] [ 'nocopy' ] object_decl
+                 | [ 'pub' ] [ 'threadsafe' ] [ 'nocopy' ] object_decl
                  | [ 'pub' ] ( func_decl | extern_decl | patch_decl | interface_decl | enum_decl | array_ext_decl
                              | type_method_decl )
                  | test_decl
@@ -5925,7 +5971,7 @@ object_decl    ::= 'object' IDENT [ generic_params ] [ impl_clause ] '{' { membe
 impl_clause    ::= 'impl' IDENT { ',' IDENT }
 member         ::= [ 'pub' ] [ 'readonly' | 'pure' ] ( field | method | init_decl | 'copy' block | 'drop' block )
                  | [ 'pub' ] 'static' method
-field          ::= ( 'val' | 'var' ) IDENT ':' type
+field          ::= ( 'val' | 'var' ) IDENT ':' ( type | 'threadsafe' non_func_type )
 method         ::= 'func' NAME [ generic_params ] param_list [ '->' type ] block
 init_decl      ::= 'init' [ IDENT ] param_list block
 
@@ -5933,7 +5979,7 @@ patch_decl     ::= 'patch' 'object' IDENT [ impl_clause ] '{' { patch_member } '
 patch_member   ::= [ 'pub' ] [ 'readonly' | 'pure' ] ( method | init_decl | 'copy' block | 'drop' block )
                  | [ 'pub' ] 'static' method
 
-interface_decl ::= 'interface' IDENT '{' { iface_method } '}'
+interface_decl ::= [ 'threadsafe' ] 'interface' IDENT '{' { iface_method } '}'
 iface_method   ::= [ 'static' | 'readonly' | 'pure' ] 'func' IDENT param_list [ '->' type ] [ block ]
 
 enum_decl      ::= 'enum' IDENT [ generic_params ] '{' [ variant { ',' variant } [ ',' ] ] '}'
@@ -6000,12 +6046,12 @@ primary        ::= INT | FLOAT | STRING | 'true' | 'false' | 'null' | IDENT | 's
                  | lambda
 lambda         ::= 'func' param_list [ '->' type ] block
 
-type           ::= 'weak' type
+type           ::= func_type | non_func_type
+non_func_type  ::= 'weak' type
                  | 'shared' type
                  | [ '?' ] ptr_type
                  | tuple_type
                  | list_type
-                 | func_type
                  | reflected_type
                  | named_type
 reflected_type ::= IDENT '.' 'type'
@@ -6014,7 +6060,7 @@ tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
-func_type      ::= 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
+func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]
                  | ( 'Simd' | 'Mask' ) '[' type ',' INT ']' [ '?' ]
 

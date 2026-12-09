@@ -8,7 +8,7 @@ object Pt {
 
 func main() {
     val a = Arena(65536)
-    val ta = Arena.threadsafe(65536)
+    val ta = Arena.synchronized(65536)
     val k = 5
     in a {
         val p = heap Pt(k, 1)

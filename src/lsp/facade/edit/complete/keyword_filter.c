@@ -332,7 +332,8 @@ bool ilsp_keyword_visible_at(const char               *kw,
          * decl-head with STATEMENT_HEAD ctx plus the decl-head
          * text-only line predicate so `nocopy ` followed by `object`
          * is the canonical visible site. */
-        if (strcmp(kw, "nocopy") == 0) {
+        if (strcmp(kw, "threadsafe") == 0 && ctx == ILSP_CCTX_TYPE_POSITION) return true;
+        if (strcmp(kw, "threadsafe") == 0 || strcmp(kw, "nocopy") == 0) {
             if (ctx == ILSP_CCTX_MEMBER_AFTER_DOT ||
                 ctx == ILSP_CCTX_IMPORT_PATH ||
                 ctx == ILSP_CCTX_QUALIFIED_AFTER_COLON ||

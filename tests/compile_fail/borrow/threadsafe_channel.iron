@@ -1,0 +1,10 @@
+import channel
+
+func put(ch: Channel[func() -> Int], cb: func() -> Int) { ch.send(cb) }
+
+//iron:borrow
+func main() {
+    val ch = Channel[func() -> Int](1)
+    var n = 2
+    put(ch, func() -> Int { return n })
+}

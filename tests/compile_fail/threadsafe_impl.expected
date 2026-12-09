@@ -1,0 +1,1 @@
+error[E0840]: `Tally` implements `threadsafe interface Job`, but its field `stats` is a `shared Stats`, which has the `var` field `hits`

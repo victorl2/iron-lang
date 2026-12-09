@@ -1,0 +1,9 @@
+threadsafe interface Job { func run() -> Int }
+object Stats { var hits: Int
+    init() { self.hits = 0 }
+}
+object Tally impl Job {
+    val stats: shared Stats
+    func run() -> Int { return self.stats.hits }
+}
+func main() {}

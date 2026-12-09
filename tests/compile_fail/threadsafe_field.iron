@@ -1,0 +1,8 @@
+object Data { val n: Int }
+object Worker {
+    var job: threadsafe func() -> Int
+    init(p: *Data) {
+        self.job = func() -> Int { return p.n }
+    }
+}
+func main() {}

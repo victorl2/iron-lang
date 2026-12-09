@@ -1,0 +1,13 @@
+object Data { val n: Int }
+func deliver[T](value: T) -> Int {
+    val t = spawn("work") {
+        val item = value
+        return 1
+    }
+    return await t
+}
+//iron:borrow
+func main() {
+    var data = Data(1)
+    println("{deliver(&data)}")
+}

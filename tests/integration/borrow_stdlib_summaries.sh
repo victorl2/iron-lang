@@ -75,9 +75,9 @@ bad="$(grep '"stamp": "unverified"' <<< "${rows}")"
 [ -z "${bad}" ] || { echo "${bad}"; fail "unverified standard library functions"; }
 
 rows="$(report "${TESTS}/integration/borrow_stdlib/raylib.iron")" || { echo "${rows}"; exit 1; }
-expect "${rows}" "Audio.attach_mixed_processor" "escapes(cb)"
-expect "${rows}" "AudioStream.set_callback"     "escapes(cb)"
-expect "${rows}" "AudioStream.attach_processor" "escapes(cb)"
+expect "${rows}" "Audio.attach_mixed_processor" "escapes(cb), task(cb)"
+expect "${rows}" "AudioStream.set_callback"     "escapes(cb), task(cb)"
+expect "${rows}" "AudioStream.attach_processor" "escapes(cb), task(cb)"
 # The window, input and drawing calls belong to the main thread; work on
 # an image or a vector does not.
 expect "${rows}" "Window.init"      "main-thread"

@@ -1,7 +1,7 @@
 -- section: 7.5-stdlib
 -- Runtime-backed containers are constructed like any object: Channel[T](n),
 -- Mutex[T](v) / Mutex(v), RWLock(v), Box(v) / Box[T](v), Arena(bytes),
--- Arena.threadsafe(bytes). Box.null() stays a named factory.
+-- Arena.synchronized(bytes). Box.null() stays a named factory.
 
 object Sample {
     val v: Int
@@ -28,6 +28,6 @@ func main() {
 
     val a = Arena(4096)
     println("arena cap {a.capacity()}")
-    val t = Arena.threadsafe(4096)
+    val t = Arena.synchronized(4096)
     println("threadsafe cap {t.capacity()}")
 }

@@ -293,6 +293,7 @@ void test_all_keywords(void) {
         { "is",         IRON_TOK_IS         },
         { "leak",       IRON_TOK_LEAK       },
         { "match",      IRON_TOK_MATCH      },
+        { "threadsafe", IRON_TOK_THREADSAFE },
         { "nocopy",     IRON_TOK_NOCOPY     },  /* Phase 16: v4 */
         { "not",        IRON_TOK_NOT        },
         { "null",       IRON_TOK_NULL_KW    },

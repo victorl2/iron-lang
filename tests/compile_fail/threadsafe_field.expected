@@ -1,0 +1,1 @@
+error[E0840]: the field `Worker.job` is `threadsafe`, but this closure captures the pointer `p`

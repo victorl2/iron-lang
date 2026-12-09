@@ -1,0 +1,16 @@
+object Data { val n: Int }
+func worker[T](make: func() -> T) -> Int {
+    val item: T = make()
+    val t = spawn("task") {
+        val snapshot = item
+        return 0
+    }
+    return await t
+}
+//iron:borrow
+func main() {
+    val data = Data(1)
+    val p = &data
+    val r = worker[*Data](func() -> *Data { return p })
+    println("{r}")
+}

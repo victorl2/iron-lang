@@ -1,0 +1,18 @@
+threadsafe interface Job { func run() -> Int }
+threadsafe object Number impl Job {
+    val n: Int
+    func run() -> Int { return self.n }
+}
+object Worker {
+    var job: threadsafe func() -> Int
+    init(cb: threadsafe func() -> Int) { self.job = cb }
+}
+func count[T: ThreadSafe](value: T) -> Int { return 1 }
+func one() -> Int { return 1 }
+func main() {
+    val n = 2
+    val f: threadsafe func() -> Int = func() -> Int { return n }
+    val w = Worker(f)
+    val named: threadsafe func() -> Int = one
+    println("{w.job()} {named()} {count(n)}")
+}
