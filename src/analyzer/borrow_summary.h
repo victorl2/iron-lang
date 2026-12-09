@@ -145,8 +145,10 @@ typedef struct Iron_BorrowSummary {
      * in the hint syntax `main-thread`; a task is never the main thread
      * (B7). */
     const char              *main_thread;
-    /* Stated by `//iron:summary` (hint_span is its first line); false for
-     * the default. */
+    /* Body-proven: a single integer return computed from value parameters
+     * and literals. An opaque or effect-free declaration is insufficient. */
+    bool                     integer_function;
+    /* Stated by `//iron:summary` (hint_span is its first line). */
     bool                     declared;
     Iron_Span                hint_span;
     /* Inference did not finish for this function, or for one it depends
@@ -265,6 +267,8 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
                                        int arg_count);
 
 /* ── Call order ──────────────────────────────────────────────────────────── */
+
+bool iron_borrow_integer_function(const Iron_Node *decl);
 
 /* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
  * (a function or a method with a body) in its summary `s`. */
