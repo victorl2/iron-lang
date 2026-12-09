@@ -622,6 +622,7 @@ add_executable(ironc
     src/cli/prereqs.c
     src/cli/target.c
     src/cli/rtbundle.c
+    src/cli/ml_backend.c
     src/lsp/store/sha256.c
 )
 target_include_directories(ironc PRIVATE src)
@@ -3716,6 +3717,12 @@ install(DIRECTORY src/vendor/ DESTINATION lib/vendor COMPONENT iron)
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
 # Install stdlib .iron files
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.iron")
+# The ml backend's sources, LibTorch pin and build script (issue #1100):
+# ironc reads ml/libtorch.pin, and a missing backend is built from here.
+install(FILES src/ml/libtorch.pin DESTINATION lib/ml COMPONENT iron)
+install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
+install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp
+        DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP
 # client: build, breakpoints, stack, locals under Iron names, formatters.
 # Exit 77 (skipped) when neither lldb-dap nor gdb 14+ is installed.

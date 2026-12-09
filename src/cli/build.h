@@ -29,6 +29,9 @@ typedef struct {
     bool        use_mysql;        /* the source imports mysql: compile
                                    * stdlib/iron_mysql.c (bundles carry it in
                                    * the TLS library) */
+    bool        use_ml;           /* the source imports ml: compile
+                                   * stdlib/iron_ml.c and link the ml
+                                   * backend package (ml_backend.h) */
     bool        force_comptime;   /* --force-comptime flag: skip comptime cache */
     bool        dump_ir_passes;   /* --dump-ir-passes: print IR after each opt pass */
     bool        no_optimize;      /* --no-optimize: skip copy-prop/const-fold/DCE */

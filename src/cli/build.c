@@ -5,6 +5,7 @@
 #include "cli/rtbundle.h"
 #include "cli/prereqs.h"
 #include "cli/toml.h"
+#include "cli/ml_backend.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdio.h>
@@ -580,6 +581,11 @@ static bool s_imports_json = false;
 /* stdlib/iron_mysql.c: compiled only into programs that import mysql
  * (opts.use_mysql), so other programs do not pay for its compile time. */
 static char *s_sl_mysql = NULL;
+/* stdlib/iron_ml.c and the backend package it links (ml_backend.h),
+ * for programs that import ml (opts.use_ml). */
+static char *s_sl_ml = NULL;
+static IronMlBackend s_ml_backend;
+static char s_ml_rpath[4200];
 
 #ifdef _WIN32
 /* --debug on Windows (#312): Visual Studio views of Iron values. A natvis
@@ -763,6 +769,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_json = make_path(base_dir, "stdlib/iron_json.c");
     free(s_sl_mysql);
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
+    free(s_sl_ml);
+    s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
 
     if (!*rt_stb_out || !*rt_arena_out || !*rt_strbuf_out || !*rt_string_out ||
         !*rt_rc_out || !*rt_builtin_out || !*rt_threads_out || !*rt_collect_out ||
@@ -771,7 +779,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         !*sl_math_out || !*sl_io_out || !*sl_time_out || !*sl_log_out ||
         !*sl_hint_out || !*sl_net_out || !*sl_http_out || !*sl_tls_out ||
         !*sl_websocket_out || !s_sl_encoding || !s_sl_crypto ||
-        !s_sl_json || !s_sl_mysql) {
+        !s_sl_json || !s_sl_mysql || !s_sl_ml) {
         return 1;
     }
 
@@ -1043,6 +1051,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
     /* Phase 94 LIB-03: extra -L<dir> / -l<name> flags passed to
      * `ironc build`, in command-line order. Placed before -lm so
      * static-archive symbol lookup happens during the main link pass. */
@@ -1059,6 +1068,14 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-lssl";
         argv_buf[ai++] = "-lcrypto";
 #endif
+    }
+    /* The ml backend's bridge, found at run time through an rpath to the
+     * package, so the program runs from any directory (and `iron run` from
+     * its temporary one); the bridge finds LibTorch next to itself. */
+    if (opts.use_ml) {
+        snprintf(s_ml_rpath, sizeof(s_ml_rpath), "-Wl,-rpath,%s", s_ml_backend.lib_dir);
+        argv_buf[ai++] = s_ml_backend.bridge;
+        argv_buf[ai++] = s_ml_rpath;
     }
 #endif
 
@@ -1183,6 +1200,7 @@ static void free_src_list(char *base_dir,
     free(s_sl_crypto); s_sl_crypto = NULL;
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
+    free(s_sl_ml); s_sl_ml = NULL;
     free(rt_fmt);
     free(rt_heap_track);
     free(rt_panic);
@@ -1500,6 +1518,8 @@ static bool bundle_native(IronBuildOpts *opts) {
     if (!t) return false;
     const IronRtBundle *rt = iron_rt_bundle_find(t);
     if (!rt || (opts->use_raylib && !bundle_has_raylib(rt))) return false;
+    /* The ml backend is a C++ shared library linked against the SDK. */
+    if (opts->use_ml) return false;
     opts->cross_target = t;
     if (opts->verbose) fprintf(stderr, "note: linking against the precompiled runtime for %s\n", t->name);
     return true;
@@ -2147,6 +2167,15 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* `import ml` prepends ml.iron, compiles iron_ml.c and links the
+     * backend package (ml_backend.h), which is looked up below. */
+    if (iron_detect_import(source, source_path, "ml", &detect_arena)) {
+        opts.use_ml = true;
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
+                                line_markers);
+    }
+
     /* 1i. Phase 59 05: detect "import url" and prepend url.iron.
      * url.iron is pure Iron (per URL-07) — no C module, no link deps.
      * It depends on String primitives which the unconditional string.iron
@@ -2257,6 +2286,35 @@ int iron_build(const char *source_path, const char *output_path,
                 &source, base_dir, "stdlib/concurrency.iron", line_markers);
         }
         iron_arena_free(&detect_arena);
+    }
+
+    /* A program that imports ml links the backend package: without one
+     * the build stops here, naming the package and how to build it. */
+    if (opts.use_ml) {
+        int ml_rc = 0;
+        if (opts.target != IRON_TARGET_NATIVE) {
+            fprintf(stderr, "error: the ml module builds only for this host for now: there is no "
+                            "ml backend for --target=%s\n",
+                    opts.target == IRON_TARGET_WEB ? "web" :
+                    opts.cross_target ? opts.cross_target->name : "?");
+            ml_rc = 1;
+        } else {
+#ifdef _WIN32
+            fprintf(stderr, "error: the ml module has no backend for Windows yet (the first targets "
+                            "are linux-x86_64 and macos-arm64)\n");
+            ml_rc = 1;
+#else
+            if (iron_ml_backend_find(base_dir, &s_ml_backend) != 0) ml_rc = 1;
+            else if (opts.verbose)
+                fprintf(stderr, "note: ml backend %s (LibTorch %s)\n", s_ml_backend.root,
+                        s_ml_backend.libtorch);
+#endif
+        }
+        if (ml_rc) {
+            free(source);
+            free(base_dir);
+            return 1;
+        }
     }
 
     /* 2. Set up arena and diagnostics */
