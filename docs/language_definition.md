@@ -518,8 +518,8 @@ list of `n` copies of `v`.
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
 error (`E0328`): write `xs.copy()` for an independent copy or `xs.take()`
-to move the contents out and leave `xs` empty. Passing a list to a
-function lends it for the duration of the call. Growing or shrinking a
+to move the contents out and leave `xs` empty. A list or a `nocopy` value passed to a
+function is lent for the duration of the call (6.7). Growing or shrinking a
 list and writing an element require a `var` binding (`E0235`).
 `rc [T]` is a shared list (section 6.3). The list methods are listed in
 section 9.3.
@@ -1621,7 +1621,8 @@ changing that list, or freeing or resetting that value, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
 list parameter lets the body grow or shrink the caller's list. An object
 parameter is lent for the call; it is not copied and its `copy` or `drop`
-block does not run in the callee. The result type follows
+block does not run in the callee. A `nocopy` parameter borrows the caller's storage
+(6.7). A `var` parameter still writes back to its mutable argument. The result type follows
 `->`; omit it for a function that
 returns nothing. Argument count and types must match exactly (`E0216`,
 `E0217`). Functions cannot be overloaded (`E0201`) and there are no default
@@ -2492,9 +2493,13 @@ available through it (`E0220`, `E0202`): reach the collection through a
 field of the value a pointer refers to (`p.items.push(x)`) or pass it to a
 `var` parameter. Inside a mutating method `self` may be passed to a
 pointer parameter, and `&self` is a pointer to the receiver.
-Passing a binding to a parameter of type `*T` takes its address
-automatically, and a generic parameter written `*T` infers `T` from the
-argument.
+When a parameter expects `*T`, `*var T` or `?*T`, a binding, field
+(including one reached through a pointer), array or list element, or
+`self` of type `T` supplies its address automatically. A pointer argument
+passes through directly. The same lifetime and mutability checks apply as
+for an explicit address. A temporary has no address to lend, and a
+`*var T` requires a mutable place. A generic parameter written `*T`
+infers `T` from its argument.
 
 **Lifetimes.** Every pointer refers to storage with a lifetime, and every
 dereference (a field read or write, a method called through the pointer,
@@ -2803,13 +2808,23 @@ list cleared), with `self` bound to the dying value. It may contain a
 (`x.copy()` copies an object explicitly, retaining its `rc` fields and
 cloning its list fields). An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
-copied at all: assigning it to another binding, passing it by value or
-storing it is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
+copied. Giving a second owner an existing value by assignment, return or
+storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
 `RWLock` and `FileHandle` guarantee a single owner. A list of `nocopy`
 objects moves its elements (`take()`, `pop()`, `remove()`) and lends them
 (field reads, `for`, methods), but anything that would duplicate one is
 `E0286` too: `copy()`, a slice, `filter`, and binding an element or a
 field (`val p = ps[i]`).
+
+A parameter of a `nocopy` type, or of a type holding one by value, borrows
+its argument. With `func keep(t: Token)`, call `keep(t)` to lend the
+binding or `keep(Token(1))` to lend a temporary until the full expression
+ends. The caller owns and drops the value. The callee can read its
+fields, call readonly methods and lend it again. Copying, storing,
+returning or freeing the value, or capturing it beyond the permitted
+borrows below, is `E0286`. The rule also applies to methods, generic
+instantiations, interface dispatch and calls through function values.
+A foreign function needs an explicit pointer parameter to borrow a value.
 
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only
@@ -3260,7 +3275,7 @@ The same rule covers the other ways a binding is used up:
   until a field of that local is written or a call names the local. A field
   of a local that a closure mentions or whose address is taken is not
   followed. A second `await` or
-  `take()` stays `E0325`, which is an error on every build (section 7.1)
+  `take()` stays `E0325`, which points to an earlier await or move on every build (section 7.1)
   and distinguishes fields and list elements as described there. A binding
   that shadows a list or its index has its own await history. Calling a
   user-defined method, including `len()`, can reorder a caller-owned list.
@@ -3729,7 +3744,8 @@ there any assignment to the variable ends the value.
 
 Arguments finish evaluating before a callee runs a callback. A numeric or
 Boolean field passed by value can still be read by the callee after the
-callback resets the arena that held the field. A callback on the
+callback resets the arena that held the field. A lent `nocopy` argument
+still refers to the caller's storage while the callee uses it. A callback on the
 skipped side of a literal short-circuit condition is never invoked.
 Passing a callback to a function that ignores it does not run the callback
 during iteration. Two independent lists bound by the same destructuring

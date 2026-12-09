@@ -1085,13 +1085,8 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     } else if (!hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
-        /* Runtime resource helpers can lend storage beyond a nested call
-         * (the guard of a lock, a box pointer, a builder's bytes). Other
-         * objects keep their ordinary end-of-use destructor timing. */
-        const Iron_Type *elem = NULL;
-        bool statement_lifetime = is_nocopy_object(at) &&
-            (resource_destroy_helper(ctx, at, &elem) ||
-             (at->object.decl->name && strcmp(at->object.decl->name, "StringBuilder") == 0));
+        /* A loan of a temporary lasts through the caller's full expression. */
+        bool statement_lifetime = iron_type_lent_part(at) != NULL;
         TempOwned to = { ts, at, true, statement_lifetime };
         arrput(*temps, to);
         if (statement_lifetime)
@@ -2903,6 +2898,21 @@ static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
     return values;
 }
 
+static bool lent_parameter(const IronHIR_Func *f, int i) {
+    return f && i >= 0 && i < f->param_count && !f->is_extern && !f->is_runtime_stub &&
+           !(f->param_is_var && f->param_is_var[i]) &&
+           !(i == 0 && (f->is_mut_receiver_method || f->is_init)) &&
+           iron_type_lent_part(f->params[i].type);
+}
+
+static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, int i) {
+    if (!*flags) {
+        *flags = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(bool), _Alignof(bool));
+        if (!*flags) iron_oom_abort("hir_to_lir: address arguments");
+    }
+    (*flags)[i] = true;
+}
+
 /* A var argument supplies storage. Identifiers use the binding's slot,
  * while the C emitter addresses a field or index through its place chain. */
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Func *callee,
@@ -2925,12 +2935,7 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Func *cal
     }
 
     if (place != IRON_LIR_VALUE_INVALID) {
-        if (!*by_addr) {
-            *by_addr = iron_arena_alloc(ctx->lir_arena, (size_t)arg_count * sizeof(bool),
-                                        _Alignof(bool));
-            if (!*by_addr) iron_oom_abort("hir_to_lir.c:var argument flags");
-        }
-        (*by_addr)[index] = true;
+        mark_address_argument(ctx, by_addr, arg_count, index);
     }
     return place;
 }
@@ -3220,13 +3225,15 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             /* An owned temporary is noted with its own type, before it is
              * wrapped for a T? parameter: the drop slot was typed T and
              * stored the optional (C type error for an object argument). */
-            note_owned_temp(ctx, &temps, expr->call.args[i], av, span);
-            {
-                Iron_Type *ct = expr->call.callee ? expr->call.callee->type : NULL;
-                if (ct && ct->kind == IRON_TYPE_FUNC && i < ct->func.param_count &&
-                    ct->func.param_types)
-                    av = coerce_to_optional(ctx, av, ct->func.param_types[i], span);
-            }
+            Iron_Type *ct = expr->call.callee ? expr->call.callee->type : NULL;
+            Iron_Type *pt = ct && ct->kind == IRON_TYPE_FUNC && i < ct->func.param_count
+                            ? ct->func.param_types[i] : NULL;
+            bool indirect = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF;
+            bool lent = lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
+            IronLIR_ValueId slot = note_owned_temp(ctx, &temps, expr->call.args[i], av, span);
+            IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
+            if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
+            av = lent && wrapped == av ? slot : wrapped;
             /* Phase 37 rc-balance (M2): rc arguments are BORROWED for the
              * call duration — the caller keeps ownership and its own
              * scope-exit release; the callee never releases parameters
@@ -4407,6 +4414,8 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         bool *m_by_addr = NULL;
         int first_arg = ufcs_static ? 1 : 0;
         int total_args = (int)arrlen(args) + expr->method_call.arg_count - first_arg;
+        if (arrlen(args) && lent_parameter(callee_tf, 0))
+            mark_address_argument(ctx, &m_by_addr, total_args, 0);
         for (int i = first_arg; i < expr->method_call.arg_count; i++) {
             IronHIR_Expr *ae = expr->method_call.args[i];
             int pi = (int)arrlen(args);
@@ -4417,7 +4426,8 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 continue;
             }
             av = lower_expr(ctx, ae);
-            note_owned_temp(ctx, &temps, ae, av, span);
+            IronLIR_ValueId slot = note_owned_temp(ctx, &temps, ae, av, span);
+            IronLIR_ValueId original = av;
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
              * function call does: `w.show("x")` and `T("t")` through an
              * init passed the bare String to an Iron_Optional_Iron_String.
@@ -4431,6 +4441,13 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 av = coerce_to_optional(ctx, av,
                                         ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type,
                                         span);
+            bool lent = callee_tf ? lent_parameter(callee_tf, pi) :
+                        iface_sig && pi > 0 && pi <= iface_sig->param_count &&
+                        iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type);
+            if (lent) {
+                mark_address_argument(ctx, &m_by_addr, total_args, pi);
+                if (av == original) av = slot;
+            }
             arrput(args, av);
         }
         int arg_count = (int)arrlen(args);
@@ -6544,6 +6561,14 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
                                          lir_params, param_count, ret_type);
     }
 
+    for (int p = 0; p < param_count; p++) {
+        if (!lent_parameter(hir_func, p)) continue;
+        if (!lir_func->param_is_lent)
+            lir_func->param_is_lent = iron_arena_alloc(ctx->lir_arena,
+                (size_t)param_count * sizeof(bool), _Alignof(bool));
+        if (!lir_func->param_is_lent) iron_oom_abort("hir_to_lir: lent parameters");
+        lir_func->param_is_lent[p] = true;
+    }
     lir_func->param_is_var = lir_param_is_var;
     if (!is_lifted && hir_func->is_runtime_stub &&
         hir_func->body && hir_func->body->stmt_count == 0) {

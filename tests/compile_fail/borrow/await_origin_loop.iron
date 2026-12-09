@@ -1,0 +1,6 @@
+func work(early: Bool) {
+    val h = spawn("job") { return 1 }
+    if early { val moved = h.take() }
+    for i in range(2) { val n = await h }
+}
+func main() { work(false) }

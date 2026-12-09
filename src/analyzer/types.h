@@ -298,6 +298,7 @@ bool iron_type_is_shared_handle(const Iron_Type *t);
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. Dynamic lists,
  * rc, weak rc, pointers and the shared handles do not count (#512). */
+const Iron_Type *iron_type_lent_part(const Iron_Type *t);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
 bool iron_type_is_integer(const Iron_Type *t);
 bool iron_type_is_float(const Iron_Type *t);

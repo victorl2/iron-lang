@@ -1,0 +1,17 @@
+nocopy object Token { val n: Int }
+object Holder { val token: Token }
+func first(a: [Token; 2]) -> Int { return a[0].n }
+func optional(t: Token?) -> Int {
+    if t != null { return t.n }
+    return 0
+}
+func read(h: Holder) -> Int { return h.token.n }
+func main() {
+    val a: [Token; 2] = [Token(1), Token(2)]
+    val opt: Token? = Token(3)
+    val h = Holder(Token(4))
+    println("{first(a)} {optional(opt)} {read(h)}")
+    val xs = [Token(7), Token(8)]
+    val ys = xs.map(func(t: Token) -> Int { return t.n })
+    println("{ys[0]} {ys[1]}")
+}

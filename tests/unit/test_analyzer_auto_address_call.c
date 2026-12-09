@@ -219,6 +219,18 @@ void test_auto_address_index_to_ptr(void) {
                              "INDEX arg should be auto-address target");
 }
 
+void test_nullable_pointer_argument_uses_field_storage(void) {
+    Iron_AnalyzeResult r = analyze_src(
+        "object Node { val n: Int }\n"
+        "object Parent { val child: Node }\n"
+        "func sink(p: ?*Node) {}\n"
+        "func main() { val p = Parent(Node(1))\n    sink(p.child)\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, total_errors());
+    Iron_CallExpr *ce = find_call(r.program, "sink");
+    TEST_ASSERT_NOT_NULL(ce);
+    TEST_ASSERT_TRUE(arg_auto_addr_target(ce->args[0]));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_auto_address_ident_to_ptr);
@@ -227,5 +239,6 @@ int main(void) {
     RUN_TEST(test_auto_address_rvalue_rejected);
     RUN_TEST(test_explicit_amp_no_double_address);
     RUN_TEST(test_auto_address_index_to_ptr);
+    RUN_TEST(test_nullable_pointer_argument_uses_field_storage);
     return UNITY_END();
 }

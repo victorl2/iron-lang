@@ -243,6 +243,17 @@ void test_element_pointer_and_a_lambda_that_grows_the_list(void) {
         "cannot add to list `xs` while a pointer to one of its elements is in use");
 }
 
+void test_lent_nocopy_element_and_a_lambda_that_clears_the_list(void) {
+    expect_b3(
+        "nocopy object Token { val n: Int }\n"
+        "func sample(t: Token, cb: func()) -> Int { cb()\n    return t.n\n}\n"
+        "func f() -> Int {\n"
+        "    var xs = [Token(1)]\n"
+        "    return sample(xs[0], func() { xs.clear() })\n"
+        "}\n",
+        "cannot remove from list `xs` while a pointer to one of its elements is in use");
+}
+
 void test_element_passed_to_a_var_parameter(void) {
     expect_b3(
         "func f() {\n"
@@ -585,6 +596,7 @@ int main(void) {
     RUN_TEST(test_handle_pointed_elsewhere_is_not_followed);
     RUN_TEST(test_element_pointer_and_a_lambda_that_grows_the_list);
     RUN_TEST(test_element_passed_to_a_var_parameter);
+    RUN_TEST(test_lent_nocopy_element_and_a_lambda_that_clears_the_list);
     RUN_TEST(test_element_of_a_field_list);
     RUN_TEST(test_element_near_misses);
     RUN_TEST(test_pointer_into_a_nullable_set_to_null);

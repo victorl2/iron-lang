@@ -1161,8 +1161,10 @@ static void start_call(Structural *c, Iron_Node *call) {
             const Iron_Param *p = params[i] && params[i]->kind == IRON_NODE_PARAM
                                       ? (const Iron_Param *)params[i] : NULL;
             const Iron_Type *pt = p ? p->resolved_type : NULL;
-            while (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
-            if (p && (p->is_var || (pt && pt->kind == IRON_TYPE_PTR))) place = a;
+            if (p && (p->is_var || iron_type_lent_part(pt) ||
+                      (a->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)a)->is_auto_address_target) ||
+                      (a->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)a)->is_auto_address_target)))
+                place = a;
         }
         if (place && element_list(place, &h.place, &h.elem)) {
             h.span = a->span;

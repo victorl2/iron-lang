@@ -1,0 +1,8 @@
+func read(p: *Int, var xs: [Int]) {
+    xs.push(2)
+    println("{p}")
+}
+func main() {
+    var xs = [1]
+    read(xs[0], xs)
+}

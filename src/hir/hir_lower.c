@@ -2066,7 +2066,7 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
     IronHIR_Module *mod = ctx->module;
     IronHIR_Expr **cargs = NULL;
     for (int i = 0; i < arg_count; i++) {
-        IronHIR_Expr *a = lower_expr_hir(ctx, ast_args[i]);
+        IronHIR_Expr *a = lower_call_arg_hir(ctx, ast_args[i]);
         arrput(cargs, a);
     }
     IronHIR_Expr *tref = iron_hir_expr_func_ref(mod, tname, ty, span);
@@ -3510,7 +3510,9 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
              * pass `&value` to a function expecting the value. */
             if (md->is_receiver_form && md->param_count > 0 && !is_stub) {
                 Iron_Param *recv = (Iron_Param *)md->params[0];
-                if (recv && recv->is_mut_receiver) {
+                if (recv && (recv->is_mut_receiver ||
+                    (iron_method_recv_count(md) && !md->is_init &&
+                     iron_type_lent_part(params[0].type)))) {
                     f->is_mut_receiver_method = true;
                 }
             }

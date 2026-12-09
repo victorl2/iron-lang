@@ -115,10 +115,10 @@ const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena) {
 }
 
 const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool direct,
-                                const Iron_Type *nocopy, const char *operation) {
+                                const Iron_Type *nocopy, const char *operation, const char *effect) {
     char msg[512];
-    snprintf(msg, sizeof(msg), "'%s' %s a nocopy %s; %s would copy it", source,
-             direct ? "is" : "holds", iron_type_to_string(nocopy, arena), operation);
+    snprintf(msg, sizeof(msg), "'%s' %s a nocopy %s; %s would %s it", source,
+             direct ? "is" : "holds", iron_type_to_string(nocopy, arena), operation, effect);
     const char *pretty = iron_generics_prettify(msg, arena);
     return pretty ? pretty : iron_arena_strdup(arena, msg, strlen(msg));
 }
@@ -127,7 +127,7 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
                         Iron_Span at, bool direct, const Iron_Type *nocopy,
                         const char *operation, const char *help) {
     const char *msg = iron_nocopy_message(arena, iron_ownership_expr(source, arena),
-                                          direct, nocopy, operation);
+                                          direct, nocopy, operation, "copy");
     if (direct && nocopy->object.decl && nocopy->object.decl->name &&
         strcmp(nocopy->object.decl->name, "IronTaskHandle") == 0)
         help = "use take() to transfer the task handle, then await the new owner once";
@@ -152,16 +152,23 @@ static bool place_is_inside_dynamic_list(Iron_Node *n) {
         if (is_dynamic_list(node_type(object))) return true;
         return place_is_inside_dynamic_list(object);
     }
-    if (n->kind == IRON_NODE_FIELD_ACCESS)
-        return place_is_inside_dynamic_list(((Iron_FieldAccess *)n)->object);
+    if (n->kind == IRON_NODE_FIELD_ACCESS) {
+        Iron_Node *base = ((Iron_FieldAccess *)n)->object;
+        const Iron_Type *t = node_type(base);
+        if (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC)) return false;
+        return place_is_inside_dynamic_list(base);
+    }
     return false;
 }
 
 static Iron_Node *addressed_list_place(Iron_Node *n) {
-    if (!n || n->kind != IRON_NODE_UNARY ||
-        ((Iron_UnaryExpr *)n)->op != (Iron_OpKind)IRON_TOK_AMP)
+    if (!n) return NULL;
+    Iron_Node *place = n;
+    if (n->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_AMP)
+        place = ((Iron_UnaryExpr *)n)->operand;
+    else if (!(n->kind == IRON_NODE_FIELD_ACCESS && ((Iron_FieldAccess *)n)->is_auto_address_target) &&
+             !(n->kind == IRON_NODE_INDEX && ((Iron_IndexExpr *)n)->is_auto_address_target))
         return NULL;
-    Iron_Node *place = ((Iron_UnaryExpr *)n)->operand;
     return place_is_inside_dynamic_list(place) ? place : NULL;
 }
 
@@ -176,6 +183,36 @@ static void report_reallocating_list_borrow(ListOwnCtx *c, Iron_Node *address,
                    iron_arena_strdup(c->arena, msg, strlen(msg)),
                    "growing a list can move its buffer and invalidate the pointer; "
                    "pass a copy of the list or copy the element into a binding first");
+}
+
+Iron_Param *iron_lent_parameter(Iron_Node *value) {
+    if (!iron_type_lent_part(node_type(value))) return NULL;
+    Iron_Node *root = value;
+    while (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX) {
+        root = root->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)root)->object
+                                                    : ((Iron_IndexExpr *)root)->object;
+        if (!iron_type_lent_part(node_type(root))) return NULL;
+    }
+    if (root->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Symbol *sym = ((Iron_Ident *)root)->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_PARAM || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_PARAM) return NULL;
+    Iron_Param *p = (Iron_Param *)sym->decl_node;
+    return !p->is_var && !p->is_mut_receiver && iron_type_lent_part(p->resolved_type) ? p : NULL;
+}
+
+bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,
+                          const char *operation, const char *effect) {
+    Iron_Param *p = iron_lent_parameter(value);
+    if (!p) return false;
+    const Iron_Type *t = node_type(value);
+    const Iron_Type *nc = iron_type_lent_part(t);
+    const char *msg = iron_nocopy_message(arena, iron_ownership_expr(value, arena), t == nc,
+                                          nc, operation, effect);
+    iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_COPY_OF_NOCOPY_TYPE,
+                           value->span, msg, NULL, p->span, "parameter lent by the caller", NULL,
+                           "read the parameter or lend it to another call; create a fresh value for a new owner");
+    return true;
 }
 
 /* A nocopy value (or one holding a nocopy field) that already has an
@@ -197,6 +234,7 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
         t = mc->resolved_type;
     }
     const Iron_Type *nc = iron_type_nocopy_part(t);
+    if (iron_report_lent_use(c->arena, c->diags, value, operation, "copy")) return;
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
         if (tc_covers && t == nc) return;
@@ -265,6 +303,7 @@ static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
 static void check_return(ListOwnCtx *c, Iron_Node *value) {
     /* a local moves out; a field or element is still owned (a nocopy
      * binding itself is the type checker's E0286) */
+    if (iron_report_lent_use(c->arena, c->diags, value, "return", "copy")) return;
     if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false, "return",
         "return a fresh value, or return an rc reference to share ownership");
     if (!is_list_place(value)) return;
@@ -432,6 +471,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_ValDecl *vd = (Iron_ValDecl *)n;
             if (declared_primitive(vd->declared_type)) break;
             if (vd->binding_count == 0) require_fresh_list(c, vd->init);
+            else if (iron_report_lent_use(c->arena, c->diags, vd->init, "destructuring", "copy")) break;
             /* `val (a, b) = t` with t a binding, parameter, field or element
              * holding a list: the bindings would own the list t owns (a
              * parameter's list was freed by the callee, #670). */
@@ -468,9 +508,15 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_RETURN:
             check_return(c, ((Iron_ReturnStmt *)n)->value);
             break;
+        case IRON_NODE_HEAP:
+            iron_report_lent_use(c->arena, c->diags, ((Iron_HeapExpr *)n)->inner, "storing it on the heap", "copy");
+            break;
         case IRON_NODE_RC:
-            require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "rc allocation",
-                                "construct the value inside the rc allocation, or share the existing rc reference");
+            /* a lent parameter is reported as such; any other second owner
+             * of a nocopy value is a refused copy */
+            if (!iron_report_lent_use(c->arena, c->diags, ((Iron_RcExpr *)n)->inner, "storing it in rc", "copy"))
+                require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "rc allocation",
+                                    "construct the value inside the rc allocation, or share the existing rc reference");
             break;
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)n;

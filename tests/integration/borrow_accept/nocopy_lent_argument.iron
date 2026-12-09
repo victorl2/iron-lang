@@ -1,0 +1,37 @@
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+object Envelope { val token: Token }
+interface Reader { readonly func read(t: Token) -> Int }
+object Meter impl Reader {
+    val offset: Int
+    readonly func read(t: Token) -> Int { return self.offset + t.read() }
+}
+func read(t: Token) -> Int { return t.read() }
+func same(t: Token, p: *Token) -> Bool { return &t == p }
+func invoke(f: func() -> Bool) -> Bool { return f() }
+func captured_same(t: Token, p: *Token) -> Bool {
+    return invoke(func() -> Bool { return same(t, p) })
+}
+func read_envelope(e: Envelope) -> Int { return read(e.token) }
+func apply[T](t: T, f: func(T) -> Int) -> Int { return f(t) }
+func bump(var t: Token) { t.n += 1 }
+func main() {
+    var t = Token(1)
+    println("same {same(t, &t)}")
+    println("borrowed capture {captured_same(t, &t)}")
+    val meter = Meter(10)
+    println("method {meter.read(t)}")
+    val r: Reader = meter
+    println("interface {r.read(t)}")
+    val reader: func(Token) -> Int = read
+    println("generic {apply(t, reader)}")
+    println("temporary {read(Token(9))}")
+    val e = Envelope(Token(3))
+    println("field {read_envelope(e)}")
+    bump(t)
+    println("end {t.n}")
+}

@@ -30,3 +30,5 @@ func main() {
     val grid = [[1]]
     val row = grid[0]
 }
+
+func keep_field(h: Holder) -> Token { return h.item }

@@ -1,0 +1,11 @@
+nocopy object Token { val n: Int }
+func use(t: Token, f: func()) -> Int {
+    f()
+    return t.n
+}
+
+//iron:borrow
+func main() {
+    var xs = [Token(1)]
+    println("{use(xs[0], func() { xs.clear() })}")
+}

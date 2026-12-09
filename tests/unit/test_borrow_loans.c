@@ -1004,6 +1004,16 @@ void test_list_of_values_with_drop_declared_before_their_target(void) {
     "    return p.hp\n"                                                      \
     "}\n"
 
+void test_callback_reads_lent_nocopy_storage(void) {
+    expect_b1(
+        "nocopy object Token { val n: Int }\n"
+        "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
+        "func sample(t: Token, cb: func()) -> Int { cb()\n    return t.n\n}\n"
+        "func f(a: Arena) -> Int {\n"
+        "    val t = heap(in: a) Token(6)\n    return sample(t, func() { a.reset() })\n}\n",
+        "`sample` uses `t` after it ran the closure it is given, which resets the arena `a`, which holds its storage");
+}
+
 void test_callback_reads_an_already_evaluated_scalar(void) {
     expect_verified(
         "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
@@ -1834,6 +1844,7 @@ int main(void) {
     RUN_TEST(test_address_of_a_copy_a_closure_captured);
     RUN_TEST(test_list_of_values_with_drop_declared_before_their_target);
     RUN_TEST(test_callback_reads_an_already_evaluated_scalar);
+    RUN_TEST(test_callback_reads_lent_nocopy_storage);
     RUN_TEST(test_negated_literal_skips_arena_callback);
     RUN_TEST(test_narrowed_variable_kept_by_a_callee);
     RUN_TEST(test_interface_variable_replaced_under_a_pointer_or_a_method);

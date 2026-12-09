@@ -1,0 +1,9 @@
+object Node { var n: Int
+    init(n: Int) { self.n = n }
+}
+object Branch { var child: Node
+    init(n: Node) { self.child = n }
+}
+func change(p: *var Node) { p.n = 3 }
+func main() { val b = Branch(Node(1))
+    change(b.child) }

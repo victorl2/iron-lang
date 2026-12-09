@@ -349,7 +349,8 @@ static void analyze_array_param_modes(IronLIR_Module *module,
                 /* var parameters use the mutable-reference ABI (T *): their
                  * signature slot is owned by the by-ref convention, never by
                  * pointer+length array mode. */
-                if (fn->param_is_var && fn->param_is_var[pi]) continue;
+                if ((fn->param_is_var && fn->param_is_var[pi]) ||
+                    (fn->param_is_lent && fn->param_is_lent[pi])) continue;
 
                 /* Skip if already resolved */
                 ArrayParamMode existing = iron_lir_get_array_param_mode(info, fn->name, pi, arena);
@@ -6717,7 +6718,7 @@ static void run_function_inlining(IronLIR_Module *module,
         /* The pointer-receiver ABI also depends on the callee's self
          * parameter identity. Substituting the caller's global slot for
          * self turns a field read into dot access on a C pointer. */
-        if (fn->is_mut_receiver_method) continue;
+        if (fn->is_mut_receiver_method || fn->param_is_lent) continue;
         /* PARM-02: skip var-param callees — their by-ref ABI (caller passes
          * &binding, callee derefs through the synthetic param id) relies on
          * emit-side special cases keyed to THIS function's param ids; the

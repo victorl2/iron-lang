@@ -564,7 +564,7 @@ static void report_nocopy_capture(CaptureCtx *ctx, const Iron_CaptureEntry *c,
     const char *operation = kind == NOCOPY_CAPTURE_SPAWN ? "capture by the spawn"
                           : kind == NOCOPY_CAPTURE_PARALLEL_FOR ? "capture by the parallel for"
                           : "capture by the closure";
-    const char *msg = iron_nocopy_message(ctx->arena, name, direct, nc, operation);
+    const char *msg = iron_nocopy_message(ctx->arena, name, direct, nc, operation, "copy");
 
     const char *un = ctx->lambda_use_name ? ctx->lambda_use_name : "?";
     if (kind == NOCOPY_CAPTURE_SPAWN) {
@@ -594,7 +594,10 @@ static void report_nocopy_capture(CaptureCtx *ctx, const Iron_CaptureEntry *c,
     }
 
     bool is_param = c->sym && c->sym->decl_node && c->sym->decl_node->kind == IRON_NODE_PARAM;
-    if (direct)
+    const Iron_Param *param = is_param ? (const Iron_Param *)c->sym->decl_node : NULL;
+    if (param && !param->is_var && !param->is_mut_receiver)
+        snprintf(rel, sizeof(rel), "`%s` is a parameter lent by the caller", name);
+    else if (direct)
         snprintf(rel, sizeof(rel), "`%s` is %s here; %s is nocopy, so it has a single owner",
                  name, is_param ? "a parameter" : "declared", tn);
     else

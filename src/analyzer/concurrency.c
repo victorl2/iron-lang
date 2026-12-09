@@ -874,7 +874,14 @@ static void walk_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) {
  * `jobs[0]` and `jobs[1]`, or `jobs[i]` once per iteration, is accepted,
  * and anything not provably distinct is treated as the same handle. */
 typedef struct {
-    const char **names;   /* stb_ds: places that may have been awaited */
+    const char *place;
+    Iron_Node  *site;
+    bool        elsewhere;
+    bool        certain;  /* consumed on every incoming path */
+} AwaitOrigin;
+
+typedef struct {
+    AwaitOrigin *origins;
     bool         dead;    /* the path has returned */
 } AwaitState;
 
@@ -883,7 +890,7 @@ typedef struct AwLoop {
     AwaitState breaks, continues;
 } AwLoop;
 
-typedef struct { Iron_Node *key; bool value; } AwaitReported;
+typedef struct { Iron_Node *key; AwaitOrigin value; } AwaitReported;
 
 /* Length of the root name of a place. */
 static size_t aw_root_len(const char *p) {
@@ -930,22 +937,20 @@ static bool aw_overlap(const char *a, const char *b) {
     }
 }
 
-static bool aw_has(const AwaitState *s, const char *n) {
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++)
-        if (aw_overlap(s->names[i], n)) return true;
-    return false;
+static void aw_merge_sites(AwaitOrigin *dst, AwaitOrigin src) {
+    dst->elsewhere |= src.elsewhere || dst->site != src.site;
 }
 
-static void aw_add(AwaitState *s, const char *n) {
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++)
-        if (strcmp(s->names[i], n) == 0) return;
-    arrput(s->names, n);
+static ptrdiff_t aw_find_place(const AwaitState *s, const char *place) {
+    for (ptrdiff_t i = 0; i < arrlen(s->origins); i++)
+        if (strcmp(s->origins[i].place, place) == 0) return i;
+    return -1;
 }
 
 /* Forget every place rooted at the binding `root`. */
 static void aw_remove(AwaitState *s, const char *root) {
-    for (ptrdiff_t i = arrlen(s->names) - 1; i >= 0; i--)
-        if (aw_root_is(s->names[i], root)) arrdelswap(s->names, i);
+    for (ptrdiff_t i = arrlen(s->origins) - 1; i >= 0; i--)
+        if (aw_root_is(s->origins[i].place, root)) arrdelswap(s->origins, i);
 }
 
 /* One declaration may bind several names. Keep both components, including
@@ -975,8 +980,8 @@ static void aw_index_changed(ConcurrencyCtx *ctx, AwaitState *s, const char *var
                              bool earlier) {
     if (!var) return;
     size_t var_len = strlen(var);
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++) {
-        const char *p = s->names[i];
+    for (ptrdiff_t i = 0; i < arrlen(s->origins); i++) {
+        const char *p = s->origins[i].place;
         if (!strchr(p, '[')) continue;
         size_t len = strlen(p);
         char *out = (char *)iron_arena_alloc(ctx->arena, len + 1, 1);
@@ -1001,13 +1006,13 @@ static void aw_index_changed(ConcurrencyCtx *ctx, AwaitState *s, const char *var
             }
         }
         out[o] = '\0';
-        if (changed) s->names[i] = out;
+        if (changed) s->origins[i].place = out;
     }
 }
 
 static AwaitState aw_copy(const AwaitState *s) {
     AwaitState c = { NULL, s->dead };
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++) arrput(c.names, s->names[i]);
+    for (ptrdiff_t i = 0; i < arrlen(s->origins); i++) arrput(c.origins, s->origins[i]);
     return c;
 }
 
@@ -1015,11 +1020,25 @@ static AwaitState aw_copy(const AwaitState *s) {
 static void aw_join(AwaitState *dst, const AwaitState *src) {
     if (src->dead) return;
     if (dst->dead) {
-        arrfree(dst->names);
+        arrfree(dst->origins);
         *dst = aw_copy(src);
         return;
     }
-    for (ptrdiff_t i = 0; i < arrlen(src->names); i++) aw_add(dst, src->names[i]);
+    for (ptrdiff_t i = 0; i < arrlen(dst->origins); i++) {
+        AwaitOrigin *old = &dst->origins[i];
+        ptrdiff_t j = aw_find_place(src, old->place);
+        old->certain &= j >= 0 && src->origins[j].certain;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(src->origins); i++) {
+        AwaitOrigin other = src->origins[i];
+        ptrdiff_t j = aw_find_place(dst, other.place);
+        if (j >= 0) {
+            aw_merge_sites(&dst->origins[j], other);
+        } else {
+            other.certain = false;
+            arrput(dst->origins, other);
+        }
+    }
 }
 
 static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
@@ -1140,21 +1159,37 @@ static void aw_consume(ConcurrencyCtx *ctx, Iron_Node *handle, Iron_Node *n,
         if (!seen) arrput(ctx->aw_call_roots, root);
     }
     if (!place) return;
-    if (aw_has(s, place) && hmgeti(*reported, n) < 0) {
-        hmput(*reported, n, true);
-        char msg[256];
-        snprintf(msg, sizeof(msg),
-                 "handle '%s' may already have been awaited or moved", h);
-        emit_err(ctx, IRON_ERR_AWAIT_TWICE, n->span, msg);
+    AwaitOrigin prior = {0};
+    for (ptrdiff_t i = 0; i < arrlen(s->origins); i++) {
+        AwaitOrigin old = s->origins[i];
+        if (!aw_overlap(old.place, place)) continue;
+        if (prior.site) aw_merge_sites(&prior, old);
+        else prior = old;
     }
-    aw_add(s, place);
+    if (prior.site) {
+        ptrdiff_t i = hmgeti(*reported, n);
+        if (i < 0) hmput(*reported, n, prior);
+        else aw_merge_sites(&(*reported)[i].value, prior);
+    }
+
+    AwaitOrigin now = { .place = place, .site = n, .certain = true };
+    ptrdiff_t i = aw_find_place(s, place);
+    if (i < 0) {
+        arrput(s->origins, now);
+    } else {
+        AwaitOrigin *old = &s->origins[i];
+        /* A refused use cannot be the first consumption of the same
+         * handle. Unknown indices can still denote different handles. */
+        if (!old->certain || strstr(place, "[?]")) aw_merge_sites(old, now);
+        old->certain = true;
+    }
 }
 
 /* The elements under the binding `root` may have been moved or replaced:
  * which index holds which handle is no longer known. */
 static void aw_root_disturbed(ConcurrencyCtx *ctx, AwaitState *s, const char *root) {
-    for (ptrdiff_t i = 0; i < arrlen(s->names); i++) {
-        const char *p = s->names[i];
+    for (ptrdiff_t i = 0; i < arrlen(s->origins); i++) {
+        const char *p = s->origins[i].place;
         if (!aw_root_is(p, root) || !strchr(p, '[')) continue;
         char *out = (char *)iron_arena_alloc(ctx->arena, strlen(p) + 1, 1);
         if (!out) continue;
@@ -1166,7 +1201,7 @@ static void aw_root_disturbed(ConcurrencyCtx *ctx, AwaitState *s, const char *ro
             else { memcpy(out + o, q, cl); o += cl; }
         }
         out[o] = '\0';
-        s->names[i] = out;
+        s->origins[i].place = out;
     }
 }
 
@@ -1466,19 +1501,19 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             AwaitState br = aw_copy(s);
             aw_block(ctx, is_->body, &br, reported);
             aw_join(&out, &br);
-            arrfree(br.names);
+            arrfree(br.origins);
             for (int i = 0; i < is_->elif_count; i++) {
                 AwaitState eb = aw_copy(s);
                 aw_expr(ctx, is_->elif_conds[i], &eb, reported);
                 aw_block(ctx, is_->elif_bodies[i], &eb, reported);
                 aw_join(&out, &eb);
-                arrfree(eb.names);
+                arrfree(eb.origins);
             }
             AwaitState el = aw_copy(s);
             if (is_->else_body) aw_block(ctx, is_->else_body, &el, reported);
             aw_join(&out, &el);
-            arrfree(el.names);
-            arrfree(s->names);
+            arrfree(el.origins);
+            arrfree(s->origins);
             *s = out;
             break;
         }
@@ -1495,13 +1530,13 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                 AwaitState cb = aw_copy(s);
                 aw_block(ctx, ((Iron_MatchCase *)cn)->body, &cb, reported);
                 aw_join(&out, &cb);
-                arrfree(cb.names);
+                arrfree(cb.origins);
             }
             AwaitState el = aw_copy(s);
             if (m->else_body) aw_block(ctx, m->else_body, &el, reported);
             aw_join(&out, &el);
-            arrfree(el.names);
-            arrfree(s->names);
+            arrfree(el.origins);
+            arrfree(s->origins);
             *s = out;
             break;
         }
@@ -1532,7 +1567,7 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             AwaitState it = aw_copy(s);
             aw_loop_body(ctx, n, body, &it, reported, false);
             aw_join(&it, &exits.continues);
-            arrfree(exits.continues.names);
+            arrfree(exits.continues.origins);
             exits.continues = (AwaitState){ NULL, true };
             AwaitState it2 = aw_copy(&it);
             if (!it.dead) {
@@ -1543,8 +1578,8 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             aw_join(s, &it2);
             aw_join(s, &exits.breaks);
             aw_join(s, &exits.continues);
-            arrfree(exits.breaks.names);
-            arrfree(exits.continues.names);
+            arrfree(exits.breaks.origins);
+            arrfree(exits.continues.origins);
             ctx->aw_loop = outer;
             if (jumps) ctx->aw_no_incr--;
             if (n->kind == IRON_NODE_FOR) {
@@ -1552,8 +1587,8 @@ static void aw_stmt(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
                 if (fs->var_name) aw_index_changed(ctx, s, aw_var_key(ctx, fs->var_name, n), false);
                 if (fs->var_name2) aw_index_changed(ctx, s, aw_var_key(ctx, fs->var_name2, n), false);
             }
-            arrfree(it.names);
-            arrfree(it2.names);
+            arrfree(it.origins);
+            arrfree(it2.origins);
             break;
         }
         case IRON_NODE_BREAK:
@@ -1646,7 +1681,23 @@ static void check_await_once(ConcurrencyCtx *ctx, Iron_Node *body) {
     ctx->aw_unstable = NULL;
     ctx->aw_shared = NULL;
     ctx->aw_call_roots = NULL;
-    arrfree(s.names);
+    arrfree(s.origins);
+    /* Another visit through a loop or a defer may supply another origin. */
+    for (ptrdiff_t i = 0; i < hmlen(reported); i++) {
+        Iron_Node *use = reported[i].key;
+        Iron_Node *handle = use->kind == IRON_NODE_AWAIT ? ((Iron_AwaitExpr *)use)->handle
+                                                         : ((Iron_MethodCallExpr *)use)->object;
+        AwaitOrigin prior = reported[i].value;
+        char msg[256], related[96];
+        snprintf(msg, sizeof(msg), "handle '%s' may already have been awaited or moved",
+                 expr_ident_name(handle));
+        snprintf(related, sizeof(related), "%s here%s",
+                 prior.site->kind == IRON_NODE_AWAIT ? "awaited" : "moved by take()",
+                 prior.elsewhere ? " or elsewhere" : "");
+        iron_diag_emit_labeled(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_AWAIT_TWICE,
+                               use->span, msg, NULL, prior.site->span, related, NULL,
+                               "await a handle once; after take(), use the handle it was moved to");
+    }
     hmfree(reported);
 }
 

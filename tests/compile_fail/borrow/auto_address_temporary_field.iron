@@ -1,0 +1,4 @@
+object Node { val n: Int }
+object Branch { val child: Node }
+func read(p: *Node) -> Int { return p.n }
+func main() { println("{read(Branch(Node(1)).child)}") }

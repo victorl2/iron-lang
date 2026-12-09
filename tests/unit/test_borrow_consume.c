@@ -170,6 +170,13 @@ void test_second_await_stays_e0325(void) {
         "    return a + await other\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(2, count_code(IRON_ERR_AWAIT_TWICE));
+    for (int i = 0; i < diags.count; i++) {
+        Iron_Diagnostic *d = &diags.items[i];
+        if (d->code != IRON_ERR_AWAIT_TWICE) continue;
+        TEST_ASSERT_EQUAL_UINT(d->span.line - 1, d->related_span.line);
+        TEST_ASSERT_EQUAL_STRING(d->span.line == 4 ? "awaited here" : "moved by take() here",
+                                 d->related_label);
+    }
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_CONSUMED));
     TEST_ASSERT_EQUAL_INT(0, find(res, "twice")->violations);
     TEST_ASSERT_EQUAL_INT(0, find(res, "moved")->violations);
@@ -267,6 +274,21 @@ void test_await_index_passed_by_value_or_writeback(void) {
     for (int i = 0; i < diags.count; i++)
         if (diags.items[i].code == IRON_ERR_AWAIT_TWICE)
             TEST_ASSERT_EQUAL_UINT(16, diags.items[i].span.line);
+}
+
+void test_await_origin_across_loop_visits(void) {
+    analyze("func f(early: Bool) {\n"
+            "    val h = spawn(\"job\") { return 1 }\n"
+            "    if early { val moved = h.take() }\n"
+            "    for i in range(2) { val value = await h }\n}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_AWAIT_TWICE));
+    for (int i = 0; i < diags.count; i++) {
+        const Iron_Diagnostic *d = &diags.items[i];
+        if (d->code == IRON_ERR_AWAIT_TWICE) {
+            TEST_ASSERT_EQUAL_UINT(3, d->related_span.line);
+            TEST_ASSERT_EQUAL_STRING("moved by take() here or elsewhere", d->related_label);
+        }
+    }
 }
 
 /* ── What does not consume ───────────────────────────────────────────────── */
@@ -688,6 +710,7 @@ int main(void) {
     RUN_TEST(test_await_index_outlives_a_shadow);
     RUN_TEST(test_deferred_await_reads_the_index_on_each_exit);
     RUN_TEST(test_await_index_passed_by_value_or_writeback);
+    RUN_TEST(test_await_origin_across_loop_visits);
     RUN_TEST(test_list_take_and_leak_do_not_consume);
     RUN_TEST(test_free_after_the_task_was_awaited);
     RUN_TEST(test_free_while_the_task_may_run);
