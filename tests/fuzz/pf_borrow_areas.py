@@ -34,6 +34,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            pf_stmt's scalar statements around a `lang` scenario.
   views    `view()`, `slice()`, `view_mut()` of a local or global list
            changed while the view is live, and views passed to calls.
+  comptime `comptime for` over fields and `comptime if` in an interface
+           default that clears pointer fields, generic helpers, values
+           computed at compile time.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1205,6 +1208,107 @@ def area_views(g):
     return b
 
 
+# ------------------------------------------------------------------ comptime
+
+ABSORB = '''interface Absorb {
+    func absorb(p: *Cell) {
+        comptime for f in fields(Self) {
+            comptime if f.is_nullable {
+                self.(f) = p
+            }
+        }
+    }
+    readonly func total() -> Int {
+        var n = 0
+        comptime for f in fields(Self) {
+            comptime if f.is_nullable {
+                val q = self.(f)
+                if q != null {
+                    n += q.v
+                }
+            }
+        }
+        return n
+    }
+}'''
+
+CLEAR_PTRS = '''func clear_ptrs[T](var x: T) {
+    comptime for f in fields(T) {
+        comptime if f.is_nullable {
+            x.(f) = null
+        }
+    }
+}'''
+
+
+def area_comptime(g):
+    """Code the compiler writes: an interface default that stores a pointer
+    in every nullable field of the object (`comptime for f in fields(Self)`,
+    `comptime if f.is_nullable`, `self.(f) = p`) and one that reads them
+    back, a generic function that clears them (`fields(T)`), and loop
+    bounds from `comptime` calls. The pointer is to a block local, heap or
+    an arena value, read before or after it ended."""
+    g.family = 'comptime'
+    nf = g.rng.randint(1, 3)
+    fields = []
+    for i in range(nf + g.rng.randint(0, 2)):
+        fields.append((f'f{i}', '?*Cell' if i < nf else 'Int'))
+    g.rng.shuffle(fields)
+    top(g, ABSORB)
+    top(g, CLEAR_PTRS)
+    params = ', '.join(f'{n}: {t}' for n, t in fields)
+    assigns = '\n'.join(f'        self.{n} = {n}' for n, t in fields)
+    flds = '\n'.join(f'    var {n}: {t}' for n, t in fields)
+    top(g, f'object Rec impl Absorb {{\n{flds}\n    init({params}) {{\n{assigns}\n    }}\n}}')
+    top(g, 'func steps(n: Int) -> Int {\n    var k = 0\n    for i in range(n) {\n        k += i\n'
+           '    }\n    return k\n}')
+    top(g, f'val NSTEP = comptime steps({g.pick(1, 2, 3)})')
+    args = ', '.join('null' if t == '?*Cell' else str(g.rng.randrange(9)) for n, t in fields)
+    b = Body()
+    b.line(f'var r = Rec({args})')
+    storage = g.pick('block', 'heap', 'arena')
+    late = g.chance(0.6)
+    repair = None
+    g.tag(storage)
+    if storage == 'block':
+        turns = g.chance(0.4)
+        b.open('for i in range(NSTEP + 1)' if turns else '')
+        if turns:
+            # each turn's absorb() puts a live pointer back: the store adds
+            g.tag('turns')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        b.close()
+    elif storage == 'heap':
+        b.line(f'val c = heap Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        g.guarded(b, 'free c', closure=False)
+    else:
+        b.line('val a = Arena(4096)')
+        b.line(f'val c = heap(in: a) Cell({g.rng.randrange(1, 99)})')
+        b.line('r.absorb(c)')
+        if not late:
+            b.line('println("{r.total()}")')
+        g.guarded(b, 'a.reset()')
+    if late and g.chance(0.25):
+        repair = g.pick('call', 'direct')
+        if repair == 'call':
+            b.line('clear_ptrs(r)')
+        else:
+            for n, t in fields:
+                if t == '?*Cell':
+                    b.line(f'r.{n} = null')
+        g.tag('repair_' + repair)
+    if late:
+        use(g, b, 'r.total()', g.pick('here', 'here', 'defer', 'cond'))
+    g.safe = not late or repair is not None
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -1259,10 +1363,10 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes, 'views': area_views}
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes, 'views': area_views, 'comptime': area_comptime}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2}
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 
