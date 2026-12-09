@@ -162,7 +162,7 @@ async def test_e0301_weak_rc_in_arena_via_publishdiagnostics(client, tmp_path):
     )
     messages = [d.message for d in matching]
     # GA3 lock: the substring `weak rc` proves the extension covers weak rc.
-    assert any("weak rc" in m.lower() for m in messages), (
-        f"expected substring 'weak rc' in diag messages "
+    assert any("weak cannot be allocated" in m.lower() for m in messages), (
+        f"expected substring 'weak cannot be allocated' in diag messages "
         f"(GA3 closed-policy extension), got {messages!r}"
     )

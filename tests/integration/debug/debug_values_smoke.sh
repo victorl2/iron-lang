@@ -31,8 +31,8 @@ expect() {
 
 common=('maybe = 7' 'nothing = null' 'rect = Rect(2, 3)' 'empty = Empty'
         'ok = Ok(5)' 'err = Err("negative")'
-        'rc Point {x = 3, y = 4} (strong=2, weak=0)'
-        'rc Node {name = "root", parent = null} (strong=1, weak=1)'
+        'shared Point {x = 3, y = 4} (strong=2, weak=0)'
+        'shared Node {name = "root", parent = null} (strong=1, weak=1)'
         'func __lambda_0 at values.iron:'
         'k = 10')
 
@@ -43,7 +43,7 @@ if command -v gdb >/dev/null 2>&1; then
         echo "gdb cannot run the program here: skipped"
     else
         expect gdb "$out" "${common[@]}" 'color = Green' \
-            'rc ["a", "b"] (strong=2, weak=0)'
+            'shared ["a", "b"] (strong=2, weak=0)'
         echo "gdb: values"
     fi
 else
@@ -57,7 +57,7 @@ if command -v lldb >/dev/null 2>&1 && lldb --version >/dev/null 2>&1; then
         echo "lldb cannot run the program here: skipped"
     else
         expect lldb "$out" "${common[@]}" 'color = Green' \
-            'letters = 0x' 'rc ["a", "b"] (strong=2, weak=0)'
+            'letters = 0x' 'shared ["a", "b"] (strong=2, weak=0)'
         echo "lldb: values"
     fi
 else

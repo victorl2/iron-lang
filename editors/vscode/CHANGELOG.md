@@ -1,5 +1,9 @@
 # Iron LSP — VSCode extension changelog
 
+## Unreleased
+
+- Highlight `shared` and expand it into a shared constructor call.
+
 All notable changes to the `iron-lsp` VSCode extension are documented
 in this file.
 

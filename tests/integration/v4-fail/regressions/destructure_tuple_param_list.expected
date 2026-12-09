@@ -1,1 +1,1 @@
-pass the list separately using copy(), take() on a mutable list, or rc to share it
+pass the list separately using copy(), take() on a mutable list, or a shared handle

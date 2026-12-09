@@ -14,6 +14,11 @@ prefix = "defer"
 body = ["defer free ${1:binding}$0"]
 description = "Iron v4: schedule heap/rc free at scope exit (Phase 21 idiom)"
 
+[shared_ctor]
+prefix = "shared"
+body = ["shared ${1:TypeName}(${2:args})$0"]
+description = "Create a shared handle"
+
 [heap_ctor]
 prefix = "heap"
 body = ["heap ${1:TypeName}(${2:args})$0"]

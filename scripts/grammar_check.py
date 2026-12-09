@@ -37,7 +37,7 @@ KEYWORDS = {
     "if", "impl", "import", "in", "init", "interface", "is", "leak",
     "match", "mut", "nocopy", "not", "null", "object", "or", "parallel",
     "patch", "pool", "private", "pub", "pure", "rc", "readonly", "return",
-    "self", "spawn", "super", "true", "unchecked", "val", "var", "weak",
+    "self", "shared", "spawn", "super", "true", "unchecked", "val", "var", "weak",
     "while",
 }
 

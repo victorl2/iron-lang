@@ -298,8 +298,8 @@ static void describe_part(Ctx *c, const Part *p, char *buf, size_t n) {
     const char *type = iron_type_to_string(p->type, c->arena);
     const char *what = p->kind == PART_POINTER ? "a checked pointer"
                      : p->kind == PART_VIEW    ? "a view"
-                     : p->kind == PART_RC      ? "an `rc` handle to a value both can write"
-                                               : "a `weak rc` handle to a value both can write";
+                     : p->kind == PART_RC      ? "a `shared` handle to a value both can write"
+                                               : "a `weak` handle to a value both can write";
     snprintf(buf, n, "%s is %s (`%s`)", where, what, type ? type : "?");
 }
 
@@ -308,14 +308,14 @@ static const char *part_hint(const Part *p) {
         case PART_RC:
         case PART_WEAK:
             return "nothing orders the writes of the two threads: share it as "
-                   "`Mutex(rc ...)`, or give the task a copy";
+                   "`Mutex(shared ...)`, or give the task a copy";
         case PART_VIEW:
             return "a view borrows elements another thread owns: give the task a copy of them";
         case PART_POINTER:
         case PART_NONE:
         default:
             return "the pointer refers to storage another thread owns: give the task a copy "
-                   "of the value, or share it as `rc` inside a `Mutex`";
+                   "of the value, or share it as `shared` inside a `Mutex`";
     }
 }
 

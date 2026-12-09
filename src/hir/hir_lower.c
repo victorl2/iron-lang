@@ -2629,13 +2629,13 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         if (mc->method && mc->object) {
             Iron_Type *recv_t = ((Iron_ExprNode *)mc->object)->resolved_type;
             if (recv_t && recv_t->kind == IRON_TYPE_RC &&
-                strcmp(mc->method, "downgrade") == 0) {
+                (strcmp(mc->method, "downgrade") == 0 || strcmp(mc->method, "weak") == 0)) {
                 IronHIR_Expr *strong = lower_expr_hir(ctx, mc->object);
                 return iron_hir_expr_weak_rc_downgrade(
                     mod, strong, mc->resolved_type, span);
             }
             if (recv_t && recv_t->kind == IRON_TYPE_WEAK_RC &&
-                strcmp(mc->method, "upgrade") == 0) {
+                (strcmp(mc->method, "upgrade") == 0 || strcmp(mc->method, "shared") == 0)) {
                 IronHIR_Expr *weak = lower_expr_hir(ctx, mc->object);
                 return iron_hir_expr_weak_rc_upgrade(
                     mod, weak, mc->resolved_type, span);

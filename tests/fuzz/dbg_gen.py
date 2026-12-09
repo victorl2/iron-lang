@@ -337,7 +337,7 @@ class VRc(V):
         self.t, self.box = t, box
 
     def disp(self):
-        return "rc %s (strong=%d, weak=%d)" % (self.box.obj.disp(), self.box.strong, self.box.weak)
+        return "shared %s (strong=%d, weak=%d)" % (self.box.obj.disp(), self.box.strong, self.box.weak)
 
     def kids(self):
         return self.box.obj.kids()

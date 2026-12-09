@@ -41,7 +41,7 @@ async def test_nocopy_capture_full_message(client, tmp_path):
     assert "'h' is a nocopy Res; capture by the closure would copy it" in m, m
     assert "captured here by a closure that is stored in `reader`" in m, m
     assert "note: a nocopy value can only be borrowed" in m, m
-    assert "val h = rc Res(1)" in m, m
+    assert "val h = shared Res(1)" in m, m
     # the primary range is the capture (line 6, `h` in `return h.id`)
     assert d.range.start.line == 5, d.range
     rel = d.related_information or []

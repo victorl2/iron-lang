@@ -1,5 +1,5 @@
 ```iron
-val weak_ref: weak rc Point
+val weak_ref: weak Point
 ```
 
-policy: weak rc
+policy: weak

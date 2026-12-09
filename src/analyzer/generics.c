@@ -164,7 +164,7 @@ const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
         if (!txt || strchr(txt, '<')) { arrfree(texts); iron_strbuf_free(&sb); return NULL; }
         arrput(texts, txt);
         iron_strbuf_appendf(&sb, "__");
-        mangle_append(&sb, txt);
+        mangle_append(&sb, iron_type_for_mangling(t, arena));
     }
     const char *mangled = iron_arena_strdup(arena, iron_strbuf_get(&sb), sb.len);
     iron_strbuf_free(&sb);

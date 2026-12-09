@@ -528,7 +528,7 @@ static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
         } else {
             iron_diag_emit(diags, arena, IRON_DIAG_ERROR,
                            IRON_ERR_HIR_STRUCTURAL, expr->span,
-                           "rc expression has NULL inner value",
+                           "shared expression has NULL inner value",
                            "provide an inner expression");
         }
         break;
@@ -559,7 +559,7 @@ static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
             iron_diag_emit(diags, arena, IRON_DIAG_ERROR,
                            IRON_ERR_HIR_STRUCTURAL, expr->span,
                            "weak_rc_downgrade has NULL receiver",
-                           "provide a strong rc receiver");
+                           "provide a shared receiver");
         }
         break;
 
@@ -570,7 +570,7 @@ static void verify_expr(const IronHIR_Expr *expr, const IronHIR_Module *mod,
             iron_diag_emit(diags, arena, IRON_DIAG_ERROR,
                            IRON_ERR_HIR_STRUCTURAL, expr->span,
                            "weak_rc_upgrade has NULL receiver",
-                           "provide a weak rc receiver");
+                           "provide a weak receiver");
         }
         break;
 

@@ -163,6 +163,7 @@ static void test_keyword_rc(void) {
     /* VISIBLE: line 3 col 14 (just after `= ` on the rc line). */
     /* HIDDEN:  line 4 col 5  (statement-head). */
     run_keyword_pair("rc", src, 3, 14, 4, 5);
+    run_keyword_pair("shared", src, 3, 14, 4, 5);
 }
 
 /* `weak` — visible at type-position (after `:`); hidden at /-precedes

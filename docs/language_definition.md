@@ -5971,11 +5971,12 @@ expr           ::= unary { binary_op unary | 'is' IDENT }
 binary_op      ::= 'or' | 'and' | '|' | '^' | '&' | '==' | '!=' | '<' | '>' | '<=' | '>='
                  | '<<' | '>>' | '+' | '-' | '*' | '/' | '%'
 unary          ::= '-' unary | 'not' unary | '~' unary | '&' unary
-                 | 'heap' [ heap_opts ] unary | 'rc' unary | 'weak' 'rc' ( 'null' | unary )
+                 | 'heap' [ heap_opts ] unary | shared_kw unary | weak_kw ( 'null' | unary )
                  | 'comptime' unary | 'await' unary | postfix
 heap_opts      ::= '(' heap_opt { ',' heap_opt } ')'
 heap_opt       ::= 'in' ':' expr | 'allow_drop_skip' ':' ( 'true' | 'false' )
 postfix        ::= primary { '.' NAME [ type_args ] [ call_args ]
+                           | '.' ( 'weak' | 'shared' ) call_args
                            | '.' '(' IDENT ')'
                            | '[' expr [ '..' [ expr ] ] ']'
                            | '[' elem { ',' elem } ']'
@@ -5991,19 +5992,21 @@ primary        ::= INT | FLOAT | STRING | 'true' | 'false' | 'null' | IDENT | 's
                  | lambda
 lambda         ::= 'func' param_list [ '->' type ] block
 
-type           ::= 'weak' 'rc' type
-                 | 'rc' type
+type           ::= weak_kw type
+                 | shared_kw type
                  | [ '?' ] ptr_type
                  | tuple_type
                  | list_type
                  | func_type
                  | reflected_type
                  | named_type
+shared_kw      ::= 'shared' | 'rc'
+weak_kw        ::= 'weak' [ 'rc' ]
 reflected_type ::= IDENT '.' 'type'
 ptr_type       ::= '*' [ 'var' ] [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
-elem_type      ::= func_type | 'rc' type | 'weak' 'rc' type | list_type | ptr_type | tuple_type | named_type
+elem_type      ::= func_type | shared_kw type | weak_kw type | list_type | ptr_type | tuple_type | named_type
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]

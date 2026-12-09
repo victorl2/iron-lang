@@ -273,7 +273,7 @@ def main():
                 check(bool(target) and target.endswith("/src/model.iron"),
                       "definition of the type in `%s`: %s" % (needle, target))
             h = c.request("textDocument/hover", c.at("src/main.iron", "add_item", 2))
-            check(bool(h) and "add_item(cart: rc Cart, it: Item) -> Int" in h["contents"]["value"],
+            check(bool(h) and "add_item(cart: shared Cart, it: Item) -> Int" in h["contents"]["value"],
                   "hover prints an rc parameter: %s" % (h and h["contents"]["value"]))
             h = c.request("textDocument/hover", c.at("src/pricing.iron", "peek", 2))
             check(bool(h) and "peek(cart: *Cart) -> Int" in h["contents"]["value"],

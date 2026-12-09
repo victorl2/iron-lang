@@ -104,6 +104,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
 
     /* ── iron fmt ───────────────────────────────────────────────────────── */
     { "fmt", "--check", NULL, "off", "Check formatting without rewriting; exit 1 if the file would change" },
+    { "fmt", "--migrate-shared", NULL, "off", "Rewrite handle syntax and rename identifiers called shared in files or directories (default .)" },
     { "fmt", "--migrate-comments", NULL, "off", "Rewrite `--` and `///` comments and `@fusible` to `//` in the given files or directories (default .)" },
 
     /* ── iron init ──────────────────────────────────────────────────────── */

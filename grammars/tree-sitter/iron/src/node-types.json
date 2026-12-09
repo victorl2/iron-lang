@@ -2043,6 +2043,14 @@
           {
             "type": "identifier",
             "named": true
+          },
+          {
+            "type": "shared",
+            "named": false
+          },
+          {
+            "type": "weak",
+            "named": false
           }
         ]
       }
@@ -3408,6 +3416,10 @@
   {
     "type": "self_expression",
     "named": true
+  },
+  {
+    "type": "shared",
+    "named": false
   },
   {
     "type": "soa",

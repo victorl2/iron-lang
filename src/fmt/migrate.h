@@ -40,6 +40,17 @@ typedef struct {
     int         hints;     /* `@fusible` annotations rewritten */
 } IronMigrateResult;
 
+/* A directory migration first collects declarations visible in other files.
+ * In particular, shared[1] in a caller can index an imported global. */
+typedef struct {
+    bool binding, function, method;
+} IronSharedNames;
+void iron_collect_shared_names(const char *source, const char *filename, Iron_Arena *arena,
+                               IronSharedNames *names);
+/* A NULL names pointer requests canonical formatting of valid modern code. */
+IronMigrateResult iron_migrate_shared(const char *source, size_t len, const char *filename,
+                                      Iron_Arena *arena, const IronSharedNames *names);
+
 IronMigrateResult iron_migrate_comments(const char *source, size_t len,
                                         const char *filename, Iron_Arena *arena);
 

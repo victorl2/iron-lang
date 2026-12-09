@@ -5,8 +5,8 @@ Code launch configurations in the guide do it).
 
     enum            Ok(5), Rect(2, 3), Empty; children: the payload
     interface       the implementing type and its value
-    rc T, weak rc   rc Point {x = 3, y = 4} (strong=2, weak=0)
-    rc [T]          rc size=2 (strong=1, weak=0); children: the elements
+    shared T, weak T   shared Point {x = 3, y = 4} (strong=2, weak=0)
+    shared [T]      shared size=2 (strong=1, weak=0); children: the elements
     closure         func __lambda_0 at main.iron:9; children: the captures
     String          "hello"
     [T]             size=3 { [0] = 1, [1] = 2, [2] = 3 }
@@ -593,7 +593,7 @@ def rc_summary(valobj, _dict):
         return _text(obj) if obj.IsValid() else ""
     strong, weak = counts
     if strong == 0:
-        return "dropped (a weak rc whose object was freed)"
+        return "dropped (a weak handle whose object was freed)"
     obj = v.Dereference()
     items = obj.GetChildMemberWithName("items")
     if _rc_depth[0] > 2:
@@ -611,7 +611,7 @@ def rc_summary(valobj, _dict):
         finally:
             _rc_depth[0] -= 1
     # weak counts one extra reference shared by the strong ones.
-    return "rc %s (strong=%d, weak=%d)" % (body, strong, weak - 1)
+    return "shared %s (strong=%d, weak=%d)" % (body, strong, weak - 1)
 
 
 def _closure_function(v):

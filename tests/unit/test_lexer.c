@@ -301,6 +301,7 @@ void test_all_keywords(void) {
         { "parallel",   IRON_TOK_PARALLEL   },
         { "pool",       IRON_TOK_POOL       },
         { "private",    IRON_TOK_PRIVATE    },
+        { "shared",     IRON_TOK_SHARED     },
         { "rc",         IRON_TOK_RC         },
         { "return",     IRON_TOK_RETURN     },
         { "self",       IRON_TOK_SELF       },
@@ -315,7 +316,7 @@ void test_all_keywords(void) {
         { "while",      IRON_TOK_WHILE      },
     };
     int count = (int)(sizeof(cases) / sizeof(cases[0]));
-    TEST_ASSERT_EQUAL_INT(43, count);
+    TEST_ASSERT_EQUAL_INT(44, count);
 
     for (int i = 0; i < count; i++) {
         Iron_Arena   a = iron_arena_create(4096);

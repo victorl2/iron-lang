@@ -194,8 +194,8 @@ void test_rc_object_used_by_both_threads(void) {
         "    return await t\n"
         "}\n",
         IRON_ERR_BORROW_NOT_SENDABLE,
-        "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a value "
-        "both can write (`rc P`)");
+        "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a value "
+        "both can write (`shared P`)");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_DIAG_ERROR, IRON_ERR_BORROW_NOT_SENDABLE) +
                                  (f->enforcement.mode == IRON_BORROW_OFF ? 1 : 0));
 }
@@ -222,8 +222,8 @@ void test_rc_object_used_after_a_task_that_is_not_awaited(void) {
               "    return c.hp\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_rc_object_nobody_can_write_is_shared(void) {
@@ -558,8 +558,8 @@ void test_rc_object_used_through_another_binding(void) {
         "    return await t\n"
         "}\n",
         IRON_ERR_BORROW_NOT_SENDABLE,
-        "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a value "
-        "both can write (`rc P`)");
+        "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a value "
+        "both can write (`shared P`)");
     TEST_ASSERT_EQUAL_INT(1, f->violations);
 }
 
@@ -577,8 +577,8 @@ void test_rc_object_captured_through_the_second_binding(void) {
               "    return seen\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `e`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `e`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_a_binding_given_another_handle_is_not_the_same_one(void) {
@@ -603,8 +603,8 @@ void test_rc_parameter_and_reassigned_task_alias(void) {
               "    return n + await t\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
     expect_b7("func make(n: Int) -> rc P { return rc P(n) }\n"
               "func f() -> Int {\n"
               "    val c = make(2)\n"
@@ -616,8 +616,8 @@ void test_rc_parameter_and_reassigned_task_alias(void) {
               "    return n + d.hp\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_the_other_binding_used_after_the_await(void) {

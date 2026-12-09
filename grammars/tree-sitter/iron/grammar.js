@@ -52,7 +52,7 @@
 //   13 UNARY           - ! ~ not  (right-associative, prefix)
 //   14 CALL            . [] ()    (left-associative, suffix/member/call)
 //
-// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
+// Drift-guard (preserved from Plan 06-01): 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands
 // to the kw_table keywords at configure time; the _keyword rule below
 // still carries it so test_grammar_keyword_drift_tree_sitter remains
 // meaningful.
@@ -127,11 +127,11 @@ module.exports = grammar({
     ),
 
     // Keywords generated from src/lexer/lexer.c kw_table at configure time.
-    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
+    // 'and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while' expands to 'and', 'await', ..., 'while'.
     // Present so test_grammar_keyword_drift_tree_sitter has a substitution
     // target even though the full grammar inlines keyword literals in
     // concrete rules.
-    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
+    _keyword: $ => choice('and', 'await', 'break', 'comptime', 'continue', 'copy', 'defer', 'drop', 'elif', 'else', 'enum', 'extends', 'extern', 'false', 'for', 'free', 'func', 'heap', 'if', 'impl', 'import', 'in', 'init', 'interface', 'is', 'leak', 'match', 'mut', 'nocopy', 'not', 'null', 'object', 'or', 'parallel', 'patch', 'pool', 'private', 'pub', 'pure', 'rc', 'readonly', 'return', 'self', 'shared', 'spawn', 'static', 'super', 'true', 'unchecked', 'val', 'var', 'weak', 'while'),
 
     // ── Declarations ───────────────────────────────────────────────────
 
@@ -631,7 +631,7 @@ module.exports = grammar({
     member_expression: $ => prec.left(14, seq(
       field('object', $._expression),
       '.',
-      field('property', $.identifier),
+      field('property', choice($.identifier, 'weak', 'shared')),
     )),
 
     reflected_member_expression: $ => prec.left(14, seq(
@@ -729,12 +729,12 @@ module.exports = grammar({
       seq(field('key', 'allow_drop_skip'), ':',
           field('value', $.boolean_literal)),
     ),
-    rc_expression:       $ => prec.right(13, seq('rc',       $._expression)),
+    rc_expression:       $ => prec.right(13, seq(choice('shared', 'rc'),       $._expression)),
     // Phase 35 GRM-06 (Plan 35-01): weak_rc_expression covers both the
     // null form (`weak rc null`) and the bound form (`weak rc Foo(...)`);
     // `weak` is a keyword (lexer.c:76 IRON_TOK_WEAK).
-    weak_rc_expression:  $ => prec.right(13, seq(
-      'weak', 'rc', $._expression,
+    weak_rc_expression:  $ => prec.right(14, seq(
+      'weak', optional('rc'), $._expression,
     )),
     // NOTE: `leak` lives ONLY at statement position (see leak_statement in
     // _statement choice). Parser.c:3018 IRON_TOK_LEAK is reached exclusively
@@ -893,8 +893,8 @@ module.exports = grammar({
     // (`var observer: weak rc Foo = weak rc null`); without these rules the
     // type annotation would surface as an ERROR node. `rc T` and `weak rc T`
     // are surface aliases for ownership-flavored references to T.
-    rc_type:      $ => prec.right(seq('rc',   $._type)),
-    weak_rc_type: $ => prec.right(seq('weak', 'rc', $._type)),
+    rc_type:      $ => prec.right(seq(choice('shared', 'rc'),   $._type)),
+    weak_rc_type: $ => prec.right(1, seq('weak', optional('rc'), $._type)),
 
     // Phase 35 GRM-06 (Plan 35-01): nocopy_modifier — a one-token marker
     // that may prefix an object_declaration or patch_declaration (`nocopy

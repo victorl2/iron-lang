@@ -505,7 +505,7 @@ pub func kept() -> Int {
 IRON
 iron build > build.log 2>&1 || { cat build.log; fail "keeper library build"; }
 KEEPER=target/keeper.iron-stub
-STATED='//iron:summary restructures-shared(rc Wrap), globals(r: registry), globals(w: registry)'
+STATED='//iron:summary restructures-shared(shared Wrap), globals(r: registry), globals(w: registry)'
 grep -qxF "    ${STATED}" "${KEEPER}" || { cat "${KEEPER}"; fail "keeper: the stub does not state what \`Leaky.init\` keeps"; }
 cd "${WORK}"
 keeper_app() {   # $1: the type that holds the handle
@@ -523,7 +523,7 @@ func main() {
 }
 IRON
 }
-released='error[E0376]: `v` is used after the `rc` object it points into was released: `h.r` held the only handle to it'
+released='error[E0376]: `v` is used after the `shared` object it points into was released: `h.r` held the only handle to it'
 # No second handle: the object is gone when the field is assigned.
 keeper_app Sole
 pack keeper/target/keeper.iron-stub keeper_app.iron
@@ -534,7 +534,7 @@ keeper_app Leaky
 pack keeper/target/keeper.iron-stub keeper_app.iron
 out="$(check)" || { echo "${out}"; fail "keeper: an object a library global may hold is reported"; }
 # The same, kept behind a guard.
-sed "s|${STATED}|//iron:summary restructures-shared(rc Wrap), globals(guarded)|" keeper/target/keeper.iron-stub > guarded.stub
+sed "s|${STATED}|//iron:summary restructures-shared(shared Wrap), globals(guarded)|" keeper/target/keeper.iron-stub > guarded.stub
 grep -q 'globals(guarded)' guarded.stub || fail "keeper: the stub was not rewritten"
 pack guarded.stub keeper_app.iron
 out="$(check)" || { echo "${out}"; fail "keeper: \`globals(guarded)\` in a stub is not read"; }

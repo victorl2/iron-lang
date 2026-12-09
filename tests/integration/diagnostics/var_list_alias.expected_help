@@ -8,4 +8,4 @@ Give one parameter its own copy: both(ys, ys.copy())
 Give it its own copy: tally(m, m.copy()), or pass two different maps
 'xs' is passed twice to mix(): as the var parameter 'xs' (argument 1) and as 'ys' (argument 3)
 Pass xs.copy() as 'ys' instead, or pass two different lists
-To transfer ownership, take() into a separate binding before the call. For shared ownership, change the callee to accept one rc owner
+To transfer ownership, take() into a separate binding before the call. For shared ownership, change the callee to accept one shared owner

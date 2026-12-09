@@ -70,6 +70,7 @@ static const KeywordEntry kw_table[] = {
     { "readonly",   IRON_TOK_READONLY   },  /* Phase 84 MUTTIER-02 */
     { "return",     IRON_TOK_RETURN     },
     { "self",       IRON_TOK_SELF       },
+    { "shared",     IRON_TOK_SHARED     },
     { "spawn",      IRON_TOK_SPAWN      },
     { "static",     IRON_TOK_STATIC     },
     { "super",      IRON_TOK_SUPER      },
@@ -139,6 +140,7 @@ static const char *kw_kind_names[IRON_TOK_COUNT] = {
     [IRON_TOK_PRIVATE]       = "IRON_TOK_PRIVATE",
     [IRON_TOK_PUB]           = "IRON_TOK_PUB",
     [IRON_TOK_PURE]          = "IRON_TOK_PURE",
+    [IRON_TOK_SHARED]        = "IRON_TOK_SHARED",
     [IRON_TOK_RC]            = "IRON_TOK_RC",
     [IRON_TOK_READONLY]      = "IRON_TOK_READONLY",
     [IRON_TOK_STATIC]        = "IRON_TOK_STATIC",
@@ -211,7 +213,7 @@ const char *iron_token_kind_str(Iron_TokenKind kind) {
 
 Iron_Lexer iron_lexer_create(const char *src, const char *filename,
                               Iron_Arena *arena, Iron_DiagList *diags) {
-    Iron_Lexer l;
+    Iron_Lexer l = {0};
     l.src         = src;
     l.src_len     = src ? strlen(src) : 0;
     l.pos         = 0;
@@ -363,6 +365,7 @@ static Iron_Token iron_lex_string(Iron_Lexer *l) {
      * copied raw (the parser re-lexes it), so string literals nested inside
      * `{...}` keep their own quotes and escapes and do not end this one. */
     int interp_depth = 0;
+    size_t interp_start = 0;
     /* WR-07: track whether any bytes were dropped by PUSH_CHAR when the
      * literal exceeded buf_max-1 characters, so we can emit a single
      * IRON_ERR_STRING_TOO_LONG diagnostic per literal instead of silently
@@ -444,6 +447,7 @@ static Iron_Token iron_lex_string(Iron_Lexer *l) {
              * way to put a string inside an interpolation. Keep accepting
              * it: `\"` opens a nested literal that closes at the next `\"`,
              * and both become plain quotes in the expression text. */
+            size_t quoted_start = l->pos;
             iron_advance_char(l);
             iron_advance_char(l);
             PUSH_CHAR('"');
@@ -454,6 +458,8 @@ static Iron_Token iron_lex_string(Iron_Lexer *l) {
                     iron_advance_char(l);
                     iron_advance_char(l);
                     PUSH_CHAR('"');
+                    if (l->on_interpolation)
+                        l->on_interpolation(l->interpolation_context, quoted_start, l->pos, true);
                     break;
                 }
                 iron_advance_char(l);
@@ -593,9 +599,12 @@ static Iron_Token iron_lex_string(Iron_Lexer *l) {
 
         if (c == '{') {
             has_interp = 1;
+            if (interp_depth == 0) interp_start = l->pos + 1;
             interp_depth++;
         } else if (c == '}' && interp_depth > 0) {
             interp_depth--;
+            if (interp_depth == 0 && l->on_interpolation)
+                l->on_interpolation(l->interpolation_context, interp_start, l->pos, false);
         }
 
         if (multiline) {

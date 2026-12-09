@@ -1,1 +1,1 @@
-error[E0376]: `v` is used after the `rc` object it points into was released: `a` held the only handle to it
+error[E0376]: `v` is used after the `shared` object it points into was released: `a` held the only handle to it

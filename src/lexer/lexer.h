@@ -62,6 +62,7 @@ typedef enum {
     IRON_TOK_READONLY,   /* Phase 84 MUTTIER-02: `readonly` method modifier. */
     IRON_TOK_RETURN,
     IRON_TOK_SELF,
+    IRON_TOK_SHARED,
     IRON_TOK_SPAWN,
     IRON_TOK_STATIC,     /* `static func`: a function of a type, called as Type.f() (#455). */
     IRON_TOK_SUPER,
@@ -225,6 +226,10 @@ typedef struct {
                                          * (from_stdlib_prepend = false). */
     bool                in_stdlib_prepend; /* current region is a synthetic
                                             * stdlib prepend (see Iron_Token) */
+    /* Optional source ranges within interpolated strings. For a legacy
+     * backslash-quoted nested literal the range includes both delimiters. */
+    void (*on_interpolation)(void *context, size_t start, size_t end, bool quoted_literal);
+    void *interpolation_context;
     Iron_FileMarkerGate file_markers;   /* which `@file:` comments are file
                                          * markers (diagnostics.h); in user
                                          * source, none */

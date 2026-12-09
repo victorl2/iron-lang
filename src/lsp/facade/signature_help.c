@@ -91,10 +91,10 @@ static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
         }
         if (ta->is_array) sb_append(&tmp, "[");
         if (ta->is_weak_rc && ta->weak_rc_inner) {
-            sb_append(&tmp, "weak rc ");
+            sb_append(&tmp, "weak ");
             sb_append(&tmp, render_type_ann(ta->weak_rc_inner, arena));
         } else if (ta->is_rc && ta->rc_inner) {
-            sb_append(&tmp, "rc ");
+            sb_append(&tmp, "shared ");
             sb_append(&tmp, render_type_ann(ta->rc_inner, arena));
         } else if (ta->is_array && !ta->name && ta->array_elem_ann) {
             sb_append(&tmp, render_type_ann(ta->array_elem_ann, arena));

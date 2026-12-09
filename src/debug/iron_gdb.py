@@ -5,8 +5,8 @@ configuration in the guide does it through setupCommands).
 
     enum            Green, Ok(5), Rect(2, 3), Empty
     interface       the implementing type and its value
-    rc T, weak rc   rc Point {x = 3, y = 4} (strong=2, weak=0)
-    rc [T]          rc [2] = {"a", "b"} (strong=1, weak=0)
+    shared T, weak T   shared Point {x = 3, y = 4} (strong=2, weak=0)
+    shared [T]      shared [2] = {"a", "b"} (strong=1, weak=0)
     closure         func __lambda_0 at main.iron:9; children: the captures
     String          "hello"
     [T]             [3] = {1, 2, 3}
@@ -687,7 +687,7 @@ class RcPrinter:
     def to_string(self):
         strong, weak = self.counts
         if strong == 0:
-            return "dropped (a weak rc whose object was freed)"
+            return "dropped (a weak handle whose object was freed)"
         obj = self.val.dereference()
         t = obj.type.strip_typedefs()
         f = _fields(t)
@@ -707,7 +707,7 @@ class RcPrinter:
             finally:
                 _rc_depth[0] -= 1
         # weak counts one extra reference shared by the strong ones.
-        return "rc %s (strong=%d, weak=%d)" % (body, strong, weak - 1)
+        return "shared %s (strong=%d, weak=%d)" % (body, strong, weak - 1)
 
     def children(self):
         # The object's fields (an rc [T]: its elements), as LLDB shows them.

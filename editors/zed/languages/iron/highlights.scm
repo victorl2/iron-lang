@@ -100,6 +100,12 @@
 ["defer" "free" "leak" "drop" "copy"] @keyword
 "impl" @keyword
 ["extern" "comptime" "spawn" "parallel" "heap" "rc" "weak" "await"] @keyword
+; Also usable with the released parser, which treats shared as an identifier.
+([(identifier) @keyword
+  (rc_type _ @keyword)
+  (rc_expression _ @keyword)
+  (member_expression property: _ @keyword)]
+ (#eq? @keyword "shared"))
 ["unchecked" "layout" "unordered"] @keyword.modifier
 (heap_option key: "in" @keyword)
 ["and" "or" "not" "is"] @keyword.operator

@@ -1,1 +1,1 @@
-error[E0376]: `view` is used after the `rc` object it points into was released: `last` held the only handle to it
+error[E0376]: `view` is used after the `shared` object it points into was released: `last` held the only handle to it

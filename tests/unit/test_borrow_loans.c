@@ -1322,7 +1322,7 @@ void test_pointer_into_rc_object_after_its_only_handle_is_replaced(void) {
         "    h.r = rc Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 
@@ -1335,7 +1335,7 @@ void test_pointer_into_rc_object_after_a_callee_replaces_the_handle(void) {
         "    swap(&h)\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 
@@ -1348,7 +1348,7 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
         "    a = rc Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `a` held the only "
+        "`v` is used after the `shared` object it points into was released: `a` held the only "
         "handle to it");
     expect_b1(
         RC_TYPES
@@ -1402,7 +1402,7 @@ void test_last_rc_local_ends_the_borrow(void) {
         "    b = a\n"
         "    return v.p.hp + n\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `b` held the only "
+        "`v` is used after the `shared` object it points into was released: `b` held the only "
         "handle to it");
     expect_b1(
         RC_TYPES
@@ -1429,7 +1429,7 @@ void test_last_rc_local_ends_the_borrow(void) {
         "    }\n"
         "    return 0\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `last` held the only "
+        "`v` is used after the `shared` object it points into was released: `last` held the only "
         "handle to it");
 }
 
@@ -1589,7 +1589,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     "}\n"
 
 #define IN_USE_MSG                                                           \
-    "this argument points into the `rc` object that only `h.r` holds, and the call may "  \
+    "this argument points into the `shared` object that only `h.r` holds, and the call may "  \
     "assign `h.r` while it uses the argument: the object is freed under it"
 
 void test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted(void) {
@@ -1640,7 +1640,7 @@ void test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle(vo
         "    val n = keep_first(&h.r.inner, &h)\n"
         "    return v.p.hp + n\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 
