@@ -2914,10 +2914,7 @@ static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, 
 
 /* A var argument supplies storage. Identifiers use the binding's slot,
  * while the C emitter addresses a field or index through its place chain. */
-static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
-                                          int index, int count, bool **by_addr, int **scopes) {
-    if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
-
+static IronLIR_ValueId lower_storage_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *arg) {
     IronLIR_ValueId place;
     if (arg->kind == IRON_HIR_EXPR_IDENT) {
         if (arg->ident.var_id == IRON_HIR_VAR_INVALID)
@@ -2938,6 +2935,13 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
         return IRON_LIR_VALUE_INVALID;
     }
 
+    return place;
+}
+
+static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
+                                          int index, int count, bool **by_addr, int **scopes) {
+    if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId place = lower_storage_place(ctx, arg);
     if (place != IRON_LIR_VALUE_INVALID) {
         mark_address_argument(ctx, by_addr, count, index);
         if (!*scopes) {
@@ -3409,95 +3413,14 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             }
         }
 
-        /* Phase 33 STDLIB-10 (Plan 33-06): RawPtr.of(x) lowering — produces a
-         * type-erased bare `int64_t *` pointing at the argument's storage.
-         * Implementation strategy: ALLOCA a fresh temp slot of arg's type,
-         * STORE the arg value into it, then CALL the per-T helper
-         * Iron_RawPtr_of_<elemC>(<elemC>*) passing the ALLOCA pointer directly
-         * (NO self_by_addr — the ALLOCA result is already a typed pointer to
-         * stack storage). This sidesteps the inline-constant trap (`&7LL` is
-         * an invalid C lvalue) and gives the helper a real stack slot whose
-         * address is stable for the rest of the enclosing scope. Bypasses the
-         * E0294 `&`-cannot-produce-unchecked guard because the lowering is
-         * compiler-internal, not a user `&` expression. */
-        if (expr->method_call.object &&
-            expr->method_call.object->kind == IRON_HIR_EXPR_FUNC_REF &&
-            expr->method_call.object->func_ref.func_name &&
-            strcmp(expr->method_call.object->func_ref.func_name, "RawPtr") == 0 &&
-            expr->method_call.method &&
-            strcmp(expr->method_call.method, "of") == 0 &&
-            expr->method_call.arg_count == 1 &&
-            expr->method_call.args[0] &&
-            expr->method_call.args[0]->type) {
-            Iron_Type *arg_t = (Iron_Type *)expr->method_call.args[0]->type;
-            const char *elem_c =
-                emit_type_to_c_name_for_box(ctx, arg_t);
-            /* emit_type_to_c_name_for_box returns "Iron_Box_<esc>"; strip the
-             * prefix to recover the bare escaped element-C name. */
-            const char prefix[] = "Iron_Box_";
-            size_t plen = sizeof(prefix) - 1;
-            const char *esc = (elem_c && strncmp(elem_c, prefix, plen) == 0)
-                ? elem_c + plen : NULL;
-            /* An element only the emitter can name (a closure, a list...):
-             * a format it fills in (emit_resolve_resource_calls). */
-            const Iron_Type *rp_elem = NULL;
-            char *fname = NULL;
-            if (esc) {
-                size_t nl = strlen(esc) + 20;
-                fname = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
-                if (!fname) iron_oom_abort("hir_to_lir.c:rawptr_of_name");
-                snprintf(fname, nl, "Iron_RawPtr_of_%s", esc);
-            } else if (arg_t->kind != IRON_TYPE_VOID && arg_t->kind != IRON_TYPE_ERROR) {
-                fname = "Iron_RawPtr_of_%s";
-                rp_elem = arg_t;
-            }
-            if (fname) {
-
-                /* Lower the argument expression, then materialize it into a
-                 * fresh stack slot via ALLOCA + STORE so the helper receives
-                 * a stable pointer (inline-constant trap workaround). */
-                IronLIR_ValueId arg_v = lower_expr(ctx, expr->method_call.args[0]);
-                /* A binding's own storage: the pointer sees later writes to
-                 * the binding (it pointed at a copy taken at the call). */
-                IronLIR_Instr *ld = (arg_v != IRON_LIR_VALUE_INVALID &&
-                                     (ptrdiff_t)arg_v < arrlen(ctx->current_func->value_table))
-                                    ? ctx->current_func->value_table[arg_v] : NULL;
-                IronLIR_Instr *bslot = NULL;
-                if (ld && ld->kind == IRON_LIR_LOAD &&
-                    ld->load.ptr != IRON_LIR_VALUE_INVALID &&
-                    (ptrdiff_t)ld->load.ptr < arrlen(ctx->current_func->value_table)) {
-                    IronLIR_Instr *a = ctx->current_func->value_table[ld->load.ptr];
-                    if (a && a->kind == IRON_LIR_ALLOCA && a->alloca.alloc_type &&
-                        iron_type_equals(a->alloca.alloc_type, arg_t))
-                        bslot = a;
-                }
-                IronLIR_Instr *slot = bslot;
-                if (!slot) {
-                    slot = iron_lir_alloca(ctx->current_func,
-                        ctx->current_block, arg_t, "rawptr_of_tmp", span);
-                    iron_lir_store(ctx->current_func, ctx->current_block,
-                        slot->id, arg_v, span);
-                }
-
-                IronLIR_ValueId *rargs = NULL;
-                arrput(rargs, slot->id);
-                int rargc = (int)arrlen(rargs);
-                IronLIR_Instr *rref = iron_lir_func_ref(ctx->current_func,
-                    ctx->current_block, fname, NULL, span);
-                rref->func_ref.res_elem = rp_elem;
-                IronLIR_Instr *rcall = iron_lir_call(ctx->current_func,
-                    ctx->current_block, NULL, rref->id, rargs, rargc,
-                    type, span);
-                /* ALLOCA emits as a plain variable `_vN`; the helper expects
-                 * `<elemC> *`, so we ask the call site to prefix with `&` via
-                 * self_by_addr (taking the address of the alloca variable —
-                 * which is a real stack lvalue, unlike the inline literal in
-                 * the prior implementation). */
-                /* (A global's slot is already a pointer to it.) */
-                rcall->call.self_by_addr = !(slot->alloca.global_name);
-                arrfree(rargs);
-                return rcall->id;
-            }
+        /* Use the same storage path as a var argument, including fields and indices. */
+        if (expr->method_call.object && expr->method_call.object->kind == IRON_HIR_EXPR_FUNC_REF &&
+            !strcmp(expr->method_call.object->func_ref.func_name, "Ptr") &&
+            !strcmp(expr->method_call.method, "of") && expr->method_call.arg_count == 1) {
+            IronLIR_ValueId place = lower_storage_place(ctx, expr->method_call.args[0]);
+            IronLIR_ValueId call = intr_call(ctx, "iron_ptr_of", NULL, &place, 1, type, false, span);
+            mark_address_argument(ctx, &ctx->current_func->value_table[call]->call.args_by_addr, 1, 0);
+            return call;
         }
 
         /* Phase 33 OQ-02 (Plan 33-07): Box CONSTRUCTOR lowering — `Box.new(v)`
@@ -5114,9 +5037,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronHIR_VarId vid  = stmt->let.var_id;
         Iron_Type    *type = stmt->let.type;
         bool is_mut        = stmt->let.is_mutable;
-        /* An over-aligned binding needs a stack slot to carry the
-         * alignment: it takes the slot path of a var. */
-        if (stmt->let.align) is_mut = true;
+        /* Aligned and addressed bindings need their own storage. */
+        if (stmt->let.align || ctx->hir->name_table[vid].needs_storage) is_mut = true;
 
         if (!type && stmt->let.init) type = stmt->let.init->type;
         int let_depth = ctx->defer_depth;

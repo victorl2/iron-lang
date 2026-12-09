@@ -2613,6 +2613,10 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
     shfree(emitted_fms);
 }
 
+bool emit_optional_void_ptr(const Iron_Type *type) {
+    return type && type->kind == IRON_TYPE_NULLABLE && iron_type_is_void_pointer(type->nullable.inner);
+}
+
 bool emit_extern_string_result(const Iron_Type *type) {
     if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
     return type && type->kind == IRON_TYPE_STRING;
@@ -2661,7 +2665,8 @@ void emit_extern_prototypes(EmitCtx *ctx) {
          * that takes or returns `int` is declared with `Int32`. */
         const char *ret_c = "void";
         if (ed->return_type) {
-            if (emit_extern_string_result(ed->return_type)) ret_c = "const char *";
+            if (emit_optional_void_ptr(ed->return_type)) ret_c = "void *";
+            else if (emit_extern_string_result(ed->return_type)) ret_c = "const char *";
             else if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
             else if (ed->return_type->kind == IRON_TYPE_FLOAT32) ret_c = "float";
             else ret_c = emit_type_to_c(ed->return_type, ctx);
@@ -2680,7 +2685,7 @@ void emit_extern_prototypes(EmitCtx *ctx) {
             } else if (pt && pt->kind == IRON_TYPE_BOOL) {
                 iron_strbuf_appendf(&ctx->prototypes, "bool _p%d", pi);
             } else {
-                const char *pt_c = emit_type_to_c(pt, ctx);
+                const char *pt_c = emit_optional_void_ptr(pt) ? "void *" : emit_type_to_c(pt, ctx);
                 iron_strbuf_appendf(&ctx->prototypes, "%s _p%d", pt_c, pi);
             }
         }

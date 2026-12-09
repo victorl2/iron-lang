@@ -283,6 +283,7 @@ const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */
+bool iron_type_is_void_pointer(const Iron_Type *t);
 bool iron_type_is_numeric(const Iron_Type *t);
 
 /* Mutex, Channel, RWLock or Arena: a reference counted runtime handle that a

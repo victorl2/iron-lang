@@ -270,6 +270,9 @@ typedef struct {
     uint64_t  gen;    /* generation captured at pointer-creation time */
 } Iron_FatPtr;
 
+/* Keep the C type of the addressed place in Ptr.of. */
+#define iron_ptr_of(place) (place)
+
 _Static_assert(sizeof(Iron_FatPtr) == 16,
                "Iron_FatPtr must be 16B — System V AMD64 / AAPCS ARM64 "
                "2-register pass-by-value lock; growing past 16B is a "

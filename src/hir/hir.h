@@ -172,6 +172,7 @@ typedef struct {
     Iron_Type     *type;
     bool           is_mutable;
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
+    bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
 } IronHIR_VarInfo;
 
 /* ── Module-level global binding (2026-07 remediation: true globals) ───────

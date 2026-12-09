@@ -846,6 +846,11 @@ const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     return nocopy_part(t, path, 0, true);
 }
 
+bool iron_type_is_void_pointer(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked &&
+           t->ptr.pointee && t->ptr.pointee->kind == IRON_TYPE_VOID;
+}
+
 bool iron_type_is_numeric(const Iron_Type *t) {
     return iron_type_is_integer(t) || iron_type_is_float(t);
 }
