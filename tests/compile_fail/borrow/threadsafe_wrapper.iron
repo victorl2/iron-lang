@@ -6,7 +6,7 @@ func launch(cb: func() -> Int) -> Int { return start(cb) }
 //iron:borrow
 func main() {
     var n = 0
-    val r = launch(func() -> Int { 
+    val r = launch(func() -> Int {
         n += 1
         return n
      })

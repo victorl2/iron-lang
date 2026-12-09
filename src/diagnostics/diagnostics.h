@@ -218,7 +218,8 @@ void iron_diag_set_user_start_line(uint32_t line);
  *               820 – 829 : readonly/purity (memory-model-specific only;
  *                            existing 277/281 cover non-memory readonly)
  *               830 – 839 : drop / copy / nocopy violations
- *               840 – 899 : reserved for follow-up phases
+ *               840       : written thread-safety promises (type checker)
+ *               841 – 899 : reserved for follow-up phases
  *  900 +     : reserved
  *
  * All 800-range emit sites MUST live in iron_compiler (NOT src/lsp/).
@@ -847,7 +848,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 
 /* 830-839: drop / copy / nocopy violations (reserved). */
 
-/* 840-899: reserved for follow-up phases. */
+/* 840: IRON_ERR_THREADSAFE is defined alongside IRON_ERR_COPY_OF_NOCOPY_TYPE.
+ * 841-899: reserved for follow-up phases. */
 
 /* ── Internal compiler error (ICE) helper (PROT-03) ──────────────────────────
  * iron_ice is the canonical abort path for compiler-internal invariants that

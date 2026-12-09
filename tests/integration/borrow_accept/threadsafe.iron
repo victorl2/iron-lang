@@ -1,7 +1,7 @@
-threadsafe interface Job { func run() -> Int }
+threadsafe interface Job { readonly func run() -> Int }
 threadsafe object Number impl Job {
     val n: Int
-    func run() -> Int { return self.n }
+    readonly func run() -> Int { return self.n }
 }
 object Worker {
     var job: threadsafe func() -> Int
@@ -12,7 +12,9 @@ func one() -> Int { return 1 }
 func main() {
     val n = 2
     val f: threadsafe func() -> Int = func() -> Int { return n }
-    val w = Worker(f)
+    var w = Worker(f)
+    val j: Job = Number(3)
+    w.job = one
     val named: threadsafe func() -> Int = one
-    println("{w.job()} {named()} {count(n)}")
+    println("{w.job()} {named()} {j.run()} {count(n)}")
 }

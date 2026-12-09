@@ -375,7 +375,7 @@ bool ilsp_keyword_visible_at(const char               *kw,
         if (strcmp(kw, "defer")     == 0) return false;
         if (strcmp(kw, "drop")      == 0) return false;
         if (strcmp(kw, "copy")      == 0) return false;
-        if (strcmp(kw, "nocopy")    == 0) return false;
+        if (strcmp(kw, "nocopy") == 0 || strcmp(kw, "threadsafe") == 0) return false;
         if (strcmp(kw, "leak")      == 0) return false;
         if (strcmp(kw, "in")        == 0) return false;
     }

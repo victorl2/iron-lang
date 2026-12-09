@@ -654,6 +654,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
         const Iron_Field *fd = (const Iron_Field *)fn;
         h = mix_str(h, fd->name);
         h = mix(h, fd->is_var ? 1 : 0);
+        h = mix(h, fd->is_threadsafe);
         h = mix(h, fd->is_pub ? 1 : 0);
         const Iron_Type *ft = field_type(fd);
         h = mix(h, ft ? type_sig(k, ft, depth + 1) : (fd->type_ann ? 0x756e : 0x6e6f));
@@ -747,9 +748,11 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
             break;
         }
         case IRON_TYPE_INTERFACE:
+            h = mix(h, t->interface.decl && t->interface.decl->is_threadsafe);
             h = mix_str(h, t->interface.decl ? t->interface.decl->name : NULL);
             break;
         case IRON_TYPE_GENERIC_PARAM:
+            h = mix(h, t->generic_param.is_threadsafe);
             h = mix_str(h, t->generic_param.name);
             break;
         default:
@@ -778,12 +781,19 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                        (p->resets ? 8u : 0u) | (p->pointer ? 16u : 0u) | (p->stale ? 32u : 0u) |
                        (p->writes ? 64u : 0u) | (p->lent ? 128u : 0u) |
                        (p->consumes ? 65536u : 0u) | (p->task.line ? 131072u : 0u) | ((uint64_t)p->direct << 8));
+        if (p->task.line) {
+            h = mix(h, p->task.line);
+            h = mix_str(h, p->task.filename);
+        }
         h = mix(h, p->to_param);
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
     }
-    for (int i = 0; i < s->task_fact_count; i++)
-        h = mix_str(mix(h, (uint64_t)s->task_facts[i].kind), s->task_facts[i].name);
+    for (int i = 0; i < s->task_fact_count; i++) {
+        const Iron_TaskFact *fact = &s->task_facts[i];
+        h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
+        h = mix_str(mix(h, fact->at.line), fact->at.filename);
+    }
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
     /* The thread rule names the global and the function that touches it. */

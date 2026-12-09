@@ -783,13 +783,12 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
         Iron_ThreadPart part;
         bool bad = iron_thread_unsafe_type(cap->type, waited, false, &part);
         Iron_Ident value = { .kind = IRON_NODE_IDENT, .resolved_type = cap->type, .resolved_sym = cap->sym };
-        bool bad_capture = !bad && iron_thread_unsafe_value((const Iron_Node *)&value, false,
-                                                            c->arena, why, sizeof(why));
-        /* The direct task can use its timing exception for a read-only pointer. */
-        if (bad_capture && waited && cap->type && cap->type->kind != IRON_TYPE_FUNC) {
-            Iron_ThreadPart strict;
-            if (iron_thread_unsafe_type(cap->type, false, false, &strict)) bad_capture = false;
-        }
+        /* A joined task may borrow its caller's storage until await. The
+         * structural check above has already validated that capture. A
+         * closure also brings its own environment across the boundary. */
+        bool check_value = !waited || (cap->type && cap->type->kind == IRON_TYPE_FUNC);
+        bool bad_capture = !bad && check_value &&
+                           iron_thread_unsafe_value((const Iron_Node *)&value, false, c->arena, why, sizeof(why));
         if (bad || bad_capture) {
             const Iron_Node *other = NULL;
             bool handle = part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK;

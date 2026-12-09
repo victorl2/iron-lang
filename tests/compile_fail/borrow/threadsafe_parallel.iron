@@ -1,0 +1,10 @@
+func each(cb: func() -> Int) {
+    for i in range(2) parallel {
+        val item = cb()
+    }
+}
+//iron:borrow
+func main() {
+    var n = 2
+    each(func() -> Int { return n })
+}

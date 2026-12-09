@@ -170,8 +170,8 @@ elif      else      enum      extends   extern    false     for       free
 func      heap      if        impl      import    in        init      interface
 is        leak      match     mut       nocopy    not       null      object
 or        parallel  patch     pool      private   pub       pure
-readonly  return    self      shared    spawn     static    super     true
-unchecked val       var       weak      while
+readonly  return    self      shared    spawn     static    super     threadsafe
+true      unchecked val       var       weak      while
 ```
 
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no

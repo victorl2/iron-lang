@@ -10853,9 +10853,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
  */
 static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
                                             Iron_Type *expected) {
-    if (node && expected && expected->kind == IRON_TYPE_FUNC && expected->func.is_threadsafe) {
+    Iron_Type *target = expected;
+    while (target && target->kind == IRON_TYPE_NULLABLE) target = target->nullable.inner;
+    if (node && target && target->kind == IRON_TYPE_FUNC && target->func.is_threadsafe)
         thread_store(ctx, node);
-    }
     /* HARD-05: cancel poll at expected-type walker entry. */
     if (iron_cancel_requested(ctx->cancel_flag)) {
         return iron_type_make_primitive(IRON_TYPE_VOID);
