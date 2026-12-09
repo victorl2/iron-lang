@@ -1,0 +1,42 @@
+-- B1: a closure holding a pointer into a `shared` object, called before its
+-- only handle is assigned; a closure made afterwards from the new object.
+-- (A list of pointers is a row for every element: read after the release
+-- it is not reported, see rc_local_handles.iron.)
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+func main() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    val p = ptr(s.c)
+    val f = func() -> Int {
+        return p.v + 1
+    }
+    println("{total(ps)} {f()}")
+    s = shared Pair(Cell(5))
+    var qs: [*Cell] = []
+    qs.push(ptr(s.c))
+    val q = ptr(s.c)
+    val g = func() -> Int {
+        return q.v + 1
+    }
+    println("{total(qs)} {g()}")
+}

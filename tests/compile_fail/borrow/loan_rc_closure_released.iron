@@ -1,0 +1,24 @@
+-- B1: a closure that captured a pointer into a `shared` object is called
+-- after the only handle to it is assigned.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(36))
+    val p = ptr(s.c)
+    val f = func() -> Int {
+        return p.v + 1
+    }
+    s = shared Pair(Cell(0))
+    println("{f()}")
+}

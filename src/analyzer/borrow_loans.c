@@ -4333,6 +4333,8 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
     t = strip(t);
     if (!t || depth >= 6) return true;
     if (t->kind == IRON_TYPE_PTR || !can_carry(t, depth)) return false;
+    /* A closure is read as a whole: when it runs, by what it captured. */
+    if (t->kind == IRON_TYPE_FUNC) return false;
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem || t->object.elem2)
         return true;
     const Iron_Type *slot = NULL;
