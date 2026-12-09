@@ -20,6 +20,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            not. Near misses keep the storage alive (a restore to a later
            save point, a second `shared` handle, a kept closure) or put a
            live pointer back before the read.
+  iter2    a list (plain, soa, `shared`), a map or a set changed while a
+           `for` loop, a callee given a closure, an element method or a
+           nested loop holds it; the change comes from a lambda, a named
+           function, a `var` parameter, a generic, a method, an interface
+           method or a chain of calls.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -509,6 +514,210 @@ def area_lang(g):
     return b
 
 
+# ------------------------------------------------------------------ iteration
+
+# A structure of each kind: its type, a statement that makes it (`{L}` its
+# name), what a loop over it binds, its removals and near misses
+STRUCTS = {
+    'list': dict(type='[Cell]', make='var {L}: [Cell] = [Cell(1), Cell(2), Cell(3)]',
+                 gmake='var {L}: [Cell] = [Cell(1), Cell(2), Cell(3)]',
+                 loop='for x in {L}', hit='x.v == {i}',
+                 muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                       'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                 near=('{L}[0] = Cell(9)',)),
+    'soa': dict(type='[Cell, layout: soa]',
+                make='var {L}: [Cell, layout: soa] = [Cell(1), Cell(2), Cell(3)]',
+                gmake='var {L}: [Cell, layout: soa] = [Cell(1), Cell(2), Cell(3)]',
+                loop='for x in {L}', hit='x.v == {i}',
+                muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                      'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                near=('{L}[1] = Cell(8)',)),
+    'shared': dict(type='shared [Cell]', make='val {L}: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]',
+                   gmake='val {L}: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]',
+                   loop='for x in {L}', hit='x.v == {i}',
+                   muts=('{L}.clear()', '{L}.pop()', '{L}.remove(0)',
+                         'for i in range(64) {{\n    {L}.push(Cell(i))\n}}'),
+                   near=('{L}[0] = Cell(9)',)),
+    'map': dict(type='Map[Int, Int]', make='var {L} = Map[Int, Int]()',
+                gmake='var {L} = Map[Int, Int]()',
+                fill='for i in range(5) {{\n    {L}.put(i + 1, i + 1)\n}}',
+                loop='for (k, x) in {L}', hit='k == {i}',
+                muts=('{L}.clear()', '{L}.remove({i})', '{L}.remove(1)'),
+                near=('{L}.put({i}, 9)',)),
+    'set': dict(type='Set[Int]', make='var {L} = Set[Int]()', gmake='var {L} = Set[Int]()',
+                fill='for i in range(5) {{\n    {L}.add(i + 1)\n}}',
+                loop='for x in {L}', hit='x == {i}',
+                muts=('{L}.clear()', '{L}.remove({i})', '{L}.remove(1)'),
+                near=('{L}.add({i})',)),
+}
+
+ITER_DECLS = {
+    'each_l': 'func each_l(xs: [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n    }\n}',
+    'each_m': 'func each_m(m: Map[Int, Int], f: func(Int)) {\n    for (k, v) in m {\n        f(k)\n'
+              '    }\n}',
+    'each_s': 'func each_s(s: Set[Int], f: func(Int)) {\n    for x in s {\n        f(x)\n    }\n}',
+    'each_sh': 'func each_sh(xs: shared [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n'
+               '    }\n}',
+    'visit': 'patch object Cell {\n    readonly func visit(f: func()) -> Int {\n        f()\n'
+             '        return self.v\n    }\n}',
+    'Poker': 'interface Poker {\n    readonly func poke()\n}',
+    'apply': 'func apply_a(f: func()) {\n    f()\n}',
+}
+
+
+def iter_decl(g, name):
+    top(g, ITER_DECLS[name])
+
+
+def area_iter(g):
+    """A list (plain, soa, `shared`), a map or a set changed while a `for`
+    loop, a callee's loop, a lent element or a method of an element holds
+    it: directly in a closure, through a named function, a `var` parameter
+    helper (generic or not), a method of its owner, an interface method or a
+    chain of calls. Near misses change another structure, write an element
+    in place, put a key that is there or iterate a copy."""
+    g.family = 'iter2'
+    kind = g.pick('list', 'soa', 'shared', 'map', 'map', 'set', 'set')
+    sp = STRUCTS[kind]
+    where = g.pick('local', 'local', 'global', 'field')
+    b = Body()
+    i = g.pick(1, 2, 3)
+    if where == 'local':
+        L = 'xs'
+        b.line(sp['make'].format(L=L))
+    elif where == 'global':
+        L = 'gxs'
+        top(g, sp['gmake'].format(L=L))
+    else:
+        L = 'o.xs'
+        init = sp['make'].split('= ', 1)[1]
+        top(g, f'object Owner {{\n    var xs: {sp["type"]}\n    init() {{\n        self.xs = {init}\n'
+               f'    }}\n    func wipe() {{\n        {ind(sp["muts"][0].format(L="self.xs", i=i), 2)}\n    }}\n}}')
+        b.line('var o = Owner()')
+    if 'fill' in sp:
+        b.line(sp['fill'].format(L=L))
+    near = g.chance(0.25)
+    other = not near and g.chance(0.12)
+    mut = g.pick(*(sp['near'] if near else sp['muts'])).format(L=L, i=i)
+    target = L
+    if other:
+        # a near miss: the change is to another structure of the same kind
+        b.line(sp['make'].format(L='ys'))
+        if 'fill' in sp:
+            b.line(sp['fill'].format(L='ys'))
+        mut = g.pick(*sp['muts']).format(L='ys', i=i)
+        target = 'ys'
+    if (kind == 'shared' or where == 'local') and mut.startswith(f'{L} ='):
+        mut = sp['muts'][0].format(L=L, i=i)
+    route = g.pick('lam', 'lam', 'named', 'varp', 'generic', 'method', 'iface', 'chain')
+    if route in ('named', 'chain', 'iface') and target != 'gxs':
+        route = 'lam'
+    if route == 'method' and not (where == 'field' and target == L):
+        route = 'lam'
+    if route == 'generic' and kind not in ('list', 'soa'):
+        route = 'varp'
+    if route == 'varp' and (kind == 'shared' or target == 'o.xs' and g.chance(0.5)):
+        route = 'lam'
+    g.tag(kind, where, route, 'near' if near else 'other' if other else 'mut')
+    # the statement that changes the structure, through the route
+    guard = g.chance(0.25)
+    stmt = route_stmt(g, route, mut, target, kind, sp, i)
+    if guard:
+        stmt = f'if cond({g.k()}) {{\n    {ind(stmt)}\n}}'
+    form = g.pick('for', 'for', 'callee', 'elem', 'emethod', 'nested', 'copy')
+    if form in ('elem', 'emethod') and kind not in ('list', 'soa'):
+        form = 'for'
+    if form == 'callee' and kind == 'soa':
+        form = 'for'
+    g.tag(form)
+    lam = f'func() {{\n    {ind(stmt)}\n}}'
+    if form == 'for' or form == 'copy':
+        src = L + '.copy()' if form == 'copy' and kind != 'shared' else L
+        if form == 'copy' and kind == 'shared':
+            form = 'for'
+        b.open(sp['loop'].format(L=src))
+        b.open('if ' + sp['hit'].format(i=i))
+        b.line(stmt)
+        b.close()
+        b.close()
+    elif form == 'nested':
+        b.open(sp['loop'].format(L=L))
+        b.open('for j in range(2)')
+        b.open('if j == 1 and ' + sp['hit'].format(i=i))
+        b.line(stmt)
+        b.close()
+        b.close()
+        b.close()
+    elif form == 'callee':
+        name = {'list': 'each_l', 'map': 'each_m', 'set': 'each_s', 'shared': 'each_sh'}[kind]
+        iter_decl(g, name)
+        b.line(f'{name}({L}, func(n: Int) {{\n    if n == {i} {{\n        {ind(stmt, 2)}\n    }}\n}})')
+    elif form == 'elem':
+        g.need('hold')
+        b.line(f'val r = hold({L}[{g.pick(0, 1)}], {lam})')
+        b.line('println("{r}")')
+    elif form == 'emethod':
+        iter_decl(g, 'visit')
+        b.line(f'val r = {L}[{g.pick(0, 1)}].visit({lam})')
+        b.line('println("{r}")')
+    b.line(f'println("{{{L}.len()}}")')
+    breaks = not near and not other and form != 'copy'
+    g.safe = not breaks and route != 'iface'
+    # a change that surely runs while the structure is held breaks B3 on
+    # every run, also where no run-time check looks (a set)
+    g.must = breaks and not guard and route != 'iface' and \
+        not (form == 'elem' and kind != 'list' and kind != 'soa')
+    return b
+
+
+def route_stmt(g, route, mut, target, kind, sp, i):
+    """A statement that makes the change `mut` to `target` through `route`."""
+    if route == 'lam':
+        how = g.pick('apply', 'apply2', 'direct')
+        if how == 'direct':
+            iter_decl(g, 'apply')
+            return f'apply_a(func() {{\n    {ind(mut)}\n}})'
+        g.need(how)
+        return f'{how}(func() {{\n    {ind(mut)}\n}})'
+    if route == 'named':
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        return g.pick('mutate()', f'{g.need("apply")}(mutate)')
+    if route == 'chain':
+        top(g, f'func mutate() {{\n    {ind(mut)}\n}}')
+        depth = g.pick(1, 2, 3)
+        prev = 'mutate'
+        for d in range(1, depth + 1):
+            top(g, f'func mutate_{d}() {{\n    {prev}()\n}}')
+            prev = f'mutate_{d}'
+        if g.chance(0.3):
+            top(g, 'func mutate_rec(n: Int) {\n    if n <= 0 {\n        mutate()\n        return\n    }\n'
+                   '    mutate_rec(n - 1)\n}')
+            return f'mutate_rec({g.pick(0, 2)})'
+        return f'{prev}()'
+    if route in ('varp', 'generic'):
+        pmut = mut.replace(target + '.', 'xs.').replace(target + '[', 'xs[')
+        if route == 'generic':
+            pmut = pmut.replace('Cell(i)', 'xs[0]').replace('Cell(9)', 'xs[1]').replace('Cell(8)', 'xs[0]')
+            top(g, f'func change[T](var xs: [T]) {{\n    {ind(pmut)}\n}}')
+            return f'change({target})'
+        top(g, f'func change(var xs: {sp["type"]}) {{\n    {ind(pmut)}\n}}')
+        return f'change({target})'
+    if route == 'method':
+        if mut == sp['muts'][0].format(L=target, i=i):
+            return 'o.wipe()'
+        iter_decl(g, 'apply')
+        return f'apply_a(func() {{\n    {ind(mut)}\n}})'
+    if route == 'iface':
+        iter_decl(g, 'Poker')
+        top(g, f'object Wiper impl Poker {{\n    val n: Int\n    readonly func poke() {{\n        {ind(mut, 2)}\n'
+               f'    }}\n}}')
+        top(g, 'object Nop impl Poker {\n    val n: Int\n    readonly func poke() {\n        val k = self.n + 1\n'
+               '    }\n}')
+        g.tops.append(f'val gpoke: Poker = {g.pick("Wiper(1)", "Nop(2)")}')
+        return 'gpoke.poke()'
+    raise ValueError(route)
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -563,10 +772,10 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang}
+AREAS = {'lang': area_lang, 'iter2': area_iter}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6}
+WEIGHTS = {'lang': 6, 'iter2': 4}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 

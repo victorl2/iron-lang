@@ -116,7 +116,10 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           'arena restored to a stale save point', 'list changed while',
           'interface value was replaced while', 'interface parameter rebound',
           'while one of its methods is running', 'double free detected',
-          'unwrap() on null Box', 'task has already been moved or awaited')
+          'unwrap() on null Box', 'task has already been moved or awaited',
+          # a map loop reaching an entry removed during it (no generated
+          # program reads a key it did not put)
+          'key not found in map')
 
 
 class Body:
