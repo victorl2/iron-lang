@@ -1,0 +1,8 @@
+object Cell { val v: Int }
+func apply(f: func()) { f() }
+
+func main() {
+    var xs = [Cell(1), Cell(2)]
+    apply(func() { xs = [Cell(9)] })
+    println("{xs.len()} {xs[0].v}")
+}

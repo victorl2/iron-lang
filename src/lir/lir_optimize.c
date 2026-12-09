@@ -519,6 +519,25 @@ static bool lir_vid_is_global_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
            (in->alloca.global_name || in->alloca.reference_param || in->alloca.align != 0);
 }
 
+/* Returns true if the alloca with the given ID is a capture-alias alloca in fn.
+ * Capture alias allocas represent fields of the env struct and must NOT be
+ * forwarded by copy-propagation or store-load-elimination — they are effectively
+ * aliased across multiple invocations through the env pointer. */
+static bool alloca_is_capture_alias(IronLIR_Func *fn, IronLIR_ValueId alloca_id) {
+    if (fn->capture_count == 0 || !fn->capture_metadata) return false;
+    if (alloca_id == IRON_LIR_VALUE_INVALID) return false;
+    if ((ptrdiff_t)alloca_id >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *ai = fn->value_table[alloca_id];
+    if (!ai || ai->kind != IRON_LIR_ALLOCA || !ai->alloca.name_hint) return false;
+    for (int ci = 0; ci < fn->capture_count; ci++) {
+        if (fn->capture_metadata[ci].name &&
+            strcmp(ai->alloca.name_hint, fn->capture_metadata[ci].name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ── Stack-array optimization pre-pass (ARR-01) ─────────────────────────── */
 
 /* Element types a fill() result may keep in a stack array: values with no
@@ -661,10 +680,10 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                 IronLIR_Instr *instr = block->instrs[ii];
                 if (instr->kind == IRON_LIR_STORE) {
                     ptrdiff_t vi = hmgeti(sa_map, instr->store.value);
-                    /* Module-global slot (2026-07 remediation): an array
-                     * stored into a global escapes every frame — revoke its
-                     * stack representation and never taint the slot. */
-                    if (vi >= 0 && lir_vid_is_global_slot(fn, instr->store.ptr)) {
+                    /* A global, by-reference parameter or capture can outlive
+                     * this frame. Store a full list in its existing slot. */
+                    if (vi >= 0 && (lir_vid_is_global_slot(fn, instr->store.ptr) ||
+                                    alloca_is_capture_alias(fn, instr->store.ptr))) {
                         IronLIR_ValueId orig = sa_map[vi].value;
                         if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
                             fn->value_table[orig]) {
@@ -1099,25 +1118,6 @@ static bool apply_replacements(IronLIR_Instr *instr, ValueReplEntry *repl_map) {
 static bool instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value);
 bool iron_lir_instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value) {
     return instr_uses_value(instr, value);
-}
-
-/* Returns true if the alloca with the given ID is a capture-alias alloca in fn.
- * Capture alias allocas represent fields of the env struct and must NOT be
- * forwarded by copy-propagation or store-load-elimination — they are effectively
- * aliased across multiple invocations through the env pointer. */
-static bool alloca_is_capture_alias(IronLIR_Func *fn, IronLIR_ValueId alloca_id) {
-    if (fn->capture_count == 0 || !fn->capture_metadata) return false;
-    if (alloca_id == IRON_LIR_VALUE_INVALID) return false;
-    if ((ptrdiff_t)alloca_id >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *ai = fn->value_table[alloca_id];
-    if (!ai || ai->kind != IRON_LIR_ALLOCA || !ai->alloca.name_hint) return false;
-    for (int ci = 0; ci < fn->capture_count; ci++) {
-        if (fn->capture_metadata[ci].name &&
-            strcmp(ai->alloca.name_hint, fn->capture_metadata[ci].name) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* PARM-02 mutable-reference params: true when vid is the synthetic ValueId

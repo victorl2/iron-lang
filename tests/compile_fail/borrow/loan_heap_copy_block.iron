@@ -1,0 +1,13 @@
+object Cell { val v: Int }
+
+//iron:borrow
+func main() {
+    val owner = heap Cell(7)
+    var p: ?*Cell = null
+    {
+        val local = owner
+        p = local
+    }
+    if p != null { println("{p.v}") }
+    free owner
+}

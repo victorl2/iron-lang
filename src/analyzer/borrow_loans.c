@@ -4100,7 +4100,7 @@ static void scan_leave(Iron_Visitor *v, Iron_Node *n) {
         (void)arrpop(c->closures);
 }
 
-static OriginKind kind_of(Loans *c, int idx, int depth) {
+static OriginKind kind_of(Loans *c, int idx) {
     if (idx == c->self_row && idx >= 0) return KIND_PARAM;
     Iron_FlowBinding b = iron_flow_binding_at(c->table, idx);
     if (!b.decl) return KIND_OTHER;
@@ -4122,14 +4122,8 @@ static OriginKind kind_of(Loans *c, int idx, int depth) {
         if (slot < 0) return KIND_HEAP;
         return c->heap_arena[slot].value >= 0 ? KIND_ARENA_VALUE : KIND_OTHER;
     }
-    if (init->kind == IRON_NODE_IDENT) {
-        /* Another name for a heap or arena value: not followed. */
-        int from = binding_of(c, init);
-        if (from >= 0 && from != idx && depth < 16) {
-            OriginKind k = kind_of(c, from, depth + 1);
-            if (k == KIND_HEAP || k == KIND_ARENA_VALUE || k == KIND_OTHER) return KIND_OTHER;
-        }
-    }
+    /* A binding initialized from a heap or arena object holds its own
+     * value copy. A pointer to that copy borrows the binding's storage. */
     return KIND_STACK;
 }
 
@@ -4486,7 +4480,7 @@ static void loans_run(Loans *c) {
     size_t rc_bytes = iron_rc_bytes(c->rc_locals);
     if (rc_bytes > SIZE_MAX - c->state_bytes) iron_oom_abort("borrow rc holder sets");
     c->state_bytes += rc_bytes;
-    for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i, 0);
+    for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i);
     if (!c->infer) find_dying_cells(c);
 
     c->reported = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);

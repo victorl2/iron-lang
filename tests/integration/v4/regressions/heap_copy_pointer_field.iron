@@ -1,0 +1,10 @@
+object Cell { val v: Int }
+object Holder { val p: *Cell }
+
+func main() {
+    val c = heap Cell(3)
+    val c2 = c
+    val h = Holder(c2)
+    free c
+    println("{h.p.v}")
+}

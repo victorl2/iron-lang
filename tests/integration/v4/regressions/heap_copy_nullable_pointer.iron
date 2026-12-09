@@ -1,0 +1,9 @@
+object Cell { val v: Int }
+
+func main() {
+    val c = heap Cell(4)
+    val c2 = c
+    val p: ?*Cell = c2
+    free c
+    if p != null { println("{p.v}") }
+}
