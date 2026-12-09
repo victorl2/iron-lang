@@ -5283,14 +5283,31 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
         Iron_Node *ga = type_ann_from_expr(ctx, generic_args[0]);
         explicit_elem = ga ? resolve_type_annotation(ctx, ga) : NULL;
     }
+    /* Mutex(v), RWLock(v) and Box(v) take their element type from the
+     * value. A type argument or an expected type that names the element
+     * is the type the value is checked against, and the element type when
+     * the value is assignable to it: `Mutex[Int?](null)` and
+     * `val m: Mutex[Int?] = Mutex(5)` hold an Int?, not a Null or an Int. */
+    Iron_Type *want_elem = NULL;
     if (arg_count == 1 && (strcmp(type_name, "Mutex") == 0 ||
                            strcmp(type_name, "RWLock") == 0 || strcmp(type_name, "Box") == 0)) {
         Iron_Type *container = expected_container(expd, type_name);
-        Iron_Type *elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
-        if (elem) check_expected(ctx, &args[0], elem, "the element", false);
+        want_elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
+        if (want_elem) check_expected(ctx, &args[0], want_elem, "the element", false);
     }
     Iron_Type *t = check_expr(ctx, (Iron_Node *)mc);
     if (!t || t->kind == IRON_TYPE_ERROR) return iron_type_make_primitive(IRON_TYPE_ERROR);
+    if (want_elem && want_elem->kind != IRON_TYPE_ERROR && t->kind == IRON_TYPE_OBJECT &&
+        t->object.elem && t->object.elem->kind != IRON_TYPE_ERROR &&
+        !iron_type_equals(t->object.elem, want_elem)) {
+        if (is_int_literal_narrowing(want_elem, t->object.elem, args[0])) {
+            /* `Mutex[Int32](3)`: the literal is an Int32. */
+            ((Iron_ExprNode *)args[0])->resolved_type = want_elem;
+            t->object.elem = want_elem;
+        } else if (types_assignable(want_elem, t->object.elem)) {
+            t->object.elem = want_elem;
+        }
+    }
     if (strcmp(type_name, "Channel") == 0 && arg_count == 1 && args[0]) {
         Iron_Type *ct = ((Iron_ExprNode *)args[0])->resolved_type;
         if (ct && ct->kind != IRON_TYPE_ERROR && !iron_type_is_integer(ct)) {

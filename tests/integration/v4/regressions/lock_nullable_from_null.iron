@@ -1,0 +1,100 @@
+// A lock, a Box or a generic object whose type argument is nullable can be
+// constructed from `null` (#1115). `Mutex[Int?](null)` and
+// `Mutex[?*Cell](null)` were E0202 ("constructed from a value of type
+// 'Null'"): the constructor took its element type from the value and the
+// type argument had to equal it. A value assignable to the type argument is
+// now converted to it, so `Mutex[Int?](5)`, `Mutex[Int32](3)` and
+// `Mutex[Shape](Sq(3))` work as well. A generic object instantiated with
+// `?*Cell` got a `*Cell?` field (a pointer to a `Cell?`): the instance is
+// parsed back from the printed type argument, which put the `?` last.
+object Cell {
+    val v: Int
+}
+
+object Holder[T] {
+    val value: T
+}
+
+interface Shape {
+    func area() -> Int
+}
+
+object Sq impl Shape {
+    val s: Int
+    func area() -> Int {
+        return self.s * self.s
+    }
+}
+
+func show(x: Int?) -> String {
+    if x != null {
+        return "{x}"
+    }
+    return "null"
+}
+
+func main() {
+    val a = Mutex[Int?](null)
+    {
+        val g = a.lock()
+        println("Mutex[Int?](null): {show(g.get())}")
+        g.set(4)
+    }
+    {
+        val g = a.lock()
+        println("after set: {show(g.get())}")
+    }
+
+    val p = Mutex[?*Cell](null)
+    {
+        val c = Cell(7)
+        val g = p.lock()
+        println("Mutex[?*Cell](null) is null: {g.get() == null}")
+        g.set(c)
+        val q = g.get()
+        if q != null {
+            println("after set: {q.v}")
+        }
+        g.set(null)
+    }
+
+    val r = RWLock[Int?](null)
+    {
+        val g = r.read()
+        println("RWLock[Int?](null): {show(g.get())}")
+    }
+    val rp = RWLock[?*Cell](null)
+    {
+        val g = rp.read()
+        println("RWLock[?*Cell](null) is null: {g.get() == null}")
+    }
+
+    val b = Box[Int?](null)
+    println("Box[Int?](null) is_null: {b.is_null()}")
+
+    val h = Holder[Int?](null)
+    println("Holder[Int?](null): {show(h.value)}")
+    val hp = Holder[?*Cell](null)
+    println("Holder[?*Cell](null) is null: {hp.value == null}")
+
+    val f: Mutex[Int?] = Mutex(null)
+    {
+        val g = f.lock()
+        println("expected Mutex[Int?]: {show(g.get())}")
+    }
+    val five = Mutex[Int?](5)
+    {
+        val g = five.lock()
+        println("Mutex[Int?](5): {show(g.get())}")
+    }
+    val small = Mutex[Int32](3)
+    {
+        val g = small.lock()
+        println("Mutex[Int32](3): {g.get()}")
+    }
+    val shape = Mutex[Shape](Sq(3))
+    {
+        val g = shape.lock()
+        println("Mutex[Shape](Sq(3)): {g.get().area()}")
+    }
+}

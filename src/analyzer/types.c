@@ -534,7 +534,13 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
              * fall back to a stable static label so the analyzer can keep
              * formatting diagnostic messages even under arena pressure. */
             if (!buf) return "<oom?>";
-            snprintf(buf, len, "%s?", inner);
+            /* A nullable pointer is spelled as written, `?*T`: `*T?` is a
+             * pointer to a `T?`, and generic instances are parsed back from
+             * this text (`Holder[?*Cell]` had a `*Cell?` field). */
+            if (!abi && t->nullable.inner && t->nullable.inner->kind == IRON_TYPE_PTR)
+                snprintf(buf, len, "?%s", inner);
+            else
+                snprintf(buf, len, "%s?", inner);
             return buf;
         }
 

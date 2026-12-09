@@ -3461,6 +3461,10 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                             av = copy_for_new_owner(ctx, ae, av, ae->type, span);
                         }
                     }
+                    /* `Box[Int?](5)` / `Box[Int?](null)`: the value becomes
+                     * the element type the cell holds. */
+                    av = coerce_to_optional(ctx, av, type->object.elem, span);
+                    av = coerce_to_interface(ctx, av, type->object.elem, span);
                     arrput(bargs, av);
                 }
                 int bargc = (int)arrlen(bargs);
@@ -3606,6 +3610,12 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                         } else {
                             av = copy_for_new_owner(ctx, ae, av, ae->type, span);
                         }
+                    }
+                    /* `Mutex[Int?](null)`, `RWLock[Shape](Circle())`: the
+                     * value becomes the element type the lock guards. */
+                    if (res_elem) {
+                        av = coerce_to_optional(ctx, av, type->object.elem, span);
+                        av = coerce_to_interface(ctx, av, type->object.elem, span);
                     }
                     arrput(cargs, av);
                 }

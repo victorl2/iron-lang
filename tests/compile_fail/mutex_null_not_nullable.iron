@@ -1,0 +1,5 @@
+// `null` is accepted for a nullable type argument (`Mutex[Int?](null)`,
+// #1115), never for a type that cannot be null.
+func main() {
+    val m = Mutex[Int](null)
+}

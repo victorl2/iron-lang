@@ -1368,11 +1368,7 @@ def area_stdlib(g):
         lk = g.pick('mutex', 'rwlock')
         how = g.pick('val', 'call', 'helper', 'var_guard')
         g.tag(lk, 'guard_' + how)
-        # not `Mutex[?*Cell](null)`: a lock of a nullable type constructed
-        # from `null` is E0202 ("constructed from a value of type 'Null'"),
-        # a type checker bug; a typed `val` goes through
-        b.line('val z: ?*Cell = null')
-        b.line('val m = Mutex(z)' if lk == 'mutex' else 'val m = RWLock(z)')
+        b.line('val m = Mutex[?*Cell](null)' if lk == 'mutex' else 'val m = RWLock[?*Cell](null)')
         lock = 'lock' if lk == 'mutex' else 'write'
         read = 'lock' if lk == 'mutex' else 'read'
         gt = 'MutexGuard[?*Cell]' if lk == 'mutex' else 'RWWriteGuard[?*Cell]'

@@ -1,0 +1,13 @@
+Mutex[Int?](null): null
+after set: 4
+Mutex[?*Cell](null) is null: true
+after set: 7
+RWLock[Int?](null): null
+RWLock[?*Cell](null) is null: true
+Box[Int?](null) is_null: false
+Holder[Int?](null): null
+Holder[?*Cell](null) is null: true
+expected Mutex[Int?]: null
+Mutex[Int?](5): 5
+Mutex[Int32](3): 3
+Mutex[Shape](Sq(3)): 9
