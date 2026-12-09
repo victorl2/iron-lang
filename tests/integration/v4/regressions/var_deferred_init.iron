@@ -18,18 +18,18 @@ func main() {
     } else {
         s = Set[Int]()
     }
-    var shared: rc [Int]
-    shared = rc [1, 2]
+    var shared_: shared [Int]
+    shared_ = shared [1, 2]
     var f: func(Int) -> Int
     val k = 5
     f = func(x: Int) -> Int { return x + k }
-    var x: rc N
-    var w: weak rc N
-    var o: rc N?
-    x = rc N(1)
-    w = x.downgrade()
-    o = w.upgrade()
+    var x: shared N
+    var w: weak N
+    var o: shared N?
+    x = shared N(1)
+    w = x.weak()
+    o = w.shared()
     var text: String
     text = "a string long enough to live on the heap {k}"
-    println("{m.len()} {s.len()} {len(shared)} {f(1)} {x.a} {o != null} {text.len()}")
+    println("{m.len()} {s.len()} {len(shared_)} {f(1)} {x.a} {o != null} {text.len()}")
 }

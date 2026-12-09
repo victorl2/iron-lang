@@ -1,1 +1,1 @@
-`?rc T` not supported; use `weak rc T?`
+a shared handle cannot be nullable (`?shared T`); use `weak T`

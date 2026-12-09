@@ -43,7 +43,7 @@ object Config {
 }
 
 func main() {
-  val cfg = rc Config(5, 3000)
+  val cfg = shared Config(5, 3000)
   println("retries: {cfg.max_retries}")
   println("timeout: {cfg.timeout_ms}")
 }

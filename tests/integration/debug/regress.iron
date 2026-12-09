@@ -72,9 +72,9 @@ func values() {
     val color = Color.Green
     val nm: Named = Line("seg")
     val gb = Box2[Int](99)
-    val r = rc Point(8, 9)
+    val r = shared Point(8, 9)
     val r2 = r
-    val w = r.downgrade()
+    val w = r.weak()
     val alias = item
     val (q, rem) = pair(17, 5)
     var cap = 5
@@ -91,7 +91,7 @@ func values() {
     jw.begin_object()
     jw.field_int("visits", 3)
     counter += 1
-    println("{i8} {u8} {i32} {f} {f32} {zero.len()} {quote} {uni} {s} {xs.len()} {color} {nm.name()} {gb.item} {r2.x} {w.upgrade() != null} {alias} {q} {rem} {add(1)} {hp.x} {js} {counter}") -- @values
+    println("{i8} {u8} {i32} {f} {f32} {zero.len()} {quote} {uni} {s} {xs.len()} {color} {nm.name()} {gb.item} {r2.x} {w.shared() != null} {alias} {q} {rem} {add(1)} {hp.x} {js} {counter}") -- @values
     jw.end_object()
     println(jw.finish())
 }

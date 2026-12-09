@@ -347,7 +347,7 @@ FRAGMENTS = [
     ',', '.', '..', ':', '::', ';', '->', '=>', '=', '==', '!', '?', '?.', '&', '|', '*', '/',
     '//', '/*', '*/', '#', '@', '-', '+', '<', '>', '<T>', '0', '1_000', '0x', '0b2', '1.5e',
     'val ', 'var ', 'func ', 'object ', 'enum ', 'interface ', 'if ', 'else ', 'elif ', 'for ',
-    'while ', 'match ', 'return ', 'import ', 'pub ', 'heap ', 'rc ', 'weak ', 'defer ', 'spawn ',
+    'while ', 'match ', 'return ', 'import ', 'pub ', 'heap ', 'shared ', 'weak ', 'defer ', 'spawn ',
     'await ', 'comptime ', 'arena ', 'in ', 'leak ', 'drop ', 'copy ', 'test ', 'self', 'self.',
     'Int', 'String', 'Bool', 'Float', '[Int]', 'Map', '?Int', '*Int', 'println(', 'print("',
     'func f(a: Int) -> Int {\n  return a\n}\n', 'val x = ', 'x.', 'x.len()', 'main', 'Some',

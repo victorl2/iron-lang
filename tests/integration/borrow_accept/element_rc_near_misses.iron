@@ -41,8 +41,8 @@ object Outer {
 }
 
 object H {
-    var r: rc Outer
-    init(r: rc Outer) {
+    var r: shared Outer
+    init(r: shared Outer) {
         self.r = r
     }
 }
@@ -79,7 +79,7 @@ func peek(q: *P, h: *var H) -> Int {
 }
 
 func swap(h: *var H) {
-    h.r = rc Outer(P(9))
+    h.r = shared Outer(P(9))
 }
 
 object Team {
@@ -102,7 +102,7 @@ func choose(t: *var Team) {
 -- object lives until this function returns.
 func swap_keeping(q: *var P, h: *var H) -> Int {
     val keep = h.r
-    h.r = rc Outer(P(9))
+    h.r = shared Outer(P(9))
     q.x += 1
     return q.x + keep.inner.x
 }
@@ -134,25 +134,25 @@ func element_forgotten() -> Int {
 
 -- The pointer is read while the handle still holds the object.
 func rc_read_before_replace() -> Int {
-    var h = H(rc Outer(P(3)))
+    var h = H(shared Outer(P(3)))
     val v = V(&h.r.inner)
     val n = v.p.x
-    h.r = rc Outer(P(9))
+    h.r = shared Outer(P(9))
     return n + h.r.inner.x
 }
 
 -- Another handle keeps the object alive.
 func rc_second_handle() -> Int {
-    var h = H(rc Outer(P(3)))
+    var h = H(shared Outer(P(3)))
     val other = h.r
     val v = V(&h.r.inner)
-    h.r = rc Outer(P(9))
+    h.r = shared Outer(P(9))
     return v.p.x + other.inner.x
 }
 
 -- The callee reads through the handle and does not replace it.
 func rc_callee_reads() -> Int {
-    var h = H(rc Outer(P(3)))
+    var h = H(shared Outer(P(3)))
     val v = h.r.view()
     val n = peek(&h.r.inner, &h)
     return n + v.p.x
@@ -160,7 +160,7 @@ func rc_callee_reads() -> Int {
 
 -- The pointer is taken after the callee replaced the handle.
 func rc_taken_after() -> Int {
-    var h = H(rc Outer(P(3)))
+    var h = H(shared Outer(P(3)))
     swap(&h)
     val v = V(&h.r.inner)
     return v.p.x
@@ -168,7 +168,7 @@ func rc_taken_after() -> Int {
 
 -- The callee holds a handle of its own while it replaces the only other one.
 func rc_callee_keeps() -> Int {
-    var h = H(rc Outer(P(3)))
+    var h = H(shared Outer(P(3)))
     return swap_keeping(&h.r.inner, &h)
 }
 

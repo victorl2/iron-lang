@@ -743,7 +743,7 @@ class ConcGen(Gen):
         rs = self.fresh('rs')
         ru = self.bind_hidden(rs, 'rclist')
         RS = lambda: Var(rs, ru)
-        out = [Decl(rs, ListLit([Lit(0)] * n, prefix='rc '), uid=ru)]
+        out = [Decl(rs, ListLit([Lit(0)] * n, prefix='shared '), uid=ru)]
         if r.random() < 0.6 or not self.thread_ok():
             var = self.fresh('i')
             self.push()
@@ -1065,7 +1065,7 @@ class ConcGen(Gen):
         r = self.r
         ro = self.fresh('ro')
         ru = self.bind_hidden(ro, 'rcp')
-        out = [Decl(ro, PNew(self.int_e(ctx, 1), Interp(['shared', self.int_e(ctx, 1)]), prefix='rc '), uid=ru)]
+        out = [Decl(ro, PNew(self.int_e(ctx, 1), Interp(['shared', self.int_e(ctx, 1)]), prefix='shared '), uid=ru)]
         if not self.thread_ok():
             return out
         if r.random() < 0.5:

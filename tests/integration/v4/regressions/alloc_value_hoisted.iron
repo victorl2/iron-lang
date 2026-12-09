@@ -19,31 +19,31 @@ func make() -> Crate {
 
 func f(var a: Int) -> Int {
     var m = make()
-    val r = rc Crate(2, a)
+    val r = shared Crate(2, a)
     val v3 = m.v
     if a == -10 {
     } elif v3 <= v3 * (a & 7) {
     } elif a > 100 {
         return r.v
     } else {
-        var q = rc Crate(4, 0)
+        var q = shared Crate(4, 0)
     }
     return m.id + r.v
 }
 
 func g(var a: Int) -> Int {
     var m = make()
-    val r = rc Crate(3, a)
-    val w = r.downgrade()
+    val r = shared Crate(3, a)
+    val w = r.weak()
     val v3 = m.v
     if a == -10 {
     } elif v3 <= v3 * (a & 7) {
     } elif a > 100 {
         return r.v
     } else {
-        var q = rc Crate(5, 0)
+        var q = shared Crate(5, 0)
     }
-    val u = w.upgrade()
+    val u = w.shared()
     if u != null {
         return u.v + m.id
     }

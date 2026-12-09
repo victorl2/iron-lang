@@ -17,7 +17,7 @@ func main() {
     cs[0].bump()
     cs[1].bump()
     println("{cs[0].get()} {cs[1].get()}")
-    val rs = [rc Counter(10)]
+    val rs = [shared Counter(10)]
     rs[0].bump()
     println("{rs[0].n}")
     var h = Holder(Counter(7))

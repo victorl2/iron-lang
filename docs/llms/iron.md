@@ -79,7 +79,7 @@ A closure may borrow a list only for the duration of a call: a lambda
 passed directly as an argument (`xs.filter(func(x: Int) -> Bool { return
 ys.contains(x) })`) can read `ys`, but a closure that is bound, returned or
 stored cannot capture a list. A `spawn` that captures a list must be
-awaited in the same block. To share a list, use `rc [T]`: every copy of the
+awaited in the same block. To share a list, use `shared [T]`: every copy of the
 handle reaches the same list, which is freed with the last handle, and the
 list can be grown through any handle.
 
@@ -88,14 +88,14 @@ object holding one) follows the same rule: a closure may borrow it only as a
 lambda passed directly as an argument, and a `spawn` only when the task is
 awaited later in the same block. Any other capture is `E0286`. To keep one
 in a stored or returned closure, or hand it to a task that is not awaited,
-create it with `rc` (`val h = rc FileHandle.open(path)`); guard it with a
-`Mutex(rc ...)` when several threads use it. A parallel `for` cannot capture
-a `nocopy` value; use that `Mutex(rc ...)` form. A captured `var` is shared,
+create it with `shared` (`val h = shared FileHandle.open(path)`); guard it with a
+`Mutex(shared ...)` when several threads use it. A parallel `for` cannot capture
+a `nocopy` value; use that `Mutex(shared ...)` form. A captured `var` is shared,
 not copied, so it is not affected.
 
 ```iron
 func make_counter() -> func() -> Int {
-    val seen: rc [Int] = rc [1, 2, 3]
+    val seen: shared [Int] = shared [1, 2, 3]
     return func() -> Int { return len(seen) }
 }
 
@@ -392,7 +392,7 @@ success) and `error_message` fields, for example `IO.read_text`.
 ## Memory
 
 Values live on the stack by default. `heap T(...)` allocates explicitly and
-must be released with `free` (usually `defer free x`). `rc T(...)` is
+must be released with `free` (usually `defer free x`). `shared T(...)` is
 reference counted and freed automatically when the last reference goes.
 Use-after-free is caught at runtime by generation checks.
 
@@ -405,8 +405,8 @@ func main() {
     val local = Record(1)
     val owned = heap Record(2)
     defer free owned
-    val shared = rc Record(3)
-    val also = shared
+    val shared_ = shared Record(3)
+    val also = shared_
     println("local={local.id} owned={owned.id} shared={also.id}")
 }
 ```
@@ -419,13 +419,13 @@ func main() {
 address automatically. A pointer is valid while what it points at lives:
 a local until the end of its block (a loop body is a new block every
 iteration), a `heap` value until `free`, an arena value until the arena is
-reset or restored past it, an `rc` object while a handle exists, a list
+reset or restored past it, a `shared` object while a handle exists, a list
 element only during the call it is passed to (`f(&xs[i])`; `val p =
 &xs[i]` is E0330, and changing the list during that call aborts). Every
 dereference is checked at run time; a dead pointer aborts the program
 ("dangling stack pointer to frame", "stale pointer dereference"). Keep
 pointers short-lived: pass them down to calls, or store a value or an
-`rc` handle instead of a pointer to a local. Locals die in reverse order
+`shared` handle instead of a pointer to a local. Locals die in reverse order
 of declaration, so a `drop` block may read a pointer to a local declared
 before its value, not after. A list or `Map` cannot be used through a
 pointer to it (E0220): go through a field (`p.items.push(x)`). A `for`
@@ -628,7 +628,7 @@ connect failed: 1001 true
 ```
 
 Share a pool, not a connection, between tasks: `val db =
-Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns an `rc MysqlPool`
+Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns a `rc MysqlPool`
 that spawned tasks capture and call `db.exec(...)` on.
 
 ## Tests

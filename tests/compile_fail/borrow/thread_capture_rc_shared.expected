@@ -1,1 +1,1 @@
-error[E0379]: task `worker` captures `c`, which cannot cross threads: it is an `rc` handle to a value both can write (`rc Counter`)
+error[E0379]: task `worker` captures `c`, which cannot cross threads: it is a `shared` handle to a value both can write (`shared Counter`)

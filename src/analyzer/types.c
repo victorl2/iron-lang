@@ -359,7 +359,7 @@ static const char *tuple_build_mangled_name(Iron_Arena *a, Iron_Type **elems,
         buf[pos++] = *p;
     for (int i = 0; i < count; i++) {
         if (pos < sizeof(buf) - 1) buf[pos++] = '_';
-        const char *comp = iron_type_to_string(elems[i], a);
+        const char *comp = iron_type_for_mangling(elems[i], a);
         tuple_append_mangled_component(buf, &pos, sizeof(buf), comp);
     }
     if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
@@ -504,7 +504,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
 
 /* ── Type to string ──────────────────────────────────────────────────────── */
 
-const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
+static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
     if (!t) return "<null>";
 
     switch (t->kind) {
@@ -528,7 +528,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
         case IRON_TYPE_ERROR:   return "<error>";
 
         case IRON_TYPE_NULLABLE: {
-            const char *inner = iron_type_to_string(t->nullable.inner, a);
+            const char *inner = type_spelling(t->nullable.inner, a, abi);
             size_t len = strlen(inner) + 2; /* + '?' + '\0' */
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string NULLABLE):
@@ -540,7 +540,8 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
         }
 
         case IRON_TYPE_RC: {
-            /* `rc [T]` is spelled as written, not as its wrapper object. */
+            const char *prefix = abi ? "rc" : "shared";
+            /* `shared [T]` is spelled as written, not as its wrapper object. */
             if (t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
                 t->rc.inner->object.decl && t->rc.inner->object.decl->name &&
                 strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0 &&
@@ -548,30 +549,31 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
                 Iron_Field *f0 = (Iron_Field *)t->rc.inner->object.decl->fields[0];
                 Iron_Type *lt = f0 ? f0->resolved_type : NULL;
                 if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem) {
-                    const char *el = iron_type_to_string(lt->array.elem, a);
-                    size_t blen = strlen(el) + 6;
+                    const char *el = type_spelling(lt->array.elem, a, abi);
+                    size_t blen = strlen(prefix) + strlen(el) + sizeof(" []");
                     char *b = (char *)iron_arena_alloc(a, blen, 1);
                     if (!b) return "<oom rc>";
-                    snprintf(b, blen, "rc [%s]", el);
+                    snprintf(b, blen, "%s [%s]", prefix, el);
                     return b;
                 }
             }
-            const char *inner = iron_type_to_string(t->rc.inner, a);
-            size_t len = strlen(inner) + 4; /* "rc " + inner + '\0' */
+            const char *inner = type_spelling(t->rc.inner, a, abi);
+            size_t len = strlen(prefix) + strlen(inner) + 2;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string RC). */
             if (!buf) return "<oom rc>";
-            snprintf(buf, len, "rc %s", inner);
+            snprintf(buf, len, "%s %s", prefix, inner);
             return buf;
         }
 
         /* Phase 27 POL-08 (Plan 27-02): weak rc T rendering. */
         case IRON_TYPE_WEAK_RC: {
-            const char *inner = iron_type_to_string(t->weak_rc.inner, a);
-            size_t len = strlen(inner) + 9; /* "weak rc " + inner + '\0' */
+            const char *inner = type_spelling(t->weak_rc.inner, a, abi);
+            const char *prefix = abi ? "weak rc" : "weak";
+            size_t len = strlen(prefix) + strlen(inner) + 2;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             if (!buf) return "<oom weak rc>";
-            snprintf(buf, len, "weak rc %s", inner);
+            snprintf(buf, len, "%s %s", prefix, inner);
             return buf;
         }
 
@@ -579,7 +581,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
          * `*unchecked T`, or `*var unchecked T`. Composes with
          * IRON_TYPE_NULLABLE outer wrap for `?*T` rendering. */
         case IRON_TYPE_PTR: {
-            const char *inner = iron_type_to_string(t->ptr.pointee, a);
+            const char *inner = type_spelling(t->ptr.pointee, a, abi);
             /* "*var unchecked " + inner + '\0' = 17 + strlen(inner) */
             size_t len = strlen(inner) + 20;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
@@ -594,12 +596,12 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
         case IRON_TYPE_SIMD: {
             char buf[64];
             snprintf(buf, sizeof(buf), "%s[%s, %u]", t->simd.mask ? "Mask" : "Simd",
-                     iron_type_to_string(t->simd.elem, a), t->simd.lanes);
+                     type_spelling(t->simd.elem, a, abi), t->simd.lanes);
             return iron_arena_strdup(a, buf, strlen(buf));
         }
         case IRON_TYPE_VIEW: {
             if (iron_type_is_bytes(t)) return "Bytes";
-            const char *elem = iron_type_to_string(t->view.elem, a);
+            const char *elem = type_spelling(t->view.elem, a, abi);
             size_t len = strlen(elem) + 12; /* "ViewMut[" + elem + "]" + NUL */
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             if (!buf) return "<oom view>";
@@ -608,7 +610,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
         }
 
         case IRON_TYPE_ARRAY: {
-            const char *elem = iron_type_to_string(t->array.elem, a);
+            const char *elem = type_spelling(t->array.elem, a, abi);
             /* Build into arena directly; estimate max size generously */
             size_t elem_len = strlen(elem);
             size_t buf_size = elem_len + 36; /* "[" + elem + "; <=" + number + "]" + NUL */
@@ -638,10 +640,10 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             for (int i = 0; i < t->func.param_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *ps = iron_type_to_string(t->func.param_types[i], a);
+                const char *ps = type_spelling(t->func.param_types[i], a, abi);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", ps);
             }
-            const char *rs = iron_type_to_string(t->func.return_type, a);
+            const char *rs = type_spelling(t->func.return_type, a, abi);
             pos = iron_sat_appendf(buf, pos, sizeof(buf), ") -> %s", rs);
             size_t len = (size_t)pos + 1;
             char *out = (char *)iron_arena_alloc(a, len, 1);
@@ -666,8 +668,8 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
                 const char *on = t->object.decl->name;
                 if (strcmp(on, "IronTaskHandle") == 0) on = "Task";
                 if (t->object.elem) {
-                    const char *k = iron_type_to_string(t->object.elem, a);
-                    const char *v = t->object.elem2 ? iron_type_to_string(t->object.elem2, a) : NULL;
+                    const char *k = type_spelling(t->object.elem, a, abi);
+                    const char *v = t->object.elem2 ? type_spelling(t->object.elem2, a, abi) : NULL;
                     size_t n = strlen(on) + strlen(k) + (v ? strlen(v) + 2 : 0) + 3;
                     char *buf = (char *)iron_arena_alloc(a, n, 1);
                     if (!buf) return on;
@@ -694,7 +696,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             for (int i = 0; i < t->enu.type_arg_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *as = iron_type_to_string(t->enu.type_args[i], a);
+                const char *as = type_spelling(t->enu.type_args[i], a, abi);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", as);
             }
             pos = iron_sat_appendf(buf, pos, sizeof(buf), "]");
@@ -717,7 +719,7 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
             for (int i = 0; i < t->tuple.elem_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *es = iron_type_to_string(t->tuple.elem_types[i], a);
+                const char *es = type_spelling(t->tuple.elem_types[i], a, abi);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s",
                                        es ? es : "<null>");
                 if (pos >= (int)sizeof(buf) - 2) break;
@@ -732,6 +734,14 @@ const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
         }
     }
     return "<unknown>";
+}
+
+const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
+    return type_spelling(t, a, false);
+}
+
+const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a) {
+    return type_spelling(t, a, true);
 }
 
 /* ── Type predicates ─────────────────────────────────────────────────────── */

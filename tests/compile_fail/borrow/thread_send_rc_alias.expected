@@ -1,1 +1,1 @@
-error[E0379]: the value sent on this channel cannot cross threads: it is an `rc` handle to a value both can write (`rc Job`)
+error[E0379]: the value sent on this channel cannot cross threads: it is a `shared` handle to a value both can write (`shared Job`)

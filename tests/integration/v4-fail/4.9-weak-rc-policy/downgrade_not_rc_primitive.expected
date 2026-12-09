@@ -1,1 +1,1 @@
-`.downgrade()` is only available on rc T
+`.weak()` is only available on shared T

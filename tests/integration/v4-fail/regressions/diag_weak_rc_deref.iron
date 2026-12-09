@@ -4,7 +4,7 @@ object N {
 }
 
 func main() {
-    val a = rc N(1)
-    val w = a.downgrade()
+    val a = shared N(1)
+    val w = a.weak()
     println("{w.v}")
 }

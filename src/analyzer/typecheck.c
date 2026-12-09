@@ -294,8 +294,8 @@ static void check_guard_get_nocopy(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (!nc) return;
     iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc, "get()",
                        strcmp(guard, "MutexGuard") == 0
-                       ? "store an rc reference in the Mutex so get() returns a shared reference"
-                       : "store an rc reference in the RWLock so get() returns a shared reference");
+                       ? "store a shared reference in the Mutex so get() returns a shared reference"
+                       : "store a shared reference in the RWLock so get() returns a shared reference");
 }
 
 
@@ -451,7 +451,7 @@ static const char *type_mangle_component(const Iron_Type *t, Iron_Arena *arena) 
              * identifier cannot hold replaced (`rc Pt`, `[Int]`, `Int?`
              * went into the enum's C name verbatim). */
         {
-            const char *s = iron_type_to_string(t, arena);
+            const char *s = iron_type_for_mangling(t, arena);
             if (!s) return "unknown";
             size_t n = strlen(s);
             char *o = (char *)iron_arena_alloc(arena, n + 1, 1);
@@ -1516,7 +1516,7 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
         snprintf(buf, sizeof(buf), "parse the text with s.to_float() (0 when it is not a number)");
     } else if (got->kind == IRON_TYPE_WEAK_RC && expected->kind == IRON_TYPE_RC) {
         snprintf(buf, sizeof(buf),
-                 "a weak reference must be upgraded first: w.upgrade() gives an 'rc' or null");
+                 "call w.shared() first to obtain a shared handle or null");
     } else {
         return NULL;
     }
@@ -2654,11 +2654,11 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             }
             if (seen) return iron_type_make_primitive(IRON_TYPE_ERROR);
             char msg[256];
-            snprintf(msg, sizeof(msg), "`rc` cannot wrap '%s'",
+            snprintf(msg, sizeof(msg), "`shared` cannot wrap '%s'",
                      iron_type_to_string(inner_t, ctx->arena));
             iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                            IRON_ERR_RC_BAD_POSITION, ann->span, msg,
-                           "`rc T` holds a shared, reference-counted T; "
+                           "`shared T` holds a shared, reference-counted T; "
                            "it is not a wrapper for handles or pointers");
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
@@ -3799,7 +3799,7 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
         }
         if (m[0] == 'c' && type_is_nocopy_element(arr_type->array.elem))
             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, arr_type->array.elem,
-                               "copy()", "use take() on a mutable list to transfer its elements, or store rc references to share them");
+                               "copy()", "use take() on a mutable list to transfer its elements, or store shared references to share them");
         if (m[0] == 't') check_array_mutable(ctx, mc->object, mc->span, "take from");
     }
     /* A fixed-size array [T; N] keeps its length: push, pop, insert, remove
@@ -6759,12 +6759,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (operand_t->kind == IRON_TYPE_RC ||
                     operand_t->kind == IRON_TYPE_WEAK_RC) {
                     emit_error(ctx, IRON_ERR_PTR_AMP_ON_RC, ue->span,
-                               "cannot take address of rc/weak rc;"
-                               " use weak rc T or upgrade() to obtain"
+                               "cannot take address of shared/weak;"
+                               " use weak T or shared() to obtain"
                                " a nullable strong reference",
-                               "use `weak rc T` for a non-owning"
-                               " reference to an rc value; call"
-                               " `.upgrade()` on a weak rc to obtain"
+                               "use `weak T` for a non-owning"
+                               " reference to a shared value; call"
+                               " `.shared()` on a weak to obtain"
                                " a nullable strong reference (T?)");
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     ue->resolved_type = result;
@@ -7831,7 +7831,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Type *ct = check_expr(ctx, mc->object);
                 if (ct && ct->kind == IRON_TYPE_ARRAY && type_is_nocopy_element(ct->array.elem))
                     iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, ct->array.elem,
-                                       "filter()", "test the elements in place, or filter a list of rc references");
+                                       "filter()", "test the elements in place, or filter a list of shared references");
             }
 
             /* `x.copy()` on an object: the explicit duplicate (#174). An
@@ -7846,7 +7846,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy") &&
                         ct->object.decl->is_nocopy) {
                         iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true, ct,
-                                           "copy()", "borrow the original through a pointer, or create it as rc to share it");
+                                           "copy()", "borrow the original through a pointer, or allocate it with `shared`");
                     }
                     mc->is_builtin_copy = true;
                     result = ct;
@@ -8300,21 +8300,21 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * existing object-method-table machinery doesn't recognize
              * "downgrade" or "upgrade" as user-defined methods. */
             if (mc->method && obj_type_mc) {
-                if (strcmp(mc->method, "downgrade") == 0) {
+                if (strcmp(mc->method, "downgrade") == 0 || strcmp(mc->method, "weak") == 0) {
                     if (obj_type_mc->kind != IRON_TYPE_RC) {
                         emit_error(ctx, IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC,
                                    mc->span,
-                                   "`.downgrade()` is only available on rc T",
+                                   "`.weak()` is only available on shared T",
                                    "to obtain a weak reference, the receiver"
-                                   " must be an rc T value; got a"
-                                   " non-rc receiver");
+                                   " must be a shared T value; got a"
+                                   " non-shared receiver");
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
                         break;
                     }
                     if (mc->arg_count != 0) {
                         emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span,
-                                   "`.downgrade()` takes no arguments", NULL);
+                                   "`.weak()` takes no arguments", NULL);
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
                         break;
@@ -8325,12 +8325,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
-                if (strcmp(mc->method, "upgrade") == 0) {
+                if (strcmp(mc->method, "upgrade") == 0 || strcmp(mc->method, "shared") == 0) {
                     if (obj_type_mc->kind != IRON_TYPE_WEAK_RC) {
                         emit_error(ctx, IRON_ERR_WEAK_RC_DEREF, mc->span,
-                                   "`.upgrade()` is only available on weak rc T",
+                                   "`.shared()` is only available on weak T",
                                    "to obtain a strong reference from a"
-                                   " weak rc, the receiver must be a weak rc"
+                                   " weak, the receiver must be a weak"
                                    " T value");
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -8338,7 +8338,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     if (mc->arg_count != 0) {
                         emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span,
-                                   "`.upgrade()` takes no arguments", NULL);
+                                   "`.shared()` takes no arguments", NULL);
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
                         break;
@@ -8364,9 +8364,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * to the auto-deref/method-table lookup below. */
             if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_WEAK_RC) {
                 emit_error(ctx, IRON_ERR_WEAK_RC_DEREF, mc->span,
-                           "cannot dereference `weak rc T` directly"
-                           " (method call on weak rc)",
-                           "use `.upgrade()` to obtain a strong reference;"
+                           "cannot dereference `weak T` directly"
+                           " (method call on weak)",
+                           "use `.shared()` to obtain a strong reference;"
                            " check for null before dereferencing");
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
@@ -9631,8 +9631,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * follow-on diagnostics. */
             if (obj_type->kind == IRON_TYPE_WEAK_RC) {
                 emit_error(ctx, IRON_ERR_WEAK_RC_DEREF, fa->span,
-                           "cannot dereference `weak rc T` directly",
-                           "use `.upgrade()` to obtain a strong reference;"
+                           "cannot dereference `weak T` directly",
+                           "use `.shared()` to obtain a strong reference;"
                            " check for null before dereferencing");
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 fa->resolved_type = result;
@@ -10108,7 +10108,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 obj_type->array.elem->kind != IRON_TYPE_INTERFACE) {
                 if (type_is_nocopy_element(obj_type->array.elem))
                     iron_report_nocopy(ctx->diags, ctx->arena, se->object, se->span, false, obj_type->array.elem,
-                                       "slicing", "read the selected indices in place, or slice a list of rc references");
+                                       "slicing", "read the selected indices in place, or slice a list of shared references");
                 Iron_Type *lt = iron_type_make_array(ctx->arena, obj_type->array.elem, -1, false);
                 if (lt) result = lt;
             } else if (obj_type && obj_type->kind != IRON_TYPE_ERROR) {
@@ -10278,10 +10278,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * substring `arena` per rc_in_arena.expected. */
             if (ctx->in_arena_block_depth > 0) {
                 emit_error(ctx, IRON_ERR_RC_IN_ARENA, re->span,
-                           "rc cannot be allocated in an arena",
-                           "rc lifecycle is incompatible with arena reset "
-                           "semantics; allocate the rc value outside the "
-                           "`in arena {}` block, or use a non-rc allocation "
+                           "shared cannot be allocated in an arena",
+                           "shared lifecycle is incompatible with arena reset "
+                           "semantics; allocate the shared value outside the "
+                           "`in arena {}` block, or use a non-shared allocation "
                            "(stack or heap) inside the arena");
             }
             /* Phase 26 READ-05 extension (Plan 26-02): `rc T(...)` in
@@ -10296,7 +10296,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                       ? inner->object.decl->name : "T";
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "cannot allocate 'rc %s(...)' in readonly method",
+                         "cannot allocate 'shared %s(...)' in readonly method",
                          type_nm);
                 emit_error(ctx, IRON_ERR_READONLY_HEAP_ESCAPE, re->span, msg,
                            "a readonly method cannot allocate: drop `readonly` from it, or allocate in the caller");
@@ -10330,19 +10330,19 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (wn->alloc_inner) (void)check_expr(ctx, wn->alloc_inner);
                 if (ctx->in_arena_block_depth > 0) {
                     emit_error(ctx, IRON_ERR_RC_IN_ARENA, wn->span,
-                               "weak rc cannot be allocated in an arena",
-                               "weak rc lifecycle is incompatible with arena "
+                               "weak cannot be allocated in an arena",
+                               "weak lifecycle is incompatible with arena "
                                "reset/batch-invalidation; allocate the value "
                                "outside the `in arena {}` block");
                 } else {
                     emit_error(ctx, IRON_ERR_CLOSED_POLICY_KEYWORD, wn->span,
-                               "weak rc allocation form is invalid; use "
-                               "`weak rc null` or `<rc_value>.downgrade()` "
+                               "weak allocation form is invalid; use "
+                               "`weak null` or `<shared_value>.weak()` "
                                "to construct a weak reference",
                                "the lifecycle policy closed set is "
-                               "{stack, heap, rc, weak rc}; weak rc values are "
-                               "constructed via `weak rc null` or "
-                               "`<rc_value>.downgrade()`");
+                               "{stack, heap, shared, weak}; weak values are "
+                               "constructed via `weak null` or "
+                               "`<shared_value>.weak()`");
                 }
             }
             /* Use IRON_TYPE_NULL as the inner sentinel — the assignment site
@@ -11497,7 +11497,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              vd->init->kind == IRON_NODE_INDEX ||
                              vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
+                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
             }
 
             vd->declared_type = decl_type;
@@ -11690,7 +11690,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              vd->init->kind == IRON_NODE_INDEX ||
                              vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
+                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
             }
 
             vd->declared_type = decl_type;
@@ -12445,7 +12445,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
                 rs->value && rs->value->kind == IRON_NODE_IDENT && !iron_lent_parameter(rs->value)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
-                                   "return", "return a fresh value, or return an rc reference to share ownership");
+                                   "return", "return a fresh value, or return a shared reference to share ownership");
             }
 
             if (ctx->current_return_type && ret_type) {
@@ -13585,7 +13585,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
                              od->name ? od->name : "<object>");
                     emit_error(ctx, IRON_ERR_CIRCULAR_TYPE, od->span, msg,
                                "break the cycle with indirection, e.g. an "
-                               "`rc T?` or `*T` field");
+                               "`shared T?` or `*T` field");
                 }
                 return false;
             }

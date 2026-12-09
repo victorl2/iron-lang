@@ -42,7 +42,7 @@ TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*|\d+\.\d+|\d+|->|==
                    r'\+=|-=|\*=|/=|\S')
 TYPES = ['Int', 'Int8', 'UInt8', 'Int32', 'UInt64', 'Float', 'Float32', 'Bool', 'String', '[Int]',
          '[String]', '?Int', 'Map[String, Int]', 'Set[Int]', '(Int, String)', 'func(Int) -> Int',
-         '[Int; 3]', '[Int; <=4]', 'rc Int', '*Int', '?String', '[[Int]]', 'Void']
+         '[Int; 3]', '[Int; <=4]', 'shared Int', '*Int', '?String', '[[Int]]', 'Void']
 KEYWORDS = ['val', 'var', 'func', 'if', 'elif', 'else', 'while', 'for', 'in', 'return', 'break',
             'continue', 'match', 'object', 'enum', 'interface', 'impl', 'defer', 'free', 'leak',
             'heap', 'rc', 'weak', 'spawn', 'await', 'parallel', 'comptime', 'readonly', 'pure',

@@ -3,7 +3,7 @@
 -- non-null assignment keeps the narrowing, `n += 1` updates the binding.
 object Node {
     val value: Int
-    var next: rc Node?
+    var next: shared Node?
     init(value: Int) {
         self.value = value
         self.next = null
@@ -11,11 +11,11 @@ object Node {
 }
 
 func main() {
-    val a = rc Node(1)
-    val b = rc Node(2)
-    b.next = rc Node(3)
+    val a = shared Node(1)
+    val b = shared Node(2)
+    b.next = shared Node(3)
     a.next = b
-    var cur: rc Node? = a
+    var cur: shared Node? = a
     var sum = 0
     while cur != null {
         sum = sum + cur.value
@@ -23,9 +23,9 @@ func main() {
     }
     println("{sum}")
 
-    var x: rc Node? = rc Node(4)
+    var x: shared Node? = shared Node(4)
     if x != null {
-        x = rc Node(5)
+        x = shared Node(5)
         println("{x.value}")
     }
 

@@ -65,7 +65,7 @@ func res_ok[T, E](r: Res[T, E]) -> Bool {
     return false
 }
 
-func cell_of[T](c: rc Cell[T]) -> T {
+func cell_of[T](c: shared Cell[T]) -> T {
     return c.get()
 }
 
@@ -88,7 +88,7 @@ func is_some[T](o: Opt[T]) -> Bool {
 func main() {
     val r: Res[Int, String] = Res.Ok(3)
     val e: Res[Pt, Int] = Res.Err(4)
-    println("{res_ok(r)} {res_ok(e)} {cell_of(rc Cell(7))}")
+    println("{res_ok(r)} {res_ok(e)} {cell_of(shared Cell(7))}")
     val t = tally([Pt(1, 2), Pt(1, 2), Pt(3, 4)])
     val w = tally(["a", "b", "a"])
     println("{t.get_or(Pt(1, 2), 0)} {t.len()} {w.get_or("a", 0)}")

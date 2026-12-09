@@ -7,13 +7,13 @@ object N {
     }
 }
 object H {
-    var r: rc N
+    var r: shared N
     init() {
-        self.r = rc N(5)
+        self.r = shared N(5)
     }
 }
 func touch(var x: Int, h: *var H) {
-    h.r = rc N(100)
+    h.r = shared N(100)
     x += 1
     println("{x}")
 }

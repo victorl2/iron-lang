@@ -15,7 +15,7 @@ object Resource {
 }
 
 func main() {
-    val a = rc Resource(1)
+    val a = shared Resource(1)
     println("a alive")
     {
         val b = a                  -- refcount = 2

@@ -433,7 +433,7 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
                     if (is_rc) {
                         char msg[256];
                         snprintf(msg, sizeof(msg),
-                                 "'leak' on '%s': rc values manage their own lifetime", name);
+                                 "'leak' on '%s': shared values manage their own lifetime", name);
                         emit_err(ctx, IRON_ERR_LEAK_RC, ls->span, msg);
                     } else {
                         char msg[256];
@@ -454,7 +454,7 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
                     /* If it's an rc node directly */
                     if (e->kind == IRON_NODE_RC) {
                         emit_err(ctx, IRON_ERR_LEAK_RC, ls->span,
-                                 "'leak' on rc value: rc values manage their own lifetime");
+                                 "'leak' on shared value: shared values manage their own lifetime");
                     }
                 }
             }

@@ -8,13 +8,13 @@ object Shared {
 
 object Child {
     val id: Int
-    val parent: weak rc Shared
+    val parent: weak Shared
 }
 
 func main() {
-    val sh = rc Shared(3)
-    val ch = Child(4, sh.downgrade())
-    val parent = ch.parent.upgrade()
+    val sh = shared Shared(3)
+    val ch = Child(4, sh.weak())
+    val parent = ch.parent.shared()
     if parent != null {
         println("child {ch.id} sees shared {parent.id}")
     }

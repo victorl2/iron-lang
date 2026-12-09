@@ -287,6 +287,7 @@ bool ilsp_keyword_visible_at(const char               *kw,
          * RHS-of-`=` on the current line. Hidden at member/import/
          * statement-head pure-expression positions. */
         if (strcmp(kw, "heap") == 0 ||
+            strcmp(kw, "shared") == 0 ||
             strcmp(kw, "rc")   == 0 ||
             strcmp(kw, "weak") == 0) {
             if (ctx == ILSP_CCTX_MEMBER_AFTER_DOT ||
@@ -368,6 +369,7 @@ bool ilsp_keyword_visible_at(const char               *kw,
         if (strcmp(kw, "static")   == 0) return false;
         if (strcmp(kw, "mut")      == 0) return false;
         if (strcmp(kw, "heap")      == 0) return false;
+        if (strcmp(kw, "shared")    == 0) return false;
         if (strcmp(kw, "rc")        == 0) return false;
         if (strcmp(kw, "weak")      == 0) return false;
         if (strcmp(kw, "unchecked") == 0) return false;

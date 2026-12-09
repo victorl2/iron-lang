@@ -87,8 +87,8 @@ def main():
     want = {"i8": "-5", "u8": "200", "i32": "-70000", "f": "0.1", "f32": "0.1",
             "zero": '"a\\u{0}b"', "quote": '"say \\"hi\\"\\nline2"', "uni": '"héllo"',
             "xs": "[1, 2, 3]", "color": "Green", "nm": 'Line {tag = "seg"}',
-            "gb": "Box2[Int] {item = 99}", "r": "rc Point {x = 8, y = 9} (strong=2, weak=1)",
-            "r2": "rc Point {x = 8, y = 9} (strong=2, weak=1)", "alias": "62", "q": "17",
+            "gb": "Box2[Int] {item = 99}", "r": "shared Point {x = 8, y = 9} (strong=2, weak=1)",
+            "r2": "shared Point {x = 8, y = 9} (strong=2, weak=1)", "alias": "62", "q": "17",
             "rem": "5", "hp": "Point {x = 11, y = 12}", "js": 'Json {"id": 7, "tags": ["a", "é", "abcdefghijklmnopqrstuvwxyz"]}',
             "jw": 'JsonWriter "{\\"visits\\":3"'}
     for n, w in want.items():
@@ -217,7 +217,7 @@ def main():
           "the MysqlConn shows %r" % got["conn"])
     check(got["res"] == "MysqlResult error 7004: connection is closed",
           "the MysqlResult shows %r" % got["res"])
-    check(got["dbs"].startswith("rc MysqlPool 0 connections (0 idle, 0 in use), min 0, max 2"),
+    check(got["dbs"].startswith("shared MysqlPool 0 connections (0 idle, 0 in use), min 0, max 2"),
           "the MysqlPool shows %r" % got["dbs"])
     # Reading the handles runs code in the program (the runtime describes
     # them): the client is not told the program ran and stopped again

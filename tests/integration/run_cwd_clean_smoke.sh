@@ -121,8 +121,8 @@ rm -f "${WORK}/B/custom-out" "${WORK}/B/custom-out2"
 
 cp src/main.iron "${WORK}/main.iron.orig"
 # A global without pub is private to its file (#547).
-printf 'val hidden = 3\npub val shared = 4\n' > src/consts.iron
-printf 'func main() {\n    println("{shared}")\n}\n' > src/main.iron
+printf 'val hidden = 3\npub val shared_ = 4\n' > src/consts.iron
+printf 'func main() {\n    println("{shared_}")\n}\n' > src/main.iron
 "${IRON_BIN_ABS}" build > out.log 2>&1 || { echo "FAIL B: pub val across files"; cat out.log; exit 1; }
 printf 'func main() {\n    println("{hidden}")\n}\n' > src/main.iron
 if "${IRON_BIN_ABS}" build > out.log 2>&1 || ! grep -q E0320 out.log; then

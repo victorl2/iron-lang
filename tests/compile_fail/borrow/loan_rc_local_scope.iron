@@ -12,7 +12,7 @@ object V {
 
 //iron:borrow
 func make() -> V {
-    val a = rc P(3)
+    val a = shared P(3)
     return V(&a.hp)
 }
 

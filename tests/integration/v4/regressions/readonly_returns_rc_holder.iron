@@ -10,22 +10,22 @@ object Data {
 }
 
 object View {
-    val data: rc Data
+    val data: shared Data
     val label: String
 }
 
 object Doc {
-    val data: rc Data
+    val data: shared Data
     readonly func view() -> View {
         return View(self.data, "view")
     }
-    readonly func handle() -> rc Data {
+    readonly func handle() -> shared Data {
         return self.data
     }
 }
 
 func main() {
-    val d = Doc(rc Data())
+    val d = Doc(shared Data())
     val v = d.view()
     v.data.hits = 2
     println("{v.label} {d.handle().hits}")

@@ -16,7 +16,7 @@ object Tag {
 extern func strlen(s: String) -> Int
 
 func main() {
-    val t = rc Tag(42)
+    val t = shared Tag(42)
     val len = strlen("iron")
     println("len: {len}")
     println("tag: {t.n}")

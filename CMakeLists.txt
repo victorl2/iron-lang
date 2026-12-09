@@ -373,6 +373,7 @@ add_library(iron_compiler STATIC
     src/fmt/format.c
     src/fmt/layout.c
     src/fmt/migrate.c
+    src/fmt/migrate_shared.c
     src/fmt/options.c
     src/fmt/config_load.c
 )
@@ -2216,6 +2217,9 @@ endif()
 # `ironc fmt --migrate-comments` golden files: rewrite, idempotence, same
 # program output, refusals (tests/fmt/migrate/run.sh).
 if(UNIX)
+    add_test(NAME test_fmt_migrate_shared
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/fmt/migrate/shared.sh $<TARGET_FILE:iron> $<TARGET_FILE:ironc>)
+    set_tests_properties(test_fmt_migrate_shared PROPERTIES LABELS "unit" TIMEOUT 120)
     add_test(NAME test_fmt_migrate_comments
         COMMAND ${CMAKE_SOURCE_DIR}/tests/fmt/migrate/run.sh $<TARGET_FILE:ironc>)
     set_tests_properties(test_fmt_migrate_comments PROPERTIES LABELS "unit" TIMEOUT 600)
@@ -2678,7 +2682,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_fail_4.8-rc-policy_nullable_rc
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.8-rc-policy/nullable_rc.iron 2>&1 | grep -qF 'weak rc T?'"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.8-rc-policy/nullable_rc.iron 2>&1 | grep -qF 'use `weak T`'"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_fail_4.8-rc-policy_nullable_rc PROPERTIES
@@ -2686,7 +2690,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_fail_4.8-rc-policy_pool_keyword
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.8-rc-policy/pool_keyword.iron 2>&1 | grep -qF '{stack, heap, rc, weak rc}'"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.8-rc-policy/pool_keyword.iron 2>&1 | grep -qF '{stack, heap, shared, weak}'"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_fail_4.8-rc-policy_pool_keyword PROPERTIES

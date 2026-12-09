@@ -4,26 +4,26 @@ object Foo {
         println("drop {self.x}")
     }
 }
-func make(n: Int) -> rc Foo {
-    return rc Foo(n)
+func make(n: Int) -> shared Foo {
+    return shared Foo(n)
 }
-func take(u: rc Foo?) -> Int {
+func take(u: shared Foo?) -> Int {
     if u != null {
         return u.x
     }
     return 0
 }
 func main() {
-    val r = rc Foo(9)
-    println("{take(r.downgrade().upgrade())}")
-    val w = make(3).downgrade()
-    val gone = w.upgrade()
+    val r = shared Foo(9)
+    println("{take(r.weak().shared())}")
+    val w = make(3).weak()
+    val gone = w.shared()
     println("{gone == null}")
-    val u = r.downgrade().upgrade()
+    val u = r.weak().shared()
     if u != null {
         println("{u.x}")
     }
-    if r.downgrade().upgrade() != null {
+    if r.weak().shared() != null {
         println("alive")
     }
 }

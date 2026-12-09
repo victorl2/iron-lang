@@ -10,7 +10,7 @@ object Big {
 }
 
 enum N {
-    R(rc Big),
+    R(shared Big),
     Nothing,
 }
 
@@ -19,7 +19,7 @@ object W {
 }
 
 func make(id: Int) -> N {
-    return N.R(rc Big(id))
+    return N.R(shared Big(id))
 }
 
 func wrap(id: Int) -> W {

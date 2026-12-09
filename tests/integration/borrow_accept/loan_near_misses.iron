@@ -47,7 +47,7 @@ object Pt {
     val y: Int
 }
 
-val shared = P(1)
+val shared_ = P(1)
 
 -- The manual's examples (6.4).
 func manual() {
@@ -177,7 +177,7 @@ func of_param(p: *P) -> *P {
 }
 
 func of_global() -> *P {
-    val g = &shared
+    val g = &shared_
     return g
 }
 

@@ -425,7 +425,8 @@ int main(int argc, char **argv) {
          * `fmt --migrate-comments` takes directories too: ironc walks them. */
         bool migrate = false;
         for (int i = 2; i < argc; i++)
-            if (strcmp(argv[i], "--migrate-comments") == 0) migrate = true;
+            if (strcmp(argv[i], "--migrate-comments") == 0 ||
+                strcmp(argv[i], "--migrate-shared") == 0) migrate = true;
         if (migrate || has_iron_file_arg(argc, argv)) {
             return forward_to_ironc(argc, argv);
         }

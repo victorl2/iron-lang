@@ -19,7 +19,7 @@ Three scenarios:
 - POL-11 closed-policy keyword: uses `pool T(...)` at allocation expression
   (unknown lifecycle policy), triggering IRON_ERR_CLOSED_POLICY_KEYWORD=298.
   Confirms code 298 surfaces with the canonical closed-set substring
-  "{stack, heap, rc, weak rc}" (Blocker #1 -- the full lattice, NOT a
+  "{stack, heap, shared, weak}" (Blocker #1 -- the full lattice, NOT a
   reduced "{heap, rc}" subset). Anchors ROADMAP success criterion #4 and
   REQUIREMENTS POL-11 wording in the LSP test surface.
 
@@ -69,14 +69,14 @@ _RC_IN_PARAMETER_SOURCE = (
 )
 
 # POL-11 closed-set trigger: `pool` is not in the closed lifecycle policy
-# set {stack, heap, rc, weak rc}. Using it as an allocation policy keyword
+# set {stack, heap, shared, weak}. Using it as an allocation policy keyword
 # triggers IRON_ERR_CLOSED_POLICY_KEYWORD=298.
 # Spec POL-11: closed set enforced at lexer/parser boundary; pool, arena,
 # weak are not lifecycle policy keywords (weak is reserved for weak rc
 # composition in Phase 27).
 #
 # Blocker #1: the diagnostic message MUST contain the canonical closed
-# set substring "{stack, heap, rc, weak rc}" — anchoring ROADMAP
+# set substring "{stack, heap, shared, weak}" — anchoring ROADMAP
 # success criterion #4 and REQUIREMENTS POL-11 wording in the LSP
 # test surface.
 _POOL_KEYWORD_SOURCE = (
@@ -144,10 +144,10 @@ async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     )
     messages = [d.message for d in matching]
     assert any(
-        ("weak rc" in m.lower() or "rc" in m.lower())
+        "shared/weak" in m.lower()
         for m in messages
     ), (
-        f"expected substring 'weak rc'/'rc' in diag messages, "
+        f"expected substring 'shared/weak' in diag messages, "
         f"got {messages!r}"
     )
 
@@ -187,7 +187,7 @@ async def test_e0297_rc_bad_position_via_publishdiagnostics(client, tmp_path):
     )
     messages = [d.message for d in matching]
     assert any(
-        ("parameter" in m.lower() or "rc" in m.lower())
+        ("parameter" in m.lower() or "shared" in m.lower())
         for m in messages
     ), (
         f"expected substring 'parameter'/'rc' in diag messages, "
@@ -201,7 +201,7 @@ async def test_e0298_closed_policy_keyword_via_publishdiagnostics(client, tmp_pa
 
     Verifies IRON_ERR_CLOSED_POLICY_KEYWORD=298 surfaces through the
     CORE-22 facade AND that the canonical closed-set substring
-    `{stack, heap, rc, weak rc}` appears in the diagnostic message
+    `{stack, heap, shared, weak}` appears in the diagnostic message
     (Blocker #1 -- NOT a reduced subset like `{heap, rc}`).
 
     Anchors ROADMAP success criterion #4 + REQUIREMENTS POL-11 wording
@@ -238,10 +238,10 @@ async def test_e0298_closed_policy_keyword_via_publishdiagnostics(client, tmp_pa
     # Blocker #1: canonical closed set surfaced through publishDiagnostics.
     # The substring MUST be the full lattice — NOT a reduced subset.
     assert any(
-        "{stack, heap, rc, weak rc}" in m
+        "{stack, heap, shared, weak}" in m
         for m in messages
     ), (
         f"expected canonical closed-set substring "
-        f"'{{stack, heap, rc, weak rc}}' in diag messages, "
+        f"'{{stack, heap, shared, weak}}' in diag messages, "
         f"got {messages!r}"
     )

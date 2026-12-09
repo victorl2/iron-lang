@@ -320,7 +320,7 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
             return;
         }
         if (t->is_rc || t->is_weak_rc) {
-            iron_strbuf_appendf(ctx->sb, t->is_rc ? "rc " : "weak rc ");
+            iron_strbuf_appendf(ctx->sb, t->is_rc ? "shared " : "weak ");
             print_type_ann(ctx, t->is_rc ? t->rc_inner : t->weak_rc_inner);
             return;
         }
@@ -1108,7 +1108,10 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *n = (Iron_MethodCallExpr *)node;
             print_node(ctx, n->object);
-            iron_strbuf_appendf(ctx->sb, ".%s", n->method);
+            const char *method = n->method;
+            if (strcmp(method, "downgrade") == 0) method = "weak";
+            if (strcmp(method, "upgrade") == 0) method = "shared";
+            iron_strbuf_appendf(ctx->sb, ".%s", method);
             print_args(ctx, n->args, n->arg_count);
             break;
         }
@@ -1185,14 +1188,14 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_RC: {
             Iron_RcExpr *n = (Iron_RcExpr *)node;
-            iron_strbuf_appendf(ctx->sb, "rc ");
+            iron_strbuf_appendf(ctx->sb, "shared ");
             print_node(ctx, n->inner);
             break;
         }
 
         case IRON_NODE_WEAK_RC_NULL: {
             /* Phase 27 POL-08 (Plan 27-02): `weak rc null` constructor. */
-            iron_strbuf_appendf(ctx->sb, "weak rc null");
+            iron_strbuf_appendf(ctx->sb, "weak null");
             break;
         }
 

@@ -10,11 +10,11 @@ object Counter {
 }
 
 func main() {
-    var r = rc Counter()
+    var r = shared Counter()
     r.bump()
     r.bump()
     println("rc: {r.n}")
-    var optional: rc Counter? = r
+    var optional: shared Counter? = r
     if optional != null { optional.bump() }
     println("shared: {r.n}")
 }

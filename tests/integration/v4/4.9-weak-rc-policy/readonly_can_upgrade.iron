@@ -7,15 +7,15 @@
 object Foo {
     val v: Int
 
-    readonly func observe(w: weak rc Foo) -> Int {
-        val maybe = w.upgrade()
+    readonly func observe(w: weak Foo) -> Int {
+        val maybe = w.shared()
         return self.v
     }
 }
 
 func main() {
-    val strong = rc Foo(1)
-    val observer = strong.downgrade()
+    val strong = shared Foo(1)
+    val observer = strong.weak()
     val n = strong.observe(observer)
     println("observed v={n}")
 }

@@ -5,6 +5,6 @@
 func main() {
     val arena = Arena(4096)
     in arena {
-        val tex = rc Texture.load("hero.png")
+        val tex = shared Texture.load("hero.png")
     }
 }

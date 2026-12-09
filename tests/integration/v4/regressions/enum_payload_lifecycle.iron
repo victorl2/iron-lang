@@ -16,7 +16,7 @@ object Counter {
 
 enum Slot {
     Full(Res),
-    Shared(rc Counter),
+    Shared(shared Counter),
     Label(String),
     Empty
 }
@@ -37,11 +37,11 @@ func main() {
     println(describe(s))
     val copy_s = s
     println(describe(copy_s))
-    val counter = rc Counter(5)
+    val counter = shared Counter(5)
     if true {
-        val shared = Slot.Shared(counter)
+        val shared_ = Slot.Shared(counter)
         counter.n = counter.n + 1
-        println(describe(shared))
+        println(describe(shared_))
     }
     println("counter {counter.n}")
     val labelled = Slot.Label(prefix + "-text")

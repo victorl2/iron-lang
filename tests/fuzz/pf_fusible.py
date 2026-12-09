@@ -121,7 +121,7 @@ def lit(c):
 
 def itype(kind):
     return {'Int': 'Int', 'Float': 'Float', 'Bool': 'Bool', 'Pt': 'Pt', 'Str': 'String',
-            'List': '[Int]', 'Rc': 'rc Ref', 'Named': 'Named', 'Opt': 'Int?', 'Tok': 'Tok',
+            'List': '[Int]', 'Rc': 'shared Ref', 'Named': 'Named', 'Opt': 'Int?', 'Tok': 'Tok',
             'Shape': 'Shape'}[kind]
 
 
@@ -327,7 +327,7 @@ class FusibleGen:
             ('Int', 'List'): (f'[x, x + {c}]', lambda st, x: [x, wrap(x + c)], 'builds a list'),
             ('List', 'Int'): (f'x[1] + {c}', lambda st, x: wrap(x[1] + c), 'indexes a list or array'),
             ('List', 'Bool'): (f'x[0] > {c}', lambda st, x: x[0] > c, 'indexes a list or array'),
-            ('Int', 'Rc'): ('rc Ref(x)', lambda st, x: ('Rc', x), 'allocates'),
+            ('Int', 'Rc'): ('shared Ref(x)', lambda st, x: ('Rc', x), 'allocates'),
             ('Rc', 'Int'): (f'x.id + {c}', lambda st, x: wrap(x[1] + c), 'reads a field through'),
             ('Rc', 'Bool'): (f'x.id > {c}', lambda st, x: x[1] > c, 'reads a field through'),
             ('Int', 'Named'): ('Named("n{x}-pad-pad-pad-pad-pad", x)',

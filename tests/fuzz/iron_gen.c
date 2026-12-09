@@ -306,6 +306,7 @@ static const char *iron_gen_keyword_lit(Iron_TokenKind kind) {
         case IRON_TOK_PARALLEL:  return "parallel";
         case IRON_TOK_DEFER:     return "defer";
         case IRON_TOK_HEAP:      return "heap";
+        case IRON_TOK_SHARED:    return "shared";
         case IRON_TOK_RC:        return "rc";
         case IRON_TOK_LEAK:      return "leak";
         case IRON_TOK_FREE:      return "free";

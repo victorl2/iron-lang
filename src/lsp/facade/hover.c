@@ -238,10 +238,10 @@ static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
         }
         if (ta->is_array) sb_append(&tmp, "[");
         if (ta->is_weak_rc && ta->weak_rc_inner) {
-            sb_append(&tmp, "weak rc ");
+            sb_append(&tmp, "weak ");
             sb_append(&tmp, render_type_ann(ta->weak_rc_inner, arena));
         } else if (ta->is_rc && ta->rc_inner) {
-            sb_append(&tmp, "rc ");
+            sb_append(&tmp, "shared ");
             sb_append(&tmp, render_type_ann(ta->rc_inner, arena));
         } else if (ta->is_array && !ta->name && ta->array_elem_ann) {
             sb_append(&tmp, render_type_ann(ta->array_elem_ann, arena));
@@ -577,8 +577,8 @@ static const char *derive_policy(const Iron_Node *decl,
         }
         if (init) {
             if (init->kind == IRON_NODE_HEAP)         return "heap";
-            if (init->kind == IRON_NODE_RC)           return "rc";
-            if (init->kind == IRON_NODE_WEAK_RC_NULL) return "weak rc";
+            if (init->kind == IRON_NODE_RC)           return "shared";
+            if (init->kind == IRON_NODE_WEAK_RC_NULL) return "weak";
         }
     }
     /* Step 2: fall back to the resolved type kind. Catches bindings whose
@@ -586,8 +586,8 @@ static const char *derive_policy(const Iron_Node *decl,
      * yields IRON_TYPE_WEAK_RC; rc-typed parameters; etc.). */
     const Iron_Type *t = effective_type(decl, sym);
     if (t) {
-        if (t->kind == IRON_TYPE_RC)      return "rc";
-        if (t->kind == IRON_TYPE_WEAK_RC) return "weak rc";
+        if (t->kind == IRON_TYPE_RC)      return "shared";
+        if (t->kind == IRON_TYPE_WEAK_RC) return "weak";
     }
     return NULL;  /* default = stack; omit. */
 }

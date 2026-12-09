@@ -267,7 +267,7 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
                          : "list";
         snprintf(msg, sizeof(msg), "%s '%s' cannot be duplicated implicitly", kind, name);
     }
-    snprintf(help, sizeof(help), "%suse %s.copy() for an independent copy, %s%s, or share it as rc",
+    snprintf(help, sizeof(help), "%suse %s.copy() for an independent copy, %s%s, or use a shared handle",
              nullable ? "check for null, then " : "", name,
              collection ? name : "move the contents of a mutable collection field with ",
              collection ? ".take() to move its contents out" : "take()");
@@ -278,7 +278,7 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
 /* A new owner receives `value`: it must be a fresh value. */
 static void require_fresh(ListOwnCtx *c, Iron_Node *value, const char *operation) {
     require_fresh_nocopy(c, value, false, operation,
-                         "construct a fresh value for this owner, or store an rc reference to share the original");
+                         "construct a fresh value for this owner, or store a shared reference to share the original");
     require_fresh_list_only(c, value);
 }
 
@@ -286,7 +286,7 @@ static void require_fresh(ListOwnCtx *c, Iron_Node *value, const char *operation
  * object itself. */
 static void require_fresh_list(ListOwnCtx *c, Iron_Node *value) {
     require_fresh_nocopy(c, value, true, "assignment",
-                         "read the original value through a pointer (`*T`), or create it as rc to share it");
+                         "read the original value through a pointer (`*T`), or allocate it with `shared`");
     require_fresh_list_only(c, value);
 }
 
@@ -305,7 +305,7 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
      * binding itself is the type checker's E0286) */
     if (iron_report_lent_use(c->arena, c->diags, value, "return", "copy")) return;
     if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false, "return",
-        "return a fresh value, or return an rc reference to share ownership");
+        "return a fresh value, or return a shared reference to share ownership");
     if (!is_list_place(value)) return;
     if (value->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
@@ -419,14 +419,14 @@ static void check_var_list_alias(ListOwnCtx *c, Iron_FuncDecl *fd, Iron_CallExpr
                          "the same %s, so growing it through one can move the %s the "
                          "other still uses (a use after free). %s, or pass two different %ss. "
                          "To transfer ownership, take() into a separate binding before the call. "
-                         "For shared ownership, change the callee to accept one rc owner",
+                         "For shared ownership, change the callee to accept one shared owner",
                          fname, name, pa, pb, what, items, fix, what);
             else
                 snprintf(help, sizeof(help),
                          "%s() can change '%s' through its var parameter '%s' (%s). Growing a "
                          "%s can move its %s, so '%s' would then read freed memory. %s, or "
                          "pass two different %ss. To transfer ownership, take() into a separate binding before the call. "
-                         "For shared ownership, change the callee to accept one rc owner",
+                         "For shared ownership, change the callee to accept one shared owner",
                          fname, name, pa, ops, what, items, pb, fix, what);
             iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
                            IRON_ERR_LIST_IMPLICIT_COPY, b->span,
@@ -488,7 +488,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                                IRON_ERR_LIST_IMPLICIT_COPY, vd->span,
                                iron_arena_strdup(c->arena, msg, strlen(msg)),
                                "take the tuple apart where it is made (`val (a, b) = f()`), "
-                               "or pass the list separately using copy(), take() on a mutable list, or rc to share it");
+                               "or pass the list separately using copy(), take() on a mutable list, or a shared handle");
             }
             break;
         }

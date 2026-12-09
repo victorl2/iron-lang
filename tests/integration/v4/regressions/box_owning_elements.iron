@@ -18,14 +18,14 @@ func main() {
     val s = "boxed string {n} long enough to be on the heap"
     val bs = Box(s)
     println("{s} {bs.is_null()}")
-    val r = rc Foo(1)
+    val r = shared Foo(1)
     val br = Box(r)
     val k = 10
     val bf = Box[func(Int) -> Int](func(x: Int) -> Int { return x + k })
     val bt = Box[func(Int) -> Int](twice)
     bt.free()
     println("{bt.is_null()} {bf.is_null()}")
-    val bw = Box[weak rc Foo](r.downgrade())
+    val bw = Box[weak Foo](r.weak())
     val bl = Box([1, 2, 3])
     val e: Box[func(Int) -> Int] = Box.null()
     println("{e.is_null()} {r.x}")

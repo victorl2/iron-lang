@@ -32,7 +32,7 @@ func main() {
     println("{v.p} {w.p}")
     val u = via(&o)
     println("{u.p}")
-    val r = rc Q(6)
+    val r = shared Q(6)
     val rv = r.view()
     println("{rv.p}")
     var h = heap Q(7)

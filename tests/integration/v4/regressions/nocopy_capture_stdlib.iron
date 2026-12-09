@@ -108,9 +108,9 @@ func main() {
     send_c()
     println("{read_m()} {plain_c.recv()} {read_l()} {write_l()}")
 
-    val m = rc Mutex(Tag(1))
-    val c = rc Channel[Tag](2)
-    val l = rc RWLock(Tag(2))
+    val m = shared Mutex(Tag(1))
+    val c = shared Channel[Tag](2)
+    val l = shared RWLock(Tag(2))
     val s = Slot.Full(Res(3))
     match s {
         Slot.Full(x) -> println("slot {x.id}")

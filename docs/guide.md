@@ -236,7 +236,7 @@ floats as Iron prints them (`0.1`, `5`, `inf`), strings as Iron literals
 (`"a\u{0}b"`, `"line\n"`), objects as `Point {x = 3, y = 4}` (generic
 instances as `Box[Int] {...}`), lists as their elements, maps and sets
 with their entries as children (`["ann"] = 31`), enums as `Green` or
-`Rect(2, 3)`, an `rc` value with its counts, a closure with the values
+`Rect(2, 3)`, a `shared` value with its counts, a closure with the values
 it captured (a captured `var` as its current value), a checked pointer or
 `heap` value as the value it points at (`freed` once freed), a `Mutex`
 as `Mutex(5) locked by thread 4711` or `unlocked`, a `Json` value as its
@@ -312,8 +312,8 @@ leaves those out and shows `_ref_count` as `count` with its value.
 as Iron values: a `String` as its text, a list or set as its elements,
 a map as its entries, a `T?` as its value or `null`, an enum value as
 its variant and payload (`Ok(5)`, `Rect(2, 3)`), an interface value as
-the implementing type and its value, an `rc` or `weak rc` value as the
-object with its counts (`rc Point {x = 3, y = 4} (strong=2, weak=0)`)
+the implementing type and its value, a `shared` or `weak` value as the
+object with its counts (`shared Point {x = 3, y = 4} (strong=2, weak=0)`)
 and a closure as its function and source line, with the bindings it
 captured as children. Load
 `iron_gdb.py` in gdb and `iron_lldb.py` in LLDB:

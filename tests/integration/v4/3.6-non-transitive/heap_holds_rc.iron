@@ -11,7 +11,7 @@ object Texture {
 }
 
 object Container {
-    val tex: rc Texture
+    val tex: shared Texture
     val tag: Int
 
     drop {
@@ -20,7 +20,7 @@ object Container {
 }
 
 func main() {
-    val tex = rc Texture("sprites.png")
+    val tex = shared Texture("sprites.png")
     val c = heap Container(tex, 1)
     defer free c
     println("container tag: {c.tag}, tex: {c.tex.path}")

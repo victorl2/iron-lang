@@ -4,7 +4,7 @@
  * Retires the 3 lsp_complete_complete_defer_free_* WILL_FAIL stubs from
  * Plan 34-01:
  *   - complete_defer_free_heap → snippet body `defer free ${1:buffer}$0`
- *   - complete_defer_free_rc   → snippet body `defer free ${1:shared}$0`
+ *   - complete_defer_free_rc   → snippet body `defer free ${1:shared_}$0`
  *   - complete_defer_free_none → no snippet offered
  *
  * Three layers exercised:
@@ -90,7 +90,7 @@ static void test_defer_free_rc_single_binding(void) {
     const char *src =
         "object Point { val x: Int val y: Int }\n"
         "func main() {\n"
-        "    val shared = rc Point(1, 2)\n"
+        "    val shared_ = shared Point(1, 2)\n"
         "    \n"
         "}\n";
 
@@ -104,13 +104,13 @@ static void test_defer_free_rc_single_binding(void) {
         prog, /*cursor_line_1=*/4, &arena, names,
         ILSP_DEFER_FREE_MAX_CANDIDATES);
     TEST_ASSERT_EQUAL_size_t(1, cnt);
-    TEST_ASSERT_EQUAL_STRING("shared", names[0]);
+    TEST_ASSERT_EQUAL_STRING("shared_", names[0]);
 
     IronLsp_SnippetMeta meta = { .name = names[0] };
     const char *body = ilsp_snippet_render(ILSP_SNIPPET_DEFER_FREE,
                                               &meta, &arena);
     TEST_ASSERT_NOT_NULL(body);
-    TEST_ASSERT_EQUAL_STRING("defer free ${1:shared}$0", body);
+    TEST_ASSERT_EQUAL_STRING("defer free ${1:shared_}$0", body);
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

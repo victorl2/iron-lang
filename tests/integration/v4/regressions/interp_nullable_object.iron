@@ -41,10 +41,10 @@ func main() {
         print("{x};")
     }
     println("")
-    val strong = rc P(9, "shared")
-    val w = strong.downgrade()
-    var maybe: rc P? = null
-    println("{w.upgrade()} {maybe}")
+    val strong = shared P(9, "shared")
+    val w = strong.weak()
+    var maybe: shared P? = null
+    println("{w.shared()} {maybe}")
     maybe = strong
     println("{maybe}")
 }

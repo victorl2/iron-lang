@@ -11,7 +11,7 @@ func first_or[T](xs: [T], d: T) -> T {
     return xs[0]
 }
 
-func sum_x(ps: [rc Pt]) -> Int {
+func sum_x(ps: [shared Pt]) -> Int {
     var t = 0
     for p in ps {
         t += p.x
@@ -20,7 +20,7 @@ func sum_x(ps: [rc Pt]) -> Int {
 }
 
 func main() {
-    val p = first_or([rc Pt(3)], rc Pt(4))
-    val q = first_or([rc Pt(5), rc Pt(6)], rc Pt(7))
-    println("{p.x} {q.x} {sum_x([rc Pt(1), rc Pt(2)])}")
+    val p = first_or([shared Pt(3)], shared Pt(4))
+    val q = first_or([shared Pt(5), shared Pt(6)], shared Pt(7))
+    println("{p.x} {q.x} {sum_x([shared Pt(1), shared Pt(2)])}")
 }

@@ -1234,7 +1234,7 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             return;
         case IRON_LOAN_END_HANDLE:
             snprintf(msg, sizeof(msg),
-                     "`%s` %s after the `rc` object it points into was released: `%s` held the "
+                     "`%s` %s after the `shared` object it points into was released: `%s` held the "
                      "only handle to it", name, verb, o);
             if (d->by.callee)
                 snprintf(label, sizeof(label),
@@ -1571,7 +1571,7 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
         else if (kind == LONG_GLOBAL)
             snprintf(into, sizeof(into), "a place that outlives the call");
         else
-            snprintf(into, sizeof(into), "an `rc` object");
+            snprintf(into, sizeof(into), "a `shared` object");
         if (c->elem_list)
             snprintf(emsg, sizeof(emsg),
                      "a pointer to an element of `%s` is kept in %s, which outlives the call the "
@@ -1647,12 +1647,12 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
                  what, o, dest ? dest : "?");
     else
         snprintf(msg, sizeof(msg),
-                 "cannot store %s that borrows from `%s` in an `rc` object, which may outlive it",
+                 "cannot store %s that borrows from `%s` in a `shared` object, which may outlive it",
                  what, o);
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_LONG_LIVED, at, msg, caret, origin_span,
         iron_arena_strdup(c->arena, decl, strlen(decl)),
-        "keep a copy of the value or an `rc` handle to it there: a global, an `rc` object and "
+        "keep a copy of the value or a `shared` handle to it there: a global, a `shared` object and "
         "what a callee keeps may only hold pointers to globals");
 }
 
@@ -2576,7 +2576,7 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
             hmput(c->queued, y, 1);
             char msg[400], label[240];
             snprintf(msg, sizeof(msg),
-                     "this argument points into the `rc` object that only `%s.%s` holds, and "
+                     "this argument points into the `shared` object that only `%s.%s` holds, and "
                      "the call may assign `%s.%s` while it uses the argument: the object is "
                      "freed under it", row_name(c, owner), c->rc_field[owner], row_name(c, owner),
                      c->rc_field[owner]);

@@ -4,6 +4,6 @@ object R {
 }
 
 func main() {
-    val r = rc R(1)
-    val w: weak rc R = weak rc r
+    val r = shared R(1)
+    val w: weak R = weak r
 }

@@ -1,1 +1,1 @@
-use a.copy() for an independent copy, move the contents of a mutable collection field with take(), or share it as rc
+use a.copy() for an independent copy, move the contents of a mutable collection field with take(), or use a shared handle

@@ -286,6 +286,8 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b);
 /* Return a human-readable string for the type (arena-allocated).
  * Examples: "Int", "Bool", "Int?", "[Int; 5]", "func(Int, Bool) -> String"
  */
+/* Stable spelling used in generated C identifiers. */
+const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */

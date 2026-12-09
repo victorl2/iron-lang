@@ -9,23 +9,23 @@ object Node {
 func main() {
     val k = 3
     if k > 1 {
-        var w: weak rc Node = weak rc null
+        var w: weak Node = weak null
         println("declared")
     }
-    var outer: weak rc Node = weak rc null
+    var outer: weak Node = weak null
     if k > 5 {
         println("no")
     } elif k > 2 {
-        val n = rc Node(1)
-        outer = n.downgrade()
-        val u = outer.upgrade()
+        val n = shared Node(1)
+        outer = n.weak()
+        val u = outer.shared()
         if u != null {
             println("alive {u.id}")
         }
     } else {
         println("no")
     }
-    val v = outer.upgrade()
+    val v = outer.shared()
     if v == null {
         println("gone")
     }

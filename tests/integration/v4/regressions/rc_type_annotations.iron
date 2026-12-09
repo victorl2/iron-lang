@@ -6,20 +6,20 @@ object Tex {
 }
 
 object Holder {
-    val tex: rc Tex
+    val tex: shared Tex
     val id: Int
     drop { println("drop holder {self.id}") }
 }
 
-func make(name: String) -> rc Tex {
-    return rc Tex(name)
+func make(name: String) -> shared Tex {
+    return shared Tex(name)
 }
 
-func name_of(t: rc Tex) -> String {
+func name_of(t: shared Tex) -> String {
     return t.name
 }
 
-func wrap(t: rc Tex, id: Int) -> Holder {
+func wrap(t: shared Tex, id: Int) -> Holder {
     return Holder(t, id)
 }
 

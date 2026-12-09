@@ -155,8 +155,8 @@ async def test_e0299_weak_rc_deref_via_publishdiagnostics(client, tmp_path):
     # Hint should reference upgrade() / weak rc / strong reference
     assert any(
         (
-            "upgrade" in m.lower()
-            or "weak rc" in m.lower()
+            ".shared()" in m.lower()
+            or "weak" in m.lower()
             or "strong" in m.lower()
         )
         for m in messages
@@ -203,10 +203,10 @@ async def test_e0300_downgrade_not_rc_via_publishdiagnostics(client, tmp_path):
     messages = [d.message for d in matching]
     # Message should reference rc as the only valid receiver
     assert any(
-        ("rc" in m.lower() or "downgrade" in m.lower())
+        ("shared" in m.lower() or ".weak()" in m.lower())
         for m in messages
     ), (
-        f"expected substring 'rc'/'downgrade' in diag messages, "
+        f"expected substring 'shared'/'.weak()' in diag messages, "
         f"got {messages!r}"
     )
 
@@ -251,9 +251,9 @@ async def test_e0296_extended_amp_on_weak_rc_via_publishdiagnostics(client, tmp_
     # Phase 27 GA4 lock: the substring `rc/weak rc` proves the message
     # extension landed (the bare `rc` would match the Phase 26 message too).
     assert any(
-        "rc/weak rc" in m
+        "shared/weak" in m
         for m in messages
     ), (
-        f"expected substring 'rc/weak rc' in diag messages "
+        f"expected substring 'shared/weak' in diag messages "
         f"(Phase 27 GA4 message extension), got {messages!r}"
     )

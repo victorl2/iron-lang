@@ -58,7 +58,7 @@ FILES = {
         "}\n"
     ),
     "src/pricing.iron": (
-        "pub func add_item(cart: rc Cart, it: Item) -> Int {\n"
+        "pub func add_item(cart: shared Cart, it: Item) -> Int {\n"
         "    cart.total = cart.total + it.cents\n"
         "    return cart.total\n"
         "}\n"
@@ -70,7 +70,7 @@ FILES = {
     "src/main.iron": (
         "func main() {\n"
         '    val it = Item("pen", 250)\n'
-        "    val cart = rc Cart(0)\n"
+        "    val cart = shared Cart(0)\n"
         "    println(item_label(it))\n"
         '    println("{add_item(cart, it)}")\n'
         "}\n"
@@ -264,7 +264,7 @@ def main():
                   "definition lands on the declaration's line")
 
             # `rc T` and `*T`: the type inside, and the printed signature.
-            for needle, off in (("rc Cart", 4), ("*Cart", 2)):
+            for needle, off in (("shared Cart", 8), ("*Cart", 2)):
                 h = c.request("textDocument/hover", c.at("src/pricing.iron", needle, off))
                 check(bool(h) and "object Cart" in h["contents"]["value"],
                       "hover on the type in `%s`: %s" % (needle, h and h["contents"]["value"]))
@@ -273,8 +273,8 @@ def main():
                 check(bool(target) and target.endswith("/src/model.iron"),
                       "definition of the type in `%s`: %s" % (needle, target))
             h = c.request("textDocument/hover", c.at("src/main.iron", "add_item", 2))
-            check(bool(h) and "add_item(cart: rc Cart, it: Item) -> Int" in h["contents"]["value"],
-                  "hover prints an rc parameter: %s" % (h and h["contents"]["value"]))
+            check(bool(h) and "add_item(cart: shared Cart, it: Item) -> Int" in h["contents"]["value"],
+                  "hover prints a shared parameter: %s" % (h and h["contents"]["value"]))
             h = c.request("textDocument/hover", c.at("src/pricing.iron", "peek", 2))
             check(bool(h) and "peek(cart: *Cart) -> Int" in h["contents"]["value"],
                   "hover prints a pointer parameter: %s" % (h and h["contents"]["value"]))

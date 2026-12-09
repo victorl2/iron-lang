@@ -11,16 +11,16 @@ object Item {
 }
 
 func main() {
-    val strong = rc Item("thing")
-    val w1 = strong.downgrade()
-    val w2 = strong.downgrade()
+    val strong = shared Item("thing")
+    val w1 = strong.weak()
+    val w2 = strong.weak()
     println("strong alive")
     -- both weak refs exist; strong still has refcount 1
-    val check = w1.upgrade()
+    val check = w1.shared()
     if check != null {
         println("w1 upgrade ok: {check.label}")
     }
-    val check2 = w2.upgrade()
+    val check2 = w2.shared()
     if check2 != null {
         println("w2 upgrade ok: {check2.label}")
     }

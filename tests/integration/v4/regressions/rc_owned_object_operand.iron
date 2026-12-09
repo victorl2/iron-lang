@@ -4,9 +4,9 @@ object Batch {
     copy { println("copy") }
 }
 
-func box_local() -> rc Batch {
+func box_local() -> shared Batch {
     var local = Batch(10)
-    val boxed = rc local
+    val boxed = shared local
     local.values.push(20)
     println("local {local.values.len()}, boxed {boxed.values.len()}")
     return boxed
@@ -14,6 +14,6 @@ func box_local() -> rc Batch {
 
 func main() {
     val first = box_local()
-    val second = rc Batch(30)
+    val second = shared Batch(30)
     println("{first.values[0]}, {second.values[0]}")
 }

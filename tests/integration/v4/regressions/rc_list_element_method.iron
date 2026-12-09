@@ -14,23 +14,23 @@ object Counter {
 }
 
 func main() {
-    var rs: [rc Counter] = []
-    rs.push(rc Counter(1))
-    rs.push(rc Counter(2))
+    var rs: [shared Counter] = []
+    rs.push(shared Counter(1))
+    rs.push(shared Counter(2))
     println("{rs[1].n} {rs[1].get()}")
     rs[0].bump(5)
     val total = rs[0].get() + rs[1].get()
     println("{rs[0].n} {total}")
     -- through an rc handle the object may be changed from a val binding
-    val shared: [rc Counter] = [rc Counter(9)]
-    shared[0].bump(1)
-    println("{shared[0].get()}")
+    val shared_: [shared Counter] = [shared Counter(9)]
+    shared_[0].bump(1)
+    println("{shared_[0].get()}")
     -- an rc field and an rc binding as receivers
     val h = Holder(rs[1])
-    val r = rc Counter(3)
+    val r = shared Counter(3)
     println("{h.c.get()} {r.get()}")
 }
 
 object Holder {
-    val c: rc Counter
+    val c: shared Counter
 }

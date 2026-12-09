@@ -13,7 +13,7 @@ object Counter {
 }
 
 func main() {
-    val original = rc Counter(99)
+    val original = shared Counter(99)
     val show = func() {
         println("captured: {original.tag}")
     }

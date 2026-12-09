@@ -12,6 +12,7 @@
 #include "parser/parser.h"
 #include "parser/printer.h"
 #include "parser/ast.h"
+#include "fmt/migrate.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 #include "vendor/stb_ds.h"
@@ -141,6 +142,19 @@ IronFmtResult iron_format_source(const char           *source,
         arrfree(tokens);
         out.error_count = diags->error_count;
         return out;   /* REFUSE (D-03) */
+    }
+
+    IronMigrateResult spelling = iron_migrate_shared(source, strlen(source), filename, arena, NULL);
+    if (!spelling.ok) {
+        arrfree(tokens);
+        return out;
+    }
+    if (spelling.changed) {
+        source = spelling.text;
+        arrfree(tokens);
+        lexer = iron_lexer_create(source, filename, arena, diags);
+        tokens = iron_lex_all(&lexer);
+        token_count = (int)arrlen(tokens);
     }
 
     /* 3. Lay out. Only whitespace changes: indentation, trailing blanks

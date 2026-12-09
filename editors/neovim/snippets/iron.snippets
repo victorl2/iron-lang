@@ -15,6 +15,10 @@ snippet defer "Iron v4: schedule heap/rc free at scope exit (Phase 21)"
 defer free ${1:binding}$0
 endsnippet
 
+snippet shared "Create a shared handle"
+shared ${1:TypeName}(${2:args})$0
+endsnippet
+
 snippet heap "Iron v4: allocate on heap with generation tracking (Phase 21)"
 heap ${1:TypeName}(${2:args})$0
 endsnippet

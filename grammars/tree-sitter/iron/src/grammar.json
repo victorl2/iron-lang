@@ -261,6 +261,10 @@
         },
         {
           "type": "STRING",
+          "value": "shared"
+        },
+        {
+          "type": "STRING",
           "value": "spawn"
         },
         {
@@ -3429,8 +3433,21 @@
             "type": "FIELD",
             "name": "property",
             "content": {
-              "type": "SYMBOL",
-              "name": "identifier"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                },
+                {
+                  "type": "STRING",
+                  "value": "weak"
+                },
+                {
+                  "type": "STRING",
+                  "value": "shared"
+                }
+              ]
             }
           }
         ]
@@ -4064,8 +4081,17 @@
         "type": "SEQ",
         "members": [
           {
-            "type": "STRING",
-            "value": "rc"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "shared"
+              },
+              {
+                "type": "STRING",
+                "value": "rc"
+              }
+            ]
           },
           {
             "type": "SYMBOL",
@@ -4076,7 +4102,7 @@
     },
     "weak_rc_expression": {
       "type": "PREC_RIGHT",
-      "value": 13,
+      "value": 14,
       "content": {
         "type": "SEQ",
         "members": [
@@ -4085,8 +4111,16 @@
             "value": "weak"
           },
           {
-            "type": "STRING",
-            "value": "rc"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "rc"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
           },
           {
             "type": "SYMBOL",
@@ -5067,8 +5101,17 @@
         "type": "SEQ",
         "members": [
           {
-            "type": "STRING",
-            "value": "rc"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "shared"
+              },
+              {
+                "type": "STRING",
+                "value": "rc"
+              }
+            ]
           },
           {
             "type": "SYMBOL",
@@ -5079,7 +5122,7 @@
     },
     "weak_rc_type": {
       "type": "PREC_RIGHT",
-      "value": 0,
+      "value": 1,
       "content": {
         "type": "SEQ",
         "members": [
@@ -5088,8 +5131,16 @@
             "value": "weak"
           },
           {
-            "type": "STRING",
-            "value": "rc"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "rc"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
           },
           {
             "type": "SYMBOL",

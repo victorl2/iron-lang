@@ -13,7 +13,7 @@ object Foo {
 }
 
 func main() {
-    val strong = rc Foo(5)
-    val observer = strong.downgrade()
+    val strong = shared Foo(5)
+    val observer = strong.weak()
     println("both alive in scope")
 }

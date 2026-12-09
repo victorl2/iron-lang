@@ -12,13 +12,13 @@ object Mat4 {
 
 object SceneNode {
     var transform: Mat4
-    var children: [rc SceneNode]
-    var parent: weak rc SceneNode
+    var children: [shared SceneNode]
+    var parent: weak SceneNode
 
     init(transform: Mat4) {
         self.transform = transform
         self.children = []
-        self.parent = weak rc null
+        self.parent = weak null
     }
 
     drop {
@@ -26,13 +26,13 @@ object SceneNode {
     }
 }
 
-func add_child(parent: rc SceneNode, child: rc SceneNode) {
-    child.parent = parent.downgrade()
+func add_child(parent: shared SceneNode, child: shared SceneNode) {
+    child.parent = parent.weak()
     parent.children.push(child)
 }
 
-func world_transform(node: rc SceneNode) -> Mat4 {
-    val parent_strong = node.parent.upgrade()
+func world_transform(node: shared SceneNode) -> Mat4 {
+    val parent_strong = node.parent.shared()
     if parent_strong != null {
         return world_transform(parent_strong).mul(node.transform)
     }
@@ -40,8 +40,8 @@ func world_transform(node: rc SceneNode) -> Mat4 {
 }
 
 func main() {
-    val root = rc SceneNode(Mat4(3.0))
-    val child = rc SceneNode(Mat4(2.0))
+    val root = shared SceneNode(Mat4(3.0))
+    val child = shared SceneNode(Mat4(2.0))
     add_child(root, child)
     println("tree built")
     println("{world_transform(child).m00}")

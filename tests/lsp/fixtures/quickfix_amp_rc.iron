@@ -3,6 +3,6 @@
 // (the canonical weak-rc obtain operation).
 object Point { val x: Int val y: Int }
 func main() {
-    val r = rc Point(1, 2)
+    val r = shared Point(1, 2)
     val p = &r
 }

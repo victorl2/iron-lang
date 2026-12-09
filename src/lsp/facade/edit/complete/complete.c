@@ -433,7 +433,7 @@ static void emit_defer_free_snippets(struct IronLsp_Server          *server,
         c.needs_auto_import = false;
         c.content_hash      = 0;
         c.additional_text_edit = NULL;
-        c.detail            = "snippet — auto-discovered heap/rc binding";
+        c.detail            = "snippet — auto-discovered heap/shared binding";
 
         arrput(added, c);
     }

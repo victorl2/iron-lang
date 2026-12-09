@@ -47,7 +47,7 @@ object Taker {
     func feedn(c: Opt[Cell[Int]?]) {
         self.n += 1
     }
-    func feedr(c: rc Cell[Int]?) {
+    func feedr(c: shared Cell[Int]?) {
         self.n += 1
     }
 }
@@ -90,7 +90,7 @@ func main() {
     tk.feedc((null, Opt.Some("s")))
     tk.feedn(Opt.Some(Cell()))
     tk.feedn(Opt.Some(null))
-    tk.feedr(rc Cell())
+    tk.feedr(shared Cell())
     tk.feedr(null)
     println("{tk.n}")
     println("{name(a(0))} {name(a(1))} {name(a(2))} {name(Opt.Some(Cell()))} {name(Opt.Some(null))}")

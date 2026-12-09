@@ -13,17 +13,17 @@ object Acc {
 }
 
 object Holder {
-    val acc: rc Acc
+    val acc: shared Acc
 }
 
 func main() {
-    val a = rc Acc()
+    val a = shared Acc()
     val b = a
     b.add(5)
     a.add(2)
     println("{a.total} {b.total}")
-    val weak_a = a.downgrade()
-    val up = weak_a.upgrade()
+    val weak_a = a.weak()
+    val up = weak_a.shared()
     if up != null {
         up.add(3)
     }

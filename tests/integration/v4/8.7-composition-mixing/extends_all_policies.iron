@@ -38,7 +38,7 @@ object ArenaObj {
 
 object Child {
     val id: Int
-    val parent: weak rc Shared
+    val parent: weak Shared
 
     drop {
         println("child {self.id} freed")
@@ -54,10 +54,10 @@ func main() {
     defer free ho
 
     -- rc allocation: freed when the last reference goes out of scope
-    val sh = rc Shared(3)
+    val sh = shared Shared(3)
 
     -- weak rc: child holds a non-owning reference to shared
-    val ch = Child(4, sh.downgrade())
+    val ch = Child(4, sh.weak())
 
     -- arena allocation: bulk-freed at arena.reset(), no drop
     val arena = heap Arena(64 * 1024)
@@ -69,7 +69,7 @@ func main() {
     }
     arena.reset()
 
-    val parent = ch.parent.upgrade()
+    val parent = ch.parent.shared()
     if parent != null {
         println("child {ch.id} sees shared {parent.id}")
     }

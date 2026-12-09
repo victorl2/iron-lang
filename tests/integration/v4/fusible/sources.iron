@@ -44,8 +44,8 @@ func main() {
     bounded.push(9)
     println("{bounded.map(inc).filter(even).sum()}")  // @fused: map filter sum
 
-    val shared: rc [Int] = rc [1, 2, 3]
-    println("{shared.map(inc).filter(even).sum()}")  // @fused: map filter sum
+    val shared_: shared [Int] = shared [1, 2, 3]
+    println("{shared_.map(inc).filter(even).sum()}")  // @fused: map filter sum
 
     val xs = [1, 2, 3, 4, 5, 6]
     println("{xs[1..4].map(inc).filter(even).sum()}")  // @fused: map filter sum

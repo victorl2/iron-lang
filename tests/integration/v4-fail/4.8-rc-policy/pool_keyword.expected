@@ -1,1 +1,1 @@
-{stack, heap, rc, weak rc}
+{stack, heap, shared, weak}

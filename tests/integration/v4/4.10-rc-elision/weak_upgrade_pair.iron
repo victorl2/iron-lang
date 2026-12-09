@@ -15,8 +15,8 @@ object Texture {
 }
 
 func main() {
-    val strong = rc Texture("hero.png")
-    val observer = strong.downgrade()
-    val maybe = observer.upgrade()
+    val strong = shared Texture("hero.png")
+    val observer = strong.weak()
+    val maybe = observer.shared()
     println("loaded: {strong.path}")
 }

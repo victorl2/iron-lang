@@ -1282,34 +1282,34 @@ void test_element_lent_for_the_call_only(void) {
     "    }\n"                                                                \
     "}\n"                                                                    \
     "object Rh {\n"                                                          \
-    "    var r: rc Wrap\n"                                                      \
-    "    init(r: rc Wrap) {\n"                                                  \
+    "    var r: shared Wrap\n"                                                      \
+    "    init(r: shared Wrap) {\n"                                                  \
     "        self.r = r\n"                                                   \
     "    }\n"                                                                \
     "}\n"                                                                    \
     "object Two {\n"                                                         \
-    "    var a: rc Wrap\n"                                                      \
-    "    var b: rc Wrap\n"                                                      \
-    "    init(a: rc Wrap, b: rc Wrap) {\n"                                  \
+    "    var a: shared Wrap\n"                                                      \
+    "    var b: shared Wrap\n"                                                      \
+    "    init(a: shared Wrap, b: shared Wrap) {\n"                                  \
     "        self.a = a\n"                                                   \
     "        self.b = b\n"                                                   \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "var registry: [rc Wrap] = []\n"                                            \
+    "var registry: [shared Wrap] = []\n"                                            \
     "object Leaky {\n"                                                       \
-    "    var r: rc Wrap\n"                                                      \
-    "    init(r: rc Wrap) {\n"                                                  \
+    "    var r: shared Wrap\n"                                                      \
+    "    init(r: shared Wrap) {\n"                                                  \
     "        self.r = r\n"                                                   \
     "        registry.push(r)\n"                                             \
     "    }\n"                                                                \
     "}\n"                                                                    \
     "func swap(h: *var Rh) {\n"                                              \
-    "    h.r = rc Wrap(P(9))\n"                                                    \
+    "    h.r = shared Wrap(P(9))\n"                                                    \
     "}\n"                                                                    \
     "func look(h: *var Rh) -> Int {\n"                                       \
     "    return h.r.inner.hp\n"                                                    \
     "}\n"                                                                    \
-    "func stash(h: *var Rh) -> rc Wrap {\n"                                     \
+    "func stash(h: *var Rh) -> shared Wrap {\n"                                     \
     "    return h.r\n"                                                       \
     "}\n"
 
@@ -1317,12 +1317,12 @@ void test_pointer_into_rc_object_after_its_only_handle_is_replaced(void) {
     expect_b1(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
-        "    h.r = rc Wrap(P(9))\n"
+        "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 
@@ -1330,12 +1330,12 @@ void test_pointer_into_rc_object_after_a_callee_replaces_the_handle(void) {
     expect_b1(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
         "    swap(&h)\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 
@@ -1343,17 +1343,17 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
     expect_b1(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    val v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `a` held the only "
+        "`v` is used after the `shared` object it points into was released: `a` held the only "
         "handle to it");
     expect_b1(
         RC_TYPES
         "func f() -> Holder {\n"
-        "    val a = rc Wrap(P(3))\n"
+        "    val a = shared Wrap(P(3))\n"
         "    return Holder(&a.inner)\n"
         "}\n",
         "the returned value borrows from `a`, which ends when the function returns");
@@ -1361,29 +1361,29 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    val other = a\n"
         "    val v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
     /* So may a handle given to a function, or kept in a global. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    registry.push(a)\n"
         "    val v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
     /* The pointer is taken again after the assignment. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    var v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    v = Holder(&a.inner)\n"
         "    return v.p.hp\n"
         "}\n");
@@ -1392,26 +1392,26 @@ void test_local_that_is_the_only_handle_to_an_rc_object(void) {
 void test_last_rc_local_ends_the_borrow(void) {
     expect_b1(
         RC_TYPES
-        "func read(h: rc Wrap, k: rc Wrap) -> Int { return h.inner.hp + k.inner.hp }\n"
+        "func read(h: shared Wrap, k: shared Wrap) -> Int { return h.inner.hp + k.inner.hp }\n"
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    var b = a\n"
         "    val v = Holder(&b.inner)\n"
         "    val n = read(a, b)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    b = a\n"
         "    return v.p.hp + n\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `b` held the only "
+        "`v` is used after the `shared` object it points into was released: `b` held the only "
         "handle to it");
     expect_b1(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    val v = Holder(&a.inner)\n"
         "    {\n"
         "        val last = a\n"
-        "        a = rc Wrap(P(9))\n"
+        "        a = shared Wrap(P(9))\n"
         "    }\n"
         "    return v.p.hp\n"
         "}\n",
@@ -1419,50 +1419,50 @@ void test_last_rc_local_ends_the_borrow(void) {
     expect_b1(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
-        "    var last: rc Wrap? = a\n"
+        "    var a = shared Wrap(P(3))\n"
+        "    var last: shared Wrap? = a\n"
         "    val v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    if last != null {\n"
         "        last = null\n"
         "        return v.p.hp\n"
         "    }\n"
         "    return 0\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `last` held the only "
+        "`v` is used after the `shared` object it points into was released: `last` held the only "
         "handle to it");
 }
 
 void test_external_handle_prevents_a_last_local_release(void) {
     expect_verified(
         RC_TYPES
-        "func keep(h: rc Wrap) { registry.push(h) }\n"
+        "func keep(h: shared Wrap) { registry.push(h) }\n"
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    var b = a\n"
         "    val v = Holder(&a.inner)\n"
         "    keep(b)\n"
-        "    a = rc Wrap(P(4))\n"
+        "    a = shared Wrap(P(4))\n"
         "    b = a\n"
         "    return v.p.hp\n"
         "}\n");
     expect_verified(
         RC_TYPES
-        "func f(incoming: rc Wrap) -> Holder {\n"
+        "func f(incoming: shared Wrap) -> Holder {\n"
         "    var a = incoming\n"
         "    val b = a\n"
         "    val v = Holder(&b.inner)\n"
-        "    a = rc Wrap(P(9))\n"
+        "    a = shared Wrap(P(9))\n"
         "    return v\n"
         "}\n");
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var a = rc Wrap(P(3))\n"
+        "    var a = shared Wrap(P(3))\n"
         "    val b = a\n"
         "    val keep = func() -> Int { return b.inner.hp }\n"
         "    val v = Holder(&a.inner)\n"
-        "    a = rc Wrap(P(4))\n"
+        "    a = shared Wrap(P(4))\n"
         "    return v.p.hp + keep()\n"
         "}\n");
 }
@@ -1497,17 +1497,17 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val other = h.r\n"
         "    val v = Holder(&h.r.inner)\n"
-        "    h.r = rc Wrap(P(9))\n"
+        "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
     /* The callee does not replace the handle. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
         "    val n = look(&h)\n"
         "    return v.p.hp + n\n"
@@ -1516,39 +1516,39 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
         "    val other = stash(&h)\n"
-        "    h.r = rc Wrap(P(9))\n"
+        "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp + other.inner.hp\n"
         "}\n");
     /* The `init` keeps a second handle in a global. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Leaky(rc Wrap(P(3)))\n"
+        "    var h = Leaky(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
-        "    h.r = rc Wrap(P(9))\n"
+        "    h.r = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
     /* Two fields may hold the same handle. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    val first = rc Wrap(P(3))\n"
+        "    val first = shared Wrap(P(3))\n"
         "    var h = Two(first, first)\n"
         "    val v = Holder(&h.a.inner)\n"
-        "    h.a = rc Wrap(P(9))\n"
+        "    h.a = shared Wrap(P(9))\n"
         "    return v.p.hp\n"
         "}\n");
     /* Read before the handle is replaced. */
     expect_verified(
         RC_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
         "    val n = v.p.hp\n"
-        "    h.r = rc Wrap(P(9))\n"
+        "    h.r = shared Wrap(P(9))\n"
         "    return n + h.r.inner.hp\n"
         "}\n");
 }
@@ -1559,12 +1559,12 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     RC_TYPES                                                                 \
     "func keep_first(q: *var P, h: *var Rh) -> Int {\n"                      \
     "    val keep = h.r\n"                                                   \
-    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    h.r = shared Wrap(P(9))\n"                                              \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + keep.inner.hp\n"                                      \
     "}\n"                                                                    \
     "func keep_late(q: *var P, h: *var Rh) -> Int {\n"                       \
-    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    h.r = shared Wrap(P(9))\n"                                              \
     "    val keep = h.r\n"                                                   \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + keep.inner.hp\n"                                      \
@@ -1575,7 +1575,7 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     "}\n"                                                                    \
     "func keep_nested(q: *var P, h: *var Rh) -> Int {\n"                     \
     "    val n = keep_inner(h)\n"                                            \
-    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    h.r = shared Wrap(P(9))\n"                                              \
     "    q.hp += 1\n"                                                        \
     "    return q.hp + n\n"                                                  \
     "}\n"                                                                    \
@@ -1583,20 +1583,20 @@ void test_rc_object_that_may_have_another_handle_is_not_followed(void) {
     "    if q.hp > 0 {\n"                                                    \
     "        val keep = h.r\n"                                               \
     "    }\n"                                                                \
-    "    h.r = rc Wrap(P(9))\n"                                              \
+    "    h.r = shared Wrap(P(9))\n"                                              \
     "    q.hp += 1\n"                                                        \
     "    return q.hp\n"                                                      \
     "}\n"
 
 #define IN_USE_MSG                                                           \
-    "this argument points into the `rc` object that only `h.r` holds, and the call may "  \
+    "this argument points into the `shared` object that only `h.r` holds, and the call may "  \
     "assign `h.r` while it uses the argument: the object is freed under it"
 
 void test_callee_that_keeps_the_rc_handle_in_a_val_is_accepted(void) {
     expect_verified(
         KEEP_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    return keep_first(&h.r.inner, &h)\n"
         "}\n");
 }
@@ -1606,7 +1606,7 @@ void test_callee_that_takes_the_rc_handle_after_replacing_it_is_reported(void) {
     expect_b1(
         KEEP_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    return keep_late(&h.r.inner, &h)\n"
         "}\n",
         IN_USE_MSG);
@@ -1617,7 +1617,7 @@ void test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported(void) {
     expect_b1(
         KEEP_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    return keep_nested(&h.r.inner, &h)\n"
         "}\n",
         IN_USE_MSG);
@@ -1625,7 +1625,7 @@ void test_rc_handle_kept_by_a_nested_call_or_an_inner_block_is_reported(void) {
     expect_b1(
         KEEP_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    return keep_in_block(&h.r.inner, &h)\n"
         "}\n",
         IN_USE_MSG);
@@ -1635,12 +1635,12 @@ void test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle(vo
     expect_b1(
         KEEP_TYPES
         "func f() -> Int {\n"
-        "    var h = Rh(rc Wrap(P(3)))\n"
+        "    var h = Rh(shared Wrap(P(3)))\n"
         "    val v = Holder(&h.r.inner)\n"
         "    val n = keep_first(&h.r.inner, &h)\n"
         "    return v.p.hp + n\n"
         "}\n",
-        "`v` is used after the `rc` object it points into was released: `h.r` held the only "
+        "`v` is used after the `shared` object it points into was released: `h.r` held the only "
         "handle to it");
 }
 

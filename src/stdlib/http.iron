@@ -216,7 +216,7 @@ object HttpPollerCore {
 }
 
 object HttpPoller {
-    val core: rc HttpPollerCore
+    val core: shared HttpPollerCore
     val error: Int
     val error_message: String
 }
@@ -236,9 +236,9 @@ func HttpPollerNative.closed(h: Int) -> Bool {}
 func Http.poller(server: HttpServer, idle_timeout: Int) -> HttpPoller {
     val h = HttpPollerNative.open(server.fd, idle_timeout)
     if h < 0 {
-        return HttpPoller(rc HttpPollerCore(0), 0 - h, HttpPollerNative.error_message(0 - h))
+        return HttpPoller(shared HttpPollerCore(0), 0 - h, HttpPollerNative.error_message(0 - h))
     }
-    return HttpPoller(rc HttpPollerCore(h), 0, "")
+    return HttpPoller(shared HttpPollerCore(h), 0, "")
 }
 
 patch object HttpPoller {

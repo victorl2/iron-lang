@@ -7,6 +7,6 @@
 func main() {
     val arena = Arena(4096)
     in arena {
-        val w = weak rc Texture.load("hero.png")
+        val w = weak Texture.load("hero.png")
     }
 }

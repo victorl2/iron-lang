@@ -3,10 +3,10 @@
 object Cell {
     val n: Int
 }
-func none() -> rc Cell? {
+func none() -> shared Cell? {
     return null
 }
-func count(xs: rc Cell?) -> Int {
+func count(xs: shared Cell?) -> Int {
     if xs != null {
         return xs.n
     }

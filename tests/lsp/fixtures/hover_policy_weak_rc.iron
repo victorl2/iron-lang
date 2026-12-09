@@ -3,6 +3,6 @@
 -- HOVER@7:9
 object Point { val x: Int val y: Int }
 func main() {
-    val strong = rc Point(1, 2)
-    val weak_ref = strong.downgrade()
+    val strong = shared Point(1, 2)
+    val weak_ref = strong.weak()
 }

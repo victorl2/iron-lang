@@ -45,16 +45,16 @@ func main() {
         var c = Counter()
         c.bump()
         total += c.n
-        val shared = rc Counter()
-        shared.bump()
-        total += shared.n
+        val shared_ = shared Counter()
+        shared_.bump()
+        total += shared_.n
         val s = Settings("settings with a name long enough for the heap {i}")
         s.inbox.send(i)
         val got: Int = s.inbox.recv()
         val r = s.rw.read()
         val seen: Int = r.get()
         total += got + seen
-        val h = rc Holder("holder {i}")
+        val h = shared Holder("holder {i}")
         total += h.counter.n
     }
     println("{total}")

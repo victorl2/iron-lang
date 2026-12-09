@@ -33,15 +33,15 @@ func main() {
         println("kept {kept[1].name} {len(kept)}")
     }
     println("after block")
-    val shared = rc Counter(1)
+    val shared_ = shared Counter(1)
     if true {
-        var refs: [rc Counter; 2] = [shared, shared]
+        var refs: [shared Counter; 2] = [shared_, shared_]
         refs[0].n = refs[0].n + 10
         var again = refs
         again[1].n = again[1].n + 100
         println("refs {refs[1].n}")
     }
-    println("shared {shared.n}")
+    println("shared {shared_.n}")
     var rows: [[Tracked; 2]] = []
     rows.push([Tracked("r1"), Tracked("r2")])
     println("rows {rows[0][1].name}")

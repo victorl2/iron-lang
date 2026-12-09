@@ -7,7 +7,7 @@
 Strong reference-counting policy for Iron user values:
 
 ```iron
-val p = rc Point(1, 2)   // owning strong reference, refcount = 1
+val p = shared Point(1, 2)   // owning strong reference, refcount = 1
 val q = p                // copy bumps refcount atomically to 2
                          // q and p both drop at scope-exit; final drop runs Point's destructor
 ```
@@ -166,7 +166,7 @@ object Container {
 }
 
 func use_it() {
-    val c = rc Container(heap Bar(...))
+    val c = shared Container(heap Bar(...))
     // refcount = 1, c.inner holds a heap-allocated Bar
 }  // c goes out of scope
    // refcount → 0
@@ -214,12 +214,12 @@ This avoids leaking refcounts when:
 
 ```iron
 object C {
-    val a: rc Foo
-    val b: rc Bar
+    val a: shared Foo
+    val b: shared Bar
 }
 
 init {
-    self.a = rc Foo(...)   // partial-init pushes iron_rc_release(self.a)
+    self.a = shared Foo(...)   // partial-init pushes iron_rc_release(self.a)
     self.b = compute_bar() // panics here
 }
 // → panic-trap unwinds: pops cleanup stack, calls iron_rc_release on self.a

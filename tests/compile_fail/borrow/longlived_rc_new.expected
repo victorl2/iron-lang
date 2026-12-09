@@ -1,1 +1,1 @@
-error[E0378]: cannot store a value that borrows from `x` in an `rc` object, which may outlive it
+error[E0378]: cannot store a value that borrows from `x` in a `shared` object, which may outlive it

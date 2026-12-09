@@ -11,7 +11,7 @@ object Texture {
 }
 
 object Container {
-    val tex: rc Texture
+    val tex: shared Texture
     val id: Int
 
     drop {
@@ -20,7 +20,7 @@ object Container {
 }
 
 func main() {
-    val tex = rc Texture("sprite.png")
+    val tex = shared Texture("sprite.png")
     val c = Container(tex, 1)
     println("container id: {c.id}, tex: {c.tex.path}")
 }

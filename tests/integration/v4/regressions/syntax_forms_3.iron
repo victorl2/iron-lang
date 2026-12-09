@@ -30,9 +30,9 @@ func main() {
     match w {
         Wrap.W(Pt.Two(x, y,),) -> println("{x + y}")
     }
-    val r = rc Res(7)
-    val wr: weak rc Res = r.downgrade()
-    println("{wr.upgrade() != null}")
+    val r = shared Res(7)
+    val wr: weak Res = r.weak()
+    println("{wr.shared() != null}")
     val xs: [Int, layout: aos] = [1, 2]
     println("{xs.len()}")
     {

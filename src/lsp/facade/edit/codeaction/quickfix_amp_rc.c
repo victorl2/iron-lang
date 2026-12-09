@@ -1,17 +1,17 @@
 /* Phase 34 LSP-09: quickfix for IRON_ERR_PTR_AMP_ON_RC=296.
  *
  * Recipe (CONTEXT.md "Quickfix UX"):
- *   title         = "Use 'weak rc'"
+ *   title         = "Use 'weak'"
  *   kind          = "quickfix"
- *   is_preferred  = true (mechanical fix — `r.downgrade()` is the
+ *   is_preferred  = true (mechanical fix — `r.weak()` is the
  *                  canonical weak-rc obtain operation per
  *                  docs/dev/RC-LAYOUT.md §7)
- *   edit          = replace the entire `&<expr>` span with `<expr>.downgrade()`
+ *   edit          = replace the entire `&<expr>` span with `<expr>.weak()`
  *
  * Strategy: the diagnostic span covers the full `&<expr>` expression
  * (POL-07; the compiler emits at typecheck.c IRON_NODE_UNARY-AMP arm).
  * The leading `&` lives at span.col (1-indexed); we strip it and
- * append `.downgrade()`. The expression text is read directly from
+ * append `.weak()`. The expression text is read directly from
  * doc->text[diag_start_byte+1 .. diag_end_byte] (skip the `&`).
  *
  * Consumer-only handler (CORE-22): never emits diagnostics from the
@@ -83,8 +83,8 @@ void ilsp_quickfix_amp_on_rc(const Iron_Diagnostic           *diag,
     }
 
     size_t inner_len = end_byte - (start_byte + 1);
-    /* Build "<inner>.downgrade()". 12 chars (".downgrade()") + inner + NUL. */
-    size_t need = inner_len + 13;
+    const char suffix[] = ".weak()";
+    size_t need = inner_len + sizeof(suffix);
     char *new_text = (char *)iron_arena_alloc(arena, need, 1);
     if (!new_text) {
         iron_diaglist_free(&walk_diags);
@@ -92,10 +92,9 @@ void ilsp_quickfix_amp_on_rc(const Iron_Diagnostic           *diag,
         return;
     }
     memcpy(new_text, doc->text + start_byte + 1, inner_len);
-    memcpy(new_text + inner_len, ".downgrade()", 12);
-    new_text[inner_len + 12] = '\0';
+    memcpy(new_text + inner_len, suffix, sizeof(suffix));
 
-    out_arr[0].title             = "Use 'weak rc'";
+    out_arr[0].title             = "Use 'weak'";
     out_arr[0].kind              = "quickfix";
     out_arr[0].originating_diag  = diag;
     out_arr[0].is_preferred      = true;

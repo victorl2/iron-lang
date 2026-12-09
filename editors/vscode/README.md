@@ -121,7 +121,7 @@ right of the editor, to build it with `iron build --debug` and debug it
 (Run builds and runs it in a terminal): breakpoints in `.iron` files, stepping on Iron lines, the call
 stack of Iron functions, locals under their Iron names (the compiler's
 temporaries hidden), values shown as Iron values (strings, lists, maps,
-optionals, enums, `rc`, closures), and a stop on the failing Iron line
+optionals, enums, `shared`, closures), and a stop on the failing Iron line
 when the program panics.
 
 While paused, hover, the Watch view and the Debug Console take Iron

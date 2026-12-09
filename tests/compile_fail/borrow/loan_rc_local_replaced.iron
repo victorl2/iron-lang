@@ -13,8 +13,8 @@ object V {
 
 //iron:borrow
 func main() {
-    var a = rc P(3)
+    var a = shared P(3)
     val v = V(&a.hp)
-    a = rc P(4)
+    a = shared P(4)
     println("{v.p}")
 }

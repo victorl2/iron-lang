@@ -185,7 +185,7 @@ static void check_borrowable(ViewCtx *ctx, Iron_Node *producer) {
     }
     if (r == ROOT_HANDLE) {
         report(ctx, IRON_ERR_VIEW_SOURCE, producer->span,
-               "a view cannot borrow a list or String reached through an rc, heap or pointer "
+               "a view cannot borrow a list or String reached through a shared, heap or pointer "
                "handle: another owner could change or free it",
                "copy it into a local first (`val s = p.name`, or `p.items.copy()`)");
     }

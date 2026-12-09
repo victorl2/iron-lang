@@ -435,7 +435,7 @@ class CtGen(Scoped):
             'enum': ['val c = Shade.Dark', 'if c == Shade.Dark {', '    return 1', '}',
                      'return n'],
             'heap': ['val h = heap Pt(n, 1)', 'defer free h', 'return n'],
-            'rc': ['val h = rc Pt(n, 1)', 'return n'],
+            'rc': ['val h = shared Pt(n, 1)', 'return n'],
             'global': ['return n + BASE'],
             'break': ['var s = 0', 'for i in range(10) {', '    if i == n {', '        break',
                       '    }', '    s += i', '}', 'return s'],

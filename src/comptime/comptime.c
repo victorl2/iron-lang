@@ -1096,7 +1096,7 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
 
         case IRON_NODE_RC: {
             emit_error(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
-                       "comptime: rc allocation is not allowed in comptime context");
+                       "comptime: shared allocation is not allowed in comptime context");
             return cval_null(ctx);
         }
 

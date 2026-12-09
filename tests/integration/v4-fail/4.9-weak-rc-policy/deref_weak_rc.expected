@@ -1,1 +1,1 @@
-cannot dereference `weak rc T` directly
+cannot dereference `weak T` directly

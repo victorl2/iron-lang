@@ -1,6 +1,6 @@
 -- @expect-panic: list changed while a pointer to one of its elements is in use
 -- An element of an rc list grown through another handle (#543).
-func f(p: *Int, r: rc [Int]) -> String {
+func f(p: *Int, r: shared [Int]) -> String {
     for i in range(1000) {
         r.push(i)
     }
@@ -8,6 +8,6 @@ func f(p: *Int, r: rc [Int]) -> String {
 }
 
 func main() {
-    val r: rc [Int] = rc [1, 2, 3]
+    val r: shared [Int] = shared [1, 2, 3]
     println("{f(&r[0], r)}")
 }

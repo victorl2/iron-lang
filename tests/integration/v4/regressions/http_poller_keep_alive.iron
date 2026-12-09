@@ -13,7 +13,7 @@ object Flag {
     }
 }
 
-func stopped(f: rc Flag) -> Bool {
+func stopped(f: shared Flag) -> Bool {
     val g = STOP.lock()
     return f.stop
 }
@@ -66,7 +66,7 @@ func main() {
     val server = listening.server
     val port = HttpServer.port(server)
     val poller = Http.poller(server, 10000)
-    val flag = rc Flag()
+    val flag = shared Flag()
     val loop = spawn("accept") {
         while not stopped(flag) {
             val ready = poller.next(50)

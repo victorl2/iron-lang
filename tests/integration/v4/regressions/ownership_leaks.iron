@@ -39,7 +39,7 @@ func main() {
     val t = spawn("w") { return zs.len() }
     println("spawned {await t}")
 
-    val shared_task = spawn("shared") { return rc Counter(9) }
+    val shared_task = spawn("shared") { return shared Counter(9) }
     val c = await shared_task
     println("shared {c.value}")
 

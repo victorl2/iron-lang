@@ -11,24 +11,24 @@ patch object Res {
 }
 
 func a() {
-    val r = rc Res(1)
+    val r = shared Res(1)
 }
 
 func b() {
-    val r = rc Res(2)
-    val w = r.downgrade()
+    val r = shared Res(2)
+    val w = r.weak()
 }
 
 func c() {
-    val r = rc Res(3)
-    val w = r.downgrade()
-    println("{w.upgrade() != null}")
+    val r = shared Res(3)
+    val w = r.weak()
+    println("{w.shared() != null}")
 }
 
 func d() {
-    val r = rc Res(4)
-    val w = r.downgrade()
-    val u = w.upgrade()
+    val r = shared Res(4)
+    val w = r.weak()
+    val u = w.shared()
     println("{u != null}")
 }
 

@@ -8,6 +8,6 @@ object Keep {
 //iron:borrow
 func main() {
     val text = "abc"
-    val k = rc Keep(text.bytes())
+    val k = shared Keep(text.bytes())
     println("{k.bytes.len()}")
 }

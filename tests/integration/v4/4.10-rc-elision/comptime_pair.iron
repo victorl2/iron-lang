@@ -18,7 +18,7 @@ object Holder {
 }
 
 func main() {
-    val h = rc Holder(SEED)
+    val h = shared Holder(SEED)
     val alias = h
     println("seed: {SEED}")
     println("held: {alias.v}")

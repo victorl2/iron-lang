@@ -14,14 +14,14 @@ object SharedData {
     }
 }
 
-func worker(data: rc SharedData) {
+func worker(data: shared SharedData) {
     println("worker sees: {data.value}")
 }
 
 func main() {
-    val shared = rc SharedData(100)
-    val copy_for_worker = shared
+    val shared_ = shared SharedData(100)
+    val copy_for_worker = shared_
     val t = spawn("worker") { worker(copy_for_worker) }
     await t
-    println("main sees: {shared.value}")
+    println("main sees: {shared_.value}")
 }

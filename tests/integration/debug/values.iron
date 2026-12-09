@@ -25,8 +25,8 @@ object Point {
 
 object Node {
     var name: String
-    var parent: weak rc Node
-    init(name: String, parent: weak rc Node) {
+    var parent: weak Node
+    init(name: String, parent: weak Node) {
         self.name = name
         self.parent = parent
     }
@@ -53,11 +53,11 @@ func main() {
     val empty = Shape.Empty
     val ok = parse(5)
     val err = parse(-1)
-    val shared = rc Point(3, 4)
-    val also = shared
-    val root = rc Node("root", weak rc null)
-    val child = rc Node("child", root.downgrade())
-    val letters: rc [String] = rc ["a", "b"]
+    val shared_ = shared Point(3, 4)
+    val also = shared_
+    val root = shared Node("root", weak null)
+    val child = shared Node("child", root.weak())
+    val letters: shared [String] = shared ["a", "b"]
     val k = 10
     val add = func(x: Int) -> Int { return x + k + len(letters) }
     println("{greeting} {nums.len()} {ages.len()} {tags.len()} {add(1)} {also.y} {child.name}")

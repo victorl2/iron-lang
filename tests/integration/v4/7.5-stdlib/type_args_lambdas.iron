@@ -24,8 +24,8 @@ func main() {
     table.put("lam", func(x: Int) -> Int { return x + K })
     println("{table.get("lam")(table.get("inc")(1))}")
     val p = Node(5)
-    val handles = [rc p, rc Node(6)]
-    val nums = [rc K]
-    val weaks: [weak rc Node] = [weak rc null, handles[0].downgrade()]
+    val handles = [shared p, shared Node(6)]
+    val nums = [shared K]
+    val weaks: [weak Node] = [weak null, handles[0].weak()]
     println("{handles[1].id} {len(nums)} {len(weaks)}")
 }

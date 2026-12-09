@@ -29,6 +29,6 @@ object Holder {
 func main() {
     val world_val = heap World(42)
     defer free world_val
-    val h = rc Holder(world_val, 5)
+    val h = shared Holder(world_val, 5)
     println("holder id: {h.id}, world seed: {h.world.seed}")
 }

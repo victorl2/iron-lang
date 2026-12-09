@@ -63,7 +63,7 @@ FIELDS = {
     'maybe': ('Int?',      ['if v % 3 == 0 { self.maybe = null } else { self.maybe = v }']),
     'tok':   ('Tok',       ['if v % 3 == 0 { self.tok = Tok.Num(v) } elif v % 3 == 1 '
                             '{ self.tok = Tok.Text("t{v}' + PAD + '") } else { self.tok = Tok.Nothing }']),
-    'res':   ('rc Res',    ['self.res = rc Res(v)']),
+    'res':   ('shared Res',    ['self.res = shared Res(v)']),
     'arr':   ('[Int; 3]',  ['self.arr = [v, v * 2, v * 3]']),
     'bv':    ('[Int; <=4]', ['self.bv = [v]']),
 }
@@ -568,10 +568,10 @@ class SoaGen(ProbeGen):
                 '    println("mutex {locked[0].x}")', '}',
                 f'val task = spawn("soa") {{ return {n}[0].x + {n}.len() }}',
                 'println("spawn {await task}")',
-                f'var shared: rc {lt} = rc [{t}({v}), {t}({w})]',
-                'shared[1].bump(2)',
-                f'shared.push({t}(1))',
-                'println("rc {shared[1].x} {shared.len()}")']
+                f'var shared_: shared {lt} = shared [{t}({v}), {t}({w})]',
+                'shared_[1].bump(2)',
+                f'shared_.push({t}(1))',
+                'println("rc {shared_[1].x} {shared_.len()}")']
         out = [f'nested {w + 5} 2 {v}', f'map {v} 2', f'channel {w}', f'mutex {v}',
                f'spawn {v + 2}', f'rc {w + 2} 3']
         return Probe(code, out)

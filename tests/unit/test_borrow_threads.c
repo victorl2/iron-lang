@@ -42,7 +42,7 @@ void tearDown(void) {
     "    val limit: Int\n"                                                   \
     "}\n"                                                                    \
     "object Wrapper {\n"                                                     \
-    "    val config: rc Config\n"                                            \
+    "    val config: shared Config\n"                                            \
     "}\n"                                                                    \
     "object Holder {\n"                                                      \
     "    val p: *P\n"                                                        \
@@ -186,7 +186,7 @@ void test_plain_object_is_copied_into_the_task(void) {
 void test_rc_object_used_by_both_threads(void) {
     Iron_BorrowFunc *f = expect_b7(
         "func f() -> Int {\n"
-        "    val c = rc P(1)\n"
+        "    val c = shared P(1)\n"
         "    val t = spawn(\"t\") {\n"
         "        return c.hp\n"
         "    }\n"
@@ -194,15 +194,15 @@ void test_rc_object_used_by_both_threads(void) {
         "    return await t\n"
         "}\n",
         IRON_ERR_BORROW_NOT_SENDABLE,
-        "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a value "
-        "both can write (`rc P`)");
+        "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a value "
+        "both can write (`shared P`)");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_DIAG_ERROR, IRON_ERR_BORROW_NOT_SENDABLE) +
                                  (f->enforcement.mode == IRON_BORROW_OFF ? 1 : 0));
 }
 
 void test_rc_object_left_to_the_task_until_the_await(void) {
     expect_verified("func f() -> Int {\n"
-                    "    val c = rc P(1)\n"
+                    "    val c = shared P(1)\n"
                     "    val t = spawn(\"t\") {\n"
                     "        c.hp = 5\n"
                     "        return 0\n"
@@ -214,7 +214,7 @@ void test_rc_object_left_to_the_task_until_the_await(void) {
 
 void test_rc_object_used_after_a_task_that_is_not_awaited(void) {
     expect_b7("func f() -> Int {\n"
-              "    val c = rc P(1)\n"
+              "    val c = shared P(1)\n"
               "    spawn(\"t\") {\n"
               "        c.hp = 5\n"
               "        return 0\n"
@@ -222,13 +222,13 @@ void test_rc_object_used_after_a_task_that_is_not_awaited(void) {
               "    return c.hp\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_rc_object_nobody_can_write_is_shared(void) {
     expect_verified("func f() -> Int {\n"
-                    "    val c = rc Config(3)\n"
+                    "    val c = shared Config(3)\n"
                     "    val w = Wrapper(c)\n"
                     "    val t = spawn(\"t\") {\n"
                     "        return c.limit + w.config.limit\n"
@@ -549,7 +549,7 @@ void test_a_lambda_the_task_builds_is_not_a_call_by_the_task(void) {
 void test_rc_object_used_through_another_binding(void) {
     Iron_BorrowFunc *f = expect_b7(
         "func f() -> Int {\n"
-        "    val c = rc P(1)\n"
+        "    val c = shared P(1)\n"
         "    val d = c\n"
         "    val t = spawn(\"t\") {\n"
         "        return c.hp\n"
@@ -558,14 +558,14 @@ void test_rc_object_used_through_another_binding(void) {
         "    return await t\n"
         "}\n",
         IRON_ERR_BORROW_NOT_SENDABLE,
-        "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a value "
-        "both can write (`rc P`)");
+        "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a value "
+        "both can write (`shared P`)");
     TEST_ASSERT_EQUAL_INT(1, f->violations);
 }
 
 void test_rc_object_captured_through_the_second_binding(void) {
     expect_b7("func f() -> Int {\n"
-              "    val c = rc P(1)\n"
+              "    val c = shared P(1)\n"
               "    val d = c\n"
               "    val e = d\n"
               "    val t = spawn(\"t\") {\n"
@@ -577,15 +577,15 @@ void test_rc_object_captured_through_the_second_binding(void) {
               "    return seen\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `e`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `e`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_a_binding_given_another_handle_is_not_the_same_one(void) {
     expect_verified("func f() -> Int {\n"
-                    "    val c = rc P(1)\n"
+                    "    val c = shared P(1)\n"
                     "    var d = c\n"
-                    "    d = rc P(2)\n"
+                    "    d = shared P(2)\n"
                     "    val t = spawn(\"t\") {\n"
                     "        return c.hp\n"
                     "    }\n"
@@ -595,17 +595,17 @@ void test_a_binding_given_another_handle_is_not_the_same_one(void) {
 }
 
 void test_rc_parameter_and_reassigned_task_alias(void) {
-    expect_b7("func f(c: rc P) -> Int {\n"
-              "    var d = rc P(2)\n"
+    expect_b7("func f(c: shared P) -> Int {\n"
+              "    var d = shared P(2)\n"
               "    d = c\n"
               "    val t = spawn(\"t\") { c.hp = 3\n return 0 }\n"
               "    val n = d.hp\n"
               "    return n + await t\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
-    expect_b7("func make(n: Int) -> rc P { return rc P(n) }\n"
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
+    expect_b7("func make(n: Int) -> shared P { return shared P(n) }\n"
               "func f() -> Int {\n"
               "    val c = make(2)\n"
               "    var d = c\n"
@@ -616,13 +616,13 @@ void test_rc_parameter_and_reassigned_task_alias(void) {
               "    return n + d.hp\n"
               "}\n",
               IRON_ERR_BORROW_NOT_SENDABLE,
-              "task `t` captures `c`, which cannot cross threads: it is an `rc` handle to a "
-              "value both can write (`rc P`)");
+              "task `t` captures `c`, which cannot cross threads: it is a `shared` handle to a "
+              "value both can write (`shared P`)");
 }
 
 void test_the_other_binding_used_after_the_await(void) {
     expect_verified("func f() -> Int {\n"
-                    "    val c = rc P(1)\n"
+                    "    val c = shared P(1)\n"
                     "    val d = c\n"
                     "    val t = spawn(\"t\") {\n"
                     "        c.hp = 3\n"

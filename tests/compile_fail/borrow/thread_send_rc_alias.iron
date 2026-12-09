@@ -9,13 +9,13 @@ object Job {
 
 //iron:borrow
 func main() {
-    val ch = Channel[rc Job](1)
+    val ch = Channel[shared Job](1)
     val t = spawn("worker") {
-        val job: rc Job = ch.recv()
+        val job: shared Job = ch.recv()
         job.done = true
         return 0
     }
-    val job = rc Job()
+    val job = shared Job()
     val kept = job
     ch.send(job)
     println("{kept.done}")

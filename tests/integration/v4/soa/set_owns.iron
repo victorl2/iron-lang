@@ -25,7 +25,7 @@ func main() {
     ss.set(0, "c-long-string-long-long-long-long")
     ss.set_unchecked(1, "d-long-string-long-long-long-long")
     println("{ns[1]} {ns[2]} {ss[0]} {ss[1]}")
-    var rl: rc [P, layout: soa] = rc [P(7), P(8)]
+    var rl: shared [P, layout: soa] = shared [P(7), P(8)]
     rl.set(0, P(9))
     println("{rl[0].x} {keep.x}")
 }

@@ -2,10 +2,10 @@
 // type/initializer position; otherwise hidden.
 object Point { val x: Int val y: Int }
 func main() {
-    val p = rc Point(1, 2)
+    val p = shared Point(1, 2)
     // COMPLETE@6:18
     // EXPECT_VISIBLE: weak
-    val w = p.downgrade()
+    val w = p.weak()
 
     // COMPLETE@10:5
     // EXPECT_HIDDEN: weak

@@ -1,1 +1,1 @@
-error[E0376]: this argument points into the `rc` object that only `h.r` holds, and the call may assign `h.r` while it uses the argument: the object is freed under it
+error[E0376]: this argument points into the `shared` object that only `h.r` holds, and the call may assign `h.r` while it uses the argument: the object is freed under it

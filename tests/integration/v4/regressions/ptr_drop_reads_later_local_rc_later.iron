@@ -22,7 +22,7 @@ object Guard {
     }
 }
 func main() {
-    val g = rc Guard()
+    val g = shared Guard()
     var c = Cnt(4)
     g.c = &c
     println("end")

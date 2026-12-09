@@ -532,7 +532,7 @@ static const char *rc_rewrite(CaptureCtx *ctx, const Iron_CaptureEntry *c) {
     size_t sz = n + strlen(vd->name) + 32;
     char *out = (char *)iron_arena_alloc(ctx->arena, sz, 1);
     if (!out) return NULL;
-    snprintf(out, sz, "val %s = rc %s", vd->name, txt);
+    snprintf(out, sz, "val %s = shared %s", vd->name, txt);
     return out;
 }
 
@@ -613,9 +613,9 @@ static void report_nocopy_capture(CaptureCtx *ctx, const Iron_CaptureEntry *c,
         snprintf(share, sizeof(share), "    %s", rw);
         snprintf(guarded, sizeof(guarded), "    val %s = Mutex(%s)", name, rw + strlen(name) + 7);
     } else {
-        snprintf(share, sizeof(share), "    create it as `rc %s(...)` and take `rc %s` here instead of `%s`",
+        snprintf(share, sizeof(share), "    create it as `shared %s(...)` and take `shared %s` here instead of `%s`",
                  ctn, ctn, ctn);
-        snprintf(guarded, sizeof(guarded), "    val m = Mutex(rc %s(...))", ctn);
+        snprintf(guarded, sizeof(guarded), "    val m = Mutex(shared %s(...))", ctn);
     }
     if (kind == NOCOPY_CAPTURE_SPAWN) {
         snprintf(help, sizeof(help),
@@ -1102,9 +1102,9 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
                     ctx->lambda_use == LUSE_ARG_KEEPS || ctx->lambda_use == LUSE_FIELD ||
                     ctx->lambda_use == LUSE_LIST
                     ? "the callee keeps the closure (it stores it), so the closure outlives the borrow: "
-                      "share the owner through rc, or pass the list as a parameter using copy() or take() when calling the closure"
+                      "share the owner through shared, or pass the list as a parameter using copy() or take() when calling the closure"
                     : "a closure bound, returned or stored outlives the borrow: "
-                      "share the owner through rc, pass the closure directly to a borrowing callee, "
+                      "share the owner through shared, pass the closure directly to a borrowing callee, "
                       "or give it a list parameter and pass a copy() or take() result when calling it");
                 break;
             }
@@ -1200,7 +1200,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
                 report_list_capture(ctx, &arr[ci], "spawn",
                     "await the handle in the same block (`val h = spawn(...) {...}` "
                     "then `await h`, with no return, break or continue before it), "
-                    "or capture an rc owner. Create that owner with copy() for independent contents or take() to transfer them");
+                    "or capture a shared owner. Create that owner with copy() for independent contents or take() to transfer them");
                 break;
             }
         }

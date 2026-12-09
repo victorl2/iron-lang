@@ -14,12 +14,12 @@ object Button {
 }
 
 func make(id: Int) -> func() -> Int {
-    val r = rc Res(id)
+    val r = shared Res(id)
     return func() -> Int { return r.id }
 }
 
 func main() {
-    val a = rc Res(1)
+    val a = shared Res(1)
     val get = func() -> Int { return a.id }
     val b = Button(func() -> Int { return a.id * 2 })
     var handlers: [func() -> Int] = []
@@ -30,11 +30,11 @@ func main() {
     var v = Res(3)
     val read_v = func() -> Int { return v.id }
     println("{read_v()}")
-    val shared = Mutex(rc Res(4))
+    val shared_ = Mutex(shared Res(4))
     val c = Channel[Int](1)
     val worker = spawn("worker") {
-        val g = shared.lock()
-        val r: rc Res = g.get()
+        val g = shared_.lock()
+        val r: shared Res = g.get()
         c.send(r.id + a.id)
         return 0
     }

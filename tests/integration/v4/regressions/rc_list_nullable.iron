@@ -10,51 +10,51 @@ object Cell[T] {
     }
 }
 object Keep {
-    var xs: rc [Int]?
+    var xs: shared [Int]?
     init() {
         self.xs = null
     }
 }
-func a(b: Bool) -> rc [Int]? {
+func a(b: Bool) -> shared [Int]? {
     if b {
-        return rc []
+        return shared []
     }
-    return rc [1, 2]
+    return shared [1, 2]
 }
-func none() -> rc [Int]? {
+func none() -> shared [Int]? {
     return null
 }
-func cell(b: Bool) -> rc Cell[Int]? {
+func cell(b: Bool) -> shared Cell[Int]? {
     if b {
-        return rc Cell()
+        return shared Cell()
     }
     return null
 }
-func count(xs: rc [Int]?) -> Int {
+func count(xs: shared [Int]?) -> Int {
     if xs != null {
         return xs.len()
     }
     return -1
 }
 func main() {
-    val q: rc [Int]? = rc [1]
+    val q: shared [Int]? = shared [1]
     val b: Bool = q != null
     println("{b}")
     if q != null {
         q.push(4)
         println("{q.len()} {q[1]}")
     }
-    var w: rc [Int]? = null
+    var w: shared [Int]? = null
     println("{w == null}")
-    w = rc [3]
-    val e: rc [String]? = rc []
-    val m: rc Map[String, Int]? = rc Map()
-    val c: rc Cell[Int]? = rc Cell()
+    w = shared [3]
+    val e: shared [String]? = shared []
+    val m: shared Map[String, Int]? = shared Map()
+    val c: shared Cell[Int]? = shared Cell()
     println("{w != null} {e != null} {m != null} {c != null} {cell(true) != null} {cell(false) == null}")
-    println("{count(a(true))} {count(a(false))} {count(none())} {count(rc [])} {count(null)}")
+    println("{count(a(true))} {count(a(false))} {count(none())} {count(shared [])} {count(null)}")
     var k = Keep()
     println("{count(k.xs)}")
-    k.xs = rc []
-    k.xs = rc [5, 6, 7]
+    k.xs = shared []
+    k.xs = shared [5, 6, 7]
     println("{count(k.xs)}")
 }
