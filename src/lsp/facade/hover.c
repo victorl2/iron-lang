@@ -237,7 +237,18 @@ static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
             return tmp.buf ? tmp.buf : "Unknown";
         }
         if (ta->is_array) sb_append(&tmp, "[");
-        if (ta->is_weak_rc && ta->weak_rc_inner) {
+        if (ta->is_func) {
+            sb_append(&tmp, ta->is_threadsafe ? "threadsafe func(" : "func(");
+            for (int i = 0; i < ta->func_param_count; i++) {
+                if (i) sb_append(&tmp, ", ");
+                sb_append(&tmp, render_type_ann(ta->func_params[i], arena));
+            }
+            sb_append(&tmp, ")");
+            if (ta->func_return) {
+                sb_append(&tmp, " -> ");
+                sb_append(&tmp, render_type_ann(ta->func_return, arena));
+            }
+        } else if (ta->is_weak_rc && ta->weak_rc_inner) {
             sb_append(&tmp, "weak ");
             sb_append(&tmp, render_type_ann(ta->weak_rc_inner, arena));
         } else if (ta->is_rc && ta->rc_inner) {
@@ -376,6 +387,7 @@ static const char *signature_object(Iron_ObjectDecl *od, Iron_Arena *arena) {
      * `object Int` declaration. Phase 11 PATCH-02 will surface the
      * target_type_name relationship as a feature. */
     if (od->is_patch) sb_append(&sb, "patch ");
+    if (od->is_threadsafe) sb_append(&sb, "threadsafe ");
     sb_append(&sb, "object ");
     sb_append(&sb, od->name ? od->name : "_");
     if (od->extends_name) {
@@ -395,6 +407,7 @@ static const char *signature_object(Iron_ObjectDecl *od, Iron_Arena *arena) {
 static const char *signature_interface(Iron_InterfaceDecl *ifd,
                                           Iron_Arena *arena) {
     SB sb; sb_init(&sb, arena);
+    if (ifd->is_threadsafe) sb_append(&sb, "threadsafe ");
     sb_append(&sb, "interface ");
     sb_append(&sb, ifd->name ? ifd->name : "_");
     sb_append(&sb, " {\n");
@@ -647,6 +660,8 @@ static const char *signature_field(Iron_Field *fd,
     }
     sb_append(&sb, fd->name ? fd->name : "_");
     sb_append(&sb, ": ");
+    if (fd->is_threadsafe && fd->type_ann && !((Iron_TypeAnnotation *)fd->type_ann)->is_threadsafe)
+        sb_append(&sb, "threadsafe ");
     sb_append(&sb, render_type_ann(fd->type_ann, arena));
     return sb.buf ? sb.buf : "";
 }

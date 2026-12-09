@@ -1,6 +1,6 @@
 # Thread safety inferred, `threadsafe` as an optional assertion
 
-Date: 2026-12-08. Status: proposed, not built. Uses the names of the
+Date: 2026-12-08. Status: built. Uses the names of the
 [`shared` / `weak` proposal](2026-12-08-shared-weak-design.md).
 
 ## The gap
@@ -162,7 +162,7 @@ object Stats {
     var hits: Int
 }
 
-object Tally impl Job {          // E0379 at the impl: `stats` can be written
+object Tally impl Job {          // E0840 at the impl: `stats` can be written
     val stats: shared Stats      //   by two threads; `Mutex(shared Stats)` is fine
     func run() -> Int { return self.stats.hits }
 }
@@ -230,4 +230,4 @@ Each names the first part of the type that is not thread-safe, as
 - **Undeclared fields and interfaces** stay unchecked. If the notes from
   `--report-borrow` show programs that need it, a later change could check
   them where the object holding the field is itself given to a task.
-- **The new error code's number**, assigned when it is built.
+- Written assertions use `E0840` in the type checker’s memory-model range.

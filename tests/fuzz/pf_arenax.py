@@ -241,7 +241,7 @@ class ArenaXGen(SegProgram):
             # many threads run it out of memory together
             ta = self.fresh('ta')
             m = self.fresh('m')
-            lines += [f'val {ta} = Arena.threadsafe({cap})', f'val {m} = Mutex(0)',
+            lines += [f'val {ta} = Arena.synchronized({cap})', f'val {m} = Mutex(0)',
                       f'for {i} in range({fit + 8}) parallel {{',
                       f'    val {p} = heap(in: {ta}) {nm}({", ".join(map(str, args))})',
                       f'    val {self.fresh("g")} = {m}.lock()', '}', 'println("not reached")']
@@ -315,7 +315,7 @@ class ArenaXGen(SegProgram):
         ta = self.fresh('ta')
         m = self.fresh('m')
         nm, args, area, nd = self.shape()
-        lines = [f'val {ta} = Arena.threadsafe({1 << 20})', f'val {m} = Mutex(0)']
+        lines = [f'val {ta} = Arena.synchronized({1 << 20})', f'val {m} = Mutex(0)']
         n = r.choice([1, 4, 16, 64])
         per = r.randint(1, 4)
         i = self.fresh('i')
@@ -351,7 +351,7 @@ class ArenaXGen(SegProgram):
         r = self.r
         a = self.fresh('a')
         thr = r.random() < 0.3
-        lines = [f'val {a} = {"Arena.threadsafe" if thr else "Arena"}(65536)']
+        lines = [f'val {a} = {"Arena.synchronized" if thr else "Arena"}(65536)']
         out = []
         keep = []
         used = 0

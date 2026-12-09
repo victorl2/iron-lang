@@ -1219,13 +1219,14 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
     }
 
     /* TYPE_POSITION: only Object / Interface / Enum decls + primitives. */
-    if (ctx == ILSP_CCTX_TYPE_POSITION) {
+    if (ctx == ILSP_CCTX_TYPE_POSITION || ctx == ILSP_CCTX_GENERIC_CONSTRAINT) {
         if (canceled(cancel)) goto finish;
         if (program) {
             for (int i = 0; i < program->decl_count; i++) {
                 if (i % 64 == 0 && canceled(cancel)) goto finish;
                 Iron_Node *d = program->decls[i];
                 if (!d) continue;
+                if (ctx == ILSP_CCTX_GENERIC_CONSTRAINT && d->kind != IRON_NODE_INTERFACE_DECL) continue;
                 if (d->kind != IRON_NODE_OBJECT_DECL &&
                     d->kind != IRON_NODE_INTERFACE_DECL &&
                     d->kind != IRON_NODE_ENUM_DECL) continue;
@@ -1237,6 +1238,13 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
                             false, false, query_prefix);
             }
         }
+        if (ctx == ILSP_CCTX_GENERIC_CONSTRAINT) {
+            maybe_push(&cands, arena, "ThreadSafe", LSP_CK_INTERFACE, ILSP_COMPLETION_BUCKET_TOP_LEVEL,
+                       "built-in constraint", "", "ThreadSafe", false, false, query_prefix);
+            goto finish;
+        }
+        maybe_push(&cands, arena, "threadsafe", LSP_CK_KEYWORD, ILSP_COMPLETION_BUCKET_KEYWORDS,
+                   "type modifier", "", "threadsafe", false, false, query_prefix);
         emit_prelude(&cands, arena, program, true, query_prefix, cancel);
         /* Primitives. */
         static const char *const primitives[] = {

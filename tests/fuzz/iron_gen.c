@@ -328,6 +328,7 @@ static const char *iron_gen_keyword_lit(Iron_TokenKind kind) {
         case IRON_TOK_DROP:      return "drop";
         case IRON_TOK_INIT:      return "init";
         case IRON_TOK_MUT:       return "mut";
+        case IRON_TOK_THREADSAFE: return "threadsafe";
         case IRON_TOK_NOCOPY:    return "nocopy";
         case IRON_TOK_PATCH:     return "patch";
         case IRON_TOK_PUB:       return "pub";

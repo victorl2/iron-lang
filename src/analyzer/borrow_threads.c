@@ -50,7 +50,7 @@
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
-#include "analyzer/types.h"
+#include "analyzer/thread_safety.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -59,26 +59,6 @@
 
 /* ── Sendable ────────────────────────────────────────────────────────────── */
 
-typedef enum {
-    PART_NONE = 0,
-    PART_POINTER,   /* *T */
-    PART_VIEW,      /* View[T], ViewMut[T], Bytes */
-    PART_RC,        /* rc T */
-    PART_WEAK       /* weak rc T */
-} PartKind;
-
-#define PATH_MAX_FIELDS 6
-
-/* The first part of a type that is not sendable, and the fields that lead
- * to it. */
-typedef struct {
-    PartKind         kind;
-    const Iron_Type *type;
-    const char      *fields[PATH_MAX_FIELDS];
-    int              depth;
-} Part;
-
-typedef struct { const Iron_ObjectDecl *key; int value; } DeclMemo;
 typedef struct { const Iron_Node *key; int value; } NodeSet;
 
 typedef struct {
@@ -95,12 +75,6 @@ typedef struct {
     const Iron_BorrowSummaries *summaries;
     Iron_Arena                 *arena;
     Iron_DiagList              *diags;
-    DeclMemo  *sendable;       /* objects the question in progress has entered */
-    DeclMemo  *frozen;         /* objects found frozen, or being looked at */
-    /* A read-only pointer is let through: the task is over before the code
-     * that started it goes on (a sure `await`, a parallel `for`). */
-    bool       allow_ro_ptr;
-
     /* The tasks around the node being visited, innermost last, and the
      * blocks around it. */
     Iron_Node **tasks;
@@ -126,193 +100,17 @@ static bool is_named_object(const Iron_Type *t, const char *name) {
            strcmp(t->object.decl->name, name) == 0;
 }
 
-/* The types tasks share on purpose: every operation on them synchronizes. */
-static bool is_sync_type(const Iron_Type *t) {
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name)
-        return false;
-    static const char *const names[] = {
-        "Mutex", "RWLock", "Channel", "Arena", "Pool", "AtomicInt", "AtomicBool",
-        "AtomicCell", "MutexGuard", "RWReadGuard", "RWWriteGuard", "Task", NULL
-    };
-    for (int i = 0; names[i]; i++)
-        if (strcmp(t->object.decl->name, names[i]) == 0) return true;
-    return false;
-}
-
-static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth);
-
-/* Can nothing reached through a shared handle to `t` be written? Every
- * field is a `val`, and so on through the objects it holds by value and
- * the handles in it. A `val` list field cannot grow or shrink (E0235), and
- * a lock or an atomic synchronizes its own writes. */
-static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
-    if (!t) return true;
-    if (depth > 32) return false;
-    switch ((int)t->kind) {
-        case IRON_TYPE_PTR:
-        case IRON_TYPE_VIEW:
-            return false;
-        case IRON_TYPE_RC:       return frozen(c, t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return frozen(c, t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_NULLABLE: return frozen(c, t->nullable.inner, depth + 1);
-        case IRON_TYPE_ARRAY:    return frozen(c, t->array.elem, depth + 1);
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!frozen(c, t->tuple.elem_types[i], depth + 1)) return false;
-            return true;
-        case IRON_TYPE_ENUM:
-            if (!t->enu.decl || !t->enu.variant_payload_types) return true;
-            for (int v = 0; v < t->enu.decl->variant_count; v++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
-                if (!ev || !t->enu.variant_payload_types[v]) continue;
-                for (int k = 0; k < ev->payload_count; k++)
-                    if (!frozen(c, t->enu.variant_payload_types[v][k], depth + 1)) return false;
-            }
-            return true;
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || is_sync_type(t)) return true;
-            if (!frozen(c, t->object.elem, depth + 1) || !frozen(c, t->object.elem2, depth + 1))
-                return false;
-            if (hmgeti(c->frozen, od) >= 0) return true;
-            hmput(c->frozen, od, 1);
-            for (int i = 0; i < od->field_count; i++) {
-                const Iron_Field *f = (const Iron_Field *)od->fields[i];
-                if (!f) continue;
-                if (f->is_var || !frozen(c, f->resolved_type, depth + 1)) {
-                    (void)hmdel(c->frozen, od);
-                    return false;
-                }
-            }
-            return true;
-        }
-        default:
-            return true;
-    }
-}
-
-/* An `rc` or `weak rc` handle shares one object between the threads that
- * hold it. That is a race only when the object can be written: a handle to
- * an object, and not to a list, whose fields are all frozen is sendable. */
-static bool handle_is_frozen(Ctx *c, const Iron_Type *inner) {
-    return inner && inner->kind == IRON_TYPE_OBJECT && inner->object.decl &&
-           !inner->object.elem && frozen(c, inner, 0);
-}
-
-static bool part_leaf(Part *out, PartKind kind, const Iron_Type *t) {
-    out->kind = kind;
-    out->type = t;
-    return true;
-}
-
-static bool part_of_object(Ctx *c, const Iron_Type *t, Part *out, int depth) {
-    const Iron_ObjectDecl *od = t->object.decl;
-    if (!od) return false;
-    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock")) {
-        const Iron_Type *inner = t->object.elem;
-        /* The lock guards the object an `rc` handle directly inside it
-         * shares. */
-        if (inner && inner->kind == IRON_TYPE_RC) inner = inner->rc.inner;
-        return part_of(c, inner, out, depth + 1);
-    }
-    if (is_sync_type(t)) return false;
-    /* Box[T], Map[K, V], Set[T]: what they hold. */
-    if (t->object.elem && part_of(c, t->object.elem, out, depth + 1)) return true;
-    if (t->object.elem2 && part_of(c, t->object.elem2, out, depth + 1)) return true;
-
-    /* A type the question has entered already adds nothing: had it held a
-     * part that is not sendable, the question would have ended there. */
-    if (hmgeti(c->sendable, od) >= 0) return false;
-    hmput(c->sendable, od, 1);
-    for (int i = 0; i < od->field_count; i++) {
-        const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (!f || !f->resolved_type) continue;
-        int at = out->depth;
-        if (at < PATH_MAX_FIELDS) out->fields[at] = f->name;
-        out->depth = at + 1;
-        if (part_of(c, f->resolved_type, out, depth + 1)) return true;
-        out->depth = at;
-    }
-    return false;
-}
-
-/* True when `t` is not sendable; `out` then says why. */
-static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth) {
-    if (!t || depth > 32) return false;
-    switch ((int)t->kind) {
-        case IRON_TYPE_PTR:
-            /* An unchecked pointer is the raw memory rule's (E0374). */
-            if (t->ptr.is_unchecked) return false;
-            if (c->allow_ro_ptr && !t->ptr.is_unchecked) return false;
-            return part_leaf(out, PART_POINTER, t);
-        case IRON_TYPE_VIEW:     return part_leaf(out, PART_VIEW, t);
-        case IRON_TYPE_RC:
-            return handle_is_frozen(c, t->rc.inner) ? false : part_leaf(out, PART_RC, t);
-        case IRON_TYPE_WEAK_RC:
-            return handle_is_frozen(c, t->weak_rc.inner) ? false : part_leaf(out, PART_WEAK, t);
-        case IRON_TYPE_NULLABLE: return part_of(c, t->nullable.inner, out, depth + 1);
-        case IRON_TYPE_ARRAY:    return part_of(c, t->array.elem, out, depth + 1);
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                if (part_of(c, t->tuple.elem_types[i], out, depth + 1)) return true;
-            return false;
-        case IRON_TYPE_ENUM:
-            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
-            for (int v = 0; v < t->enu.decl->variant_count; v++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
-                if (!ev || !t->enu.variant_payload_types[v]) continue;
-                for (int k = 0; k < ev->payload_count; k++)
-                    if (part_of(c, t->enu.variant_payload_types[v][k], out, depth + 1))
-                        return true;
-            }
-            return false;
-        case IRON_TYPE_OBJECT:
-            return part_of_object(c, t, out, depth);
-        default:
-            return false;
-    }
-}
-
-static bool not_sendable(Ctx *c, const Iron_Type *t, Part *out) {
-    memset(out, 0, sizeof(*out));
-    bool bad = part_of(c, t, out, 0);
-    /* What was entered belongs to this question alone. The answer for an
-     * object depends on whether the task is awaited (a read-only pointer
-     * is then let through) and, inside a cycle, on where the walk came in:
-     * neither holds for the next question. */
-    hmfree(c->sendable);
-    return bad;
-}
-
-/* "its field `a.b` is a checked pointer (`*Int`)" */
-static void describe_part(Ctx *c, const Part *p, char *buf, size_t n) {
-    char where[160] = "it";
-    if (p->depth > 0) {
-        size_t at = (size_t)snprintf(where, sizeof(where), "its field `");
-        int shown = p->depth < PATH_MAX_FIELDS ? p->depth : PATH_MAX_FIELDS;
-        for (int i = 0; i < shown && at < sizeof(where); i++)
-            at += (size_t)snprintf(where + at, sizeof(where) - at, "%s%s", i ? "." : "",
-                                   p->fields[i] ? p->fields[i] : "?");
-        if (at < sizeof(where)) snprintf(where + at, sizeof(where) - at, "`");
-    }
-    const char *type = iron_type_to_string(p->type, c->arena);
-    const char *what = p->kind == PART_POINTER ? "a checked pointer"
-                     : p->kind == PART_VIEW    ? "a view"
-                     : p->kind == PART_RC      ? "a `shared` handle to a value both can write"
-                                               : "a `weak` handle to a value both can write";
-    snprintf(buf, n, "%s is %s (`%s`)", where, what, type ? type : "?");
-}
-
-static const char *part_hint(const Part *p) {
+static const char *part_hint(const Iron_ThreadPart *p) {
     switch (p->kind) {
-        case PART_RC:
-        case PART_WEAK:
+        case IRON_THREAD_PART_RC:
+        case IRON_THREAD_PART_WEAK:
             return "nothing orders the writes of the two threads: share it as "
                    "`Mutex(shared ...)`, or give the task a copy";
-        case PART_VIEW:
+        case IRON_THREAD_PART_VIEW:
             return "a view borrows elements another thread owns: give the task a copy of them";
-        case PART_POINTER:
-        case PART_NONE:
+        case IRON_THREAD_PART_POINTER:
+        case IRON_THREAD_PART_OPAQUE:
+        case IRON_THREAD_PART_NONE:
         default:
             return "the pointer refers to storage another thread owns: give the task a copy "
                    "of the value, or share it as `shared` inside a `Mutex`";
@@ -389,8 +187,8 @@ static const Iron_Node *written_place(const Iron_Node *node) {
     return NULL;
 }
 
-/* An assignment or receiver mutation, and every place a var
- * parameter can mutate. Use the same enumeration for the rule, the
+/* An assignment or receiver mutation, and every place to which a var
+ * parameter is written back. Use the same enumeration for the rule, the
  * program-wide writer index, and its cache key. */
 typedef struct {
     const Iron_Node *decl;
@@ -549,7 +347,7 @@ static bool global_is_guarded(const Iron_Node *g) {
     const Iron_Type *t = NULL;
     if (g->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)g)->declared_type;
     else if (g->kind == IRON_NODE_VAR_DECL) t = ((const Iron_VarDecl *)g)->declared_type;
-    return is_sync_type(t);
+    return iron_sync_type(t);
 }
 
 bool iron_borrow_global_is_guarded(const Iron_Node *global_decl) {
@@ -914,7 +712,7 @@ static const Iron_Node **aliases_of(Ctx *c, const Iron_Symbol *sym) {
  * other way round. A task that writes it and is awaited before anyone
  * looks is a way to hand a result back, and is left alone. */
 static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_CaptureEntry *cap) {
-    if (!cap->sym || is_sync_type(cap->type)) return;
+    if (!cap->sym || iron_sync_type(cap->type)) return;
     char who[160], msg[400];
     task_name((const Iron_Node *)spawn, who, sizeof(who));
     const Iron_Node *inside = window(c, (Iron_Node *)spawn, NULL, cap->sym, true).found;
@@ -982,20 +780,26 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                   !window(c, NULL, task, NULL, false).outstanding;
     for (int i = 0; i < count; i++) {
         const Iron_CaptureEntry *cap = &caps[i];
-        Part part;
-        c->allow_ro_ptr = waited;
-        bool bad = not_sendable(c, cap->type, &part);
-        c->allow_ro_ptr = false;
-        if (bad) {
+        Iron_ThreadPart part;
+        bool bad = iron_thread_unsafe_type(cap->type, waited, false, &part);
+        Iron_Ident value = { .kind = IRON_NODE_IDENT, .resolved_type = cap->type, .resolved_sym = cap->sym };
+        /* A joined task may borrow its caller's storage until await. The
+         * structural check above has already validated that capture. A
+         * closure also brings its own environment across the boundary. */
+        bool check_value = !waited || (cap->type && cap->type->kind == IRON_TYPE_FUNC);
+        bool bad_capture = !bad && check_value &&
+                           iron_thread_unsafe_value((const Iron_Node *)&value, false, c->arena, why, sizeof(why));
+        if (bad || bad_capture) {
             const Iron_Node *other = NULL;
-            bool handle = part.kind == PART_RC || part.kind == PART_WEAK;
+            bool handle = part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK;
             if (handle) {
                 other = shared_use(c, task, cap);
                 if (!other) bad = false;
             }
-            if (bad) {
+            if (bad || bad_capture) {
                 task_name(task, who, sizeof(who));
-                describe_part(c, &part, why, sizeof(why));
+                part.writable_field = NULL; /* preserve the direct-task diagnostic */
+                if (bad) iron_describe_thread_part(c->arena, &part, why, sizeof(why));
                 snprintf(msg, sizeof(msg), "%s captures `%s`, which cannot cross threads: %s",
                          who, cap->name ? cap->name : "?", why);
                 Iron_Span at = cap->span.line ? cap->span : task->span;
@@ -1087,12 +891,14 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
         mc->arg_count < 1 || !mc->args[0])
         return;
-    Part part;
+    Iron_ThreadPart part;
     const Iron_Node *arg = mc->args[0];
-    if (!not_sendable(c, ((const Iron_ExprNode *)arg)->resolved_type, &part)) return;
+    char why[320], msg[480];
+    bool bad_type = iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part);
+    if (!bad_type && !iron_thread_unsafe_value(arg, false, c->arena, why, sizeof(why))) return;
     if (channel_stays_local(c, mc->object)) return;
     const Iron_Node *later = NULL;
-    if (part.kind == PART_RC || part.kind == PART_WEAK) {
+    if (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK) {
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
         if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return;
@@ -1102,10 +908,10 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
         c->also = NULL;
         if (!later) return;
     }
-    char why[320], msg[480];
     Iron_Span none;
     memset(&none, 0, sizeof(none));
-    describe_part(c, &part, why, sizeof(why));
+    part.writable_field = NULL;
+    if (bad_type) iron_describe_thread_part(c->arena, &part, why, sizeof(why));
     snprintf(msg, sizeof(msg), "the value sent on this channel cannot cross threads: %s", why);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
                                   arg->span, msg, NULL, later ? later->span : none,
@@ -1297,12 +1103,10 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
     c.fn = fn;
     c.program = program;
     c.summaries = summaries;
-    Part part;
-    bool reported = not_sendable(&c, ((const Iron_ExprNode *)mc->args[0])->resolved_type, &part) &&
-                    (part.kind == PART_POINTER || part.kind == PART_VIEW) &&
+    Iron_ThreadPart part;
+    bool reported = iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false, false, &part) &&
+                    (part.kind == IRON_THREAD_PART_POINTER || part.kind == IRON_THREAD_PART_VIEW) &&
                     !channel_stays_local(&c, mc->object);
-    hmfree(c.sendable);
-    hmfree(c.frozen);
     return reported;
 }
 
@@ -1325,6 +1129,7 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     if (!fn || !fn->decl || !program || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
 
+    iron_borrow_task_calls(fn, summaries, arena, diags);
     bool relevant = false;
     Iron_Visitor pre = { &relevant, relevant_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &pre);
@@ -1341,8 +1146,6 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     Iron_Visitor v = { &c, threads_visit, threads_post };
     iron_ast_walk((Iron_Node *)fn->decl, &v);
 
-    hmfree(c.sendable);
-    hmfree(c.frozen);
     hmfree(c.written);
     hmfree(c.seen_idents);
     hmfree(c.reported);

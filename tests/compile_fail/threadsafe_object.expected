@@ -1,0 +1,1 @@
+error[E0840]: `Cursor` is declared `threadsafe`, but its field `p` is a checked pointer

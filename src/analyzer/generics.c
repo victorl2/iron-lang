@@ -1,6 +1,8 @@
 /* User generics by monomorphisation. See generics.h. */
 
 #include "analyzer/generics.h"
+#include "analyzer/resolve.h"
+#include "analyzer/capture.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "parser/parser.h"
@@ -59,6 +61,7 @@ static Iron_Node **decl_generic_params(Iron_Node *d) {
 
 static bool is_user_decl(Iron_Node *d) {
     if (!d) return false;
+    if (iron_origin_is_library_stub(d->span.filename)) return true;
     /* The `rc [T]` wrapper is a stdlib template instantiated like a user
      * generic (its instances are ordinary objects). */
     if (d->kind == IRON_NODE_OBJECT_DECL) {
@@ -568,7 +571,7 @@ int iron_generics_materialize(Iron_Program *program, Iron_Arena *arena,
     return added;
 }
 
-void iron_generics_drop_templates(Iron_Program *program) {
+void iron_generics_drop_templates(Iron_Program *program, Iron_Scope *scope, Iron_Arena *arena) {
     /* Mark first: a method is a template through its object, which must
      * still be in the program when the method is classified. */
     bool *drop = (bool *)calloc((size_t)(program->decl_count > 0 ? program->decl_count : 1),
@@ -576,12 +579,33 @@ void iron_generics_drop_templates(Iron_Program *program) {
     if (!drop) return;
     for (int i = 0; i < program->decl_count; i++)
         drop[i] = program->decls[i] && iron_generics_is_template(program, program->decls[i]);
+    int count = 0;
+    for (int i = 0; i < program->decl_count; i++) count += drop[i];
+    program->generic_templates = count ? iron_arena_alloc(arena, (size_t)count * sizeof(Iron_Node *),
+                                                           _Alignof(Iron_Node *)) : NULL;
+    if (count && !program->generic_templates) iron_oom_abort("generic templates");
+    program->generic_template_count = 0;
     int w = 0;
     for (int i = 0; i < program->decl_count; i++) {
-        if (drop[i]) continue;
+        if (drop[i]) {
+            Iron_Node *d = program->decls[i];
+            program->generic_templates[program->generic_template_count++] = d;
+            if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
+                iron_resolve_template_bindings(d, scope, arena);
+            continue;
+        }
         program->decls[w++] = program->decls[i];
     }
     free(drop);
+    if (program->generic_template_count) {
+        /* The template's capture set is symbolic. Concrete capture diagnostics
+         * come from the ordinary analysis of each materialized instance. */
+        Iron_Program templates = { .decls = program->generic_templates,
+                                   .decl_count = program->generic_template_count };
+        Iron_DiagList deferred = iron_diaglist_create();
+        iron_capture_analyze(&templates, scope, arena, &deferred, NULL);
+        iron_diaglist_free(&deferred);
+    }
     program->decl_count = w;
     if (program->decls) arrsetlen(program->decls, w);
 }

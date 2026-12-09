@@ -26,6 +26,9 @@ void iron_stdlib_origin_reset(void);
 void iron_stdlib_origin_add(const char *path);
 void iron_stdlib_origin_mark_unknown(void);
 
+/* An interface file emitted by a compiled Iron package. */
+bool iron_origin_is_library_stub(const char *filename);
+
 /* True when a declaration from `filename` with an empty body is a runtime
  * stub rather than a user function. Used by lowering (no C body, no self
  * for methods) and by the missing-return check. */

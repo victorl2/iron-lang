@@ -322,8 +322,9 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
             return;
         }
         if (t->is_func) {
+            if (t->is_array) iron_strbuf_appendf(ctx->sb, "[");
             /* func(A, B) -> R; the return part is omitted for Void. */
-            iron_strbuf_appendf(ctx->sb, "func(");
+            iron_strbuf_appendf(ctx->sb, "%sfunc(", t->is_threadsafe ? "threadsafe " : "");
             for (int i = 0; i < t->func_param_count; i++) {
                 if (i > 0) iron_strbuf_appendf(ctx->sb, ", ");
                 print_type_ann(ctx, t->func_params[i]);
@@ -333,6 +334,8 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
                 iron_strbuf_appendf(ctx->sb, " -> ");
                 print_type_ann(ctx, t->func_return);
             }
+            if (t->is_array) iron_strbuf_appendf(ctx->sb, "]");
+            if (t->is_nullable) iron_strbuf_appendf(ctx->sb, "?");
             return;
         }
         if (t->is_tuple) {
@@ -608,6 +611,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             if (n->is_patch) iron_strbuf_appendf(ctx->sb, "patch ");
             /* (A generic object is instantiated by printing it and parsing
              * it again: without the keyword its instances could be copied.) */
+            if (n->is_threadsafe) iron_strbuf_appendf(ctx->sb, "threadsafe ");
             if (n->is_nocopy) iron_strbuf_appendf(ctx->sb, "nocopy ");
             iron_strbuf_appendf(ctx->sb, "object %s", n->name);
             print_generic_params(ctx, n->generic_params, n->generic_param_count);
@@ -636,6 +640,8 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
                 iron_strbuf_appendf(ctx->sb, "%s %s", f->is_var ? "var" : "val", f->name);
                 if (f->type_ann) {
                     iron_strbuf_appendf(ctx->sb, ": ");
+                    if (f->is_threadsafe && !((Iron_TypeAnnotation *)f->type_ann)->is_threadsafe)
+                        iron_strbuf_appendf(ctx->sb, "threadsafe ");
                     print_type_ann(ctx, f->type_ann);
                 }
                 print_trailing_directives(ctx, f->directives, f->directive_count);
@@ -673,7 +679,7 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             Iron_InterfaceDecl *n = (Iron_InterfaceDecl *)node;
             print_leading_comments(ctx, n->doc_comment, n->directives, n->directive_count);
             if (n->is_pub) iron_strbuf_appendf(ctx->sb, "pub ");
-            iron_strbuf_appendf(ctx->sb, "interface %s {", n->name);
+            iron_strbuf_appendf(ctx->sb, "%sinterface %s {", n->is_threadsafe ? "threadsafe " : "", n->name);
             print_trailing_directives(ctx, n->directives, n->directive_count);
             iron_strbuf_appendf(ctx->sb, "\n");
             ctx->indent_level++;
@@ -1286,6 +1292,8 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             iron_strbuf_appendf(ctx->sb, "%s %s", f->is_var ? "var" : "val", f->name);
             if (f->type_ann) {
                 iron_strbuf_appendf(ctx->sb, ": ");
+                if (f->is_threadsafe && !((Iron_TypeAnnotation *)f->type_ann)->is_threadsafe)
+                    iron_strbuf_appendf(ctx->sb, "threadsafe ");
                 print_type_ann(ctx, f->type_ann);
             }
             print_trailing_directives(ctx, f->directives, f->directive_count);
@@ -1440,29 +1448,8 @@ static void stub_emit_param(FILE *out, Iron_Node *node) {
     if (p->is_var) fprintf(out, "var ");
     fprintf(out, "%s", p->name ? p->name : "_");
     if (p->type_ann && p->type_ann->kind == IRON_NODE_TYPE_ANNOTATION) {
-        Iron_TypeAnnotation *t = (Iron_TypeAnnotation *)p->type_ann;
         fprintf(out, ": ");
-        /* Phase 20 PTR-13/14: pointer types (delegate to shared helper). */
-        if (t->is_pointer || t->is_rc || t->is_weak_rc) {
-            stub_emit_type_ann(out, p->type_ann);
-            return;
-        }
-        if (t->is_array) {
-            fprintf(out, "[%s", t->name ? t->name : "");
-            fprintf(out, "]");
-        } else {
-            fprintf(out, "%s", t->name ? t->name : "");
-            if (t->is_nullable) fprintf(out, "?");
-            if (t->generic_arg_count > 0) {
-                fprintf(out, "[");
-                for (int i = 0; i < t->generic_arg_count; i++) {
-                    if (i > 0) fprintf(out, ", ");
-                    Iron_TypeAnnotation *g = (Iron_TypeAnnotation *)t->generic_args[i];
-                    if (g) fprintf(out, "%s", g->name ? g->name : "");
-                }
-                fprintf(out, "]");
-            }
-        }
+        stub_emit_type_ann(out, p->type_ann);
     }
 }
 
@@ -1607,8 +1594,11 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
     stub_emit_leading(out, "", od->doc_comment, od->directives, od->directive_count);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
-    fprintf(out, "pub object %s", od->name ? od->name : "?");
+    fprintf(out, "pub %s%sobject %s", od->is_threadsafe ? "threadsafe " : "",
+            od->is_nocopy ? "nocopy " : "", od->name ? od->name : "?");
     stub_emit_generic_params(out, od->generic_params, od->generic_param_count);
+    for (int i = 0; i < od->implements_count; i++)
+        fprintf(out, "%s%s", i ? ", " : " impl ", od->implements_names[i]);
     fprintf(out, " {");
     stub_emit_trailing(out, od->directives, od->directive_count);
     fprintf(out, "\n");
@@ -1619,11 +1609,13 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         Iron_Field *f = (Iron_Field *)od->fields[fi];
         if (!f) continue;
         stub_emit_leading(out, "    ", f->doc_comment, f->directives, f->directive_count);
-        fprintf(out, "    %s %s",
+        fprintf(out, "    %s%s %s", od->generic_param_count && f->is_pub ? "pub " : "",
                 f->is_var ? "var" : "val",
                 f->name ? f->name : "_");
         if (f->type_ann) {
             fprintf(out, ": ");
+            if (f->is_threadsafe && !((Iron_TypeAnnotation *)f->type_ann)->is_threadsafe)
+                fprintf(out, "threadsafe ");
             stub_emit_type_ann(out, f->type_ann);
         }
         stub_emit_trailing(out, f->directives, f->directive_count);
@@ -1638,11 +1630,12 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
      * diff stability. */
     Iron_MethodDecl **methods = NULL;
     size_t mc = 0, mcap = 0;
-    for (int k = 0; k < prog->decl_count; k++) {
-        Iron_Node *m = prog->decls[k];
+    for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
+        Iron_Node *m = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
         if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)m;
-        if (!md->is_pub) continue;
+        if (od->generic_param_count && md->is_synth_accessor) continue;
+        if (!md->is_pub && !od->generic_param_count) continue;
         if (md->is_array_extension) continue;
         if (md->is_patch_member) continue;  /* Pitfall 4: drop patch-sourced methods */
         if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
@@ -1654,7 +1647,17 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
     }
     if (mc > 1) qsort(methods, mc, sizeof(*methods), stub_cmp_method_name);
     for (size_t mi = 0; mi < mc; mi++) {
-        stub_emit_method(out, methods[mi]);
+        Iron_MethodDecl *md = methods[mi];
+        if (od->generic_param_count || md->generic_param_count) {
+            stub_emit_borrow(out, "    ", (const Iron_Node *)md);
+            Iron_StrBuf buf = iron_strbuf_create(256);
+            PrintCtx ctx = { .sb = &buf, .indent_level = 1 };
+            print_method_in_block(&ctx, md);
+            fprintf(out, "    %s\n", iron_strbuf_get(&buf));
+            iron_strbuf_free(&buf);
+        } else {
+            stub_emit_method(out, md);
+        }
     }
     free(methods);
 
@@ -1780,12 +1783,45 @@ static int stub_print(Iron_Program *prog, FILE *out) {
         emitted++;
     }
 
+    for (int i = 0; i < prog->decl_count; i++) {
+        Iron_Node *decl = prog->decls[i];
+        if (decl && decl->kind == IRON_NODE_INTERFACE_DECL && ((Iron_InterfaceDecl *)decl)->is_pub) {
+            Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)decl;
+            stub_emit_leading(out, "", iface->doc_comment, iface->directives, iface->directive_count);
+            fprintf(out, "pub %sinterface %s {\n", iface->is_threadsafe ? "threadsafe " : "", iface->name);
+            for (int m = 0; m < iface->method_count; m++) {
+                stub_emit_borrow(out, "    ", iface->method_sigs[m]);
+                fputs("    ", out);
+                iron_print_ast_to_file(iface->method_sigs[m], NULL, out);
+                fputc('\n', out);
+            }
+            fputs("}\n\n", out);
+            emitted++;
+        }
+    }
+
     /* 4. Emit objects with regrouped methods inside braces. */
     for (size_t i = 0; i < oc; i++) {
         stub_emit_object(out, (Iron_ObjectDecl *)pub_objects[i], prog);
         emitted++;
     }
 
+    /* Generic entry points are materialized by their callers. Preserve their
+     * source and the inferred task contract even when the library itself
+     * never requested an instance. */
+    for (int i = 0; i < prog->generic_template_count; i++) {
+        Iron_Node *d = prog->generic_templates[i];
+        if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->is_pub) {
+            stub_emit_object(out, (Iron_ObjectDecl *)d, prog);
+            emitted++;
+            continue;
+        }
+        if (d->kind != IRON_NODE_FUNC_DECL || !((Iron_FuncDecl *)d)->is_pub) continue;
+        stub_emit_borrow(out, "", d);
+        iron_print_ast_to_file(d, NULL, out);
+        fputs("\n\n", out);
+        emitted++;
+    }
     /* 5. Emit free funcs (no enclosing object). */
     for (size_t i = 0; i < fc; i++) {
         stub_emit_func(out, (Iron_FuncDecl *)pub_funcs[i]);

@@ -307,6 +307,16 @@ IronLsp_CompletionContext ilsp_completion_context_classify_buf(
                      * `else:` (Iron doesn't have that form, but be
                      * defensive). */
                     if (!is_keyword_range(buf, k, j - k)) {
+                        /* In a generic parameter list a colon introduces a constraint. */
+                        size_t start = skip_ws_back(buf, k, false);
+                        if (start && buf[start - 1] == ',') {
+                            while (start && (is_ident_cont((unsigned char)buf[start - 1]) ||
+                                   buf[start - 1] == ',' || buf[start - 1] == ':' ||
+                                   buf[start - 1] == ' ' || buf[start - 1] == '\t')) start--;
+                        }
+                        if (start && buf[start - 1] == '[' && start > 1 &&
+                            is_ident_cont((unsigned char)buf[start - 2]))
+                            return ILSP_CCTX_GENERIC_CONSTRAINT;
                         return ILSP_CCTX_TYPE_POSITION;
                     }
                 }

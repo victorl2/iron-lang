@@ -3420,6 +3420,10 @@
     "named": false
   },
   {
+    "type": "threadsafe",
+    "named": false
+  },
+  {
     "type": "true",
     "named": false
   },

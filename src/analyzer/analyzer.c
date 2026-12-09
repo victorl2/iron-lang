@@ -3,6 +3,7 @@
 #include "analyzer/resolve.h"
 #include "analyzer/typecheck.h"
 #include "analyzer/capture.h"
+#include "analyzer/thread_safety.h"
 #include "analyzer/iface_defaults.h"
 #include "analyzer/generics.h"
 #include "analyzer/expand.h"
@@ -202,6 +203,7 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
         if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
         /* Step 3: Type checking — runs regardless of resolve errors (HARD-03) */
+        program->thread_checks = NULL;
         iron_typecheck(program, result.global_scope, arena, diags, cancel_flag);
 
         if (round >= 16) break;   /* runaway recursive instantiation */
@@ -217,7 +219,7 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
      * does not (a `var` set used through a mutating method is "never
      * reassigned" when the method was never resolved on the template). */
     if (mode != IRON_ANALYSIS_MODE_LSP) {
-        iron_generics_drop_templates(program);
+        iron_generics_drop_templates(program, result.global_scope, arena);
         return analyze_late_passes(program, mode, arena, diags, source_file_dir,
                                    source_text, source_len, force_comptime,
                                    target, cancel_flag, result);
@@ -229,7 +231,7 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                              _Alignof(Iron_Node *));
         if (all) memcpy(all, program->decls, sizeof(Iron_Node *) * (size_t)all_n);
     }
-    if (all) iron_generics_drop_templates(program);
+    if (all) iron_generics_drop_templates(program, result.global_scope, arena);
     result = analyze_late_passes(program, mode, arena, diags, source_file_dir,
                                  source_text, source_len, force_comptime, target,
                                  cancel_flag, result);
@@ -266,6 +268,8 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     iron_capture_analyze(program, result.global_scope, arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+
+    iron_thread_check_stores(program, arena, diags);
 
     /* Step 3.5: Definite assignment analysis */
     iron_init_check(program, result.global_scope, arena, diags, cancel_flag);

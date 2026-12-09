@@ -263,6 +263,9 @@ typedef struct {
      * position; a stdlib method or type they resolve to is still reachable
      * here. 0 everywhere else. */
     int           prelude_decl_count;
+    Iron_Node **generic_templates; /* excluded from lowering, retained for task summaries and stubs */
+    int generic_template_count;
+    struct Iron_ThreadSafetyCheck *thread_checks; /* pending capture analysis */
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -337,6 +340,7 @@ typedef struct Iron_ObjectDecl {
      * arena-zalloc. Plan 24-02 typecheck arm emits IRON_ERR_COPY_OF_NOCOPY_TYPE
      * (286) at every copy site (assignment, param-pass-by-value, return) when
      * the source type has is_nocopy=true. */
+    bool          is_threadsafe;
     bool          is_nocopy;
     /* `//iron:align=N` above the object: every instance's alignment. */
     uint16_t      align;
@@ -356,6 +360,7 @@ typedef struct Iron_InterfaceDecl {
     const char   *name;
     Iron_Node   **method_sigs;
     int           method_count;
+    bool          is_threadsafe;
     /* `pub interface`: visible from the package's other files (#842). */
     bool          is_pub;
     /* Phase 3 NAV-14: documentation text (see Iron_Directive); NULL if none. */
@@ -587,6 +592,7 @@ typedef struct {
      * Default NULL (arena-zalloc); populated on first resolver access. */
     struct Iron_Type *field_type_cached;
     uint16_t          align;   /* `//iron:align=N` on the field; 0 = none */
+    bool is_threadsafe;
 } Iron_Field;
 
 typedef struct {
@@ -614,6 +620,7 @@ typedef struct {
     bool          is_array;
     Iron_Node    *array_size;  /* NULL if dynamic/no size */
     /* Phase 33: function type annotations — func(T, U) -> R */
+    bool          is_threadsafe;
     bool          is_func;
     Iron_Node   **func_params;      /* array of Iron_TypeAnnotation* for param types */
     int           func_param_count;

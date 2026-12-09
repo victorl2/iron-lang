@@ -141,7 +141,7 @@ This file is generated from those release notes automatically on each publish.
   `Hashable` objects; ownership follows lists (E0328, E0235, `shared Map`).
 - **Constructors:** every stdlib container is constructed like an object
   (`Channel[Int](4)`, `Mutex(v)`, `RWLock(v)`, `Box(v)`, `Arena(n)`,
-  `Arena.threadsafe(n)`); the `.new` spellings are E0333. Several type
+  `Arena.synchronized(n)`); the `.new` spellings are E0333. Several type
   arguments parse in a generic construct (`Pair[Int, String](1, "x")`).
 - **Website:** `ironlang.dev/docs/` is generated from the manual at deploy
   time; the manual is published as `/llms/reference.md` and listed in

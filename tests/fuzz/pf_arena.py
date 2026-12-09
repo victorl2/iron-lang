@@ -6,7 +6,7 @@ and with fields that own memory outside the arena (String, list, rc,
 closure: W0605, leaked by definition) or a drop block (never run), arenas
 passed to functions, `a.save()` / `a.restore(m)` / `a.reset()`, `a.used()`
 and `a.capacity()`, `heap Arena(n)` freed with `free`, arenas in loops,
-`Arena.threadsafe` shared by a parallel for and a spawn, and a stale access
+`Arena.synchronized` shared by a parallel for and a spawn, and a stale access
 after reset or restore, which must stop the program with the stale pointer
 error; mixed with the control flow of pf_stmt.
 
@@ -854,7 +854,7 @@ class ArenaGen(Gen):
         return [InArena(a, au, Block(stmts))]
 
     def s_tsa(self, ctx, depth):
-        """Arena.threadsafe shared by a parallel for and a spawn."""
+        """Arena.synchronized shared by a parallel for and a spawn."""
         r = self.r
         ta = self.fresh('ta')
         tu = self.bind(ta, 'arena_ts', False)
@@ -880,7 +880,7 @@ class ArenaGen(Gen):
                        Return(Text(f'{q}.sum()', lambda m, f, qu=qu: wrap(f.look(qu).v.f['x'] + f.look(qu).v.f['y'])))])
         g2 = self.fresh('g')
         g2u = g2 + '#g'
-        out = [Decl(ta, Text(f'Arena.threadsafe({CAP})', lambda m, f: ArenaV(CAP, ordered=False)), uid=tu),
+        out = [Decl(ta, Text(f'Arena.synchronized({CAP})', lambda m, f: ArenaV(CAP, ordered=False)), uid=tu),
                Decl(mn, Text('Mutex(0)', lambda m, f: MutexV(0)), uid=mu),
                SpawnDecl(h, hu, self.next_tag(), sbody),
                PFor(i, iu, Lit(n), body),

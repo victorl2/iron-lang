@@ -293,6 +293,7 @@ void test_all_keywords(void) {
         { "is",         IRON_TOK_IS         },
         { "leak",       IRON_TOK_LEAK       },
         { "match",      IRON_TOK_MATCH      },
+        { "threadsafe", IRON_TOK_THREADSAFE },
         { "nocopy",     IRON_TOK_NOCOPY     },  /* Phase 16: v4 */
         { "not",        IRON_TOK_NOT        },
         { "null",       IRON_TOK_NULL_KW    },
@@ -316,7 +317,7 @@ void test_all_keywords(void) {
         { "while",      IRON_TOK_WHILE      },
     };
     int count = (int)(sizeof(cases) / sizeof(cases[0]));
-    TEST_ASSERT_EQUAL_INT(43, count);
+    TEST_ASSERT_EQUAL_INT(45, count);
 
     for (int i = 0; i < count; i++) {
         Iron_Arena   a = iron_arena_create(4096);

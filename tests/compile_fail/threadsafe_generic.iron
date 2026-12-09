@@ -1,0 +1,6 @@
+func count[T: ThreadSafe](value: T) -> Int { return 1 }
+func main() {
+    var n = 0
+    val p = &n
+    println("{count(p)}")
+}

@@ -252,6 +252,14 @@ static void test_keyword_nocopy(void) {
     run_keyword_pair("nocopy", src, 1, 1, 5, 13);
 }
 
+static void test_keyword_threadsafe(void) {
+    const char *src = "threadsafe object Value { val n: Int }\n"
+                      "func main() {\n"
+                      "    val n = 1\n"
+                      "}\n";
+    run_keyword_pair("threadsafe", src, 1, 1, 3, 13);
+}
+
 /* `leak` — visible at expression-statement positions; hidden in
  * type-annotation positions. */
 static void test_keyword_leak(void) {
@@ -293,6 +301,7 @@ int main(void) {
     RUN_TEST(test_keyword_drop);
     RUN_TEST(test_keyword_copy);
     RUN_TEST(test_keyword_nocopy);
+    RUN_TEST(test_keyword_threadsafe);
     RUN_TEST(test_keyword_leak);
     RUN_TEST(test_keyword_in);
     return UNITY_END();

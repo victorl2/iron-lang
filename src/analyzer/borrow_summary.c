@@ -1,6 +1,7 @@
 /* borrow_summary.c — function summaries: the declared ones of bodyless
  * functions (`//iron:summary`) and their validation (#964). */
 #include "analyzer/borrow_summary.h"
+#include "analyzer/generics.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
@@ -19,6 +20,8 @@
 /* ── Shape ───────────────────────────────────────────────────────────────── */
 
 typedef struct {
+    Iron_Node **generics;
+    int generic_count;
     Iron_Node **params;
     int         param_count;
     int         recv_count;   /* leading params[] entries that are the receiver */
@@ -33,6 +36,8 @@ static bool decl_shape(const Iron_Node *d, DeclShape *out) {
     if (!d) return false;
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+        out->generics = fd->generic_params;
+        out->generic_count = fd->generic_param_count;
         out->params = fd->params;
         out->param_count = fd->param_count;
         out->has_result = fd->return_type != NULL;
@@ -41,6 +46,8 @@ static bool decl_shape(const Iron_Node *d, DeclShape *out) {
     }
     if (d->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        out->generics = md->generic_params;
+        out->generic_count = md->generic_param_count;
         out->params = md->params;
         out->param_count = md->param_count;
         out->recv_count = iron_method_recv_count(md);
@@ -145,13 +152,13 @@ bool iron_borrow_summary_writes_slot(const Iron_BorrowSummary *s, int slot) {
 
 bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
-    if (s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
+    if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->touches_guarded ||
         s->main_thread)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
-        if (p->to_result || p->to_param || p->escapes || p->restructures || p->resets ||
+        if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->consumes || p->stale || p->calls || p->writes || p->lent || p->replaces)
             return false;
     }
@@ -159,6 +166,25 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
 }
 
 /* ── Join ────────────────────────────────────────────────────────────────── */
+
+bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
+                               Iron_Span at, Iron_Arena *arena) {
+    int i = 0;
+    for (; i < s->task_fact_count; i++) {
+        Iron_TaskFact *f = &s->task_facts[i];
+        int cmp = kind == f->kind ? strcmp(name, f->name) : (int)kind - (int)f->kind;
+        if (!cmp) return false;
+        if (cmp < 0) break;
+    }
+    Iron_TaskFact *facts = BORROW_ARRAY(arena, Iron_TaskFact, (size_t)s->task_fact_count + 1);
+    if (i) memcpy(facts, s->task_facts, (size_t)i * sizeof(*facts));
+    facts[i] = (Iron_TaskFact){ kind, summary_string(arena, name, strlen(name)), at };
+    if (i < s->task_fact_count)
+        memcpy(facts + i + 1, s->task_facts + i, (size_t)(s->task_fact_count - i) * sizeof(*facts));
+    s->task_facts = facts;
+    s->task_fact_count++;
+    return true;
+}
 
 /* Adds a type to the sorted set. True when it was not there. */
 static bool add_shared_type(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena) {
@@ -266,6 +292,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->to_result)
             changed |= set_fact(&d->to_result, &d->cause[IRON_BORROW_FACT_TO_RESULT],
                                 p->cause[IRON_BORROW_FACT_TO_RESULT]);
+        if (p->task.line && !d->task.line) { d->task = p->task; changed = true; }
         if (p->escapes)
             changed |= set_fact(&d->escapes, &d->cause[IRON_BORROW_FACT_ESCAPES],
                                 p->cause[IRON_BORROW_FACT_ESCAPES]);
@@ -291,6 +318,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
             d->to_param |= p->to_param;
             changed = true;
         }
+    }
+    for (int i = 0; i < src->task_fact_count; i++) {
+        const Iron_TaskFact *f = &src->task_facts[i];
+        changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->at, arena);
     }
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
@@ -382,6 +413,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
             if ((p->to_param >> j) & 1u)
                 text_add(&t, "%s%s>%s", AMP(IRON_BORROW_FACT_TO_PARAM), p->name, s->params[j].name);
         if (p->escapes) text_add(&t, "escapes(%s%s)", AMP(IRON_BORROW_FACT_ESCAPES), p->name);
+        if (p->task.line) text_add(&t, "task(%s)", p->name);
         #undef AMP
         if (p->restructures) text_add(&t, "restructures(%s)", p->name);
         if (p->resets) text_add(&t, "resets(%s)", p->name);
@@ -393,6 +425,11 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->replaces >> j) & 1u)
                 text_add(&t, "replaces(%s>%s)", p->name, s->params[j].name);
+    }
+    for (int i = 0; i < s->task_fact_count; i++) {
+        const Iron_TaskFact *f = &s->task_facts[i];
+        text_add(&t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
+                 f->kind == IRON_TASK_INTERFACE ? "task-interface" : "task", f->name);
     }
     for (int i = 0; i < s->shared_type_count; i++)
         text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
@@ -526,10 +563,12 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     if (!table || !call) return NULL;
     if (call->kind == IRON_NODE_CALL) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
-        if (ce->desugared || ce->is_primitive_cast || !ce->callee ||
-            ce->callee->kind != IRON_NODE_IDENT)
-            return NULL;
-        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+        if (ce->desugared || ce->is_primitive_cast) return NULL;
+        const Iron_Node *target = ce->callee;
+        /* An unspecialized generic template still spells f[T](...). */
+        if (target && target->kind == IRON_NODE_INDEX) target = ((const Iron_IndexExpr *)target)->object;
+        if (!target || target->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)target)->resolved_sym;
         const Iron_Node *d = sym ? sym->decl_node : NULL;
         return (d && d->kind == IRON_NODE_FUNC_DECL && sym->sym_kind == IRON_SYM_FUNCTION) ? d : NULL;
     }
@@ -586,7 +625,7 @@ const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *tab
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
 
 static const char ITEMS_HELP[] =
-    "the items are: a>result, a>self, a>b, &a>result, result>a, escapes(a), restructures(a), resets(a), consumes(a), "
+    "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), "
     "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
 
@@ -847,6 +886,28 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 sum->params[src].replaces |= (uint64_t)1 << dst;
             return;
         }
+        if (is_word(name, name_len, "task")) {
+            for (int j = 0; j < h->shape.generic_count; j++) {
+                const Iron_Ident *gp = (const Iron_Ident *)h->shape.generics[j];
+                if (gp && gp->name && is_word(arg, arg_len, gp->name)) {
+                    iron_borrow_add_task_fact(sum, IRON_TASK_TYPE, gp->name, h->span, h->arena);
+                    return;
+                }
+            }
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].task = h->span;
+            return;
+        }
+        if (is_word(name, name_len, "task-field") || is_word(name, name_len, "task-interface")) {
+            bool field = is_word(name, name_len, "task-field");
+            if (!arg_len || (field && !memchr(arg, '.', arg_len))) {
+                hint_error(h, ITEMS_HELP, "invalid task fact `%.*s`", shown, s);
+                return;
+            }
+            iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
+                                      summary_string(h->arena, arg, arg_len), h->span, h->arena);
+            return;
+        }
         if (is_word(name, name_len, "consumes")) {
             int slot = slot_of(h, arg, arg_len);
             if (slot >= 0) sum->params[slot].consumes = true;
@@ -1017,6 +1078,14 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
     h.summary = summary;
     if (place == HINT_ON_IFACE_SIG) sig_shape(d, &h.shape);
     else decl_shape(d, &h.shape);
+    if (!h.shape.generic_count) {
+        const Iron_Node *tmpl = iron_generics_instance_of(h.shape.name, NULL, NULL);
+        DeclShape original;
+        if (tmpl && decl_shape(tmpl, &original)) {
+            h.shape.generics = original.generics;
+            h.shape.generic_count = original.generic_count;
+        }
+    }
     bool any = false;
     Iron_Span first;
     memset(&first, 0, sizeof(first));
@@ -1026,7 +1095,7 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
         h.span = iron_span_make(d->span.filename, dirs[i].line, 1, dirs[i].line, 1);
         if (!any) first = h.span;
         any = true;
-        if (place != HINT_ACCEPTED) {
+        if (place != HINT_ACCEPTED && !iron_borrow_is_library_stub(d->span.filename)) {
             char label[256];
             decl_label(&h.shape, label, sizeof(label));
             if (place == HINT_ON_IFACE_SIG)
@@ -1074,10 +1143,20 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
         else if (d->kind == IRON_NODE_INTERFACE_DECL)
             capacity += ((const Iron_InterfaceDecl *)d)->method_count;
     }
+    capacity += (size_t)program->generic_template_count;
     if (capacity == 0) return table;
     if (capacity > INT_MAX) iron_oom_abort("borrow summary count");
     if (!iron_arena_on_free(arena, free_summary_index, table))
         iron_oom_abort("borrow summary index");
+    for (int i = 0; i < program->generic_template_count; i++) {
+        const Iron_Node *d = program->generic_templates[i];
+        Iron_BorrowSummary *s = iron_borrow_summary_default(d, arena);
+        if (s) {
+            read_decl_hints(d, s, iron_borrow_decl_is_foreign(d) ? HINT_ACCEPTED : HINT_ON_IRON_BODY,
+                            program, arena, diags);
+            hmput(table->entries, d, s);
+        }
+    }
     table->methods = BORROW_ARRAY(arena, MethodEntry, capacity);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];

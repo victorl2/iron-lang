@@ -448,6 +448,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
                    iron_type_equals(a->array.elem, b->array.elem);
 
         case IRON_TYPE_FUNC: {
+            if (a->func.is_threadsafe != b->func.is_threadsafe) return false;
             if (a->func.param_count != b->func.param_count) return false;
             if (!iron_type_equals(a->func.return_type, b->func.return_type)) return false;
             for (int i = 0; i < a->func.param_count; i++) {
@@ -631,7 +632,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             /* Build "func(T1, T2, ...) -> R" (saturating on truncation) */
             char buf[512];
             int  pos = 0;
-            pos = iron_sat_appendf(buf, pos, sizeof(buf), "func(");
+            pos = iron_sat_appendf(buf, pos, sizeof(buf), "%sfunc(", t->func.is_threadsafe ? "threadsafe " : "");
             for (int i = 0; i < t->func.param_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");

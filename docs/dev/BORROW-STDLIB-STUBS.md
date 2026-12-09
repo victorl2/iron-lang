@@ -51,6 +51,19 @@ that is added or removed without a review here fails a test. A stub added
 to the library gets a row entry: read its C, and either leave it at the
 default or declare what differs and add its fixture.
 
+## Values given to a task
+
+Format 4 carries `task(a)` for an argument and `task(T)` for a type
+parameter. Iron bodies infer these facts, including through a chain of
+calls. A C entry point that invokes its callback on another thread must
+declare the fact. The three raylib audio callbacks both keep the function
+and run it on the audio thread, so each has `escapes(cb), task(cb)` and a
+`threadsafe func` parameter. The signature checks captures on every build.
+
+`task-field(O.f)` and `task-interface(I)` record the field and interface
+facts for the borrow report. A class-wide fact alone cannot distinguish
+instances shared with tasks from other instances.
+
 ## Built-ins
 
 The methods of lists, maps, sets, views, `String` and `StringBuilder` have
@@ -86,7 +99,7 @@ check (or the memory error) the declaration stands for.
 | `JsonNative.own_array` | `json_own_array` |
 | `JsonNative.own_object` | `json_own_object` |
 | `JsonNative.take_object` | `json_take_object` |
-| raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
+| raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb), task(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
 | raylib `consumes(self)` on resource cleanup and ownership transfers | `raylib_after_unload` |
 | raylib `main-thread` (265 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
 
@@ -119,7 +132,7 @@ out of a `Mutex[*T]` was reported as dangling once the mutex went out of
 scope (`tests/integration/borrow_accept/stdlib_summaries_near_misses.iron`
 holds that program).
 
-What is stored through a guard (`g.set(&x)`) is followed in that guard,
+What is stored through a guard (`g.set(x)` with a pointer element) is followed in that guard,
 not back into the lock: a later `lock().get()` does not carry it. The
 run-time dangling pointer check covers that case.
 

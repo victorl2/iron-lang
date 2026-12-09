@@ -331,6 +331,8 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_rc.c
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
+    src/analyzer/thread_safety.c
+    src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_reach.c
     src/analyzer/borrow_summary.c

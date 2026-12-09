@@ -1,0 +1,18 @@
+object Data { val n: Int }
+func worker[T](make: func() -> T) -> Int {
+    val item: T = make()
+    val t = spawn("task") {
+        val snapshot = item
+        return 0
+    }
+    return await t
+}
+func forward[V](make: func() -> V) -> Int { return worker[V](make) }
+func relay[U](make: func() -> U) -> Int { return forward(make) }
+//iron:borrow
+func main() {
+    val data = Data(1)
+    val p = &data
+    val r = relay[*Data](func() -> *Data { return p })
+    println("{r}")
+}

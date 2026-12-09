@@ -88,15 +88,16 @@ void iron_stdlib_origin_mark_unknown(void) {
     g_unknown = true;
 }
 
+bool iron_origin_is_library_stub(const char *filename) {
+    static const char suffix[] = ".iron-stub";
+    size_t n = filename ? strlen(filename) : 0;
+    return n >= sizeof(suffix) - 1 && strcmp(filename + n - (sizeof(suffix) - 1), suffix) == 0;
+}
+
 bool iron_stdlib_origin_is_stub_file(const char *filename) {
     if (g_unknown) return true;
     if (!filename) return false;
-    /* `.iron-stub` companions of `type = "lib"` packages are signature-only:
-     * their bodies live in the package's compiled archive. */
-    size_t n = strlen(filename);
-    static const char k_stub_suffix[] = ".iron-stub";
-    size_t sn = sizeof(k_stub_suffix) - 1;
-    if (n >= sn && strcmp(filename + n - sn, k_stub_suffix) == 0) return true;
+    if (iron_origin_is_library_stub(filename)) return true;
     for (int i = 0; i < g_count; i++)
         if (strcmp(g_paths[i], filename) == 0) return true;
     return false;

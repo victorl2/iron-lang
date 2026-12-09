@@ -47,6 +47,7 @@ typedef enum {
     IRON_TOK_LEAK,
     IRON_TOK_MATCH,
     IRON_TOK_MUT,
+    IRON_TOK_THREADSAFE,
     IRON_TOK_NOCOPY,     /* Phase 16: v4 nocopy object modifier (semantics: Phase 24) */
     IRON_TOK_NOT,
     IRON_TOK_NULL_KW,

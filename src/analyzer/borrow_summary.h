@@ -40,6 +40,7 @@ typedef struct Iron_BorrowParamSummary {
     bool        to_result;
     uint64_t    to_param;     /* bit j: may be stored in something reached from slot j */
     bool        escapes;
+    Iron_Span   task;  /* line of the task, or its foreign declaration */
     bool        restructures;
     bool        resets;
     bool        consumes;      /* declared: this call ends the resource in this slot */
@@ -95,7 +96,16 @@ typedef struct Iron_BorrowGlobal {
     const char      *in;
 } Iron_BorrowGlobal;
 
+typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
+typedef struct {
+    Iron_TaskFactKind kind;
+    const char *name;
+    Iron_Span at;
+} Iron_TaskFact;
+
 typedef struct Iron_BorrowSummary {
+    Iron_TaskFact *task_facts;
+    int task_fact_count;
     /* One slot per parameter. Slot 0 is the receiver when has_self; the
      * declared parameters follow in order. The receiver is a slot whether
      * the method writes it (receiver form, a method in an object body) or
@@ -206,6 +216,9 @@ Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Aren
 bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
                               Iron_Arena *arena);
 
+bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
+                               Iron_Span at, Iron_Arena *arena);
+
 /* Adds an element type to the shared lists the function may structurally
  * change (the string is copied). True when it was not there. */
 bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena);
@@ -269,6 +282,8 @@ void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * whatever its stamp, and the join for every interface method: a fixed
  * point over the call graph (borrow_infer.c). Declared summaries are left
  * as stated. */
+bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
+                            Iron_Arena *arena, bool symbolic);
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
                                  Iron_Arena *arena, const _Atomic bool *cancel_flag);
 

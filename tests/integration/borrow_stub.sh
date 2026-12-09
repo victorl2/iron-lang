@@ -128,7 +128,7 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 [ -f "${STUB}" ] || fail "no stub written"
 [ "$(sed -n 1p "${STUB}")" = "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit." ] \
     || fail "the first line of the stub changed"
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 3" ] || fail "no format version on line 2"
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 4" ] || fail "no format version on line 2"
 expect_above() {   # $1: signature line, $2...: the lines directly above it, top first
     local sig="$1"; shift
     local n; n="$(grep -nF -- "${sig}" "${STUB}" | head -1 | cut -d: -f1)"
@@ -381,7 +381,7 @@ grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
 
 # A stub of format 1 has stamps but says nothing of the blocks of its
 # types: they are not taken as verified.
-sed -E -e 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
+sed -E -e 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
     lib/target/shapes.iron-stub > older.stub
 pack older.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "format 1: a library type is taken as verified"; }
@@ -413,7 +413,7 @@ out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a type of
 # ── A stub of format 2 ───────────────────────────────────────────────────
 # It lacks only the items format 3 added to a summary: its stamps, its
 # summaries and the blocks of its types are read as before.
-sed 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
+sed 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
 grep -q '^-- iron-stub-borrow: 2$' format2.stub || fail "format 2: the version line was not rewritten"
 pack format2.stub result.iron
 out="$(check)" && { echo "${out}"; fail "format 2: its summaries are not used"; }
@@ -423,10 +423,10 @@ pack format2.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "format 2: the blocks of its types are not read"; }
 
 # ── A stub of a newer format ─────────────────────────────────────────────
-sed 's/^-- iron-stub-borrow: 3$/-- iron-stub-borrow: 4/' lib/target/shapes.iron-stub > newer.stub
+sed 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 5/' lib/target/shapes.iron-stub > newer.stub
 pack newer.stub result.iron
 out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
-[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 4' <<< "${out}")" = "1" ] \
+[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 5' <<< "${out}")" = "1" ] \
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"
@@ -571,5 +571,74 @@ STUB=target/wide.iron-stub
 expect_above "pub object Wide " "//iron:stamp drop unverified"
 expect_above "pub object Deep " "//iron:stamp drop unverified"
 expect_above "pub object Plain " "//iron:stamp drop verified full"
+
+# Both declared promises and inferred task facts survive a library boundary.
+cd "${WORK}"
+mkdir -p tasks/src
+cd tasks
+printf '[package]\nname = "tasks"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+cat > src/lib.iron <<'IRON'
+pub threadsafe interface Job { readonly func run() -> Int }
+pub threadsafe object Count impl Job {
+    pub val n: Int
+    pub readonly func run() -> Int { return self.n }
+}
+pub object Queue { val cb: func() -> Int }
+pub func run_field(q: Queue) -> Int {
+    val t = spawn("field") { return q.cb() }
+    return await t
+}
+pub func run_job(j: Job) -> Int {
+    val t = spawn("interface") { return j.run() }
+    return await t
+}
+pub threadsafe object Holder[T: ThreadSafe] {
+    pub val item: T
+    pub readonly func get() -> T { return self.item }
+}
+pub func pinned(cb: threadsafe func() -> Int) -> Int { return cb() }
+pub func start(cb: func() -> Int) -> Int {
+    val t = spawn("work") { return cb() }
+    return await t
+}
+pub func use_type[T](make: func() -> T) -> Int {
+    val value: T = make()
+    val t = spawn("work") {
+        val item = value
+        return 0
+    }
+    return await t
+}
+IRON
+iron build > build.log 2>&1 || { cat build.log; fail "task library build"; }
+STUB=target/tasks.iron-stub
+for text in 'task-field(Queue.cb)' 'task-interface(Job)' 'pub threadsafe object Holder[T: ThreadSafe]' 'task(cb)' 'task(T)' 'pub threadsafe interface Job' 'pub threadsafe object Count impl Job' \
+            'pub func pinned(cb: threadsafe func() -> Int)'; do
+    grep -qF "${text}" "${STUB}" || fail "task stub missing ${text}"
+done
+cat > app.iron <<'IRON'
+object Data { val n: Int }
+//iron:borrow
+func main() {
+    var n = 1
+    val holder = Holder(1)
+    val item = holder.get()
+    val r = start(func() -> Int { return n })
+    val data = Data(1)
+    val p: *Data = data
+    val s = use_type[*Data](func() -> *Data { return p })
+    println("{r} {s}")
+}
+IRON
+pack "${STUB}" app.iron
+out="$(check)" && fail "consumer accepted a mutable capture and pointer type argument"
+if grep '^error' <<< "${out}" | grep -vF 'error[E0379]' >unexpected.log; then
+    cat unexpected.log
+    fail "unrelated error reading a task summary"
+fi
+for text in 'error[E0379]: `cb` is given to a task by `start`' \
+            'error[E0379]: `T` is given to a task by `use_type`'; do
+    grep -qF "${text}" <<< "${out}" || { echo "${out}"; fail "missing task diagnostic"; }
+done
 
 echo "borrow_stub OK"

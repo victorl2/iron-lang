@@ -99,7 +99,7 @@ point. An opaque value struct at the Iron surface level.
 
 ### Threadsafe vs plain bump
 
-`Arena(size)` uses a plain `offset += need` bump. `Arena.threadsafe(size)`
+`Arena(size)` uses a plain `offset += need` bump. `Arena.synchronized(size)`
 uses a compare-and-swap loop to reserve padding, the header, and the payload
 in one operation. Its bump counter occupies a separate cache line from the
 generation and segment metadata. `used()` includes the alignment padding.

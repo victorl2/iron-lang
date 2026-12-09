@@ -131,7 +131,7 @@ static void test_member_dot_skips_keywords(void) {
     iron_arena_free(&arena);
 }
 
-/* Test 3: TYPE_POSITION emits Object decls + primitives only. */
+/* Type positions accept type names and the threadsafe modifier. */
 static void test_type_position_emits_types(void) {
     Iron_Arena arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags = iron_diaglist_create();
@@ -144,13 +144,17 @@ static void test_type_position_emits_types(void) {
                                   ILSP_CCTX_TYPE_POSITION, "",
                                   NULL, &arena, &cands, &n);
     bool saw_mything = false;
-    bool saw_int     = false;
+    bool saw_int = false;
+    bool saw_threadsafe = false;
     for (size_t i = 0; i < n; i++) {
         if (strcmp(cands[i].label, "MyThing") == 0) saw_mything = true;
         if (strcmp(cands[i].label, "Int")     == 0) saw_int     = true;
-        /* No keyword bucket in type position. */
-        TEST_ASSERT_NOT_EQUAL(ILSP_COMPLETION_BUCKET_KEYWORDS, cands[i].bucket);
+        if (cands[i].bucket == ILSP_COMPLETION_BUCKET_KEYWORDS) {
+            TEST_ASSERT_EQUAL_STRING("threadsafe", cands[i].label);
+            saw_threadsafe = true;
+        }
     }
+    TEST_ASSERT_TRUE_MESSAGE(saw_threadsafe, "threadsafe modifier missing from TYPE_POSITION");
     TEST_ASSERT_TRUE_MESSAGE(saw_mything, "object decl missing from TYPE_POSITION");
     TEST_ASSERT_TRUE_MESSAGE(saw_int,     "primitive Int missing from TYPE_POSITION");
 

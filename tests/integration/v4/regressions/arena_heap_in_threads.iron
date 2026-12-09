@@ -1,14 +1,14 @@
 -- `heap(in: a)` inside a spawn or parallel for body (or a lambda) did not
 -- capture the arena: the resolver never resolved the `in:` expression, so
 -- capture analysis did not see the name (C compile error: undeclared
--- identifier). Arena.threadsafe is the arena threads can share. (#428)
+-- identifier). Arena.synchronized is the arena threads can share. (#428)
 object Pt {
     val x: Int
     val y: Int
 }
 
 func main() {
-    val ta = Arena.threadsafe(65536)
+    val ta = Arena.synchronized(65536)
     val h = spawn("alloc") {
         val p = heap(in: ta) Pt(40, 2)
         return p.x + p.y

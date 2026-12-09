@@ -1138,13 +1138,14 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->is_unordered      = false;
 
         /* element type: either func(...) -> R or a named type */
-        if (iron_check(p, IRON_TOK_FUNC)) {
+        if (iron_check(p, IRON_TOK_FUNC) || iron_check(p, IRON_TOK_THREADSAFE)) {
             /* Parse func type as array element: [func(T) -> R] */
             Iron_Node *elem = iron_parse_type_annotation(p);
             if (elem && elem->kind == IRON_NODE_TYPE_ANNOTATION) {
                 Iron_TypeAnnotation *elem_ann = (Iron_TypeAnnotation *)elem;
                 ann->name             = "func";
                 ann->is_func          = elem_ann->is_func;
+                ann->is_threadsafe    = elem_ann->is_threadsafe;
                 ann->func_params      = elem_ann->func_params;
                 ann->func_param_count = elem_ann->func_param_count;
                 ann->func_return      = elem_ann->func_return;
@@ -1291,6 +1292,12 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         return (Iron_Node *)ann;
     }
 
+    bool threadsafe = iron_match(p, IRON_TOK_THREADSAFE);
+    if (threadsafe && !iron_check(p, IRON_TOK_FUNC)) {
+        iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_UNEXPECTED_TOKEN,
+                       iron_token_span(p, start), "expected a function type after `threadsafe`", NULL);
+        return iron_make_error(p);
+    }
     /* Standalone func type annotation: func(T, U) -> R */
     if (iron_check(p, IRON_TOK_FUNC)) {
         iron_advance(p);  /* consume 'func' */
@@ -1305,6 +1312,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->generic_args      = NULL;
         ann->generic_arg_count = 0;
         ann->is_func           = true;
+        ann->is_threadsafe     = threadsafe;
         ann->name              = "func";
         ann->layout_hint       = IRON_LAYOUT_HINT_NONE;
         ann->is_unordered      = false;
@@ -1958,7 +1966,7 @@ static bool iron_elem_is_type(Iron_Parser *p, bool postfix) {
     int j = p->pos;
     if (j >= p->token_count) return false;
     Iron_TokenKind k = p->tokens[j].kind;
-    if (k == IRON_TOK_QUESTION || k == IRON_TOK_STAR) return true;
+    if (k == IRON_TOK_QUESTION || k == IRON_TOK_STAR || k == IRON_TOK_THREADSAFE) return true;
     if (k == IRON_TOK_FUNC) return iron_func_is_type_at(p, j);
     if (k == IRON_TOK_SHARED || k == IRON_TOK_WEAK) {
         int m = j;
@@ -5732,8 +5740,12 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
         Iron_Token *fname = iron_advance(p);
         Iron_Node  *ftype = NULL;
         int ftype_from = -1;
+        bool field_threadsafe = false;
         if (iron_match(p, IRON_TOK_COLON)) {
             ftype_from = p->pos;
+            field_threadsafe = iron_check(p, IRON_TOK_THREADSAFE);
+            if (field_threadsafe && (p->pos + 1 >= p->token_count || p->tokens[p->pos + 1].kind != IRON_TOK_FUNC))
+                iron_advance(p);
             ftype = iron_parse_type_annotation(p);
             FieldTypeText *ft = ARENA_ALLOC(p->arena, FieldTypeText);
             if (ft) {
@@ -5782,6 +5794,7 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
         field->name       = iron_arena_strdup(p->arena, fname->value,
                                                strlen(fname->value));
         if (!field->name) { /* HARD-09 REPLACE (iron_parse_object_decl Field name) */ field->name = "?"; }
+        field->is_threadsafe = field_threadsafe;
         field->type_ann   = ftype;
         field->is_var     = is_var;
         /* Phase 83 ACCESS-02: is_pub carries the optional `pub` modifier
@@ -7669,6 +7682,7 @@ Iron_Node *iron_parse(Iron_Parser *p) {
         /* `nocopy object T { ... }`: the modifier sits next to `object`, after
          * the visibility (`pub nocopy object`, the one accepted order, #840).
          * Threads is_nocopy into iron_parse_decl -> iron_parse_object_decl. */
+        bool threadsafe = iron_match(p, IRON_TOK_THREADSAFE);
         bool is_nocopy = false;
         if (iron_check(p, IRON_TOK_NOCOPY)) {
             is_nocopy = true;
@@ -7695,6 +7709,13 @@ Iron_Node *iron_parse(Iron_Parser *p) {
 
         Iron_Node *d = iron_parse_decl(p, decl_start, is_private, is_pub,
                                        is_nocopy, &extra_decls);
+        if (threadsafe) {
+            if (d && d->kind == IRON_NODE_OBJECT_DECL) ((Iron_ObjectDecl *)d)->is_threadsafe = true;
+            else if (d && d->kind == IRON_NODE_INTERFACE_DECL) ((Iron_InterfaceDecl *)d)->is_threadsafe = true;
+            else iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_UNEXPECTED_TOKEN,
+                                iron_token_span(p, p->tokens + decl_start),
+                                "`threadsafe` requires an object or interface declaration", NULL);
+        }
         arrput(decls, d);
         decl_count++;
         iron_set_token_hash(p, d, decl_start, p->pos);
