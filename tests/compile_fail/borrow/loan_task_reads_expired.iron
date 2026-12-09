@@ -1,0 +1,35 @@
+-- B1: a task started after a block ended reads a holder that still points
+-- into a local of that block.
+object Cell {
+    val v: Int
+}
+
+object Hub {
+    var p: ?*Cell
+    init() {
+        self.p = null
+    }
+    func set(q: *Cell) {
+        self.p = q
+    }
+    func get() -> Int {
+        val q = self.p
+        if q != null {
+            return q.v
+        }
+        return -1
+    }
+}
+
+//iron:borrow
+func main() {
+    var h = Hub()
+    {
+        val c = Cell(6)
+        h.set(c)
+    }
+    val t = spawn("reader") {
+        return h.get()
+    }
+    println("{await t}")
+}
