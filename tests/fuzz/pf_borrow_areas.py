@@ -29,6 +29,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            chains, `shared` objects through two handles, pointers captured
            or sent on channels, `task(a)` helpers, `threadsafe` types and
            bounds, locks.
+  shapes   loops with break, continue and early return, nested matches,
+           deep call chains and recursion, large functions made of
+           pf_stmt's scalar statements around a `lang` scenario.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -945,6 +948,181 @@ def area_conc(g):
     return b
 
 
+# ------------------------------------------------------------------ shapes
+
+def filler(g, n, scoped=True):
+    """n statements of scalar code from pf_stmt's generator (declarations,
+    loops with break and continue, matches on its enums, defers, calls of
+    its functions), to make a function large. Their output is not checked."""
+    import pf_stmt
+    sg = getattr(g, 'stmt_gen', None)
+    if sg is None:
+        sg = pf_stmt.Gen(g.rng)
+        sg.gen_enums()
+        sg.push()
+        for i in range(g.rng.randint(1, 3)):
+            sg.gen_func(i)
+        g.stmt_gen = sg
+        for e in sg.enums:
+            top(g, '\n'.join(e.lines()))
+        for fd, _ in sg.funcs:
+            top(g, '\n'.join(fd.lines()))
+    if scoped:
+        sg.push()
+    out = []
+    ctx = pf_stmt.Ctx(None)
+    for _ in range(n):
+        for st in sg.stmt(ctx, 2):
+            out.extend(st.lines(''))
+    if scoped:
+        sg.pop()
+    return out
+
+
+def area_shapes(g):
+    """The pointer of `lang` inside the shapes that stress the analysis:
+    loops left by `break`, `continue` and an early `return`, `while` loops,
+    nested matches, recursion and mutual recursion that pass pointers down
+    and back up (safe), and large functions (scalar code from pf_stmt, the
+    scenario nested in loops) where the analysis may not finish."""
+    g.family = 'shapes'
+    shape = g.pick('break', 'continue', 'while', 'early', 'nestmatch', 'deep', 'deep', 'big', 'big')
+    g.tag(shape)
+    if shape == 'big':
+        core = area_lang(g)
+        g.family = 'shapes'
+        b = Body()
+        for ln in filler(g, g.rng.randint(5, 40)):
+            b.line(ln)
+        wraps = g.rng.randint(0, 4)
+        for w in range(wraps):
+            b.open(g.pick('for z{0} in range(1)', 'if true', '').format(w).strip())
+        # the scenario's own lines, one level deeper per wrapper
+        for ln in core.lines:
+            b.lines.append('    ' * wraps + ln)
+        for w in range(wraps):
+            b.close()
+        for ln in filler(g, g.rng.randint(5, 40)):
+            b.line(ln)
+        return b
+    if shape == 'deep':
+        return deep_safe(g)
+    kind = g.pick('gen', 'enum', 'opt', 'tuple', 'nested', 'iface', 'clo')
+    if shape == 'nestmatch':
+        kind = g.pick('enum', 'opt')
+    h = Holder(g, kind)
+    g.tag(kind)
+    b = Body()
+    h.decl(b)
+    n, s, x = g.rng.randint(1, 5), g.rng.randint(0, 5), g.rng.randint(0, 5)
+    stored = True
+    if shape in ('break', 'continue', 'while'):
+        if shape == 'while':
+            b.line('var i = 0')
+            b.open(f'while i < {n}')
+        else:
+            b.open(f'for i in range({n})')
+        for ln in filler(g, g.rng.randint(0, 4)):
+            b.line(ln)
+        if shape != 'while':
+            b.open(f'if i == {x}')
+            b.line(shape)
+            b.close()
+        b.open(f'if i == {s}')
+        b.line('val c = Cell(i + 1)')
+        h.store(b, 'c')
+        use(g, b, h.expr(), 'here')
+        b.close()
+        if shape == 'while':
+            b.line('i += 1')
+        b.close()
+        if shape == 'break':
+            stored = s < n and not (x < n and x <= s)
+        elif shape == 'continue':
+            stored = s < n and s != x
+        else:
+            stored = s < n
+    elif shape == 'early':
+        b.open('')
+        b.line(f'val c = Cell({n})')
+        h.store(b, 'c')
+        b.close()
+        if g.chance(0.5):
+            b.open(f'if cond({g.k()})')
+            b.line('return')
+            b.close()
+        else:
+            b.open(f'for i in range({n})')
+            b.open(f'if i == {x}')
+            b.line('return')
+            b.close()
+            b.close()
+    else:
+        b.open('')
+        b.line(f'val c = Cell({n})')
+        h.store(b, 'c')
+        b.close()
+    if shape == 'nestmatch':
+        en = 'Ref' if kind == 'enum' else 'Opt'
+        b.open(f'match {x} % 3')
+        b.line('0 -> println("zero")')
+        b.open('else ->')
+        b.open('match h')
+        b.line(f'{en}.Some(p) -> println("{{p.v}}")')
+        b.line(f'{en}.None -> println("none")')
+        b.close()
+        b.close()
+        b.close()
+    else:
+        use(g, b, h.expr(), g.pick('here', 'defer', 'cond'))
+    g.tag('stored' if stored else 'not_stored')
+    g.safe = False
+    return b
+
+
+def deep_safe(g):
+    """Pointers passed down a recursion (or a mutual recursion) to the
+    frames of the callers, and handed back up: every pointer is to storage
+    of a caller that is still running. Safe."""
+    which = g.pick('walk', 'mutual', 'pick', 'hub')
+    g.tag(which)
+    b = Body()
+    d = g.pick(1, 3, 6)
+    if which == 'walk':
+        top(g, 'func walk(p: *Cell, n: Int) -> Int {\n    if n <= 0 {\n        return p.v\n    }\n'
+               '    val c = Cell(n)\n    return walk(c, n - 1) + p.v\n}')
+        b.line(f'val c = Cell({d})')
+        b.line(f'println("{{walk(c, {d})}}")')
+    elif which == 'mutual':
+        top(g, 'func ping(p: *Cell, n: Int) -> Int {\n    if n <= 0 {\n        return p.v\n    }\n'
+               '    val c = Cell(n)\n    return pong(c, p, n - 1)\n}')
+        top(g, 'func pong(p: *Cell, q: *Cell, n: Int) -> Int {\n    val c = Cell(n + q.v)\n'
+               '    return ping(c, n) + p.v\n}')
+        b.line(f'val c = Cell({d})')
+        b.line(f'println("{{ping(c, {d})}}")')
+    elif which == 'pick':
+        top(g, 'func pick_rec(a: *Cell, b: *Cell, n: Int) -> *Cell {\n    if n <= 0 {\n'
+               '        return a\n    }\n    return pick_rec(b, a, n - 1)\n}')
+        b.line('val a = Cell(1)')
+        b.line('val c = Cell(2)')
+        b.line(f'val q = pick_rec(a, c, {d})')
+        b.line('println("{q.v}")')
+    else:
+        # a hub of the caller filled with a pointer to the caller's own cell
+        # by a recursion, read after it returns
+        decl(g, 'Holder')
+        top(g, 'func fill_h(var h: Holder[Cell], p: *Cell, n: Int) {\n    if n <= 0 {\n'
+               '        h.set(p)\n        return\n    }\n    fill_h(h, p, n - 1)\n}')
+        top(g, 'func hread(h: Holder[Cell]) -> Int {\n    val q = h.p\n    if q != null {\n'
+               '        return q.v\n    }\n    return -1\n}')
+        b.line(f'val c = Cell({d})')
+        b.line('var h = Holder[Cell]()')
+        b.line(f'fill_h(h, c, {d})')
+        b.line('println("{hread(h)}")')
+    g.safe = True
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -999,10 +1177,10 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
-AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc}
+AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
-WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3}
+WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 
 
