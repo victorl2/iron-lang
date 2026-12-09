@@ -331,7 +331,7 @@ static bool rc_expr_transfers_ownership(IronHIR_Expr *e) {
          * temporary; destructuring a tuple binding copies them. */
         if (base->type->kind == IRON_TYPE_TUPLE) return tuple_base_moves(base);
         if (type_is_rc_like(base->type)) return rc_expr_transfers_ownership(base);
-        return !hir_expr_is_place(base);
+        return !hir_expr_is_place(e);
     }
     /* if-chain (not switch) to stay clear of -Werror=switch-enum. */
     return e->kind == IRON_HIR_EXPR_RC ||
@@ -838,10 +838,20 @@ static bool hir_expr_is_place(IronHIR_Expr *e) {
         return false;
     /* A cast (an interface view, an unwrap) of a place still names it. */
     while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
-                 e->kind == IRON_HIR_EXPR_CAST))
+                 e->kind == IRON_HIR_EXPR_CAST)) {
+        /* A field reached through a pointer belongs to the pointee, even
+         * when a call produced the pointer. */
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
+            e->field_access.object->type && e->field_access.object->type->kind == IRON_TYPE_PTR)
+            return true;
+        /* A view borrows its elements even when the descriptor is temporary. */
+        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array &&
+            e->index.array->type && e->index.array->type->kind == IRON_TYPE_VIEW)
+            return true;
         e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
           : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
                                                    : e->cast.value;
+    }
     return e && (e->kind == IRON_HIR_EXPR_IDENT || hir_expr_is_borrowed_elem(e));
 }
 

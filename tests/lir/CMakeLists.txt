@@ -27,6 +27,15 @@ target_link_libraries(test_lir_optimize iron_compiler unity)
 add_test(NAME test_lir_optimize COMMAND test_lir_optimize)
 set_tests_properties(test_lir_optimize PROPERTIES LABELS "lir")
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_EXECUTABLE)
+    add_test(NAME test_lir_inlined_pointer_calls
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_inlined_pointer_calls.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/inlined_pointer_result.iron)
+    set_tests_properties(test_lir_inlined_pointer_calls PROPERTIES LABELS "lir")
+endif()
+
 add_executable(test_value_range test_value_range.c)
 target_link_libraries(test_value_range iron_compiler unity)
 add_test(NAME test_value_range COMMAND test_value_range)

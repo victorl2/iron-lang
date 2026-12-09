@@ -1,0 +1,13 @@
+nocopy object Token { val n: Int }
+
+object Factory {
+    val seed: Int
+    readonly func get() -> Token { return Token(self.seed) }
+}
+
+func main() {
+    val direct = rc Token(1)
+    val factory = Factory(2)
+    val made = rc (factory.get())
+    println("{direct.n} {made.n}")
+}

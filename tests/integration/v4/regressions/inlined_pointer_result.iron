@@ -41,12 +41,7 @@ func pick(a: *Int, b: *Int, first: Bool) -> *Int {
     return b
 }
 
-func main() {
-    -- a field of a local
-    var p = P(7)
-    val q = pass(&p.x)
-    println("{q}")
-
+func print_nested() {
     -- a nested field of a local, read in a loop
     var holder = Q(4)
     val n = pass(&holder.p.x)
@@ -54,20 +49,34 @@ func main() {
         val again = second(i, &holder.p.y)
         println("{n} {again}")
     }
+}
 
-    -- a whole object, read through the pointer in another block
-    val w = whole(&p)
+func print_whole(p: *P) {
+    val w = whole(p)
     if w.x > 0 {
         println("{w.x} {w.y}")
     }
+}
 
-    -- a write through the returned pointer
-    val m = writable(&p)
+func write_fields(p: *var P) {
+    val m = writable(p)
     m.x = 70
     m.y += 1
     println("{p.x} {p.y}")
+}
 
-    -- a result chosen on two paths
-    val t = pick(&p.x, &p.y, false)
+func print_pick(a: *Int, b: *Int, first: Bool) {
+    val t = pick(a, b, first)
     println("{t}")
+}
+
+func main() {
+    var p = P(7)
+    val q = pass(&p.x)
+    println("{q}")
+    print_nested()
+    print_whole(&p)
+    write_fields(&p)
+    print_pick(&p.x, &p.y, true)
+    print_pick(&p.x, &p.y, false)
 }

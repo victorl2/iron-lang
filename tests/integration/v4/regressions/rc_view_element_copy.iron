@@ -1,0 +1,10 @@
+object Element {
+    val n: Int
+    copy { println("copy {self.n}") }
+}
+
+func main() {
+    val items = [Element(2)]
+    val boxed = rc (items.view()[0])
+    println("{items[0].n} {boxed.n}")
+}

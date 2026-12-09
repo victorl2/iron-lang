@@ -90,6 +90,12 @@ static int iron_sat_appendf(char *buf, int pos, size_t bufsz,
  * target-dependent intrinsics, but cannot call a target-only function. */
 enum { IRON_CPU_DISPATCH_CONTEXT = 1u << 8 };
 
+typedef enum {
+    RETURN_TO_FUNCTION,
+    RETURN_TO_SPAWN,
+    RETURN_FROM_ITERATION
+} ReturnTarget;
+
 typedef struct {
     char        *key;   /* stb_ds strdup key */
     Iron_Type   *value;
@@ -190,7 +196,7 @@ typedef struct {
     const char       **narrow_kills;
     Iron_Program      *program;              /* for method return type lookup */
     unsigned           target_features;
-    int                spawn_body_depth;     /* value returns infer a task result only here */
+    ReturnTarget       return_target;
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
      * checking a method body or resolving a method's return type. Set at
@@ -3214,7 +3220,7 @@ static void spawn_returns(Iron_Node *n, Iron_ReturnStmt ***out) {
         spawn_returns(is->else_body, out);
     } else if (n->kind == IRON_NODE_WHILE) {
         spawn_returns(((Iron_WhileStmt *)n)->body, out);
-    } else if (n->kind == IRON_NODE_FOR) {
+    } else if (n->kind == IRON_NODE_FOR && !((Iron_ForStmt *)n)->is_parallel) {
         spawn_returns(((Iron_ForStmt *)n)->body, out);
     } else if (n->kind == IRON_NODE_IN_ARENA) {
         spawn_returns(((Iron_InArenaBlock *)n)->body, out);
@@ -10562,6 +10568,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             {
                 int saved_depth = ctx->loop_depth;
                 int saved_defer = ctx->defer_depth;
+                ReturnTarget saved_return_target = ctx->return_target;
                 /* A return in the lambda returns from the lambda, not from
                  * the init or drop body it is written in (E0250 / E0252 /
                  * E0288 were reported for `self.f = func() { return 0 }`). */
@@ -10569,6 +10576,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 bool saved_drop = ctx->in_drop_method;
                 ctx->loop_depth = 0;
                 ctx->defer_depth = 0;
+                ctx->return_target = RETURN_TO_FUNCTION;
                 ctx->in_init_method = false;
                 ctx->in_drop_method = false;
                 int saved_iter_lists = ctx->iter_list_count;
@@ -10580,6 +10588,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 ctx->iter_list_count = saved_iter_lists;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
+                ctx->return_target = saved_return_target;
                 ctx->in_init_method = saved_init;
                 ctx->in_drop_method = saved_drop;
             }
@@ -12460,6 +12469,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                            "leave it; move the return out of the defer");
             }
 
+            if (ctx->return_target == RETURN_FROM_ITERATION) {
+                if (rs->value) {
+                    check_expr(ctx, rs->value);
+                    emit_error(ctx, IRON_ERR_RETURN_TYPE, rs->span,
+                               "a parallel iteration cannot return a value",
+                               "use a bare return to finish this iteration");
+                }
+                break;
+            }
+
             /* Phase 20 PTR-10 (Plan 20-02a): compile-time stack-escape
              * detection. `return &local` where `local` is a stack-resident
              * binding (val/var inside a function body) emits E0271 — the
@@ -12511,7 +12530,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 ret_type = iron_type_make_primitive(IRON_TYPE_VOID);
             }
 
-            if (rs->value && !ctx->current_return_type && ctx->spawn_body_depth == 0 &&
+            if (rs->value && !ctx->current_return_type && ctx->return_target != RETURN_TO_SPAWN &&
                 !ctx->in_init_method && !ctx->in_drop_method) {
                 emit_error(ctx, IRON_ERR_RETURN_TYPE, rs->span,
                            "function with no return type cannot return a value",
@@ -12978,7 +12997,13 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             ctx->loop_depth++;
             ctx->loop_is_parallel = fs->is_parallel;
             unsigned saved_target = ctx->target_features;
-            if (fs->is_parallel) ctx->target_features = 0;
+            int saved_defer = ctx->defer_depth;
+            ReturnTarget saved_return_target = ctx->return_target;
+            if (fs->is_parallel) {
+                ctx->target_features = 0;
+                ctx->defer_depth = 0;
+                ctx->return_target = RETURN_FROM_ITERATION;
+            }
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
             /* The growable list this loop reads in place (#734). */
@@ -13000,6 +13025,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (fs->body) check_stmt(ctx, fs->body);
             }
             ctx->target_features = saved_target;
+            ctx->defer_depth = saved_defer;
+            ctx->return_target = saved_return_target;
             if (iter_pushed) ctx->iter_list_count--;
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
@@ -13545,15 +13572,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 int saved_depth = ctx->loop_depth;
                 int saved_defer = ctx->defer_depth;
                 Iron_Type *saved_ret = ctx->current_return_type;
+                ReturnTarget saved_return_target = ctx->return_target;
                 ctx->loop_depth = 0;
                 ctx->defer_depth = 0;
                 ctx->current_return_type = NULL;
-                ctx->spawn_body_depth++;
+                ctx->return_target = RETURN_TO_SPAWN;
                 unsigned saved_target = ctx->target_features;
                 ctx->target_features = 0;
                 if (ss->body) check_stmt(ctx, ss->body);
                 ctx->target_features = saved_target;
-                ctx->spawn_body_depth--;
+                ctx->return_target = saved_return_target;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
                 ctx->current_return_type = saved_ret;

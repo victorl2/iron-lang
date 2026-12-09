@@ -1,0 +1,11 @@
+object Pair {
+    val left: Int
+    val right: Int
+}
+func main() {
+    defer comptime for f in fields(Pair) {
+        val name = f.name
+        println("visit {name}")
+        defer println("leave {name}")
+    }
+}

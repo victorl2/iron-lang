@@ -332,6 +332,13 @@ void test_hir_verify_deferred_return_targets(void) {
     IronHIR_Expr *closure = iron_hir_expr_closure(g_mod, NULL, 0, NULL, lambda,
                                                    NULL, NULL, NULL, 0, span);
     iron_hir_block_add_stmt(cleanup, iron_hir_stmt_expr(g_mod, closure, span));
+    Iron_Type *integer = iron_type_make_primitive(IRON_TYPE_INT);
+    IronHIR_Block *iteration = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(iteration, iron_hir_stmt_return(g_mod, NULL, span));
+    IronHIR_Expr *parallel = iron_hir_expr_parallel_for(g_mod,
+        iron_hir_alloc_var(g_mod, "i", integer, false),
+        iron_hir_expr_int_lit(g_mod, 1, integer, span), iteration, NULL, "__pfor_test", span);
+    iron_hir_block_add_stmt(cleanup, iron_hir_stmt_expr(g_mod, parallel, span));
     iron_hir_block_add_stmt(fn->body, iron_hir_stmt_return(g_mod, NULL, span));
     TEST_ASSERT_TRUE(iron_hir_verify(g_mod, &g_diags, &g_arena));
 

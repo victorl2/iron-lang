@@ -186,6 +186,16 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
                                  const char *operation, const char *help) {
     if (!value) return;
     const Iron_Type *t = node_type(value);
+    /* A list getter lends its element just like a subscript. Other
+     * method results can transfer a fresh value, including list.take(). */
+    if (value->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)value;
+        const Iron_Type *receiver = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+        if (!receiver || receiver->kind != IRON_TYPE_ARRAY || !mc->method ||
+            (strcmp(mc->method, "get") != 0 && strcmp(mc->method, "get_unchecked") != 0))
+            return;
+        t = mc->resolved_type;
+    }
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
@@ -194,7 +204,10 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
         if (!sym || !(sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM ||
                       sym->sym_kind == IRON_SYM_FIELD))
             return;
-    } else if (value->kind != IRON_NODE_FIELD_ACCESS && value->kind != IRON_NODE_INDEX) {
+    } else if (value->kind != IRON_NODE_FIELD_ACCESS && value->kind != IRON_NODE_INDEX &&
+               value->kind != IRON_NODE_METHOD_CALL) {
+        /* constructor and factory results are fresh; the method calls left
+         * here are the borrowing list getters */
         return;
     }
     iron_report_nocopy(c->diags, c->arena, value, value->span, t == nc, nc, operation, help);
@@ -454,6 +467,10 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_RETURN:
             check_return(c, ((Iron_ReturnStmt *)n)->value);
+            break;
+        case IRON_NODE_RC:
+            require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "rc allocation",
+                                "construct the value inside the rc allocation, or share the existing rc reference");
             break;
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)n;

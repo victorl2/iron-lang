@@ -2002,14 +2002,16 @@ static size_t json_write_significand(char *out, uint64_t sig, int decimal, bool 
  * outside -7..20 use scientific notation, and NaN/Infinity, which JSON
  * cannot represent, are written as null. */
 static size_t json_fmt_float(double v, char *out) {
-    if (!isfinite(v)) { memcpy(out, "null", 4); return 4; }
-    if (v == 0.0) {
-        if (signbit(v)) { memcpy(out, "-0.0", 4); return 4; }
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    /* A hardware comparison can treat a stored subnormal as zero. */
+    uint64_t magnitude = bits & UINT64_C(0x7fffffffffffffff);
+    if (magnitude >= UINT64_C(0x7ff0000000000000)) { memcpy(out, "null", 4); return 4; }
+    if (!magnitude) {
+        if (bits >> 63) { memcpy(out, "-0.0", 4); return 4; }
         memcpy(out, "0.0", 3);
         return 3;
     }
-    uint64_t bits;
-    memcpy(&bits, &v, sizeof bits);
     int decimal;
     uint64_t sig = json_shortest(bits, &decimal);
     return json_write_significand(out, sig, decimal, bits >> 63);
@@ -2364,9 +2366,11 @@ static inline __attribute__((always_inline)) char *compact_float_run(char *dst,
         memcpy(&fields[i].bits, &v, 8);
         fields[i].sig = count == 4 ? compact_short_decimal(fields[i].bits, &fields[i].decimal) : 0;
         fields[i].short_decimal = fields[i].sig != 0;
-        if (!fields[i].short_decimal)
-            fields[i].sig = isfinite(v) && v != 0.0
+        if (!fields[i].short_decimal) {
+            uint64_t magnitude = fields[i].bits & UINT64_C(0x7fffffffffffffff);
+            fields[i].sig = magnitude && magnitude < UINT64_C(0x7ff0000000000000)
                 ? json_shortest(fields[i].bits, &fields[i].decimal) : 0;
+        }
     }
     for (unsigned i = 0; i < count; i++) {
         if (fields[i].short_decimal) {
@@ -2414,7 +2418,7 @@ static inline char *compact_pair_number(char *dst, const Iron_JsonNode *node) {
         return compact_integer(dst, node->data.Int._0);
     double value = node->data.Float._0;
     double magnitude = fabs(value);
-    if (magnitude < 100000000 && (double)(uint32_t)magnitude == magnitude) {
+    if (magnitude >= 1.0 && magnitude < 100000000 && (double)(uint32_t)magnitude == magnitude) {
         if (signbit(value)) *dst++ = '-';
         dst = compact_integer(dst, (int64_t)magnitude);
         memcpy(dst, ".0", 2);

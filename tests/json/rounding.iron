@@ -3,6 +3,7 @@ import json
 extern func json_test_rounding(mode: Int) -> Bool
 extern func json_test_environment(mode: Int) -> Bool
 extern func json_test_decimal_comma() -> Bool
+extern func json_test_flush_subnormals()
 
 // The C shim sets rounding and exception flags on the calling thread.
 //iron:noborrow
@@ -15,6 +16,10 @@ func test_environment_matches(mode: Int) -> Bool { return json_test_environment(
 // The C shim selects a decimal-comma locale for this test process.
 //iron:noborrow
 func use_test_decimal_comma() -> Bool { return json_test_decimal_comma() }
+
+// The C shim changes only the calling thread's floating-point controls.
+//iron:noborrow
+func flush_test_subnormals() { json_test_flush_subnormals() }
 
 func check_number(token: String, expected: UInt64, mode: Int) {
     val eager = Json.parse(token)
@@ -65,4 +70,16 @@ func check_modes() {
 func main() {
     check_modes()
     if use_test_decimal_comma() { check_modes() }
+
+    val pairs = Json.parse("[[1,0.0],[1,0.0],[1,0.0],[1,0.0]]").value
+    val tiny = Float.from_bits(UInt64(1))
+    val negative = Float.from_bits(UInt64(0x8000000000000001))
+    pairs.at(0).set_at(1, Json.float(tiny))
+    flush_test_subnormals()
+    val writer = JsonWriter.compact()
+    writer.float(negative)
+    assert(writer.finish() == "-5e-324", "streamed subnormal")
+    assert(pairs.to_string() == "[[1,5e-324],[1,0.0],[1,0.0],[1,0.0]]", "subnormal in an edited pair")
+    val run = Json.array_of([Json.float(tiny), Json.float(negative), Json.float(-0.0), Json.float(0.0)])
+    assert(run.to_string() == "[5e-324,-5e-324,-0.0,0.0]", "subnormals in a compact float run")
 }

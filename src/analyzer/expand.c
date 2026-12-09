@@ -775,6 +775,34 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             ((Iron_ComptimeExpr *)node)->inner =
                 expand_expr(ctx, ((Iron_ComptimeExpr *)node)->inner);
             return node;
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            Iron_EnumConstruct *variant = (Iron_EnumConstruct *)node;
+            for (int i = 0; i < variant->arg_count; i++)
+                variant->args[i] = expand_expr(ctx, variant->args[i]);
+            return node;
+        }
+        case IRON_NODE_AWAIT: {
+            Iron_AwaitExpr *await_expr = (Iron_AwaitExpr *)node;
+            await_expr->handle = expand_expr(ctx, await_expr->handle);
+            return node;
+        }
+        case IRON_NODE_HEAP: {
+            Iron_HeapExpr *heap = (Iron_HeapExpr *)node;
+            heap->arena_expr = expand_expr(ctx, heap->arena_expr);
+            heap->inner = expand_expr(ctx, heap->inner);
+            return node;
+        }
+        case IRON_NODE_RC: {
+            Iron_RcExpr *rc = (Iron_RcExpr *)node;
+            rc->inner = expand_expr(ctx, rc->inner);
+            return node;
+        }
+        case IRON_NODE_SPAWN: {
+            Iron_SpawnStmt *spawn = (Iron_SpawnStmt *)node;
+            spawn->pool_expr = expand_expr(ctx, spawn->pool_expr);
+            expand_block(ctx, spawn->body);
+            return node;
+        }
         case IRON_NODE_LAMBDA: {
             Iron_LambdaExpr *l = (Iron_LambdaExpr *)node;
             for (int i = 0; i < l->param_count; i++) {
@@ -910,12 +938,6 @@ static bool comptime_error(ExpandCtx *ctx, Iron_Node *n) {
     return true;
 }
 
-static void append_block_statements(Iron_Node ***out, Iron_Node *body) {
-    if (!body || body->kind != IRON_NODE_BLOCK) return;
-    Iron_Block *b = (Iron_Block *)body;
-    for (int i = 0; i < b->stmt_count; i++) arrput(*out, b->stmts[i]);
-}
-
 static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
     if (!stmt) return;
     if (ctx->defer_unresolved &&
@@ -941,7 +963,8 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             inner.field_index = i;
             expand_block(&inner, copy);
             ctx->changed += inner.changed + 1;
-            append_block_statements(out, copy);
+            /* Each iteration owns its locals and runs its defers on exit. */
+            arrput(*out, copy);
         }
         return;
     }
@@ -975,7 +998,7 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             Iron_Node *copy = clone_block(ctx, chosen,
                                           ctx->field ? ctx->field->span : s->span);
             expand_block(ctx, copy);
-            append_block_statements(out, copy);
+            if (copy) arrput(*out, copy);
         }
         ctx->changed++;
         return;
@@ -1016,7 +1039,7 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             ctx->binding_count = (int)arrlen(all);
         }
         expand_block(ctx, copy);
-        append_block_statements(out, copy);
+        if (copy) arrput(*out, copy);
         if (ctx->bindings != old) arrfree(ctx->bindings);
         ctx->bindings = old;
         ctx->binding_count = old_count;
@@ -1153,6 +1176,12 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
                 expand_expr(ctx, ((Iron_WhileStmt *)stmt)->condition);
             expand_block(ctx, ((Iron_WhileStmt *)stmt)->body);
             break;
+        case IRON_NODE_IN_ARENA: {
+            Iron_InArenaBlock *arena = (Iron_InArenaBlock *)stmt;
+            arena->arena_expr = expand_expr(ctx, arena->arena_expr);
+            expand_block(ctx, arena->body);
+            break;
+        }
         case IRON_NODE_DEFER: {
             Iron_DeferStmt *defer = (Iron_DeferStmt *)stmt;
             if (!defer->expr) break;

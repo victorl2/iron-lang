@@ -1520,7 +1520,8 @@ loop body, deferred statements run at the end of each iteration. The most
 common form is `defer free x` for a heap value (section 6.2). A deferred
 body runs while its block exits and cannot leave it: `return` inside it is
 an error (`E0336`), as are `break` and `continue` (`E0335`). A lambda
-inside a deferred body may return from itself.
+inside a deferred body may return from itself. In a parallel loop inside
+deferred work, a bare `return` ends only the current iteration.
 
 ```iron
 func main() {
@@ -2400,6 +2401,10 @@ any handle, including a `val` one. Handles
 are not nullable (`?rc T` is rejected, `E0297`) and cannot be `leak`ed
 (`E0214`). The type `rc T` may be used for fields, parameters and results.
 
+An `rc` allocation copies an object read from an existing binding, field
+or list element. To share a `nocopy` object, construct it directly in the
+allocation with `rc T(args)`. Copying an existing one is `E0286`.
+
 `weak rc T` is a handle that does not keep the object alive. It is obtained
 with `handle.downgrade()` on an `rc` value or written as the constant
 `weak rc null`, and turned back into a usable handle with `w.upgrade()`,
@@ -2975,6 +2980,15 @@ It changes nothing about how a program runs. No syntax is added, there are
 no lifetime annotations, and the run-time checks of sections 6.2 to 6.8
 stay in every build. A program that is accepted with the checker on
 behaves the same with it off.
+
+The ownership rules of section 6.7 apply in every mode, including
+`E0286` when an `rc` allocation would duplicate a `nocopy` object.
+
+Field reflection (section 8.1) expands before borrow checking. Each
+iteration has its own locals, and its deferred work runs before the next
+iteration begins, including when the loop itself runs inside a deferred body.
+A selected `comptime if` or `comptime match` arm also ends its locals and
+runs its deferred work when control leaves the arm.
 
 The check is per function. Every function of a program is analyzed on
 every build, and the result is recorded as its *stamp* (6.9.2). Turning the
@@ -4393,8 +4407,9 @@ func main() {
 ### 7.4 Parallel `for`
 
 `for x in xs parallel { ... }` runs the iterations of the loop on several
-threads and waits for all of them. The body must not write bindings of the
-enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
+threads and waits for all of them. A bare `return` finishes one iteration.
+Returning a value from an iteration is an error (`E0215`). The body must
+not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
 capture a `nocopy` value (`E0286`): share it as `rc` and guard it with a
@@ -4550,6 +4565,10 @@ func main() {
 ```output
 row_id;name;
 ```
+
+Field metadata can be passed to an object or enum constructor, including
+inside `heap` and `rc` allocations. If a reflected field holds a task
+handle, `await value.(f)` waits for that field's task.
 
 `value.(f)` becomes a direct access to that field. It may appear on either
 side of assignment when the field and value are writable. A default method

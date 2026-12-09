@@ -1,0 +1,7 @@
+nocopy object Token { val n: Int }
+
+func main() {
+    val original = Token(19)
+    val second = rc original
+    println("{original.n} {second.n}")
+}

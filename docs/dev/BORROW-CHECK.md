@@ -144,7 +144,7 @@ more specific one does, and the other stays silent:
 | a view kept in a field, a global or an `rc` object | `E0369`, on every build | `E0378` (`report_long` returns for a view and for an object with a view field) | `longlived_stored_view`, and every `E0369` fixture in `borrow_corpus.sh` |
 | a pointer to a local sent on a channel, also when the channel is a global or outlives the local | `E0379` (B7) | `E0378`, `E0376` | `longlived_channel_send`, `thread_send_pointer`, `longlived_global_channel_send`, `longlived_channel_outlives_local` |
 | a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
-| a list given a second owner, a `nocopy` value captured | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh` |
+| a list given a second owner, a `nocopy` value captured or copied into an `rc` allocation | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh`, `rc_nocopy_binding.iron`, `rc_nocopy_get.iron` |
 
 The always-on view check also uses the forward flow engine. It reports
 `E0370` at a source change when a subsequent read can still reach the
@@ -413,6 +413,11 @@ against `main` is 39 added lines, every one a `//iron:` hint or a comment,
 so no library function was rewritten and no benchmark can move.
 
 ## Not followed
+
+The rules see a separate block for each expanded `comptime for` field.
+Forward flow leaves that block and runs its defers before entering the next
+one. Each selected compile-time conditional arm is a block as well. These
+scope exits also apply during cleanup.
 
 The gaps, by rule; each is covered by a run-time check.
 
