@@ -681,7 +681,8 @@ def _borrow_job(a):
         return seed, {'status': 'nogen', 'detail': str(e)}
     build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \
         if rtlib else None
-    res = pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build)
+    import pf_borrow_areas
+    res = pf_borrow_areas.classify(g, ironc, d, name, build=build)
     res.pop('stamps', None)
     res['tags'] = [g.family] + g.tags
     if res['status'] == 'disagree' and pf_borrow.known_gap(g.tags):

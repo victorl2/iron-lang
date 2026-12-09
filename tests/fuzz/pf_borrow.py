@@ -677,6 +677,12 @@ class BorrowGen:
         return b
 
     def program(self):
+        # the areas of pf_borrow_areas.py, or one of the families above
+        import pf_borrow_areas
+        area = pf_borrow_areas.choose(self)
+        if area is not None:
+            self.body = area(self)
+            return
         fam = self.rng.choices(('life', 'iter', 'consume', 'pinned'), (5, 3, 2, 1))[0]
         self.body = getattr(self, fam)()
 
@@ -830,7 +836,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
 
 
 # statuses that fail the run; the others are counted
-FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout')
+FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout', 'missed')
 
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as
