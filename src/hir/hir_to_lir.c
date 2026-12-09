@@ -425,13 +425,8 @@ typedef struct {
      * var_param_ids: HIR VarId of every honored `var` param — IDENT lowering
      * routes these through their alloca LOAD (post-store reads then observe
      * mutations) instead of the direct param_map short-circuit.
-     * wb_*: parallel stb_ds arrays describing each honored var param so
-     * emit_var_param_writebacks() can LOAD the current value from the alloca
-     * and STORE it through the by-ref param slot before every RETURN. */
+     */
     ParamEntry      *var_param_ids;   /* HIR VarId -> LIR param ValueId (var params only) */
-    IronLIR_ValueId *wb_param_vids;   /* stb_ds: synthetic param ValueIds */
-    IronLIR_ValueId *wb_alloca_ids;   /* stb_ds: matching alloca ValueIds */
-    Iron_Type      **wb_types;        /* stb_ds: param surface types */
 
     /* Defer tracking (per-function) */
     IronHIR_Block ***defer_stacks;   /* stb_ds array of stb_ds arrays */
@@ -2919,12 +2914,9 @@ static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, 
 
 /* A var argument supplies storage. Identifiers use the binding's slot,
  * while the C emitter addresses a field or index through its place chain. */
-static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Func *callee,
-                                          IronHIR_Expr *arg, int index, int arg_count,
-                                          bool **by_addr) {
-    if (!callee || !callee->param_is_var || index >= callee->param_count ||
-        !callee->param_is_var[index] || !arg)
-        return IRON_LIR_VALUE_INVALID;
+static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
+                                          int index, int count, bool **by_addr, int **scopes) {
+    if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
 
     IronLIR_ValueId place;
     if (arg->kind == IRON_HIR_EXPR_IDENT) {
@@ -2932,14 +2924,28 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Func *cal
             place = global_ident_slot(ctx, arg);
         else
             place = hmget(ctx->var_alloca_map, arg->ident.var_id);
-    } else if (arg->kind == IRON_HIR_EXPR_FIELD_ACCESS || arg->kind == IRON_HIR_EXPR_INDEX) {
+        IronLIR_Instr *slot = place && place < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                            ? ctx->current_func->value_table[place] : NULL;
+        if (slot && slot->kind == IRON_LIR_ALLOCA && slot->alloca.alloc_type &&
+            slot->alloca.alloc_type->kind == IRON_TYPE_PTR && arg->type &&
+            arg->type->kind != IRON_TYPE_PTR)
+            place = iron_lir_load(ctx->current_func, ctx->current_block, place,
+                                  arg->type, arg->span)->id;
+    } else if (arg->kind == IRON_HIR_EXPR_FIELD_ACCESS || arg->kind == IRON_HIR_EXPR_INDEX ||
+               arg->kind == IRON_HIR_EXPR_CAST) {
         place = lower_expr(ctx, arg);
     } else {
         return IRON_LIR_VALUE_INVALID;
     }
 
     if (place != IRON_LIR_VALUE_INVALID) {
-        mark_address_argument(ctx, by_addr, arg_count, index);
+        mark_address_argument(ctx, by_addr, count, index);
+        if (!*scopes) {
+            *scopes = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(int), _Alignof(int));
+            if (!*scopes) iron_oom_abort("var parameter scopes");
+            for (int i = 0; i < count; i++) (*scopes)[i] = -1;
+        }
+        (*scopes)[index] = 0;
     }
     return place;
 }
@@ -3214,13 +3220,16 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             }
         }
         bool *by_addr_flags = NULL;
+        int *var_scopes = NULL;
 
         /* Lower callee expression to get callee info */
         IronLIR_ValueId *args = NULL;
         TempOwned *temps = NULL;
         for (int i = 0; i < expr->call.arg_count; i++) {
-            IronLIR_ValueId av = lower_var_argument(ctx, callee_hf, expr->call.args[i],
-                                                    i, expr->call.arg_count, &by_addr_flags);
+            bool is_var = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
+                          callee_hf->param_is_var[i];
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i], i,
+                                                    expr->call.arg_count, &by_addr_flags, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 arrput(args, av);
                 continue;
@@ -3303,6 +3312,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                                               type, span);
         /* PARM-02: record which args pass their binding's address. */
         call->call.args_by_addr = by_addr_flags;
+        call->call.var_scopes = var_scopes;
         arrfree(args);
         release_owned_temps(ctx, &temps, span);
         return call->id;
@@ -3967,9 +3977,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 if (expr->method_call.method &&
                     strcmp(expr->method_call.method, "set_unchecked") == 0 &&
                     expr->method_call.arg_count == 2) {
-                    /* PARM-02 mirror of the STMT_ASSIGN SET_INDEX rule: element
-                     * writes through a `var` array param operate on the copy-in
-                     * alloca in place, not on a LOADed SSA copy. */
+                    /* Index the referenced array in its caller’s slot. */
                     IronLIR_ValueId u_arr = IRON_LIR_VALUE_INVALID;
                     IronHIR_Expr *u_obj = expr->method_call.object;
                     if (u_obj && u_obj->kind == IRON_HIR_EXPR_IDENT &&
@@ -4014,7 +4022,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                     expr->method_call.arg_count == 2) {
                     /* PARM-02 mirror of the STMT_ASSIGN SET_INDEX rule (same
                      * as set_unchecked above): element writes through a `var`
-                     * array param operate on the copy-in alloca in place, not
+                     * array param operate on the caller’s storage in place, not
                      * on a LOADed SSA copy. */
                     IronLIR_ValueId b_arr = IRON_LIR_VALUE_INVALID;
                     IronHIR_Expr *b_obj = expr->method_call.object;
@@ -4343,8 +4351,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
              * binding in place. Lowering the ident instead yields a LOAD
              * that materializes as a struct COPY (`_vN = slot;` then
              * `&_vN`), so every field write landed in a dead temporary:
-             * the var-param write-back carried the stale entry value and
-             * the lambda mutated `*_e->x` copied into a local. Same
+             * the caller never saw that write. Same
              * approach as the Box receiver-form path above. Pointer-shaped
              * slots (rc / heap / arena, alloca type wrapped as IRON_TYPE_RC)
              * keep the LOAD: the loaded value already IS the pointer and
@@ -4416,6 +4423,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * call. (List push / insert take ownership on the collection path
          * above.) */
         bool *m_by_addr = NULL;
+        int *var_scopes = NULL;
         int first_arg = ufcs_static ? 1 : 0;
         int total_args = (int)arrlen(args) + expr->method_call.arg_count - first_arg;
         if (arrlen(args) && lent_parameter(callee_tf, 0))
@@ -4423,8 +4431,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         for (int i = first_arg; i < expr->method_call.arg_count; i++) {
             IronHIR_Expr *ae = expr->method_call.args[i];
             int pi = (int)arrlen(args);
-            IronLIR_ValueId av = lower_var_argument(ctx, callee_tf, ae, pi, total_args,
-                                                    &m_by_addr);
+            bool is_var = callee_tf && callee_tf->param_is_var && pi < callee_tf->param_count &&
+                          callee_tf->param_is_var[pi];
+            if (!callee_tf && iface_sig && pi > 0 && pi <= iface_sig->param_count)
+                is_var = ((Iron_Param *)iface_sig->params[pi - 1])->is_var;
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, pi, total_args, &m_by_addr, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 arrput(args, av);
                 continue;
@@ -4481,6 +4492,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             call->call.self_by_addr = true;
         }
         call->call.args_by_addr = m_by_addr;
+        call->call.var_scopes = var_scopes;
         arrfree(args);
         release_owned_temps(ctx, &temps, span);
         return call->id;
@@ -5089,26 +5101,6 @@ static void tag_arena_ctor_binding(HIR_to_LIR_Ctx *ctx,
     def->call.arena_binding_name = bname;
 }
 
-/* PARM-02 mutable-reference params: immediately before a RETURN, write each
- * honored var param's current value back through its by-ref pointer slot.
- * Emits `%cur = load <param alloca>` (SSA rename resolves %cur to the last
- * stored value on this path) followed by `store <param vid>, %cur`. The
- * STORE's ptr operand is the synthetic param ValueId — not an alloca — which
- * the SSA pass ignores (kind check) and emit_c.c renders as `*_vN = ...;`
- * against the `T *_vN` var-param C signature. Runs AFTER defer/drop cleanup
- * on the exit edge so `defer { x = 99 }` mutations are still written back. */
-static void emit_var_param_writebacks(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
-    if (!ctx->wb_param_vids) return;
-    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
-    for (int i = 0; i < (int)arrlen(ctx->wb_param_vids); i++) {
-        IronLIR_Instr *cur = iron_lir_load(ctx->current_func, ctx->current_block,
-                                           ctx->wb_alloca_ids[i],
-                                           ctx->wb_types[i], span);
-        iron_lir_store(ctx->current_func, ctx->current_block,
-                       ctx->wb_param_vids[i], cur->id, span);
-    }
-}
-
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!stmt) return;
     if (!ctx->current_block) return; /* dead code after return */
@@ -5172,7 +5164,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                          * fat pointer. A checked-pointer slot is emitted as
                          * Iron_FatPtr and reads go through `.addr`. */
                         alloca_type = iron_type_make_ptr(ctx->lir_arena, type,
-                                                         true, false);
+                                                         false);
                     }
                 }
             }
@@ -5581,7 +5573,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             /* PARM-02: when the object is a `var` param, mutate the alloca
              * slot IN PLACE (SET_FIELD on the alloca id). Lowering the
              * object via lower_expr yields a LOAD, and var-param loads are
-             * exempt from store→load forwarding (the copy-in ban) — the
+             * exempt from store→load forwarding — the
              * SET_FIELD would mutate a dead struct copy and the write
              * would vanish (composite game_loop_headless regression). */
             IronLIR_ValueId obj = IRON_LIR_VALUE_INVALID;
@@ -6278,7 +6270,6 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * would trip emit_c's hoisting path, which not every instruction
              * emitter supports (OBJECT_LIT/tuple compound literals). */
             ctx->moved_slot = IRON_LIR_VALUE_INVALID;
-            emit_var_param_writebacks(ctx, span);
             if (has_value) {
                 iron_lir_return(ctx->current_func, ctx->current_block,
                                 ret_val, false, ret_type, span);
@@ -6332,7 +6323,6 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
         /* PARM-02: write var params back through their by-ref slots after
          * cleanup (defer bodies may have mutated them) and before RETURN. */
-        emit_var_param_writebacks(ctx, span);
 
         /* Emit the actual RETURN with the pre-cleanup value */
         if (!block_is_terminated(ctx->current_block)) {
@@ -6636,13 +6626,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
 
     /* PARM-02: reset per-function var-param tracking */
     hmfree(ctx->var_param_ids);
-    arrfree(ctx->wb_param_vids);
-    arrfree(ctx->wb_alloca_ids);
-    arrfree(ctx->wb_types);
     ctx->var_param_ids = NULL;
-    ctx->wb_param_vids = NULL;
-    ctx->wb_alloca_ids = NULL;
-    ctx->wb_types      = NULL;
 
     arrfree(ctx->loops);
     ctx->loops = NULL;
@@ -6700,22 +6684,16 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         Iron_Span zero_sp = {0};
 
         IronLIR_Instr *slot = iron_lir_alloca(lir_func, entry, pt, pname, zero_sp);
-        iron_lir_store(lir_func, entry, slot->id, param_val_ids[p], zero_sp);
+
 
         /* Track alloca so IDENT lookups load from it */
         hmput(ctx->var_alloca_map, hir_func->params[p].var_id, slot->id);
 
-        /* PARM-02: honored var params — IDENT reads must route through the
-         * alloca (so post-assignment reads see the mutation) and every
-         * return site writes the final value back through the by-ref
-         * pointer. lir_param_is_var already folds in the lifted-"__"
-         * refusal computed above. */
         if (lir_param_is_var && lir_param_is_var[p]) {
-            hmput(ctx->var_param_ids, hir_func->params[p].var_id,
-                  param_val_ids[p]);
-            arrput(ctx->wb_param_vids, param_val_ids[p]);
-            arrput(ctx->wb_alloca_ids, slot->id);
-            arrput(ctx->wb_types, pt);
+            slot->alloca.reference_param = param_val_ids[p];
+            hmput(ctx->var_param_ids, hir_func->params[p].var_id, param_val_ids[p]);
+        } else {
+            iron_lir_store(lir_func, entry, slot->id, param_val_ids[p], zero_sp);
         }
     }
 
@@ -6746,13 +6724,11 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
             IronLIR_Block *exit_block = new_block(ctx, make_label(ctx, "return_exit"));
             emit_defer_cleanup(ctx, exit_block, zero_span);
             switch_block(ctx, exit_block);
-            emit_var_param_writebacks(ctx, zero_span);
             if (!block_is_terminated(ctx->current_block)) {
                 iron_lir_return(lir_func, ctx->current_block,
                                 IRON_LIR_VALUE_INVALID, true, NULL, end_span);
             }
         } else {
-            emit_var_param_writebacks(ctx, zero_span);
             iron_lir_return(lir_func, ctx->current_block,
                             IRON_LIR_VALUE_INVALID, true, NULL, end_span);
         }
@@ -6885,7 +6861,7 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
                  * branch that stores to it took the other branches' value
                  * as 0, and value range narrowing then truncated its loads
                  * to the range of the stored constants.) */
-                if (in->alloca.global_name) hmput(g_ssa_addr_taken, in->id, true);
+                if (in->alloca.global_name || in->alloca.reference_param) hmput(g_ssa_addr_taken, in->id, true);
                 /* An over-aligned slot is storage, never a register. */
                 if (in->alloca.align) hmput(g_ssa_addr_taken, in->id, true);
                 break;
@@ -7554,9 +7530,6 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     /* The last function's var-param state (earlier ones are reset when the
      * next function starts). */
     hmfree(ctx.var_param_ids);
-    arrfree(ctx.wb_param_vids);
-    arrfree(ctx.wb_alloca_ids);
-    arrfree(ctx.wb_types);
     arrfree(ctx.loops);
     arrfree(ctx.scope_ids);
     hmfree(ctx.var_scope_map);

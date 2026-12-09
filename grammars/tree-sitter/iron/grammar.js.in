@@ -613,7 +613,7 @@ module.exports = grammar({
     ),
 
     unary_expression: $ => prec.right(13, seq(
-      field('op', choice('-', '~', 'not', '&')),
+      field('op', choice('-', '~', 'not')),
       $._expression,
     )),
 
@@ -870,19 +870,9 @@ module.exports = grammar({
       optional(field('nullable', '?')),
     )),
 
-    // Phase 35 GRM-06 (Plan 35-01): pointer_type covers the Iron v4 checked
-    // and unchecked pointer surface (parser.c:600-674):
-    //   *T               — checked pointer
-    //   *var T           — mutable checked pointer
-    //   *unchecked T     — bare 8B C pointer (no gen tracking)
-    //   *var unchecked T — mutable unchecked
-    //   ?*T / ?*var T    — nullable pointer (leading `?` per PTR-13)
-    // Single rule with optional `nullable` / `mutable` / `regime` named
-    // children per 35-CONTEXT.md decision (avoids 4 sibling rules).
     pointer_type: $ => prec.right(seq(
       optional(field('nullable', '?')),
       '*',
-      optional(field('mutable', 'var')),
       optional(field('regime', 'unchecked')),
       $._type,
     )),

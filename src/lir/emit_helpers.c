@@ -2937,13 +2937,10 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_layout_free(&ctx->layout);
     shfree(ctx->reduced_storage_types);
     shfree(ctx->iface_elem_assigned);
+    shfree(ctx->iface_elem_lent);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     arrfree(ctx->soa_borrows);
-    for (ptrdiff_t wi = 0; wi < shlen(ctx->soa_self_writes); wi++)
-        arrfree(ctx->soa_self_writes[wi].value->members);
-    shfree(ctx->soa_self_writes);
-
     /* Fusion chain cleanup */
     if (ctx->fusion_chains) {
         for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {

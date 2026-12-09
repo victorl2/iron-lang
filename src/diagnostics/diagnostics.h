@@ -366,8 +366,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  * literal rvalue, val field). Distinct from E0203/E0234/E0266 which fire
  * on the assign target inside the callee body; this code fires on the
  * argument expression at the call site. Quickfix-target: "make argument
- * source mutable" (Phase 34 LSP-06). Hint deliberately omits `*var`
- * pointer suggestion — pointer-typed parameters are Phase 20 territory.
+ * source mutable" (Phase 34 LSP-06).
  * Slotted at 267 (next free after Plan 18-01's E0266). */
 #define IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT  267   /* PARM-03 */
 
@@ -391,7 +390,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *                     panic infra; Plan 20-02 wires runtime emission). */
 #define IRON_ERR_PTR_NO_ARITH             268   /* PTR-11 */
 #define IRON_ERR_PTR_CAST_SIZE_MISMATCH   269   /* Ptr.cast[T] (Plan 20-02) */
-#define IRON_ERR_PTR_AMP_ON_RVALUE        270   /* `&` on rvalue (Plan 20-02) */
+#define IRON_ERR_PTR_ADDRESS_OF_TEMPORARY     270  /* address requires a stable place */
 #define IRON_ERR_PTR_ESCAPE_STACK_REF     271   /* compile-time escape (Plan 20-02) */
 #define IRON_ERR_PTR_NULL_DEREF           272   /* PTR-13 + runtime panic identifier */
 
@@ -468,7 +467,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *                     Hint cites §4.3 and points to Box.unwrap(). */
 #define IRON_ERR_PTR_REGIME_MISMATCH     289  /* PTR-02/03 cross-regime assign/call/return (Plan 25-01) */
 /* Codes 290-293: DO NOT USE — pre-allocated (see comment above).           */
-#define IRON_ERR_PTR_AMP_NOT_UNCHECKED   294  /* PTR-05/UNCK-04 '&' cannot produce *unchecked T (Plan 25-01) */
+#define IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED    294  /* an implicit address is always checked */
 #define IRON_ERR_PTR_ARITH_CHECKED       295  /* UNCK-06 Ptr.offset/Ptr.diff require *unchecked T (Plan 25-01 reserves; Plan 25-02 emits) */
 
 /* Phase 26 — rc Policy (§4.5 + §12 step 12 — POL-06/07/10/11 + OQ-03)
@@ -502,7 +501,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *         this Phase 24/25 diagnostic (Box[T] is nocopy; rc requires copy).
  *         See docs/dev/RC-LAYOUT.md §3.1.
  */
-#define IRON_ERR_PTR_AMP_ON_RC            296  /* POL-07 (Phase 26-02) — `&` on rc/weak rc value; typecheck.c IRON_NODE_UNARY-AMP arm. Phase 27 GA4: message extended to name both rc and weak rc. */
+#define IRON_ERR_PTR_ADDRESS_OF_HANDLE        296  /* shared and weak handles cannot be addressed */
 #define IRON_ERR_RC_BAD_POSITION          297  /* POL-11 (Phase 26-02) — rc in type-anno / binding / parameter / nullable; parser.c 4 sites */
 #define IRON_ERR_CLOSED_POLICY_KEYWORD    298  /* POL-11 (Phase 26-02) — unknown lifecycle keyword at allocation-expression; parser.c */
 
@@ -521,8 +520,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  *                     against primitives, objects, pointers, etc., emit E0300.
  *
  * Companion reuses (no new code):
- *   E0296 IRON_ERR_PTR_AMP_ON_RC — extended (no new code) to also reject `&`
- *         on weak rc receivers; the canonical message now names both rc and
+ *   E0296 IRON_ERR_PTR_ADDRESS_OF_HANDLE — also rejects taking the address of weak handles; the canonical message now names both rc and
  *         weak rc per CONTEXT.md GA4.
  *   E0217 IRON_ERR_TYPE_MISMATCH — passing `weak rc T` where `rc T` is
  *         expected reuses the existing type-mismatch diagnostic; users are
@@ -838,7 +836,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 /* 800-809: lifecycle-policy errors. Reserved; emit sites land in a
  *          follow-up Phase 34 plan that adds compiler-side emission. */
 
-/* 810-819: regime errors. Existing IRON_ERR_PTR_AMP_ON_RC=296 stays in
+/* 810-819: regime errors. Existing IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 stays in
  *          the 200-range per Phase 26 plan; new regime-specific codes
  *          go here when needed. */
 

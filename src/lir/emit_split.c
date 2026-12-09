@@ -18,6 +18,21 @@
 
 /* ── Module-level prescan for split collections & layout analysis ─────────── */
 
+/* A borrowed interface element needs its complete payload and a stable
+ * logical position, including when assignment changes the implementor. */
+static void note_lent_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId id) {
+    if ((size_t)id >= (size_t)arrlen(fn->value_table)) return;
+    IronLIR_Instr *in = fn->value_table[id];
+    if (!in || in->kind != IRON_LIR_GET_INDEX) return;
+    Iron_Type *t = emit_get_value_type(fn, in->index.array);
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded) return;
+    Iron_Type *elem = t->array.elem;
+    if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
+    const char *name = emit_mangle_name(elem->interface.decl->name, ctx->arena);
+    shput(ctx->iface_elem_lent, name, true);
+    shput(ctx->iface_elem_assigned, name, true);
+}
+
 void emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
@@ -35,6 +50,11 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in2 = blk->instrs[ii];
+                if (in2->kind == IRON_LIR_ADDR_OF)
+                    note_lent_element(ctx, fn, in2->addr_of.target);
+                if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
+                    for (int i = 0; i < in2->call.arg_count; i++)
+                        if (in2->call.args_by_addr[i]) note_lent_element(ctx, fn, in2->call.args[i]);
                 if (in2->kind == IRON_LIR_CALL && in2->call.arg_count >= 2 &&
                     in2->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                     (ptrdiff_t)in2->call.func_ptr < arrlen(fn->value_table) &&
@@ -920,6 +940,26 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             lower_name);
     }
     emit_split_edit_helpers(ctx, sb, iface_mangled, entry, all_unordered);
+    if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
+        iron_strbuf_appendf(sb, "static inline %s %s_project_row(IronIfaceRow *row) { "
+            "Iron_SplitList_%s *list = row->list; int64_t i = iron_bounds_idx(row->index, list->_order_count, IRON_SITE); "
+            "switch (list->_order[i].tag) {\n", iface_mangled, iface_mangled, iface_mangled);
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl = &entry->impls[j];
+            if (!impl->is_alive) continue;
+            iron_strbuf_appendf(sb, "case %d: return (%s){ .tag = IRON_IFACE_REF | %d, "
+                ".data._iron_source = &list->%s_items[list->_order[i].idx] };\n",
+                impl->tag, iface_mangled, impl->tag, lower_impl_name(ctx, impl->type_name));
+        }
+        iron_strbuf_appendf(sb, "default: __builtin_trap(); } }\n"
+            "static inline void %s_assign_row(IronIfaceRow *row, %s value) { "
+            "IRON_RECV_PIN_CHECK(%s_project_row(row).data._iron_source); "
+            "Iron_SplitList_%s_set(row->list, row->index, value); }\n",
+            iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+        iron_strbuf_appendf(sb, "static inline const void *%s_pin_place(%s *p) { "
+            "return p->tag == IRON_IFACE_ROW ? %s_project_row(p->data._iron_source).data._iron_source : p; }\n",
+            iface_mangled, iface_mangled, iface_mangled);
+    }
     /* take(): the list moves out and the source is left empty (#174). */
     iron_strbuf_appendf(sb,
         "static inline Iron_SplitList_%s Iron_SplitList_%s_take(Iron_SplitList_%s *_sl) {\n"

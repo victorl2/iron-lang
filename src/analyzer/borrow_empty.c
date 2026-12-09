@@ -145,7 +145,7 @@ static bool private_uses(Iron_Visitor *v, Iron_Node *n) {
                  (parent->kind == IRON_NODE_INDEX && ((Iron_IndexExpr *)parent)->object == n) ||
                  (parent->kind == IRON_NODE_ASSIGN && ((Iron_AssignStmt *)parent)->target == n));
             if (c->closure_depth) c->slots[i].captured = true;
-            if (!direct || ((Iron_Ident *)n)->is_auto_address_target)
+            if (!direct)
                 hmput(c->exposures, n, 1);
         }
     }

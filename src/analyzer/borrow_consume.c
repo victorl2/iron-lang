@@ -819,7 +819,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
     for (int slot = 0; slot < s->param_count; slot++) {
         if (!s->params[slot].consumes) continue;
         const Iron_Node *x = slot < first ? receiver : args[slot - first];
-        if (x && x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_TOK_AMP)
+        if (x && x->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)x)->op == IRON_OP_IMPLICIT_ADDRESS)
             x = ((const Iron_UnaryExpr *)x)->operand;
         if (!is_handle_place(x)) continue;
         const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
@@ -921,11 +921,14 @@ static bool shared_visit(Iron_Visitor *v, Iron_Node *n) {
         int idx = iron_flow_binding_index(c->table, b);
         if (idx >= 0 && !inside(b.decl, x->closures[arrlen(x->closures) - 1])) set(c->shared, idx);
     } else if (n->kind == IRON_NODE_UNARY &&
-               ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_AMP) {
+               ((Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
         Iron_FlowPlace pl;
         if (((Iron_UnaryExpr *)n)->operand && iron_flow_place_of(((Iron_UnaryExpr *)n)->operand, &pl)) {
             int idx = iron_flow_binding_index(c->table, pl.root);
-            if (idx >= 0) set(c->shared, idx);
+            /* The address of one list element does not expose the binding
+             * that owns the list or let other code replace the list. */
+            if (idx >= 0 && ((Iron_UnaryExpr *)n)->operand->kind == IRON_NODE_IDENT)
+                set(c->shared, idx);
         }
     }
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||

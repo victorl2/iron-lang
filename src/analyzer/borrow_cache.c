@@ -680,7 +680,7 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
     uint64_t h = mix(0x7479, (uint64_t)t->kind);
     switch ((int)t->kind) {
         case IRON_TYPE_PTR:
-            h = mix(h, (t->ptr.is_var ? 1u : 0u) | (t->ptr.is_unchecked ? 2u : 0u));
+            h = mix(h, t->ptr.is_unchecked);
             h = mix(h, type_sig(k, t->ptr.pointee, depth + 1));
             break;
         case IRON_TYPE_NULLABLE: h = mix(h, type_sig(k, t->nullable.inner, depth + 1)); break;

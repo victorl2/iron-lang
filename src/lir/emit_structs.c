@@ -634,20 +634,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  return self.soa ? &Iron_List_%s_col%d(&self)[i] : &self.items[i].%s;\n}\n",
         m, ms[f].name, m, ms[f].name, m, m, f, ms[f].name);
 
-    /* Stores one member of *v into element i: what a lent element writes
-     * back when the borrower can only have changed that member. */
-    EACH {
-        iron_strbuf_appendf(sb,
-            "static inline void Iron_List_%s_put_%s(Iron_List_%s *self, int64_t i, const %s *v) {\n",
-            m, ms[f].name, m, m);
-        if (ms[f].is_array)
-            iron_strbuf_appendf(sb,
-                "  __builtin_memcpy(Iron_List_%s_field_%s(*self, i), &v->%s, sizeof v->%s);\n}\n",
-                m, ms[f].name, ms[f].name, ms[f].name);
-        else
-            iron_strbuf_appendf(sb, "  *Iron_List_%s_field_%s(*self, i) = v->%s;\n}\n",
-                                m, ms[f].name, ms[f].name);
-    }
+    /* Project a place lent as a whole row back into the physical columns. */
+    SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
+        "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) @_write((@ *)r.list, r.index, value); else *p = value; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_ref_%s(%s *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? Iron_List_%s_field_%s(*(const Iron_List_%s *)r.list, r.index) : &p->%s; }\n",
+        m, ms[f].name, m, ms[f].name, m, m, ms[f].name, m, ms[f].name);
 
     /* Moves count elements from index src to index dst inside the list's
      * storage (the ranges may overlap): one memmove per column. */
@@ -2117,6 +2112,7 @@ void emit_type_decls(EmitCtx *ctx) {
             /* Union of concrete types */
             iron_strbuf_appendf(sb, "typedef union {\n");
             iron_strbuf_appendf(sb, "    char _dummy;\n");
+            iron_strbuf_appendf(sb, "    void *_iron_source;\n");
             for (int j = 0; j < entry->impl_count; j++) {
                 Iron_IfaceImpl *impl = &entry->impls[j];
                 if (!impl->is_alive) continue;
@@ -2192,6 +2188,57 @@ void emit_type_decls(EmitCtx *ctx) {
                 }
 
             }
+
+            bool lent_rows = shgeti(ctx->iface_elem_lent, iface_mangled) >= 0;
+            if (lent_rows) {
+                iron_strbuf_appendf(sb, "static inline %s %s_project_row(IronIfaceRow *row);\n"
+                    "static inline void %s_assign_row(IronIfaceRow *row, %s value);\n",
+                    iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+            }
+            /* A var-interface argument can refer directly to a concrete
+             * object. Only the call's temporary descriptor has the ref tag.
+             * Reading the interface as a value produces an ordinary union. */
+            for (int j = 0; j < entry->impl_count; j++) {
+                Iron_IfaceImpl *im = &entry->impls[j];
+                if (!im->is_alive) continue;
+                const char *type = emit_mangle_name(im->type_name, ctx->arena);
+                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+                char key[512];
+                snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
+                bool boxed = shgeti(ctx->indirect_variants, key) >= 0;
+                iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {"
+                    " return p->tag & IRON_IFACE_REF ? (%s *)p->data._iron_source : %sp->data.%s; }\n",
+                    type, iface_mangled, member, iface_mangled, type, boxed ? "" : "&", member);
+            }
+            iron_strbuf_appendf(sb, "static inline %s %s_read_ref(%s *p) { ",
+                                iface_mangled, iface_mangled, iface_mangled);
+            if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
+                "resolved = %s_project_row(p->data._iron_source); p = &resolved; } ", iface_mangled, iface_mangled);
+            iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
+            for (int j = 0; j < entry->impl_count; j++) {
+                Iron_IfaceImpl *im = &entry->impls[j];
+                if (!im->is_alive) continue;
+                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
+                                    iface_mangled, member, iface_mangled, member, iface_mangled, member);
+            }
+            iron_strbuf_appendf(sb, "default: return *p; } }\n");
+            iron_strbuf_appendf(sb, "static inline void %s_store_ref(%s *p, %s value) { IRON_RECV_PIN_CHECK(p); ",
+                                iface_mangled, iface_mangled, iface_mangled);
+            if (lent_rows) iron_strbuf_appendf(sb, "if (p->tag == IRON_IFACE_ROW) { "
+                "%s_assign_row(p->data._iron_source, value); return; } ", iface_mangled);
+            iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
+            for (int j = 0; j < entry->impl_count; j++) {
+                Iron_IfaceImpl *im = &entry->impls[j];
+                if (!im->is_alive) continue;
+                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: "
+                    "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); "
+                    "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
+                    iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name,
+                    iface_mangled, member, iface_mangled, member);
+            }
+            iron_strbuf_appendf(sb, "default: *p = value; } }\n");
 
             /* Phase 52-03: Split collection emission (delegated to emit_split) */
             emit_split_collection_for_iface(ctx, iface_mangled, entry);

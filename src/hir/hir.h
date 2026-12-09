@@ -107,23 +107,7 @@ typedef enum {
     IRON_HIR_EXPR_PATTERN,        /* match arm pattern (ADT)        */
     IRON_HIR_EXPR_IS,             /* type test / pattern match check */
 
-    /* Phase 20 PTR-04/06/08/09 (Plan 20-02b): pointer ops.
-     *
-     * IRON_HIR_EXPR_ADDR_OF — produced by lowering of `&lvalue` AND by
-     * synthesis at call-sites where Iron_*.is_auto_address_target=true
-     * (set by Plan 20-02a typecheck.c). Lowers to IRON_LIR_ADDR_OF which
-     * emits an Iron_FatPtr compound literal.
-     *
-     * IRON_HIR_EXPR_DEREF — produced by lowering of FIELD_ACCESS /
-     * METHOD_CALL with is_auto_deref=true on a *T receiver, and by the
-     * OQ-A write-half lowering of assignment-LHS field-access on *var T.
-     * Lowers to IRON_LIR_PTR_LOAD or IRON_LIR_PTR_STORE which calls
-     * iron_check_pointer_gen (HEAP source) or iron_check_stack_pointer_gen
-     * (STACK source) before the load/store.
-     *
-     * Pitfall 9: hir_verify.c uses default-break, so adding new kinds at
-     * the end of the enum is safe; explicit case handlers cover NULL-
-     * subexpression checks where applicable. */
+    /* Contextual address of a place or dereference of a pointer receiver. */
     IRON_HIR_EXPR_ADDR_OF,
     IRON_HIR_EXPR_DEREF
 } IronHIR_ExprKind;
@@ -557,10 +541,7 @@ struct IronHIR_Expr {
             int            binding_count;
         } pattern;
 
-        /* IRON_HIR_EXPR_ADDR_OF — Phase 20 PTR-04/08/09.
-         * Lowers from `&lvalue` and from auto-address materialization at
-         * call sites (Pitfall 4: AST stays unchanged; HIR materializes from
-         * is_auto_address_target flags set by Plan 20-02a typecheck.c). */
+        /* Contextual address of a place or dereference of a pointer receiver. */
         struct {
             IronHIR_Expr     *target;       /* lvalue chain expression */
             IronHIR_GenSource gen_source;   /* derived during lowering */
@@ -569,7 +550,7 @@ struct IronHIR_Expr {
         /* IRON_HIR_EXPR_DEREF — Phase 20 PTR-06 read half.
          * Synthesized at FIELD_ACCESS / METHOD_CALL receivers when
          * is_auto_deref=true. The OQ-A write half lowers assignment-LHS
-         * field-access on *var T through the same DEREF kind followed by a
+         * field-access on *unchecked T through the same DEREF kind followed by a
          * HIR field-store; the LIR side picks PTR_LOAD vs PTR_STORE based
          * on whether the deref appears on the read or write side of the
          * enclosing expression. */

@@ -1014,11 +1014,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
 
     Iron_Token *start = iron_current(p);
 
-    /* Phase 20 PTR-13: leading `?` for `?*T` / `?*var T`. The leading-`?`
-     * surface form is reserved for nullable pointer types only (locked by
-     * 20-CONTEXT.md OQ-A). Recurse, then assert the inner is a pointer
-     * annotation; if not, surface IRON_ERR_UNEXPECTED_TOKEN with a
-     * nullable-pointer hint. */
+    /* A leading question mark makes a pointer nullable. */
     if (iron_check(p, IRON_TOK_QUESTION)) {
         Iron_Span q_span = iron_token_span(p, iron_current(p));
         iron_advance(p);  /* consume `?` */
@@ -1060,21 +1056,9 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         return inner ? inner : iron_make_error(p);
     }
 
-    /* Phase 20 PTR-13/14 + Phase 25 PTR-02 (Plan 25-01): pointer type
-     * `*T`, `*var T`, `*unchecked T`, or `*var unchecked T`.
-     * The optional `var` modifier marks the pointer as mutable (locked by
-     * 20-CONTEXT.md). The optional `unchecked` modifier marks the pointer as
-     * belonging to the unchecked regime (bare 8B C pointer, no gen tracking).
-     * IRON_TOK_UNCHECKED is reserved since Phase 16 (lexer.c:66).
-     * is_var_ptr + is_unchecked are orthogonal: `*var unchecked T` is valid.
-     * RESEARCH Pattern 1 verbatim. */
     if (iron_check(p, IRON_TOK_STAR)) {
         Iron_Span star_span = iron_token_span(p, iron_current(p));
         iron_advance(p);  /* consume `*` */
-        bool is_var_ptr = iron_match(p, IRON_TOK_VAR);
-        /* Phase 25 PTR-02: `*unchecked T` or `*var unchecked T` — unchecked
-         * regime. IRON_TOK_UNCHECKED reserved Phase 16, lexer.c:66.
-         * is_var_ptr + is_unchecked are orthogonal: `*var unchecked T` valid. */
         bool is_unchecked = iron_match(p, IRON_TOK_UNCHECKED);
         Iron_Node *pointee = iron_parse_type_annotation(p);
         Iron_TypeAnnotation *ann = ARENA_ALLOC(p->arena, Iron_TypeAnnotation);
@@ -1083,7 +1067,6 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->kind            = IRON_NODE_TYPE_ANNOTATION;
         ann->name            = "*";
         ann->is_pointer      = true;
-        ann->is_var_pointer  = is_var_ptr;
         ann->is_unchecked    = is_unchecked; /* Phase 25 PTR-02 (Plan 25-01) */
         ann->pointer_pointee = pointee;
         ann->span = iron_span_merge(star_span,
@@ -2109,23 +2092,6 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
             n->kind            = IRON_NODE_UNARY;
             n->span            = iron_span_merge(iron_token_span(p, t), operand->span);
             n->op              = (Iron_OpKind)IRON_TOK_TILDE;
-            n->operand         = operand;
-            return (Iron_Node *)n;
-        }
-        /* Phase 20 PTR-04 (parser surface): unary address-of `&expr`.
-         * Mirrors IRON_TOK_MINUS / NOT / TILDE verbatim. The binary `&`
-         * (PREC_BIT_AND) handler is unaffected because iron_parse_primary
-         * runs BEFORE the binary-handler precedence climb. */
-        case IRON_TOK_AMP: {
-            iron_advance(p);
-            Iron_Node *operand = iron_parse_expr_prec(p, PREC_UNARY);
-            Iron_UnaryExpr *n  = ARENA_ALLOC(p->arena, Iron_UnaryExpr);
-            if (!n) { /* HARD-09 REPLACE (iron_parse_primary UnaryExpr amp) */ p->in_error_recovery = true; return iron_make_error(p); }
-            n->kind            = IRON_NODE_UNARY;
-            n->span            = iron_span_merge(iron_token_span(p, t),
-                                                  operand ? operand->span :
-                                                  iron_token_span(p, t));
-            n->op              = (Iron_OpKind)IRON_TOK_AMP;
             n->operand         = operand;
             return (Iron_Node *)n;
         }

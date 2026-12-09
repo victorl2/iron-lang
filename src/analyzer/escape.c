@@ -150,7 +150,7 @@ static const char *escaping_ident_name(Iron_Node *node) {
     if (!node) return NULL;
     if (node->kind == IRON_NODE_IDENT) return ((Iron_Ident *)node)->name;
     if (node->kind == IRON_NODE_UNARY &&
-        ((Iron_UnaryExpr *)node)->op == (Iron_OpKind)IRON_TOK_AMP)
+        ((Iron_UnaryExpr *)node)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         return expr_ident_name(((Iron_UnaryExpr *)node)->operand);
     return NULL;
 }

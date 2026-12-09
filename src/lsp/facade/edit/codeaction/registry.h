@@ -219,12 +219,6 @@ void ilsp_quickfix_forgotten_free(const Iron_Diagnostic *, struct IronLsp_Docume
  * binding span with `val`. is_preferred = true (mechanical fix). */
 void ilsp_quickfix_unused_var_alloc(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 
-/* Phase 34 Plan 34-04 (LSP-09): code 296 / IRON_ERR_PTR_AMP_ON_RC.
- * Single-action quickfix — rewrite `&<expr>` to `<expr>.downgrade()`
- * (the canonical weak-rc obtain operation per docs/dev/RC-LAYOUT.md §7).
- * is_preferred = true (mechanical fix). */
-void ilsp_quickfix_amp_on_rc(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
-
 /* Borrow checker, B5: code 374 / IRON_ERR_BORROW_RAW_MEMORY.
  * Single-action quickfix: insert `//iron:noborrow` above the enclosing
  * function or method. Not preferred: vouching for a function is a

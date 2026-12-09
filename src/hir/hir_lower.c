@@ -560,7 +560,7 @@ static IronHIR_GenSource addr_gen_source(Iron_Node *operand);
  * `&operand` it is, or the one its binding was initialized with. */
 static IronHIR_GenSource ptr_gen_source(Iron_Node *e) {
     if (!e) return IRON_HIR_GEN_STACK;
-    if (e->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)e)->op == IRON_TOK_AMP)
+    if (e->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)e)->op == IRON_OP_IMPLICIT_ADDRESS)
         return addr_gen_source(((Iron_UnaryExpr *)e)->operand);
     if (e->kind == IRON_NODE_IDENT) {
         Iron_Ident *id = (Iron_Ident *)e;
@@ -569,7 +569,7 @@ static IronHIR_GenSource ptr_gen_source(Iron_Node *e) {
         if (decl && decl->kind == IRON_NODE_VAL_DECL) init = ((Iron_ValDecl *)decl)->init;
         else if (decl && decl->kind == IRON_NODE_VAR_DECL) init = ((Iron_VarDecl *)decl)->init;
         if (init && init->kind == IRON_NODE_UNARY &&
-            (int)((Iron_UnaryExpr *)init)->op == IRON_TOK_AMP)
+            (int)((Iron_UnaryExpr *)init)->op == IRON_OP_IMPLICIT_ADDRESS)
             return addr_gen_source(((Iron_UnaryExpr *)init)->operand);
     }
     return IRON_HIR_GEN_STACK;
@@ -607,32 +607,6 @@ static IronHIR_GenSource addr_gen_source(Iron_Node *operand) {
         }
     }
     return IRON_HIR_GEN_STACK;
-}
-
-/* True when the checker marked this call argument for auto-address: a T
- * binding, field or element passed to a `*T` / `*var T` parameter. */
-static bool is_auto_address_arg(Iron_Node *arg) {
-    if (!arg) return false;
-    switch ((int)arg->kind) {
-        case IRON_NODE_IDENT:        return ((Iron_Ident *)arg)->is_auto_address_target;
-        case IRON_NODE_FIELD_ACCESS: return ((Iron_FieldAccess *)arg)->is_auto_address_target;
-        case IRON_NODE_INDEX:        return ((Iron_IndexExpr *)arg)->is_auto_address_target;
-        /* -Wswitch-enum opt-out: only lvalue shapes can be auto-addressed. */
-        default:                     return false;
-    }
-}
-
-/* Lower a call argument, inserting the implicit `&` for auto-address
- * arguments. Without it the struct was passed by value to an Iron_FatPtr
- * parameter and the build failed in the C compiler. */
-static IronHIR_Expr *lower_call_arg_hir(IronHIR_LowerCtx *ctx, Iron_Node *arg) {
-    IronHIR_Expr *v = lower_expr_hir(ctx, arg);
-    if (!is_auto_address_arg(arg)) return v;
-    Iron_Type *at = expr_type(arg);
-    Iron_Type *pt = at ? iron_type_make_ptr(ctx->module->arena, at, false, false)
-                       : NULL;
-    return iron_hir_expr_addr_of(ctx->module, v, addr_gen_source(arg), pt,
-                                 arg->span);
 }
 
 /* `assert(cond)` calling the builtin (not a user function named assert). */
@@ -2066,7 +2040,7 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
     IronHIR_Module *mod = ctx->module;
     IronHIR_Expr **cargs = NULL;
     for (int i = 0; i < arg_count; i++) {
-        IronHIR_Expr *a = lower_call_arg_hir(ctx, ast_args[i]);
+        IronHIR_Expr *a = lower_expr_hir(ctx, ast_args[i]);
         arrput(cargs, a);
     }
     IronHIR_Expr *tref = iron_hir_expr_func_ref(mod, tname, ty, span);
@@ -2239,16 +2213,6 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Identifier ──────────────────────────────────────────────────────── */
     case IRON_NODE_IDENT: {
         Iron_Ident *id = (Iron_Ident *)node;
-
-        /* Phase 20 PTR-07 (Plan 20-02b): is_auto_address_target flag (set by
-         * Plan 20-02a typecheck.c when this ident is a call-arg matched
-         * against a *T / *var T parameter) marks the call-site auto-address
-         * insertion point. The HIR lowering for IRON_NODE_CALL is responsible
-         * for wrapping the materialized arg in IRON_HIR_EXPR_ADDR_OF when
-         * the AST flag is set; this IDENT path only reads the flag for
-         * documentation (Pitfall 4 honoured: AST stays unchanged; auto-
-         * address is HIR-only synthesis). */
-        (void)id->is_auto_address_target;
 
         /* 1. Look in lexical scope stack (locals and params) */
         IronHIR_VarId var_id = lookup_var(ctx, id->name);
@@ -2442,19 +2406,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                                              span);
         }
 
-        /* Phase 20 PTR-04 (Plan 20-02b): &lvalue lowers to IRON_HIR_EXPR_ADDR_OF
-         * carrying a gen_source tag. As of Phase 20, all local bindings
-         * (val/var) are stack-allocated — Phase 21's heap T(...) syntax is
-         * the next step that introduces heap-source &-targets; until then,
-         * gen_source is unconditionally STACK. The OQ-C field-pointer
-         * "outermost-allocation gen" walk is therefore degenerate this
-         * phase; it becomes load-bearing once Phase 21 lands.
-         *
-         * The analyzer side (Plan 20-02a IRON_NODE_UNARY-AMP path) has
-         * already populated un->resolved_type with IRON_TYPE_PTR
-         * (with .ptr.is_var derived from the source binding's mutability),
-         * so HIR carries the typed result-of-& through unchanged. */
-        if ((int)un->op == IRON_TOK_AMP) {
+        if ((int)un->op == IRON_OP_IMPLICIT_ADDRESS) {
             IronHIR_Expr *target = lower_expr_hir(ctx, un->operand);
             return iron_hir_expr_addr_of(mod, target,
                                          addr_gen_source(un->operand),
@@ -2552,7 +2504,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* Build arg list */
         IronHIR_Expr **args = NULL;
         for (int i = 0; i < ce->arg_count; i++) {
-            IronHIR_Expr *a = lower_call_arg_hir(ctx, ce->args[i]);
+            IronHIR_Expr *a = lower_expr_hir(ctx, ce->args[i]);
             arrput(args, a);
         }
         if (is_builtin_assert_without_msg(ce)) {
@@ -2644,7 +2596,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         IronHIR_Expr **args = NULL;
         for (int i = 0; i < mc->arg_count; i++) {
-            IronHIR_Expr *a = lower_call_arg_hir(ctx, mc->args[i]);
+            IronHIR_Expr *a = lower_expr_hir(ctx, mc->args[i]);
             arrput(args, a);
         }
         int arg_count = (int)arrlen(args);
@@ -2728,7 +2680,6 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * (Plan 20-03 closure work) — this read of fa->is_auto_deref
          * documents the flag is consumed at HIR. */
         (void)fa->is_auto_deref;  /* read flag — explicit handling tracked in 20-03 */
-        (void)fa->is_auto_address_target;  /* documented at CALL-arg lowering */
         /* A field path narrowed by a null check or type test (#200) reads
          * the field at its declared type and casts, as a narrowed
          * identifier does: T? to T unwraps, an interface to an implementor

@@ -231,7 +231,7 @@ static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
          * name of their own: `shared T`, `weak T`, `*T`, `[shared T]`. */
         if (ta->is_pointer && ta->pointer_pointee) {
             if (ta->is_nullable) sb_append(&tmp, "?");
-            sb_append(&tmp, ta->is_var_pointer ? "*var " : "*");
+            sb_append(&tmp, "*");
             if (ta->is_unchecked) sb_append(&tmp, "unchecked ");
             sb_append(&tmp, render_type_ann(ta->pointer_pointee, arena));
             return tmp.buf ? tmp.buf : "Unknown";

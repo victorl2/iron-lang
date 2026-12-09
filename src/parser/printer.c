@@ -309,13 +309,10 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
             iron_strbuf_appendf(ctx->sb, "%s.type", t->reflected_field);
             return;
         }
-        /* Phase 20 PTR-13/14: pointer types `*T` / `*var T` / `?*T` /
-         * `?*var T`. Leading-`?` precedes the `*`, `var` modifier follows
-         * the `*` with a trailing space (locked by 20-CONTEXT.md OQ-A). */
+        /* A leading question mark makes a pointer nullable. */
         if (t->is_pointer) {
             if (t->is_nullable) iron_strbuf_appendf(ctx->sb, "?");
-            iron_strbuf_appendf(ctx->sb, "*");
-            if (t->is_var_pointer) iron_strbuf_appendf(ctx->sb, "var ");
+            iron_strbuf_appendf(ctx->sb, t->is_unchecked ? "*unchecked " : "*");
             print_type_ann(ctx, t->pointer_pointee);
             return;
         }
@@ -1084,6 +1081,10 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *n = (Iron_UnaryExpr *)node;
+            if (n->op == IRON_OP_IMPLICIT_ADDRESS) {
+                print_node(ctx, n->operand);
+                break;
+            }
             if ((Iron_TokenKind)n->op == IRON_TOK_NOT) {
                 iron_strbuf_appendf(ctx->sb, "not ");
             } else {

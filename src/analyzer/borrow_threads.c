@@ -61,7 +61,7 @@
 
 typedef enum {
     PART_NONE = 0,
-    PART_POINTER,   /* *T, *var T */
+    PART_POINTER,   /* *T */
     PART_VIEW,      /* View[T], ViewMut[T], Bytes */
     PART_RC,        /* rc T */
     PART_WEAK       /* weak rc T */
@@ -243,7 +243,7 @@ static bool part_of(Ctx *c, const Iron_Type *t, Part *out, int depth) {
         case IRON_TYPE_PTR:
             /* An unchecked pointer is the raw memory rule's (E0374). */
             if (t->ptr.is_unchecked) return false;
-            if (c->allow_ro_ptr && !t->ptr.is_var) return false;
+            if (c->allow_ro_ptr && !t->ptr.is_unchecked) return false;
             return part_leaf(out, PART_POINTER, t);
         case IRON_TYPE_VIEW:     return part_leaf(out, PART_VIEW, t);
         case IRON_TYPE_RC:
@@ -389,8 +389,8 @@ static const Iron_Node *written_place(const Iron_Node *node) {
     return NULL;
 }
 
-/* An assignment or receiver mutation, and every place to which a var
- * parameter is written back. Use the same enumeration for the rule, the
+/* An assignment or receiver mutation, and every place a var
+ * parameter can mutate. Use the same enumeration for the rule, the
  * program-wide writer index, and its cache key. */
 typedef struct {
     const Iron_Node *decl;

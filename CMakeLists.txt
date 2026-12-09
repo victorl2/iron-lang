@@ -939,7 +939,6 @@ if(IRON_BUILD_LSP)
         src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
         src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
         src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        src/lsp/facade/edit/codeaction/quickfix_amp_rc.c
         src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
         # Phase 34 Plan 34-04 (LSP-10): two-action quickfix for code 820
         # (IRON_ERR_READONLY_MEMORY). Both variants is_preferred = false
@@ -2798,13 +2797,10 @@ if(NOT WIN32)
     set_tests_properties(v4_fail_4.9-weak-rc-policy_downgrade_not_rc_primitive PROPERTIES
         LABELS "integration;phase27-invariant" TIMEOUT 180)
 
-    # E0296 extension: message updated to name both rc and weak rc per
-    # Phase 27 CONTEXT.md GA4 — no new diagnostic code. The substring
-    # `shared/weak` is what proves the extension landed (the bare phrase
-    # `address of rc` matched the Phase 26 message too).
+    # Both shared and weak handles reject an implicit address.
     add_test(
         NAME v4_fail_4.9-weak-rc-policy_amp_on_weak_rc
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.9-weak-rc-policy/amp_on_weak_rc.iron 2>&1 | grep -qF 'shared/weak'"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4-fail/4.9-weak-rc-policy/amp_on_weak_rc.iron 2>&1 | grep -qF 'shared handle or weak handle'"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_fail_4.9-weak-rc-policy_amp_on_weak_rc PROPERTIES

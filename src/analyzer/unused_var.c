@@ -16,7 +16,7 @@ typedef struct {
     bool         was_reassigned;
     /* Set by the type checker on the declaring node when the binding is
      * used in a way `val` rejects (mutating method call, field write,
-     * `var` / `*var` argument). Such a binding must stay `var`. */
+     * `var` argument). Such a binding must stay `var`. */
     bool         requires_mutable;
 } VarTracker;
 

@@ -23,7 +23,6 @@ const IronLsp_QuickfixEntry ilsp_quickfix_table[] = {
     /* 264  */ { IRON_ERR_V3_NO_INIT,               ilsp_quickfix_object_no_init           },
     /* 292  */ { IRON_ERR_TYPE_MISMATCH_LITERAL,    ilsp_quickfix_type_mismatch_literal    },
     /* 293  */ { IRON_ERR_MISSING_RETURN,           ilsp_quickfix_missing_return           },
-    /* 296  */ { IRON_ERR_PTR_AMP_ON_RC,            ilsp_quickfix_amp_on_rc                },  /* Phase 34 LSP-09 */
     /* 374  */ { IRON_ERR_BORROW_RAW_MEMORY,        ilsp_quickfix_borrow_raw               },  /* borrow checker, B5 */
     /* 606  */ { IRON_WARN_FORGOTTEN_FREE,          ilsp_quickfix_forgotten_free           },  /* Phase 34 LSP-07 */
     /* 611  */ { IRON_WARN_UNUSED_IMPORT,           ilsp_quickfix_unused_import            },

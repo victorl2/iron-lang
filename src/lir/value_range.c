@@ -702,7 +702,7 @@ static void analyze_local_ranges(ValueRangeAnalysis *vra, IronLIR_Func *fn) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind == IRON_LIR_ALLOCA && in->id < count &&
                 local_is_generic_integer(in->alloca.alloc_type) &&
-                !in->alloca.global_name &&
+                !in->alloca.global_name && !in->alloca.reference_param &&
                 !local_alloca_is_capture_alias(fn, in))
                 lf.alloca_eligible[in->id] = true;
         }

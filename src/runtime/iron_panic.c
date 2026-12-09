@@ -397,7 +397,7 @@ void iron_panic_iface_rebound(const char *site_file, int site_line,
         fputs("iron: interface parameter rebound to a different implementor\n", stderr);
         fprintf(stderr, "  site: %s:%d\n", sf, site_line);
         fprintf(stderr, "  a `var %s` parameter was passed a `var %s` binding, but the\n"
-                        "  callee rebound it to another implementor; the write-back\n"
+                        "  callee attempted to store another implementor. The assignment\n"
                         "  cannot store that value into the %s binding\n", in, ei, ei);
     }
     fflush(stdout);

@@ -1211,7 +1211,7 @@ static void aw_root_disturbed(ConcurrencyCtx *ctx, AwaitState *s, const char *ro
 static void aw_arg_may_change(ConcurrencyCtx *ctx, Iron_Node *arg, AwaitState *s) {
     if (!arg) return;
     if (arg->kind == IRON_NODE_IDENT && ((Iron_Ident *)arg)->integer_value_arg) return;
-    if (arg->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)arg)->op == IRON_TOK_AMP)
+    if (arg->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)arg)->op == IRON_OP_IMPLICIT_ADDRESS)
         arg = ((Iron_UnaryExpr *)arg)->operand;
     const char *root = aw_root_key(ctx, arg);
     if (!root) return;
@@ -1639,10 +1639,8 @@ static bool aw_unstable_visit(Iron_Visitor *v, Iron_Node *node) {
     /* Its address exists: something may write through it, or reorder the
      * list it holds, later. */
     Iron_Node *addr = NULL;
-    if (node->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)node)->op == IRON_TOK_AMP)
+    if (node->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)node)->op == IRON_OP_IMPLICIT_ADDRESS)
         addr = ((Iron_UnaryExpr *)node)->operand;
-    else if (node->kind == IRON_NODE_IDENT && ((Iron_Ident *)node)->is_auto_address_target)
-        addr = node;
     const char *an = aw_root_key(ctx, addr);
     if (an) {
         arrput(ctx->aw_unstable, an);
