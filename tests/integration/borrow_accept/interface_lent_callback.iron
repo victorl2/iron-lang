@@ -1,0 +1,22 @@
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+}
+interface Reader { readonly func read(t: Token) -> Int }
+object Offset impl Reader {
+    val n: Int
+    readonly func read(t: Token) -> Int { return t.read() + self.n }
+}
+func once[T](value: T, f: func(T) -> Int) -> Int { return f(value) }
+func bump(var t: Token) { t.n += 1 }
+func sample(r: Reader, t: Token) -> Int {
+    return once(t, func(arg: Token) -> Int { return r.read(arg) })
+}
+func main() {
+    var t = Token(5)
+    val r: Reader = Offset(3)
+    println("{sample(r, t)}")
+    bump(t)
+    println("{sample(r, t)}")
+}

@@ -295,8 +295,8 @@ static int small_trip_count(const Iron_Node *n) {
     return -1;
 }
 
-/* Negation of a known Boolean is still known. Stop at any other operand
- * so conditions that depend on a call or a binding keep both paths. */
+/* Determine the result only. flow_expr still visits every operand that
+ * can execute, including a call on the left of "and false". */
 static bool literal_bool_value(const Iron_Node *expr, bool *value) {
     bool negate = false;
     while (expr && expr->kind == IRON_NODE_UNARY) {
@@ -305,8 +305,22 @@ static bool literal_bool_value(const Iron_Node *expr, bool *value) {
         negate = !negate;
         expr = unary->operand;
     }
-    if (!expr || expr->kind != IRON_NODE_BOOL_LIT) return false;
-    *value = ((const Iron_BoolLit *)expr)->value != negate;
+    if (!expr) return false;
+    if (expr->kind == IRON_NODE_BOOL_LIT) {
+        *value = ((const Iron_BoolLit *)expr)->value != negate;
+        return true;
+    }
+    if (expr->kind != IRON_NODE_BINARY) return false;
+    const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)expr;
+    if (b->op != IRON_TOK_AND && b->op != IRON_TOK_OR) return false;
+    bool decisive = b->op == IRON_TOK_OR;
+    bool left, right;
+    bool known_left = literal_bool_value(b->left, &left);
+    if (known_left && left == decisive) *value = decisive;
+    else if (literal_bool_value(b->right, &right) && (known_left || right == decisive))
+        *value = right;
+    else return false;
+    *value = *value != negate;
     return true;
 }
 
@@ -330,7 +344,7 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
         }
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            if (small_trip_count(n) != 1) st_join(f, out, &cur);
+            if (small_trip_count(n) < 0) st_join(f, out, &cur);
             Loop lp = { (int)arrlen(f->frames), out, back };
             arrput(f->loops, lp);
             /* The loop variable is a fresh local in each iteration. */
@@ -349,6 +363,9 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
             break;
     }
     st_join(f, back, &cur);
+    /* A known nonempty iterable can finish only after a turn (including
+     * a continue) or a break. The incoming head includes the entry state. */
+    if (n->kind == IRON_NODE_FOR && small_trip_count(n) > 1) st_join(f, out, back);
 }
 
 static void flow_loop(Iron_Flow *f, Iron_Node *n, St *s) {
@@ -521,8 +538,14 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
             Iron_ValDecl *v = (Iron_ValDecl *)n;
             flow_expr(f, v->init, s);
             if (v->binding_count > 0) {
-                for (int i = 0; i < v->binding_count; i++)
-                    declare(f, s, n, v->binding_names[i], v->init);
+                const Iron_ArrayLit *tuple = v->init && v->init->kind == IRON_NODE_ARRAY_LIT
+                    ? (const Iron_ArrayLit *)v->init : NULL;
+                for (int i = 0; i < v->binding_count; i++) {
+                    const Iron_Node *item = tuple && tuple->resolved_type &&
+                        tuple->resolved_type->kind == IRON_TYPE_TUPLE && i < tuple->element_count
+                        ? tuple->elements[i] : v->init;
+                    declare(f, s, n, v->binding_names[i], item);
+                }
             } else {
                 declare(f, s, n, v->name, v->init);
             }
@@ -621,9 +644,12 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
                 frame_pop(f);
                 st_join(f, &out, &arm);
             }
-            /* Without `else`, no arm may have been taken. */
-            if (m->else_body) flow_node(f, m->else_body, s);
-            st_join(f, &out, s);
+            /* Type checking requires a runtime match without else to be
+             * exhaustive. An unexpanded comptime match can select no arm. */
+            if (m->else_body || m->is_comptime) {
+                flow_node(f, m->else_body, s);
+                st_join(f, &out, s);
+            }
             *s = out;
             break;
         }
@@ -1096,7 +1122,10 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
                         if (fs->var_name2) clear_bit(in, lv_index(lv, b2));
                     }
                     if (count == 1) { cur = in; break; }
-                    if (!set_or(lv, head, in)) break;
+                    if (!set_or(lv, head, in)) {
+                        if (count > 1) cur = in;
+                        break;
+                    }
                 }
                 (void)arrpop(L->loops);
             }
@@ -1108,7 +1137,8 @@ static uint64_t *live_node(Live *L, Iron_Node *n, const uint64_t *out) {
         }
         case IRON_NODE_MATCH: {
             Iron_MatchStmt *m = (Iron_MatchStmt *)n;
-            uint64_t *res = m->else_body ? live_node(L, m->else_body, out) : set_dup(lv, out);
+            uint64_t *res = m->else_body ? live_node(L, m->else_body, out)
+                                         : set_dup(lv, m->is_comptime ? out : NULL);
             for (int i = 0; i < m->case_count; i++) {
                 Iron_MatchCase *mc = (Iron_MatchCase *)m->cases[i];
                 if (!mc || mc->kind != IRON_NODE_MATCH_CASE) continue;

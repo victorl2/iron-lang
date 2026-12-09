@@ -1,0 +1,23 @@
+import raylib
+func finish(var i: Image) { i.unload() }
+func replace(var i: Image) {
+    i.unload()
+    i = Image.color(Int32(5), Int32(1), WHITE)
+}
+func width(i: Image) -> Int32 { return i.width }
+func direct() {
+    var i = Image.color(Int32(2), Int32(1), WHITE)
+    val first = width(i)
+    i.unload()
+    i = Image.color(Int32(3), Int32(1), WHITE)
+    defer i.unload()
+    println("{first} {width(i)}")
+}
+
+func main() {
+    direct()
+    var i = Image.color(Int32(2), Int32(1), WHITE)
+    replace(i)
+    println("{i.width}")
+    finish(i)
+}

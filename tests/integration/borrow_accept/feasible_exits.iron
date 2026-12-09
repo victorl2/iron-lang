@@ -1,0 +1,51 @@
+object Item { val n: Int }
+enum Choice { First, Second }
+
+func matched(c: Choice) -> Int {
+    var p = heap Item(0)
+    free p
+    match c {
+        Choice.First -> { p = heap Item(10) }
+        Choice.Second -> { return 20 }
+    }
+    defer free p
+    return p.n
+}
+
+func nonempty() -> Int {
+    var p = heap Item(0)
+    free p
+    for n in [11, 22] {
+        p = heap Item(n)
+        break
+    }
+    val result = p.n
+    free p
+    return result
+}
+
+func work(flag: Bool) -> Int {
+    val p = heap Item(4)
+    if false and flag { free p }
+    defer free p
+    return p.n
+}
+
+func choose(stop: Int) -> Int {
+    var total = 0
+    for i in range(4) {
+        val entry = heap Item(i + 1)
+        defer free entry
+        defer { total += entry.n }
+        if i == 0 { continue }
+        if i == stop { return total + entry.n }
+        if i == 2 { break }
+    }
+    return total
+}
+
+func main() {
+    println("{matched(Choice.First)} {matched(Choice.Second)}")
+    println("{nonempty()} {work(true)} {work(false)}")
+    println("{choose(1)} {choose(9)}")
+}

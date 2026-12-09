@@ -550,8 +550,7 @@ void test_match_arms_bind_join_and_may_diverge(void) {
                  "    note(9)\n"
                  "    return 0\n"
                  "}\n", IRON_FLOW_CLOSURE_SKIP));
-    /* An arm that returns takes no part in the join; without `else`, the
-     * state before the match does. */
+    /* Only arms that reach the end of the exhaustive match take part in the join. */
     TEST_ASSERT_EQUAL_INT(0, unassigned_reads(
         SHAPE
         "func t(s: Shape) -> Int {\n"
@@ -563,7 +562,7 @@ void test_match_arms_bind_join_and_may_diverge(void) {
         "    }\n"
         "    return x\n"
         "}\n", false));
-    TEST_ASSERT_EQUAL_INT(1, unassigned_reads(
+    TEST_ASSERT_EQUAL_INT(0, unassigned_reads(
         SHAPE
         "func t(s: Shape) -> Int {\n"
         "    var x: Int\n"

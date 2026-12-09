@@ -1,0 +1,21 @@
+object Packet { val payload: *unchecked Int }
+object W1 { val p: Packet }
+object W2 { val p: W1 }
+object W3 { val p: W2 }
+object W4 { val p: W3 }
+object W5 { val p: W4 }
+object W6 { val p: W5 }
+object W7 { val p: W6 }
+object W8 { val p: W7 }
+object W9 { val p: W8 }
+object W10 { val p: W9 }
+object W11 { val p: W10 }
+object W12 { val p: W11 }
+object W13 { val p: W12 }
+object W14 { val p: W13 }
+object W15 { val p: W14 }
+object W16 { val p: W15 }
+
+//iron:borrow
+func classify(packet: W16) -> Int { return 1 }
+func main() {}
