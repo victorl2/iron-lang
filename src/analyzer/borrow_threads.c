@@ -502,6 +502,12 @@ static unsigned task_access(Window *w, Iron_Node *n) {
         place = ((Iron_AssignStmt *)n)->target;
         if (!place || place->kind == IRON_NODE_IDENT) return 0;
         access = RC_WRITE;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        /* A method reaches the object as `self`. Only a change of a list,
+         * a map or a set receiver is a certain write; what a method body
+         * may write is a "may" fact, counted as a read. */
+        place = ((Iron_MethodCallExpr *)n)->object;
+        if (written_place(n) == place) access = RC_WRITE;
     }
     return matches(w, place_root(place)) ? access : 0;
 }

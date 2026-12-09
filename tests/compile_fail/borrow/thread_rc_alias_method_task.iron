@@ -1,0 +1,24 @@
+// B7: the task calls a method on a `shared` handle while the code that
+// started it writes the object through another handle to it.
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n = self.n + 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Counter()
+    val mine = c
+    val t = spawn("w") {
+        c.bump()
+        return 0
+    }
+    mine.n = 5
+    await t
+    println("{mine.n}")
+}
