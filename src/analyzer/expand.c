@@ -947,7 +947,8 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             inner.field_index = i;
             expand_block(&inner, copy);
             ctx->changed += inner.changed + 1;
-            append_block_statements(out, copy);
+            /* Each iteration owns its locals and runs its defers on exit. */
+            arrput(*out, copy);
         }
         return;
     }

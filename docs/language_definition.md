@@ -2984,6 +2984,10 @@ behaves the same with it off.
 The ownership rules of section 6.7 apply in every mode, including
 `E0286` when an `rc` allocation would duplicate a `nocopy` object.
 
+Field reflection (section 8.1) expands before borrow checking. Each
+iteration has its own locals, and its deferred work runs before the next
+iteration begins, including when the loop itself runs inside a deferred body.
+
 The check is per function. Every function of a program is analyzed on
 every build, and the result is recorded as its *stamp* (6.9.2). Turning the
 checker on for a function only decides whether a failure in it is reported
