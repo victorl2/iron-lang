@@ -202,6 +202,9 @@ typedef struct {
     NodeSet            *callee_ids;  /* identifiers in callee position */
     uint64_t           *fn_used;     /* per binding: mentioned other than to call it */
     struct CellUse { int idx; const Iron_Node *closure; } *cell_uses;   /* stb_ds */
+    NodeNode           *fn_scope;    /* confined function variable -> declaring block */
+    NodeNode           *cell_holder; /* assigned lambda -> function variable */
+    struct CellEnd { int cell; const Iron_Node *scope; } *cell_ends;
     uint64_t           *cell_dies;   /* per binding: a captured `var` whose cell ends with the frame */
     struct LambdaEnd { const Iron_Node *lambda; const Iron_Node *node; } *lambda_ends; /* stb_ds:
                                         a reset or a restore written in a lambda */
@@ -2961,6 +2964,13 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
         end_origin(c, state, col, end_of(scope), IRON_LOAN_END_SCOPE);
         if (returned) report_return(c, idx, IRON_LOAN_END_SCOPE, end_of(scope));
     }
+    /* All local closures known to keep this cell have now been dropped.
+     * A later scope end is a safe upper bound even after a reassignment. */
+    for (ptrdiff_t i = 0; i < arrlen(c->cell_ends); i++) {
+        int idx = c->cell_ends[i].cell;
+        if (scope == c->cell_ends[i].scope)
+            end_origin(c, state, c->col_of[idx], end_of(scope), IRON_LOAN_END_SCOPE);
+    }
     if (scope->kind == IRON_NODE_LAMBDA && c->copy_frame) {
         ptrdiff_t copy = hmgeti(c->copy_frame, scope);
         if (copy >= 0)
@@ -3414,9 +3424,31 @@ static void find_dying_cells(Loans *c) {
     c->cell_dies = (uint64_t *)zeroed(c->arena, sizeof(uint64_t) * (size_t)c->row_words,
                                       _Alignof(uint64_t));
     if (!kept || !c->cell_dies) { c->cell_dies = NULL; return; }
-    for (int i = 0; i < (int)arrlen(c->cell_uses); i++)
-        if (!test(kept, c->cell_uses[i].idx) && !confined(c, c->cell_uses[i].closure, 0))
-            set(kept, c->cell_uses[i].idx);
+    NodeNode *ends = NULL;
+    for (int i = 0; i < (int)arrlen(c->cell_uses); i++) {
+        const struct CellUse *use = &c->cell_uses[i];
+        if (confined(c, use->closure, 0)) continue;
+        set(kept, use->idx);
+        const Iron_Node *cell = iron_flow_binding_at(c->table, use->idx).decl;
+        if (c->col_of[use->idx] < 0 || cell->kind != IRON_NODE_VAR_DECL ||
+            c->kind[use->idx] != KIND_STACK) continue;
+        const Iron_Node *holder = hmget(c->cell_holder, use->closure);
+        const Iron_Node *scope = holder ? hmget(c->fn_scope, holder) : NULL;
+        /* The original frame must also have released the cell. If any
+         * closure escapes or belongs to an unrelated scope, stay silent. */
+        if (scope && !inside(cell, scope)) scope = NULL;
+        ptrdiff_t at = hmgeti(ends, cell);
+        if (at >= 0 && scope != ends[at].value) scope = NULL;
+        hmput(ends, cell, scope);
+    }
+    for (ptrdiff_t i = 0; i < hmlen(ends); i++) {
+        if (!ends[i].value) continue;
+        const Iron_VarDecl *cell = (const Iron_VarDecl *)ends[i].key;
+        int idx = iron_flow_binding_index(c->table, (Iron_FlowBinding){ ends[i].key, cell->name });
+        struct CellEnd end = { idx, ends[i].value };
+        arrput(c->cell_ends, end);
+    }
+    hmfree(ends);
     for (int idx = 0; idx < c->n; idx++) {
         const Iron_Node *d = iron_flow_binding_at(c->table, idx).decl;
         if (test(c->pinned, idx) && !test(kept, idx) && d->kind == IRON_NODE_VAR_DECL &&
@@ -3745,7 +3777,15 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 for (int i = 0; i < (int)arrlen(c->spawned); i++)
                     if (c->spawned[i] == b.decl) c->spawn_seen[i] = 1;
             if (!c->type[idx]) c->type[idx] = ((Iron_Ident *)n)->resolved_type;
-            if (hmgeti(c->callee_ids, (const Iron_Node *)n) < 0) set(c->fn_used, idx);
+            if (hmgeti(c->callee_ids, (const Iron_Node *)n) < 0) {
+                set(c->fn_used, idx);
+                const Iron_Node *parent = arrlen(c->parents) ? arrlast(c->parents) : NULL;
+                if (c->fn_scope && hmgeti(c->fn_scope, b.decl) >= 0 &&
+                    !(parent && parent->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)parent)->target == n))
+                    hmput(c->fn_scope, b.decl, NULL);
+            }
+            if (c->fn_scope && arrlen(c->closures) && hmgeti(c->fn_scope, b.decl) >= 0 &&
+                !inside(b.decl, arrlast(c->closures))) hmput(c->fn_scope, b.decl, NULL);
             if (arrlen(c->closures) > 0 &&
                 !inside(b.decl, c->closures[arrlen(c->closures) - 1])) {
                 /* The outermost closure that does not hold the declaration
@@ -3928,6 +3968,12 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                                                                    : ((Iron_VarDecl *)n)->init;
             const char *name = n->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)n)->name
                                                               : ((Iron_VarDecl *)n)->name;
+            if (!c->infer && n->kind == IRON_NODE_VAR_DECL && arrlen(c->parents) &&
+                arrlast(c->parents)->kind == IRON_NODE_BLOCK) {
+                const Iron_Type *t = ((const Iron_VarDecl *)n)->declared_type;
+                if ((t && t->kind == IRON_TYPE_FUNC) || (init && init->kind == IRON_NODE_LAMBDA))
+                    hmput(c->fn_scope, (const Iron_Node *)n, arrlast(c->parents));
+            }
             if (n->kind == IRON_NODE_VAR_DECL && lent_arg(c, init)) {
                 int slot = (int)hmlen(c->guards);
                 hmput(c->guards, (const Iron_Node *)n, slot);
@@ -3957,6 +4003,14 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
         }
         case IRON_NODE_LAMBDA: {
+            const Iron_Node *parent = arrlen(c->parents) ? arrlast(c->parents) : NULL;
+            if (!c->infer && parent && parent->kind == IRON_NODE_ASSIGN) {
+                const Iron_AssignStmt *as = (const Iron_AssignStmt *)parent;
+                if (as->op == IRON_TOK_ASSIGN && as->value == n) {
+                    const Iron_Node *holder = iron_flow_ident_binding(as->target).decl;
+                    if (holder && hmget(c->fn_scope, holder)) hmput(c->cell_holder, (const Iron_Node *)n, holder);
+                }
+            }
             Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
             for (int i = 0; i < le->capture_count; i++)
                 if (le->captures[i].is_borrowed) add_column(c, capture_binding(c, &le->captures[i]));
@@ -4052,6 +4106,9 @@ static void loans_free(Loans *c) {
     hmfree(c->held_by);
     hmfree(c->callee_ids);
     arrfree(c->cell_uses);
+    arrfree(c->cell_ends);
+    hmfree(c->fn_scope);
+    hmfree(c->cell_holder);
     arrfree(c->lambda_ends);
     arrfree(c->pending);
     hmfree(c->changed_marks);
