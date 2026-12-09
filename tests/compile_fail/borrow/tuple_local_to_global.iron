@@ -1,0 +1,17 @@
+object Item { val n: Int }
+val permanent = Item(7)
+var saved: ?*Item = null
+func ptr(p: *Item) -> *Item { return p }
+//iron:borrow
+func save() {
+    val local = Item(2)
+    val (short, stable) = (ptr(local), ptr(permanent))
+    println("{stable.n}")
+    saved = short
+    saved = null
+}
+func main() {
+    save()
+    val p = saved
+    if p != null { println("{p.n}") }
+}

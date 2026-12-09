@@ -1,0 +1,15 @@
+object Item { val n: Int }
+val permanent = Item(7)
+var saved: ?*Item = null
+func ptr(p: *Item) -> *Item { return p }
+func save() {
+    val local = Item(2)
+    val (short, stable) = (ptr(local), ptr(permanent))
+    println("{short.n}")
+    saved = stable
+}
+func main() {
+    save()
+    val p = saved
+    if p != null { println("{p.n}") }
+}
