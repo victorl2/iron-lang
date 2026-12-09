@@ -88,7 +88,7 @@ func main() {
     var pointer: ?*Item = null
     {
         val inner = Item(5)
-        pointer = &inner
+        pointer = inner
     }
     if pointer != null {
         println("{pointer.value}")
@@ -108,7 +108,7 @@ object Item {
 func main() {
     val item = Item(5)
     var pointer: ?*Item = null
-    pointer = &item
+    pointer = item
     if pointer != null {
         println("{pointer.value}")
     }

@@ -10,7 +10,7 @@ func worker[T](make: func() -> T) -> Int {
 //iron:borrow
 func main() {
     val data = Data(1)
-    val p = &data
+    val p: *Data = data
     val r = worker[*Data](func() -> *Data { return p })
     println("{r}")
 }

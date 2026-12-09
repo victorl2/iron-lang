@@ -9,5 +9,5 @@ func deliver[T](value: T) -> Int {
 //iron:borrow
 func main() {
     var data = Data(1)
-    println("{deliver(&data)}")
+    println("{deliver[*Data](data)}")
 }

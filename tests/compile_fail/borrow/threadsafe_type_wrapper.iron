@@ -12,7 +12,7 @@ func relay[U](make: func() -> U) -> Int { return forward(make) }
 //iron:borrow
 func main() {
     val data = Data(1)
-    val p = &data
+    val p: *Data = data
     val r = relay[*Data](func() -> *Data { return p })
     println("{r}")
 }
