@@ -1,0 +1,24 @@
+// B3: a callee iterates the `shared` list it is given while running the
+// closure; the closure replaces an element, which moves no element, and
+// empties another list.
+object Cell {
+    val v: Int
+}
+
+func each_sh(xs: shared [Cell], f: func(Int)) {
+    for x in xs {
+        f(x.v)
+    }
+}
+
+func main() {
+    val xs: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]
+    val ys: shared [Cell] = shared [Cell(4)]
+    each_sh(xs, func(n: Int) {
+        if n == 2 {
+            xs[0] = Cell(9)
+            ys.clear()
+        }
+    })
+    println("{xs[0].v} {xs.len()} {ys.len()}")
+}

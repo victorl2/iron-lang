@@ -1,0 +1,1 @@
+error[E0377]: cannot remove from list `xs` while `each_sh` iterates it
