@@ -9,6 +9,9 @@ place it is held to the rules. It fails when
   - a function is vouched (`//iron:noborrow`) that the baseline does not
     list, or a listed one is no longer vouched;
   - a `//iron:noborrow` in the library has no comment above it saying why;
+  - a function of the library has a summary with `globals(r)`, `globals(w)`
+    or `globals(rw)` without names: the library knows its globals, and B7
+    follows only named ones (`globals(r: g h)`);
   - a module under src/stdlib is neither reported by a fixture of
     tests/integration/borrow_stdlib nor listed as excluded with a reason.
 
@@ -25,6 +28,7 @@ lines are kept as written; a new exclusion is added by hand, with its reason.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -33,6 +37,8 @@ import sys
 CHECK_FLAGS = ["--report-borrow=json"]
 
 STAMPS = ("verified", "vouched", "unverified", "foreign")
+
+UNNAMED_GLOBALS = re.compile(r"globals\((r|w|rw)\)")
 
 
 def report(ironc, path):
@@ -57,13 +63,15 @@ def modules_on_disk(stdlib):
 
 def measure(ironc, tests, stdlib):
     """Per module: the count of each stamp. And the vouched functions."""
-    counts, vouched = {}, set()
+    counts, vouched, unnamed = {}, set(), set()
     marker = os.sep + "stdlib" + os.sep
 
     def add(module, functions):
         tally = dict.fromkeys(STAMPS, 0)
         for fn in functions:
             tally[fn["stamp"]] += 1
+            if UNNAMED_GLOBALS.search(fn.get("summary") or ""):
+                unnamed.add((module, fn["name"], fn["summary"]))
             if fn["stamp"] == "vouched":
                 vouched.add((module, fn["name"]))
         # A module imported by two fixtures is reported twice, identically.
@@ -92,7 +100,7 @@ def measure(ironc, tests, stdlib):
                if os.path.abspath(fn["file"]) == os.path.abspath(path)]
         if own:
             add(module, own)
-    return counts, vouched
+    return counts, vouched, unnamed
 
 
 def read_baseline(path):
@@ -159,7 +167,7 @@ def main():
     ironc, tests, stdlib = args
     baseline_path = os.path.join(tests, "integration", "borrow_stdlib", "baseline.txt")
     base_modules, excluded, base_vouched = read_baseline(baseline_path)
-    counts, vouched = measure(ironc, tests, stdlib)
+    counts, vouched, unnamed = measure(ironc, tests, stdlib)
 
     if update:
         write_baseline(baseline_path, counts, excluded, vouched)
@@ -178,6 +186,10 @@ def main():
             errors.append(f"excluded module {module} does not exist")
         elif not excluded[module]:
             errors.append(f"excluded module {module} has no reason")
+
+    for module, name, summary in sorted(unnamed):
+        errors.append(f"{module}: {name} has the summary `{summary}`: name the globals, "
+                      "`globals(r: g h)`")
 
     totals = dict.fromkeys(STAMPS, 0)
     for module in sorted(counts):
