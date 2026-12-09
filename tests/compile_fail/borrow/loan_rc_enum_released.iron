@@ -1,0 +1,26 @@
+// B1: a pointer into a `shared` object kept in an enum payload, read after
+// the only handle was replaced.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+enum Ref {
+    Some(*Cell),
+    None,
+}
+
+//iron:borrow
+func main() {
+    var h: Ref = Ref.None
+    var s = shared Pair(Cell(40))
+    h = Ref.Some(s.c)
+    s = shared Pair(Cell(0))
+    match h {
+        Ref.Some(p) -> println("{p.v}")
+        Ref.None -> println("none")
+    }
+}

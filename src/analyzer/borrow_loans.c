@@ -4486,6 +4486,37 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
     if (t->kind == IRON_TYPE_PTR || !can_carry(t, depth)) return false;
     /* A closure is read as a whole: when it runs, by what it captured. */
     if (t->kind == IRON_TYPE_FUNC) return false;
+    /* A tuple with one part that can hold a pointer, and an enum none of
+     * whose variants has more than one such payload, hold one pointer at a
+     * time: the row is that pointer's. */
+    if (t->kind == IRON_TYPE_TUPLE) {
+        const Iron_Type *slot = NULL;
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            if (!can_carry(t->tuple.elem_types[i], depth + 1)) continue;
+            if (slot) return true;
+            slot = t->tuple.elem_types[i];
+        }
+        return slot && rc_aggregate(slot, depth + 1);
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !t->enu.variant_payload_types) return true;
+        for (int v = 0; v < ed->variant_count; v++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+            if (!ev || ev->kind != IRON_NODE_ENUM_VARIANT) return true;
+            if (ev->payload_count && !t->enu.variant_payload_types[v]) return true;
+            const Iron_Type *slot = NULL;
+            for (int p = 0; p < ev->payload_count; p++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[v][p];
+                if (!pt) return true;
+                if (!can_carry(pt, depth + 1)) continue;
+                if (slot) return true;
+                slot = pt;
+            }
+            if (slot && rc_aggregate(slot, depth + 1)) return true;
+        }
+        return false;
+    }
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem || t->object.elem2)
         return true;
     const Iron_Type *slot = NULL;
