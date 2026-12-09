@@ -773,6 +773,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u));
     /* The label is in the text of the report. */
+    h = mix_str(h, s->calls_field);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];

@@ -148,6 +148,9 @@ typedef struct Iron_BorrowSummary {
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
+    /* The method forwards its arguments in order to its entry value of
+     * this function field. Not joined across interface implementations. */
+    const char              *calls_field;
     /* Stated by `//iron:summary` (hint_span is its first line). */
     bool                     declared;
     Iron_Span                hint_span;
@@ -267,6 +270,10 @@ const Iron_Node *iron_borrow_init_decl(const Iron_BorrowSummaries *table, const 
                                        int arg_count);
 
 /* ── Call order ──────────────────────────────────────────────────────────── */
+
+const char *iron_borrow_forwarded_field(const Iron_Node *decl, const Iron_BorrowSummaries *table);
+Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
+                                   const Iron_BorrowSummary *runner);
 
 bool iron_borrow_integer_function(const Iron_Node *decl);
 

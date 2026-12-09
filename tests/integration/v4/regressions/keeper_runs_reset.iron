@@ -1,0 +1,16 @@
+-- @expect-panic: stale pointer dereference
+object Hub {
+    var cb: func()
+    init() { self.cb = func() {} }
+    func install(f: func()) { self.cb = f }
+    func run() { self.cb() }
+}
+object P { val hp: Int }
+func main() {
+    val arena = Arena(4096)
+    val x = heap(in: arena) P(7)
+    var h = Hub()
+    h.install(func() { arena.reset() })
+    h.run()
+    println("{x.hp}")
+}

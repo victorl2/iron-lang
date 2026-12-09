@@ -1128,6 +1128,52 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
 
 /* The elements a call borrows, and the holds it gives to the lambdas
  * written as its arguments: every `for` hold in force and those elements. */
+static void direct_change(Structural *c, Iron_Node *n);
+
+/* A captured value has its own copy of the field path. Only a shared
+ * capture (or a global, absent from captures) can change the held list. */
+static bool shares_hold(const Iron_LambdaExpr *lambda, const Hold *hold) {
+    for (int i = 0; i < lambda->capture_count; i++) {
+        const Iron_CaptureEntry *capture = &lambda->captures[i];
+        if (capture->sym == hold->place.root || capture->sym == hold->place.written)
+            return capture->is_mutable || capture->is_borrowed;
+    }
+    return true;
+}
+
+static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSummary *s,
+                            Hold *elements) {
+    int count = (int)arrlen(c->holds);
+    if ((count == c->barrier && !arrlen(elements)) || !s || !s->calls_field) return;
+    Iron_LambdaExpr *lambda = (Iron_LambdaExpr *)iron_borrow_kept_lambda(
+        (Iron_Node *)c->fn->decl, call, c->summaries, s);
+    if (!lambda || !lambda->body) return;
+    int barrier = c->barrier;
+    for (int i = barrier; i < count; i++) {
+        Hold h = c->holds[i];
+        if (shares_hold(lambda, &h) && root_is_stable(&h.place, lambda->body)) arrput(c->holds, h);
+    }
+    for (int i = 0; i < (int)arrlen(elements); i++) {
+        Hold h = elements[i];
+        if (shares_hold(lambda, &h) && root_is_stable(&h.place, lambda->body)) arrput(c->holds, h);
+    }
+    c->barrier = count;
+    c->lambda_depth++;
+    /* Only replay straight-line statements. A conditional store or a
+     * change in another closure need not run on this invocation. */
+    const Iron_Block *body = (const Iron_Block *)lambda->body;
+    for (int i = 0; body->kind == IRON_NODE_BLOCK && i < body->stmt_count; i++) {
+        Iron_Node *st = body->stmts[i];
+        if (st->kind == IRON_NODE_CALL || st->kind == IRON_NODE_METHOD_CALL)
+            call_restructures(c, st, NULL, 0);
+        else if (st->kind != IRON_NODE_ASSIGN) break;
+        direct_change(c, st);
+    }
+    c->lambda_depth--;
+    c->barrier = barrier;
+    arrsetlen(c->holds, count);
+}
+
 static void start_call(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
@@ -1170,6 +1216,7 @@ static void start_call(Structural *c, Iron_Node *call) {
         }
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
+    check_kept_body(c, call, iron_borrow_summary_of(c->summaries, decl), elements);
 
     for (int i = 0; decl && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
@@ -1197,6 +1244,36 @@ static bool is_change(const char *m, bool table) {
     /* `put` and `add` on a key that is present change no entry. */
     if (table) return false;
     return strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0;
+}
+
+static void direct_change(Structural *c, Iron_Node *n) {
+    switch ((int)n->kind) {
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
+            const Iron_Type *t = expr_type(mc->object);
+            bool table = is_table(t);
+            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
+            Place place;
+            if (!place_of(mc->object, &place)) break;
+            changed(c, n, &place, false, table,
+                    strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
+                        ? "add to" : "remove from");
+            break;
+        }
+        case IRON_NODE_ASSIGN: {
+            const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+            if (!as->target || as->op != IRON_TOK_ASSIGN || (int)arrlen(c->holds) <= c->barrier)
+                break;
+            Place place;
+            if (!place_of(as->target, &place)) break;
+            /* Pointing a handle elsewhere replaces no list. */
+            if (is_handle(expr_type(as->target))) break;
+            changed(c, n, &place, true, false, "replace");
+            break;
+        }
+        default: break;
+    }
 }
 
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -1234,31 +1311,13 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_CALL:
             start_call(c, n);
             break;
-        case IRON_NODE_METHOD_CALL: {
+        case IRON_NODE_METHOD_CALL:
             start_call(c, n);
-            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-            if (!mc->object || !mc->method || (int)arrlen(c->holds) <= c->barrier) break;
-            const Iron_Type *t = expr_type(mc->object);
-            bool table = is_table(t);
-            if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
-            Place place;
-            if (!place_of(mc->object, &place)) break;
-            changed(c, n, &place, false, table,
-                    strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
-                        ? "add to" : "remove from");
+            direct_change(c, n);
             break;
-        }
-        case IRON_NODE_ASSIGN: {
-            const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
-            if (!as->target || as->op != IRON_TOK_ASSIGN || (int)arrlen(c->holds) <= c->barrier)
-                break;
-            Place place;
-            if (!place_of(as->target, &place)) break;
-            /* Pointing a handle elsewhere replaces no list. */
-            if (is_handle(expr_type(as->target))) break;
-            changed(c, n, &place, true, false, "replace");
+        case IRON_NODE_ASSIGN:
+            direct_change(c, n);
             break;
-        }
         default:
             break;
     }

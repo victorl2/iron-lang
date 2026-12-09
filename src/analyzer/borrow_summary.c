@@ -154,7 +154,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->touches_guarded ||
-        s->main_thread)
+        s->main_thread || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -431,6 +431,7 @@ const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *ar
         text_add(&t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
                  f->kind == IRON_TASK_INTERFACE ? "task-interface" : "task", f->name);
     }
+    if (s->calls_field) text_add(&t, "calls(self.%s)", s->calls_field);
     for (int i = 0; i < s->shared_type_count; i++)
         text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
     if (s->reads_globals || s->writes_globals)
@@ -863,6 +864,13 @@ static void read_item(Hint *h, const char *s, size_t len) {
             return;
         }
         if (is_word(name, name_len, "calls")) {
+            if (arg_len > 5 && memcmp(arg, "self.", 5) == 0) {
+                if (!sum->has_self || !is_name(arg + 5, arg_len - 5) || sum->calls_field)
+                    hint_error(h, ITEMS_HELP, "invalid or repeated receiver field in `%.*s`", shown, s);
+                else
+                    sum->calls_field = summary_string(h->arena, arg + 5, arg_len - 5);
+                return;
+            }
             read_calls(h, arg, arg_len, s, shown);
             return;
         }

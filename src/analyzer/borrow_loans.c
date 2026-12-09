@@ -154,6 +154,7 @@ typedef struct {
     NodeNode           *subject_of;  /* pattern -> the subject it destructures */
     NodeNode           *var_lock;    /* a `var` guard -> the lock it is always a guard of,
                                         or the `var` itself when that is not one lock */
+    NodeNode           *kept_calls;  /* runner -> installed lambda */
     NodeSet            *arg_lambdas; /* lambdas written as a call argument */
     NodeSet            *queued;      /* closures already in `pending` */
     NodeSet            *constructs;  /* construction -> 1 positional, 2 through an `init` */
@@ -2026,6 +2027,18 @@ static const char *param_to_global(const Loans *c, const Iron_Node *lambda,
     return x.found ? x.name : NULL;
 }
 
+/* For a forwarded callback, only a direct store of its entry parameter
+ * proves an escape. A conditional store may depend on another argument. */
+static const char *direct_global_store(const Loans *c, const Iron_LambdaExpr *le,
+                                       const Iron_Node *param) {
+    const Iron_Block *body = (const Iron_Block *)le->body;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1) return NULL;
+    LambdaScan scan = { .c = c, .param = param };
+    Iron_Visitor v = { &scan, lambda_scan_visit, NULL };
+    lambda_scan_visit(&v, body->stmts[0]);
+    return scan.name;
+}
+
 /* Argument `x` of a call that runs `lambda` while it holds `x`: has the
  * lambda ended what `x` is, or lives in? */
 static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Callee *k,
@@ -2109,19 +2122,26 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
                          const Iron_Node *recv, Iron_Node **args, int argc) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (c->infer) return;
-    if (!k->decl) {
+    const Iron_Node *kept = hmget(c->kept_calls, (const Iron_Node *)e);
+    if (kept || !k->decl) {
         const Iron_Node *fv = e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->callee : NULL;
-        const Iron_Node *lambda = fv && is_fn_value_call(e) ? held_lambda(c, fv) : NULL;
+        const Iron_Node *lambda = kept ? kept : fv && is_fn_value_call(e) ? held_lambda(c, fv) : NULL;
         if (!lambda) return;
-        apply_lambda_ends(c, state, lambda);
+        if (kept) iron_flow_invoke_lambda(f, state, (Iron_Node *)kept);
+        else apply_lambda_ends(c, state, lambda);
         /* B4: what the lambda does with its own parameters. */
         const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
         for (int i = 0; i < argc && i < le->param_count && iron_flow_final(f); i++) {
             Iron_Span where;
-            const char *global = param_to_global(c, lambda, le->params[i], &where);
+            const char *global = kept ? direct_global_store(c, le, le->params[i])
+                                      : param_to_global(c, lambda, le->params[i], &where);
             uint64_t *given = global ? scratch(c) : NULL;
             if (!given) continue;
-            loans_of(c, state, args[i], given, 0);
+            if (kept && ((Iron_Param *)le->params[i])->resolved_type &&
+                ((Iron_Param *)le->params[i])->resolved_type->kind == IRON_TYPE_PTR &&
+                expr_type(args[i]) && expr_type(args[i])->kind != IRON_TYPE_PTR)
+                place_loans(c, state, args[i], given);
+            else loans_of(c, state, args[i], given, 0);
             report_long(c, f, given, LONG_GLOBAL, global, args[i], args[i]->span, NULL);
         }
         return;
@@ -3115,6 +3135,16 @@ static void scan_call(Loans *c, Iron_Node *n) {
         }
     }
     Callee k = callee_of(c, n);
+    if (!c->infer && k.s && k.s->calls_field) {
+        Iron_Node *lambda = iron_borrow_kept_lambda(c->root, n, c->summaries, k.s);
+        if (lambda) {
+            hmput(c->kept_calls, (const Iron_Node *)n, (const Iron_Node *)lambda);
+            for (int i = 0; i < argc; i++) {
+                int row = plain_root(c, args[i]);
+                if (row >= 0 && row < c->n) add_column(c, row);
+            }
+        }
+    }
     if (!k.decl) {
         if (c->infer && is_fn_value_call(n)) c->calls_escaping = true;
         return;
@@ -3974,6 +4004,7 @@ static void loans_free(Loans *c) {
     hmfree(c->subject_of);
     hmfree(c->var_lock);
     hmfree(c->arg_lambdas);
+    hmfree(c->kept_calls);
     hmfree(c->queued);
     hmfree(c->constructs);
     hmfree(c->item_sets);

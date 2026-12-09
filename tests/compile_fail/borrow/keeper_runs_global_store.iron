@@ -1,0 +1,15 @@
+object P { val hp: Int }
+object Hub {
+    var cb: func(*P)
+    init() { self.cb = func(p: *P) {} }
+    func install(f: func(*P)) { self.cb = f }
+    func run(p: *P) { self.cb(p) }
+}
+var kept: ?*P = null
+//iron:borrow
+func main() {
+    var h = Hub()
+    h.install(func(p: *P) { kept = p })
+    val x = P(9)
+    h.run(x)
+}
