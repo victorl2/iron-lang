@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/typecheck.h"
+#include "analyzer/list_ownership.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/generics.h"
 #include "analyzer/list_ownership.h"
@@ -823,6 +824,48 @@ static void set_auto_address_target_flag(Iron_Node *expr) {
         default:
             break;
     }
+}
+
+/* Follow inline storage to its owner. A pointer or rc field lives in
+ * the pointee even when the handle expression itself is temporary. */
+static bool addressable_place(const Iron_Node *place) {
+    while (place && (place->kind == IRON_NODE_FIELD_ACCESS || place->kind == IRON_NODE_INDEX)) {
+        bool field = place->kind == IRON_NODE_FIELD_ACCESS;
+        place = field ? ((const Iron_FieldAccess *)place)->object
+                      : ((const Iron_IndexExpr *)place)->object;
+        const Iron_Type *t = place ? ((const Iron_ExprNode *)place)->resolved_type : NULL;
+        if (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC)) return true;
+        if (!field && t && t->kind == IRON_TYPE_SIMD) return false;
+    }
+    return place && place->kind == IRON_NODE_IDENT;
+}
+
+/* Check the implicit address at every kind of call before testing the
+ * ordinary argument conversions. An existing pointer passes through. */
+static bool auto_address_argument(TypeCtx *ctx, Iron_Type *pt, Iron_Node *arg, Iron_Type *at) {
+    if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
+    if (!arg || !at || !pt || pt->kind != IRON_TYPE_PTR || pt->ptr.is_unchecked ||
+        at->kind == IRON_TYPE_PTR || at->kind == IRON_TYPE_ERROR)
+        return false;
+    const Iron_Type *inner = at->kind == IRON_TYPE_RC ? at->rc.inner :
+                             at->kind == IRON_TYPE_WEAK_RC ? at->weak_rc.inner : NULL;
+    if (!iron_type_equals(pt->ptr.pointee, at) &&
+        !(inner && iron_type_equals(pt->ptr.pointee, inner))) return false;
+    if (at->kind == IRON_TYPE_RC || at->kind == IRON_TYPE_WEAK_RC)
+        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RC, arg->span, "cannot take the address of an rc handle",
+                   "use a weak rc handle for a non-owning reference");
+    else if (!addressable_place(arg))
+        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, arg->span, "cannot take address of rvalue (temporary or place without storage)",
+                   "bind the value to a local before passing its address");
+    else if (pt->ptr.is_var && !arg_source_is_mutable(ctx, arg))
+        emit_error(ctx, IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT, arg->span,
+                   "cannot pass a read-only place to a mutable pointer parameter",
+                   "pass a mutable binding or change the parameter to a read-only pointer");
+    else {
+        if (pt->ptr.is_var) mark_requires_mutable(ctx, arg);
+        set_auto_address_target_flag(arg);
+    }
+    return true;
 }
 
 /* Phase 20 PTR-10 (Plan 20-02a): walk a chain of FIELD_ACCESS / INDEX
@@ -4256,11 +4299,7 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         if (!pt || !at || pt->kind == IRON_TYPE_ERROR || at->kind == IRON_TYPE_ERROR)
             continue;
         if (type_mentions_generic(pt)) continue;
-        /* `*T` parameters take a T binding by auto-address (checked with
-         * E0270 / E0267 by the caller). */
-        if (pt->kind == IRON_TYPE_PTR && at->kind != IRON_TYPE_PTR &&
-            pt->ptr.pointee && iron_type_equals(pt->ptr.pointee, at))
-            continue;
+        if (auto_address_argument(ctx, pt, mc->args[i], at)) continue;
         if (is_int_literal_narrowing(pt, at, mc->args[i])) {
             ((Iron_IntLit *)mc->args[i])->resolved_type = pt;
             continue;
@@ -6731,40 +6770,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     ue->resolved_type = result;
                     break;
                 }
-                /* `&make().field` or `&make()[i]`: a place inside a
-                 * temporary that is destroyed at the end of the statement.
-                 * A place reached through a pointer or an rc handle is the
-                 * pointee's, and is checked at run time. */
-                {
-                    const Iron_Node *base = ue->operand;
-                    bool temp_base = false;
-                    for (int guard = 0; base && guard < 64; guard++) {
-                        const Iron_Node *obj = NULL;
-                        if (base->kind == IRON_NODE_FIELD_ACCESS)
-                            obj = ((const Iron_FieldAccess *)base)->object;
-                        else if (base->kind == IRON_NODE_INDEX)
-                            obj = ((const Iron_IndexExpr *)base)->object;
-                        else
-                            break;
-                        Iron_Type *ot = obj ? ((const Iron_ExprNode *)obj)->resolved_type : NULL;
-                        if (ot && (ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC)) break;
-                        if (!obj || (obj->kind != IRON_NODE_IDENT &&
-                                     obj->kind != IRON_NODE_FIELD_ACCESS &&
-                                     obj->kind != IRON_NODE_INDEX)) {
-                            temp_base = obj != NULL;
-                            break;
-                        }
-                        base = obj;
-                    }
-                    if (temp_base) {
-                        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, ue->span,
-                                   "cannot take address of a place inside a temporary",
-                                   "the temporary is destroyed at the end of the statement;"
-                                   " bind it first (`val t = make()`, then `&t.field`)");
-                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
-                        ue->resolved_type = result;
-                        break;
-                    }
+                if (!addressable_place(ue->operand)) {
+                    emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, ue->span,
+                               "cannot take address of a place inside a temporary or a SIMD lane",
+                               "bind the value first, then take its address");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    ue->resolved_type = result;
+                    break;
                 }
                 /* A growable list moves its elements when it grows, and
                  * its buffer carries no generation the pointer could be
@@ -6798,11 +6810,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         ue->resolved_type = result;
                         break;
                     }
-                }
-                if (ue->operand->kind == IRON_NODE_INDEX) {
-                    Iron_Type *vt = check_expr(ctx, ((Iron_IndexExpr *)ue->operand)->object);
-                    if (vt && vt->kind == IRON_TYPE_SIMD)
-                        emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE, ue->span, "a SIMD lane has no address", NULL);
                 }
                 bool is_var_src = arg_source_is_mutable(ctx, ue->operand);
                 mark_requires_mutable(ctx, ue->operand);
@@ -7350,6 +7357,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                 Iron_Type *arg_t = check_expr_with_expected(ctx, ce->args[i], param_t);
                                 check_var_param_arg(ctx, pp, ce->args[i]);
                                 note_integer_argument(ce->args[i], pp, param_t);
+                                if (auto_address_argument(ctx, param_t, ce->args[i], arg_t)) continue;
                                 if (arg_t && param_t &&
                                     arg_t->kind   != IRON_TYPE_ERROR &&
                                     param_t->kind != IRON_TYPE_ERROR &&
@@ -7650,20 +7658,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     Iron_Type *arg_type = check_expr_with_expected(ctx, ce->args[i], param_type);
                     if (intr_coerce_view_arg(ctx, &ce->args[i], param_type))
                         arg_type = ((Iron_ExprNode *)ce->args[i])->resolved_type;
-                    /* Phase 20 PTR-07: auto-address shape check. When the
-                     * param is `*T` / `*var T` and the arg is a non-pointer
-                     * matching the pointee structurally, the type-mismatch
-                     * branch is suppressed — auto-address (handled below)
-                     * inserts the implicit `&` and the call still type-
-                     * checks. The downstream PTR-07 block emits E0270 (on
-                     * rvalue) / E0267 (on val→*var T) where applicable. */
-                    bool auto_address_applies =
-                        param_type && param_type->kind == IRON_TYPE_PTR &&
-                        !param_type->ptr.is_unchecked && /* Phase 25 UNCK-05 (Plan 25-01): suppress auto-address for *unchecked T params */
-                        arg_type && arg_type->kind != IRON_TYPE_PTR &&
-                        arg_type->kind != IRON_TYPE_ERROR &&
-                        param_type->ptr.pointee &&
-                        iron_type_equals(param_type->ptr.pointee, arg_type);
+                    bool auto_address_applies = auto_address_argument(ctx, param_type,
+                                                                     ce->args[i], arg_type);
                     if (param_type && arg_type &&
                         param_type->kind != IRON_TYPE_ERROR &&
                         arg_type->kind   != IRON_TYPE_ERROR &&
@@ -7705,16 +7701,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     if (is_int_literal_narrowing(param_type, arg_type, ce->args[i])) {
                         ((Iron_IntLit *)ce->args[i])->resolved_type = param_type;
                     }
-                    /* Phase 24 DROP-08 (Plan 24-02): nocopy type passed by value — E0286.
-                     * Site (b): IRON_NODE_FUNC_CALL param-pass. Only fires when the arg
-                     * is an IDENT (copy from existing binding). Constructed values are moves. */
-                    if (arg_type && arg_type->kind == IRON_TYPE_OBJECT &&
-                        arg_type->object.decl && arg_type->object.decl->is_nocopy &&
-                        param_type && param_type->kind == IRON_TYPE_OBJECT &&
-                        ce->args[i] && ce->args[i]->kind == IRON_NODE_IDENT) {
-                        emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, ce->args[i]->span,
-                                   "cannot pass nocopy type by value — parameter requires copy",
-                                   "this type is nocopy: pass a pointer instead of a copy, `*T` to read it or `*var T` to change it");
+                    if (fd_for_parm && fd_for_parm->is_extern && is_lvalue_expression(ce->args[i])) {
+                        const Iron_Type *nc = iron_type_lent_part(param_type);
+                        if (nc) {
+                            const char *source = iron_ownership_expr(ce->args[i], ctx->arena);
+                            const char *msg = iron_nocopy_message(ctx->arena, source, param_type == nc,
+                                nc, "passing it to a foreign value parameter", "copy");
+                            emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, ce->args[i]->span, msg,
+                                       "declare a pointer parameter in the foreign signature");
+                        }
                     }
                     /* Phase 18 PARM-03: read-only argument passed to a
                      * 'var' parameter slot. arg_source_is_mutable returns
@@ -7742,55 +7737,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
 
-                    /* Phase 20 PTR-07 (Plan 20-02a): auto-address insertion
-                     * at call sites. When the param is `*T` / `*var T` and
-                     * the arg is a non-pointer expression matching the
-                     * pointee type, set is_auto_address_target on the arg
-                     * (flag-on-existing-node per Pitfall 4 — formatter must
-                     * not see a synthesized `&` wrapper, parity-fmt gate
-                     * stays green). Three branches:
-                     *   (a) arg is an rvalue (literal, call result, binop)
-                     *       → emit E0270 "& on rvalue".
-                     *   (b) param is *var T but arg source is not mutable
-                     *       → emit E0267 (PARM-03 reused per CONTEXT.md
-                     *       lock; same code Phase 18 ships for var params).
-                     *   (c) auto-address ok → set the flag.
-                     * Skip when the arg is already an Iron_UnaryExpr with
-                     * op==IRON_TOK_AMP (explicit & path resolves to *T at
-                     * the unary handler; types_assignable already accepted
-                     * it above). */
-                    if (param_type && param_type->kind == IRON_TYPE_PTR &&
-                        arg_type && arg_type->kind != IRON_TYPE_PTR &&
-                        arg_type->kind != IRON_TYPE_ERROR &&
-                        param_type->ptr.pointee &&
-                        iron_type_equals(param_type->ptr.pointee, arg_type)) {
-                        if (!is_lvalue_expression(ce->args[i])) {
-                            emit_error(ctx, IRON_ERR_PTR_AMP_ON_RVALUE,
-                                       ce->args[i]->span,
-                                       "cannot take address of rvalue "
-                                       "(literal or temporary)",
-                                       "auto-address requires a named "
-                                       "binding, field, or element; bind "
-                                       "to a local first");
-                        } else if (param_type->ptr.is_var &&
-                                   (mark_requires_mutable(ctx, ce->args[i]),
-                                    !arg_source_is_mutable(ctx, ce->args[i]))) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg),
-                                     "cannot pass read-only argument to "
-                                     "'*var %s' parameter",
-                                     iron_type_to_string(
-                                         param_type->ptr.pointee, ctx->arena));
-                            emit_error(ctx,
-                                       IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT,
-                                       ce->args[i]->span, msg,
-                                       "make the argument source mutable "
-                                       "(declare as 'var') or pass an "
-                                       "explicit '&'");
-                        } else {
-                            set_auto_address_target_flag(ce->args[i]);
-                        }
-                    }
+
                 }
             }
 
@@ -7861,6 +7808,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
                 Iron_Type *recv_t = check_expr(ctx, mc->object);
                 if (is_task_handle(recv_t)) {
+                    iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "take()", "consume");
                     mc->is_task_take = true;
                     mc->resolved_type = result = recv_t;
                     break;
@@ -7895,7 +7843,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl &&
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
                     !object_declares_method(ctx, ct->object.decl->name, "copy")) {
-                    if (ct->object.decl->is_nocopy) {
+                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy") &&
+                        ct->object.decl->is_nocopy) {
                         iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true, ct,
                                            "copy()", "borrow the original through a pointer, or create it as rc to share it");
                     }
@@ -8483,6 +8432,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 bool box_unwrap  = strcmp(mc->method, "unwrap")  == 0;
                 bool box_is_null = strcmp(mc->method, "is_null") == 0;
                 bool box_free    = strcmp(mc->method, "free")    == 0;
+                if (box_free) iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "free()", "consume");
                 if (box_unwrap || box_is_null || box_free) {
                     if (mc->arg_count != 0) {
                         char msg[128];
@@ -8698,6 +8648,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
                 if (strcmp(rn, "FileHandle") == 0 &&
                     strcmp(mc->method, "close") == 0) {
+                    iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "close()", "consume");
                     result = iron_type_make_primitive(IRON_TYPE_VOID);
                     mc->resolved_type = result;
                     break;
@@ -8895,6 +8846,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                 Iron_Type *at = check_expr_with_expected(ctx, mc->args[i], pt);
                                 check_var_param_arg(ctx, pp, mc->args[i]);
                                 note_integer_argument(mc->args[i], pp, pt);
+                                if (auto_address_argument(ctx, pt, mc->args[i], at)) continue;
                                 if (at && pt &&
                                     at->kind != IRON_TYPE_ERROR &&
                                     pt->kind != IRON_TYPE_ERROR &&
@@ -9234,91 +9186,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                          md->type_name, md->method_name);
                                 emit_error(ctx, IRON_ERR_PURE_NON_PURE_CALL,
                                            mc->span, msg, NULL);
-                            }
-                            /* Phase 18 PARM-03: per-arg read-only-source check
-                             * at the method call site (Pitfall 3 method-call
-                             * coverage lock — free-function-only fix leaves
-                             * v4 method fixtures unprotected).
-                             *
-                             * For receiver-form methods, params[0] is the
-                             * receiver binding and user args start at
-                             * params[1]; offset accordingly so mc->args[i]
-                             * lines up with params[i + recv_off]. */
-                            int recv_off = iron_method_recv_count(md);
-                            for (int ai = 0; ai < mc->arg_count; ai++) {
-                                int pi = ai + recv_off;
-                                if (pi >= md->param_count) break;
-                                if (!md->params[pi] ||
-                                    md->params[pi]->kind != IRON_NODE_PARAM)
-                                    continue;
-                                Iron_Param *mp = (Iron_Param *)md->params[pi];
-                                if (mp->is_var) mark_requires_mutable(ctx, mc->args[ai]);
-                                if (mp->is_var &&
-                                    !arg_source_is_mutable(ctx, mc->args[ai])) {
-                                    char msg[256];
-                                    snprintf(msg, sizeof(msg),
-                                             "cannot pass read-only argument to "
-                                             "'var' parameter '%s'",
-                                             mp->name ? mp->name : "<unnamed>");
-                                    emit_error(ctx,
-                                               IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT,
-                                               mc->args[ai]->span, msg,
-                                               "make the argument source mutable "
-                                               "(declare as 'var')");
-                                }
-                                /* Phase 20 PTR-07 (Plan 20-02a): auto-address
-                                 * insertion at method call sites mirrors the
-                                 * IRON_NODE_CALL arg-loop. Param `*T` /
-                                 * `*var T` + non-pointer arg matching the
-                                 * pointee → set is_auto_address_target on
-                                 * the existing AST node (Pitfall 4 lock).
-                                 * E0270 on rvalue, E0267 on val→*var T. */
-                                const char *saved_enc_mp = ctx->enclosing_type_name;
-                                if (iron_type_ann_mentions_self(mp->type_ann))
-                                    ctx->enclosing_type_name = md->type_name;
-                                Iron_Type *mp_t = resolve_type_annotation(
-                                    ctx, mp->type_ann);
-                                ctx->enclosing_type_name = saved_enc_mp;
-                                Iron_Type *ma_t = mc->args[ai]
-                                    ? ((Iron_ExprNode *)mc->args[ai])->resolved_type
-                                    : NULL;
-                                if (mp_t && mp_t->kind == IRON_TYPE_PTR &&
-                                    ma_t && ma_t->kind != IRON_TYPE_PTR &&
-                                    ma_t->kind != IRON_TYPE_ERROR &&
-                                    mp_t->ptr.pointee &&
-                                    iron_type_equals(mp_t->ptr.pointee, ma_t)) {
-                                    if (!is_lvalue_expression(mc->args[ai])) {
-                                        emit_error(ctx,
-                                                   IRON_ERR_PTR_AMP_ON_RVALUE,
-                                                   mc->args[ai]->span,
-                                                   "cannot take address of "
-                                                   "rvalue (literal or "
-                                                   "temporary)",
-                                                   "auto-address requires a "
-                                                   "named binding, field, or "
-                                                   "element");
-                                    } else if (mp_t->ptr.is_var &&
-                                               (mark_requires_mutable(
-                                                    ctx, mc->args[ai]),
-                                                !arg_source_is_mutable(
-                                                    ctx, mc->args[ai]))) {
-                                        char msg[256];
-                                        snprintf(msg, sizeof(msg),
-                                                 "cannot pass read-only "
-                                                 "argument to '*var %s' "
-                                                 "parameter",
-                                                 iron_type_to_string(
-                                                     mp_t->ptr.pointee,
-                                                     ctx->arena));
-                                        emit_error(ctx,
-                                                   IRON_ERR_PARM_VAR_SLOT_NEEDS_MUT,
-                                                   mc->args[ai]->span, msg,
-                                                   "make the argument source "
-                                                   "mutable (declare as 'var')");
-                                    } else {
-                                        set_auto_address_target_flag(mc->args[ai]);
-                                    }
-                                }
                             }
                             break;
                         }
@@ -10603,6 +10470,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
             Iron_Type *ht = check_expr(ctx, ae->handle);
+            if (is_task_handle(ht)) iron_report_lent_use(ctx->arena, ctx->diags, ae->handle, "await", "consume");
             if (!is_task_handle(ht) && ht && ht->kind != IRON_TYPE_ERROR) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "'await' takes a spawn handle, got '%s'",
@@ -11627,7 +11495,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
                 vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                              vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS)) {
+                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
                                    "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
             }
@@ -11820,7 +11688,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
                 vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                              vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS)) {
+                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
                                    "assignment", "read the original value through a pointer (`*T`), or create it as rc to share it");
             }
@@ -12575,7 +12443,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             if (ret_type && ret_type->kind == IRON_TYPE_OBJECT &&
                 ret_type->object.decl && ret_type->object.decl->is_nocopy &&
                 ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
-                rs->value && rs->value->kind == IRON_NODE_IDENT) {
+                rs->value && rs->value->kind == IRON_NODE_IDENT && !iron_lent_parameter(rs->value)) {
                 iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
                                    "return", "return a fresh value, or return an rc reference to share ownership");
             }

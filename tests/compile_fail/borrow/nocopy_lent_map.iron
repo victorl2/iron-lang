@@ -1,0 +1,3 @@
+nocopy object Token { val n: Int }
+func bad(t: Token, var xs: Map[String, Token]) { xs.put("k", t) }
+func main() {}

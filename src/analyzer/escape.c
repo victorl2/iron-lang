@@ -13,6 +13,7 @@
  */
 
 #include "analyzer/escape.h"
+#include "analyzer/list_ownership.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -351,6 +352,7 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
     switch ((int)(node->kind)) {
         case IRON_NODE_FREE: {
             Iron_FreeStmt *fs = (Iron_FreeStmt *)node;
+            if (iron_report_lent_use(ctx->arena, ctx->diags, fs->expr, "free", "consume")) break;
             const char *name = expr_ident_name(fs->expr);
             if (name) {
                 Iron_HeapExpr *he = find_heap_for_name(ctx, name);

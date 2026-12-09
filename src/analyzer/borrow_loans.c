@@ -505,7 +505,7 @@ static int arg_slot(const Callee *k, int arg, const Iron_Param **param) {
 static bool param_by_ref(const Iron_Param *p) {
     if (!p) return false;
     const Iron_Type *t = strip(p->resolved_type);
-    return p->is_var || (t && t->kind == IRON_TYPE_PTR);
+    return p->is_var || (t && t->kind == IRON_TYPE_PTR) || iron_type_lent_part(p->resolved_type);
 }
 
 /* Argument `arg` of a call or a construction; NULL for the receiver. */

@@ -1,0 +1,6 @@
+nocopy object Token { val n: Int }
+object Holder { var token: Token
+    init() { self.token = Token(0) }
+}
+func bad(t: Token, var h: Holder) { h.token = t }
+func main() {}

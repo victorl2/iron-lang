@@ -1,0 +1,3 @@
+nocopy object Token { val n: Int }
+func bad(t: Token, var xs: [Token]) { xs.push(t) }
+func main() {}

@@ -1,8 +1,8 @@
 // Values with a drop or copy hook that a stage produces live in a real
 // list: the stage that makes them is never fused with the stage that reads
-// them. The reader and what follows it fuse, reading that list in place, so
-// every value is dropped once, when its list goes. A nocopy value is never
-// duplicated.
+// them. Readers can fuse with later stages. A reader that borrows a nocopy
+// element keeps its own loop so its parameter refers to the list element.
+// Each element is dropped once when its list goes.
 
 object Token {
     val n: Int
@@ -58,7 +58,7 @@ func pos(x: Int) -> Bool {
 
 func main() {
     println("sum {[1, 2].map(token).map(token_n).sum()}")  // @fused: map sum
-    println("sum {[4, 5].map(ticket).map(ticket_n).sum()}")  // @fused: map sum
+    println("sum {[4, 5].map(ticket).map(ticket_n).sum()}")
     println("sum {[7, 8].map(copied).map(copied_n).sum()}")  // @fused: map sum
     println("sum {[1, 2].map(token).map(token_n).filter(pos).sum()}")  // @fused: map filter sum
 

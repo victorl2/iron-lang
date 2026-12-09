@@ -1,0 +1,1 @@
+error[E0286]: 't' is a nocopy Token; storing it in a field would copy it

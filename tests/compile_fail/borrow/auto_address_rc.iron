@@ -1,0 +1,6 @@
+object Node { val n: Int }
+func read(p: *Node) -> Int { return p.n }
+func main() {
+    val h = rc Node(1)
+    println("{read(h)}")
+}

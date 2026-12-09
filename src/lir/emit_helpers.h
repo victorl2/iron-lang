@@ -509,6 +509,7 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 /* ── Emit utilities ──────────────────────────────────────────────────────── */
 
 void emit_indent(Iron_StrBuf *sb, int level);
+void emit_set_lent_parameters(const IronLIR_Func *fn);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
 /* The C name of a value: `_v12`, or while a function body is emitted for

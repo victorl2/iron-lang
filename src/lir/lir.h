@@ -731,6 +731,7 @@ struct IronLIR_Func {
 
     /* PARM-02: see the block comment above web_frame_captures. */
     bool              *param_is_var;
+    bool              *param_is_lent; /* const pointer to caller storage */
 
     /* Phase 5: WEB-EMIT-02/03 — frame-state captures for the canonical
      * `while(!WindowShouldClose())` main loop on --target=web.
