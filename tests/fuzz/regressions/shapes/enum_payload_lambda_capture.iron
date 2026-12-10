@@ -1,4 +1,4 @@
-// #1206: a lambda passed as an enum payload does not capture.
+// #1206: a lambda passed as an enum payload did not capture.
 enum E1 {
     V0(func() -> String),
 }
