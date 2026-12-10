@@ -436,6 +436,66 @@ static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
                                            int depth);
 
+/* Whether type t still has a part nothing decided (#1208): the type of
+ * `null` itself, the missing type argument of a generic enum variant
+ * without payload (`Mb.No` is an `Mb[<null>]`), the referent of `weak
+ * null`, anywhere inside t. Such a value only gets its type from an
+ * expected type; a binding that takes it as its own type cannot. *err is
+ * set when t holds an error type: that error was reported already. */
+static bool type_hole_scan(const Iron_Type *t, int depth, bool *err) {
+    if (!t) return true;
+    if (depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULL:     return true;
+        case IRON_TYPE_ERROR:    *err = true; return false;
+        case IRON_TYPE_NULLABLE: return type_hole_scan(t->nullable.inner, depth + 1, err);
+        case IRON_TYPE_RC:       return type_hole_scan(t->rc.inner, depth + 1, err);
+        case IRON_TYPE_WEAK_RC:  return type_hole_scan(t->weak_rc.inner, depth + 1, err);
+        case IRON_TYPE_ARRAY:    return type_hole_scan(t->array.elem, depth + 1, err);
+        case IRON_TYPE_VIEW:     return t->view.elem && type_hole_scan(t->view.elem, depth + 1, err);
+        case IRON_TYPE_PTR:      return t->ptr.pointee && type_hole_scan(t->ptr.pointee, depth + 1, err);
+        case IRON_TYPE_TUPLE: {
+            bool hole = false;
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                hole |= type_hole_scan(t->tuple.elem_types[i], depth + 1, err);
+            return hole;
+        }
+        case IRON_TYPE_ENUM: {
+            bool hole = false;
+            for (int i = 0; i < t->enu.type_arg_count; i++)
+                hole |= !t->enu.type_args || type_hole_scan(t->enu.type_args[i], depth + 1, err);
+            return hole;
+        }
+        case IRON_TYPE_FUNC: {
+            bool hole = false;
+            for (int i = 0; i < t->func.param_count; i++)
+                hole |= t->func.param_types[i] &&
+                        type_hole_scan(t->func.param_types[i], depth + 1, err);
+            if (t->func.return_type) hole |= type_hole_scan(t->func.return_type, depth + 1, err);
+            return hole;
+        }
+        case IRON_TYPE_OBJECT: {
+            bool hole = false;
+            if (t->object.elem) hole |= type_hole_scan(t->object.elem, depth + 1, err);
+            if (t->object.elem2) hole |= type_hole_scan(t->object.elem2, depth + 1, err);
+            Iron_Type **iargs = NULL;
+            int iargc = 0;
+            if (t->object.decl && t->object.decl->name &&
+                iron_generics_instance_of(t->object.decl->name, &iargs, &iargc) && iargs)
+                for (int i = 0; i < iargc; i++)
+                    hole |= type_hole_scan(iargs[i], depth + 1, err);
+            return hole;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool type_has_hole(const Iron_Type *t) {
+    bool err = false;
+    return t && type_hole_scan(t, 0, &err) && !err;
+}
+
 /* ── Mangling helpers ────────────────────────────────────────────────────── */
 
 /* Return the C-identifier-safe name component for a type when building a
@@ -6101,7 +6161,10 @@ static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
     for (int i = 0; i < ngp; i++) {
         Iron_Ident *gp = (Iron_Ident *)gps[i];
         if (gp && gp->name && strcmp(gp->name, ta->name) == 0) {
-            if (!bind[i] && t->kind != IRON_TYPE_NULL) bind[i] = t;
+            /* `null`, `Mb.No` or `weak null` decides nothing (#1208): the
+             * parameter comes from another argument or the expected type. */
+            bool err = false;
+            if (!bind[i] && !type_hole_scan(t, 0, &err)) bind[i] = t;
             return;
         }
     }
@@ -10619,11 +10682,41 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
             bool lit_has_null = false;
+            Iron_Type **own_ts = al->element_count > 0
+                ? iron_arena_alloc(ctx->arena, sizeof(Iron_Type *) * (size_t)al->element_count,
+                                   _Alignof(Iron_Type *))
+                : NULL;
             for (int i = 0; i < al->element_count; i++) {
                 Iron_Type *et = check_expr(ctx, al->elements[i]);
+                if (own_ts) own_ts[i] = et;
                 if (et && et->kind == IRON_TYPE_NULL) { lit_has_null = true; continue; }
                 if (!elem_type && et) elem_type = et;
                 if (et) arrput(elem_types, et);
+            }
+            /* `[Mb.No, Mb.So(1)]`, `[weak null, p.weak()]`: an element that
+             * has no type of its own takes the type of the first element
+             * that has one (#1208), instead of the list taking the open
+             * type of its first element. */
+            if (elem_type) {
+                Iron_Type *full = type_has_hole(elem_type) ? NULL : elem_type;
+                for (int i = 0; i < arrlen(elem_types) && !full; i++) {
+                    Iron_Type *et = elem_types[i];
+                    if (et->kind == elem_type->kind && !type_has_hole(et) &&
+                        (et->kind != IRON_TYPE_ENUM || et->enu.decl == elem_type->enu.decl))
+                        full = et;
+                }
+                if (full) {
+                    for (int i = 0; i < al->element_count; i++) {
+                        Iron_Type *et = own_ts ? own_ts[i] : NULL;
+                        if (et && et->kind == full->kind && type_has_hole(et) &&
+                            (et->kind != IRON_TYPE_ENUM || et->enu.decl == full->enu.decl))
+                            check_expected(ctx, &al->elements[i], full, "the element", false);
+                    }
+                    for (int i = 0; i < arrlen(elem_types); i++)
+                        if (elem_types[i]->kind == full->kind && type_has_hole(elem_types[i]))
+                            elem_types[i] = full;
+                    elem_type = full;
+                }
             }
             /* `[1, null, 3]`: null elements make the literal a `[T?]`. */
             if (lit_has_null && elem_type && elem_type->kind != IRON_TYPE_ERROR &&
@@ -11391,6 +11484,53 @@ static void check_bool_condition(TypeCtx *ctx, Iron_Type *type, Iron_Span span, 
  * of `tuple_type` (the written type, or the initializer's). Returns the
  * type the declaration keeps. A local defines its names in the current
  * scope; a global updates the symbols the resolver defined. */
+/* A binding without a written type takes its initializer's type; that type
+ * must be complete (#1208). `val x = null`, `val (a, b) = (Mb.No, 1)` or
+ * `val w = weak null` leave a part of it open that nothing after the
+ * binding decides, so they are E0229 here, as `val xs = []` is, instead of
+ * a confusing mismatch at a later use or none at all. Returns the type to
+ * bind: the error type after the report. */
+static Iron_Type *binding_type_complete(TypeCtx *ctx, Iron_Type *t, Iron_Span span,
+                                        const char *kw, const char *name,
+                                        Iron_ValDecl *destructure, int errs_before) {
+    if (!type_has_hole(t)) return t;
+    /* An initializer that failed to check reported why already. */
+    if (ctx->diags->error_count > errs_before) return iron_type_make_primitive(IRON_TYPE_ERROR);
+    char msg[256], help[256];
+    const char *what = name;
+    int component = -1;
+    if (destructure && t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < destructure->binding_count && i < t->tuple.elem_count; i++) {
+            if (type_has_hole(t->tuple.elem_types[i])) {
+                what = destructure->binding_names[i];
+                component = i;
+                break;
+            }
+        }
+    }
+    if (what)
+        snprintf(msg, sizeof(msg), "cannot infer the type of '%s'", what);
+    else if (component >= 0)   /* a `_` in the pattern */
+        snprintf(msg, sizeof(msg), "cannot infer the type of component %d of the tuple",
+                 component + 1);
+    else
+        snprintf(msg, sizeof(msg), "cannot infer the type of this binding");
+    if (destructure)
+        snprintf(help, sizeof(help),
+                 "its value (`null`, `[]`, `weak null` or a variant without payload) "
+                 "has no type of its own: write the tuple's type, e.g. "
+                 "`%s (a, b): (Int?, Int) = (null, 1)`", kw);
+    else
+        snprintf(help, sizeof(help),
+                 "its value (`null`, `[]`, `weak null` or a variant without payload) "
+                 "has no type of its own: add a type annotation, e.g. `%s %s: T = ...`",
+                 kw, name ? name : "x");
+    emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, span,
+               iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+               iron_arena_strdup(ctx->arena, help, strlen(help)));
+    return iron_type_make_primitive(IRON_TYPE_ERROR);
+}
+
 static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
                                       Iron_Type *tuple_type, bool global) {
     Iron_Type *err_ty = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -11448,6 +11588,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
          * above emit_type_mismatch. */
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
+            int errs_before = ctx->diags->error_count;
 
             /* A tuple destructure `val (a, b, ...) = expr` without a type:
              * each name takes its element of the initializer's type. With
@@ -11458,6 +11599,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Type *init_type = vd->init
                     ? check_expr(ctx, vd->init)
                     : iron_type_make_primitive(IRON_TYPE_ERROR);
+                init_type = binding_type_complete(ctx, init_type, vd->span, "val", NULL, vd,
+                                                  errs_before);
                 vd->declared_type = define_destructured(ctx, vd, init_type, false);
                 break;
             }
@@ -11484,7 +11627,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             }
 
             if (!decl_type && init_type) {
-                decl_type = init_type;
+                decl_type = binding_type_complete(ctx, init_type, vd->span, "val",
+                                                  vd->name, NULL, errs_before);
             } else if (decl_type && init_type) {
                 /* Context-directed generic enum completion: if the construct has
                  * unresolved type args, fill them in from the declared type. */
@@ -11646,6 +11790,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
+            int errs_before = ctx->diags->error_count;
             Iron_Type *decl_type = NULL;
 
             if (vd->type_ann) {
@@ -11676,7 +11821,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             }
 
             if (!decl_type && init_type) {
-                decl_type = init_type;
+                decl_type = binding_type_complete(ctx, init_type, vd->span, "var",
+                                                  vd->name, NULL, errs_before);
             } else if (decl_type && init_type) {
                 /* Context-directed generic enum completion: if the construct has
                  * unresolved type args, fill them in from the declared type. */
@@ -12788,6 +12934,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)node;
             if (fs->is_comptime) break;
+            int errs_before = ctx->diags->error_count;
             Iron_Node *saved_for_iterable = ctx->for_iterable;
             ctx->for_iterable = fs->iterable;  /* the unwrap checks it too */
             rc_list_unwrap_expr(ctx, &fs->iterable);
@@ -12947,6 +13094,17 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                            iter_t->kind == IRON_TYPE_NULLABLE
                                ? "check it for null first: `if xs != null { for x in xs { ... } }`"
                                : "a for loop iterates a list, a String, a Map or Set, or range(n)");
+                loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+            }
+            /* `for x in [Mb.No]`: the loop variable would take an element
+             * type nothing decided (#1208). */
+            if (type_has_hole(loop_var_type) && ctx->diags->error_count == errs_before) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "cannot infer the type of '%s'",
+                         fs->var_name ? fs->var_name : "the loop variable");
+                emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, fs->iterable->span, msg,
+                           "the elements have no type of their own: bind the list with "
+                           "a type first, e.g. `val xs: [T] = ...`, and iterate xs");
                 loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
             tc_define(ctx, fs->var_name, IRON_SYM_VARIABLE, (Iron_Node *)fs, fs->span,
@@ -15079,13 +15237,16 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * local binding: an empty list takes its element type, and a
              * fixed-array or bounded-vector literal keeps that layout
              * instead of becoming a list (#675). */
+            int errs_before = ctx.diags->error_count;
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
             if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
-            Iron_Type *decl_type = vd->type_ann ? ann_type : init_type;
+            Iron_Type *decl_type = vd->type_ann ? ann_type
+                : binding_type_complete(&ctx, init_type, vd->span, "val", vd->name,
+                                        vd->binding_count > 0 ? vd : NULL, errs_before);
             vd->declared_type = decl_type;
             /* B9 soundness fix: check the initializer against an explicit
              * annotation (mirrors the function-local VAL_DECL binding check;
@@ -15108,13 +15269,16 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * local binding: an empty list takes its element type, and a
              * fixed-array or bounded-vector literal keeps that layout
              * instead of becoming a list (#675). */
+            int errs_before = ctx.diags->error_count;
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
             if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
-            Iron_Type *decl_type = vd->type_ann ? ann_type : init_type;
+            Iron_Type *decl_type = vd->type_ann ? ann_type
+                : binding_type_complete(&ctx, init_type, vd->span, "var", vd->name,
+                                        NULL, errs_before);
             vd->declared_type = decl_type;
             /* B9 soundness fix: same annotation-vs-initializer check. */
             check_top_level_binding_init(&ctx, decl_type, init_type,

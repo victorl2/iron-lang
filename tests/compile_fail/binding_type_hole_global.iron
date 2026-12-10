@@ -1,0 +1,11 @@
+// A global binding is held to the same rule as a local one (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+val g = Mb.No
+
+func main() {
+    println("-")
+}

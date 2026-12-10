@@ -1,0 +1,10 @@
+// The hole is the payload's own type argument (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    val a = Mb.So(Mb.No)
+    println("-")
+}

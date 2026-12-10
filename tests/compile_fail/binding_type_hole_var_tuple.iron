@@ -1,0 +1,6 @@
+// A tuple with a null component, no annotation (#1208).
+func main() {
+    var t = (null, 1)
+    t = (null, 2)
+    println("-")
+}

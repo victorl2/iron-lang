@@ -1,0 +1,14 @@
+// Mb.No decides no type argument: T was bound to Mb[<null>] (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func ident[T](x: T) -> T {
+    return x
+}
+
+func main() {
+    val a = ident(Mb.No)
+    println("-")
+}

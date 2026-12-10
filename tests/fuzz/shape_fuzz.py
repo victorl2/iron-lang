@@ -16,7 +16,9 @@ Generates well-typed programs that combine data shapes with operations
   parity    the same output and exit status with --no-optimize, --debug and
             --release as with the default build
   accept    each ill-typed variant (a written type changed so that the value
-            no longer has it) is rejected by `ironc check`
+            no longer has it, or the annotation of a binding whose value has
+            no complete type of its own left out) is rejected by `ironc
+            check`; the latter with E0229
 
 Failing programs are reduced (--reduce): first to the one probe that still
 fails, then to a smaller program of the same operation at a lower type depth
@@ -59,7 +61,6 @@ MAX_ALTS = 3
 KNOWN = [
     ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
     ('memory', r'closure_env_alloc', 1207),
-    ('reject', r'<null>', 1208),
     ('cc', r"no member named '(count|items)' in 'Iron_SplitList|"
            r"unknown type name 'Iron_SplitList", 1221),
     ('cc', r"assigning to 'Iron_List_\w+' .*from incompatible type '\w+\[\d+\]'", 1241),
@@ -296,7 +297,8 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
                 if rca < 0 or rca >= 128 or re.search(r'internal error|Assertion', msg):
                     return Result('ice', f'check of {asrc}: rc {rca}\n{msg[:2000]}',
                                   'check ' + build_failure(msg, rca)[1])
-                if rca == 0 or 'error[E' not in msg:
+                if rca == 0 or 'error[E' not in msg or (
+                        what == shape_gen.UNANNOTATED and 'error[E0229]' not in msg):
                     return Result('accept', f'ill-typed variant accepted ({what}): {asrc}\n'
                                   + msg[:1000], what, alt=(pi, ai))
     return Result()

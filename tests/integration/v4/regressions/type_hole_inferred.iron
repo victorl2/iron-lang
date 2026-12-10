@@ -1,0 +1,53 @@
+// A value without a complete type of its own (Mb.No, null, weak null)
+// decides nothing: another list element or argument, or the expected type,
+// gives its type (#1208). Before, the first one decided, as an Mb[<null>].
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+object Gb[T] {
+    val v: T
+}
+
+object P {
+    val n: Int
+}
+
+func ident[T](x: T) -> T {
+    return x
+}
+
+func both[T](a: T, b: T) -> T {
+    return a
+}
+
+func show(m: Mb[Int]) -> String {
+    match m {
+        Mb.No -> return "no"
+        Mb.So(v) -> return "so{v}"
+    }
+    return ""
+}
+
+func main() {
+    val xs = [Mb.No, Mb.So(1)]
+    println(show(xs[0]) + " " + show(xs[1]))
+    var ys = [Mb.So(2), Mb.No]
+    ys.push(Mb.No)
+    println(show(ys[1]) + " {ys.len()}")
+    val zs = [null, Mb.No, Mb.So(3)]
+    println("{zs.len()}")
+    val nested = [Mb.So(Mb.No), Mb.So(Mb.So(4))]
+    println("{nested.len()}")
+    val p = shared P(5)
+    val ws = [weak null, p.weak()]
+    println("{ws.len()}")
+    println(show(both(Mb.No, Mb.So(6))) + " " + show(both(Mb.So(7), Mb.No)))
+    val g: Gb[Mb[Int]] = Gb(Mb.No)
+    println(show(g.v))
+    val i: Mb[Int] = ident(Mb.No)
+    println(show(i))
+    val (a, b): (Mb[Int], Int) = (Mb.No, 8)
+    println(show(a) + " {b}")
+}

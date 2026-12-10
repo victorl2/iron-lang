@@ -1,0 +1,9 @@
+// `weak null` has no referent type of its own (#1208).
+object P {
+    val n: Int
+}
+
+func main() {
+    val w = weak null
+    println("-")
+}
