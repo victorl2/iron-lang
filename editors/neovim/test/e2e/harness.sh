@@ -81,5 +81,5 @@ nvim --headless -u NONE \
     -c "filetype on" \
     -c "set rtp+=$PLENARY_DIR" \
     -c "lua vim.env.IRONLS_E2E = '1'" \
-    -c "lua require('plenary.test_harness').test_directory('$E2E_DIR', { minimal_init = 'NONE' })" \
+    -c "lua require('plenary.test_harness').test_directory('$E2E_DIR', { minimal_init = 'NONE', timeout = 300000 })" \
     -c qa

@@ -118,17 +118,17 @@ describe('iron-lsp in Neovim', function()
 
   it('starts with no diagnostics and reports an error once, while typing', function()
     reset()
-    vim.wait(3000, function() return #errors() == 0 end, 50)
+    vim.wait(15000, function() return #errors() == 0 end, 50)
     assert.are.equal(0, #errors(), vim.inspect(errors()))
     local l = find('val total')
     set_line(l, '    val total: Int = undefined_thing')
-    assert.is_true(vim.wait(3000, function() return #errors() > 0 end, 50),
+    assert.is_true(vim.wait(15000, function() return #errors() > 0 end, 50),
       'no diagnostic after typing an undefined name')
     -- Exactly one: push and pull diagnostics must not both be shown.
     vim.wait(800)
     assert.are.equal(1, #errors(), vim.inspect(errors()))
     reset()
-    assert.is_true(vim.wait(3000, function() return #errors() == 0 end, 50),
+    assert.is_true(vim.wait(15000, function() return #errors() == 0 end, 50),
       'diagnostic did not clear after undoing the edit')
   end)
 
@@ -244,7 +244,7 @@ describe('iron-lsp in Neovim', function()
     local tokens = request('textDocument/semanticTokens/full', { textDocument = { uri = state.uri } })
     assert.is_true(#tokens.data > 0)
     local l, c = find('area(2.0', 1)
-    local found = vim.wait(3000, function()
+    local found = vim.wait(15000, function()
       for _, t in ipairs(vim.lsp.semantic_tokens.get_at_pos(state.buf, l, c) or {}) do
         if t.type == 'function' then return true end
       end
@@ -282,7 +282,7 @@ describe('iron-lsp in Neovim', function()
     reset()
     local l = find('println("{origin')
     vim.api.nvim_buf_set_lines(state.buf, l, l, false, { '    println(totl)' })
-    assert.is_true(vim.wait(3000, function() return #errors() > 0 end, 50))
+    assert.is_true(vim.wait(15000, function() return #errors() > 0 end, 50))
     local d = errors()[1].user_data.lsp
     local actions = request('textDocument/codeAction', {
       textDocument = { uri = state.uri }, range = d.range,

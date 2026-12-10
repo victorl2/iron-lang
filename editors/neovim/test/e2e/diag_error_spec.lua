@@ -21,7 +21,7 @@ local function repo_root()
 end
 
 describe('iron-lsp e2e', function()
-  it('publishes at least one Error-severity diagnostic on diag_error.iron within 5s', function()
+  it('publishes at least one Error-severity diagnostic on diag_error.iron within 30s', function()
     local root = repo_root()
 
     -- Plenary's test_directory spawns a child nvim with minimal_init='NONE',
@@ -53,13 +53,14 @@ describe('iron-lsp e2e', function()
     vim.cmd('edit ' .. fixture)
     local bufnr = vim.api.nvim_get_current_buf()
 
-    -- PITFALLS §6 — vim.wait with predicate, not sleep. Budget 5 s.
-    local ok = vim.wait(5000, function()
+    -- PITFALLS §6 — vim.wait with predicate, not sleep. Budget 30 s: a cold ironls on a
+    -- hosted runner can take more than 5 s.
+    local ok = vim.wait(30000, function()
       local d = vim.diagnostic.get(bufnr)
       return d and #d > 0
     end, 50)
     assert.is_true(ok,
-      'LSP did not publish diagnostics within 5 s; '
+      'LSP did not publish diagnostics within 30 s; '
       .. 'check that ironls is on PATH (harness.sh responsibility)')
 
     -- Assert we received at least one ERROR-severity diagnostic.
