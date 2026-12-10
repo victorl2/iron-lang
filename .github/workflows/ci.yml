@@ -283,7 +283,6 @@ jobs:
           LLDB_PYTHON: ${{ steps.lldb_python.outputs.python-path }}
         run: |
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
-          ulimit -c 0
           ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
   native-release:
