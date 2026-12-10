@@ -1,0 +1,12 @@
+bound 3
+holder drop
+drop 9
+temp 3
+holder drop
+drop 9
+temp obj 9
+drop 9
+drop 9
+end
+holder drop
+drop 9

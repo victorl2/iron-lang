@@ -1,0 +1,109 @@
+// The temporary subject of a match is dropped on every way out of the
+// match: the end of an arm, return, break and continue inside an arm, a
+// nested match on another call, an else arm (#1119).
+enum Res[T] {
+    Ok(T),
+    Err(String),
+}
+
+object Tracked {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+
+func make(n: Int) -> Res[[Int]] {
+    if n < 0 { return Res.Err("neg {n}") }
+    var xs: [Int] = []
+    for i in range(n) { xs.push(i) }
+    return Res.Ok(xs.take())
+}
+
+func make_obj(i: Int) -> Res[Tracked] {
+    return Res.Ok(Tracked(i))
+}
+
+func early(n: Int) -> Int {
+    match make(n) {
+        Res.Ok(xs) -> {
+            if xs.len() > 2 { return xs.len() }
+            println("short")
+        }
+        Res.Err(e) -> return -1
+    }
+    return 0
+}
+
+func early_obj(i: Int) -> Int {
+    match make_obj(i) {
+        Res.Ok(t) -> return t.id * 10
+        Res.Err(e) -> return -1
+    }
+}
+
+func pass_list(n: Int) -> [Int] {
+    match make(n) {
+        Res.Ok(xs) -> return xs.copy()
+        Res.Err(e) -> return []
+    }
+}
+
+func keep_obj(i: Int) -> Tracked {
+    match make_obj(i) {
+        Res.Ok(t) -> return t
+        Res.Err(e) -> return Tracked(0)
+    }
+}
+
+func main() {
+    println("{early(5)} {early(1)} {early(-1)}")
+    println("{early_obj(4)}")
+    for i in range(4) {
+        match make(i) {
+            Res.Ok(xs) -> {
+                if xs.len() == 1 { continue }
+                if xs.len() == 3 { break }
+                println("loop {xs.len()}")
+            }
+            Res.Err(e) -> println(e)
+        }
+    }
+    var total = 0
+    while total < 10 {
+        match make_obj(total) {
+            Res.Ok(t) -> {
+                if t.id > 3 { break }
+                total = total + 2
+            }
+            Res.Err(e) -> break
+        }
+    }
+    println("total {total}")
+    val ys = pass_list(3)
+    println("ys {ys.len()}")
+    val k = keep_obj(7)
+    println("kept {k.id}")
+    var stash: [Int] = []
+    match make(2) {
+        Res.Ok(xs) -> stash = xs.copy()
+        Res.Err(e) -> println(e)
+    }
+    println("stash {stash.len()}")
+    match make(3) {
+        Res.Ok(xs) -> {
+            match make(xs.len()) {
+                Res.Ok(inner) -> println("nested {inner.len()} {xs.len()}")
+                Res.Err(e) -> println(e)
+            }
+        }
+        Res.Err(e) -> println(e)
+    }
+    match make(-2) {
+        Res.Ok(xs) -> println("no")
+        else -> println("else arm")
+    }
+    match Res.Ok([1, 2, 3]) {
+        Res.Ok(xs) -> println("direct {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    println("end")
+}

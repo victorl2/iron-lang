@@ -335,7 +335,7 @@ label `ml`:
   `element_types.iron` covers the element types, host views outliving their
   tensor, generators, Scalar results and factory options;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
-  leak checking on for the creation and destruction loop;
+  leak checking on;
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
@@ -345,7 +345,7 @@ label `ml`:
   installed package's LibTorch (the `ml` workflow also checks it against
   the upstream schema files);
 - `test_ml_parity`, `test_ml_parity_asan`, `test_ml_parity_gpu`: the parity
-  cases.
+  cases (under AddressSanitizer with leak checking on).
 
 The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
 twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and

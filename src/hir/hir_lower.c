@@ -949,6 +949,37 @@ static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
 
 /* ── ADT pattern binding injection ────────────────────────────────────────── */
 
+/* A match subject whose value nothing else owns: a call, an await or an
+ * enum construction, or a field or element read off one (`wrap().res`,
+ * `make_list()[0]`), which lowering moves or copies out of the temporary.
+ * A binding and a path rooted at one are owned by the binding;
+ * `items.get(i)` on a list lends the element, a field reached through a
+ * pointer belongs to the pointee and an element of a view to its list. */
+static bool match_subject_is_temporary(const IronHIR_Expr *e) {
+    while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
+                 e->kind == IRON_HIR_EXPR_CAST)) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                 : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
+                                                                         : e->cast.value;
+        if (base && base->type &&
+            ((e->kind == IRON_HIR_EXPR_FIELD_ACCESS && base->type->kind == IRON_TYPE_PTR) ||
+             (e->kind == IRON_HIR_EXPR_INDEX && base->type->kind == IRON_TYPE_VIEW)))
+            return false;
+        e = base;
+    }
+    if (!e) return false;
+    if (e->kind == IRON_HIR_EXPR_CALL || e->kind == IRON_HIR_EXPR_AWAIT ||
+        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT)
+        return true;
+    if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
+    const IronHIR_Expr *recv = e->method_call.object;
+    if (recv && recv->type && recv->type->kind == IRON_TYPE_ARRAY &&
+        (strcmp(e->method_call.method, "get") == 0 ||
+         strcmp(e->method_call.method, "get_unchecked") == 0))
+        return false;
+    return true;
+}
+
 /* Recursively inject IRON_HIR_STMT_LET nodes for pattern bindings into `out`.
  * scrut_expr: the HIR expression for the match scrutinee (or a sub-value for nested).
  * enum_type:  the Iron_Type of the value being matched (may be NULL for top-level,
@@ -1762,6 +1793,19 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
         IronHIR_Expr   *scrut = lower_expr_hir(ctx, ms->subject);
         IronHIR_MatchArm *arms = NULL;
+        /* A payload enum produced for the match alone (`match make() {...}`)
+         * belongs to nothing else: hold it in a binding of a block around
+         * the match, as `val r = make(); match r {...}` would, so it is
+         * dropped when the match ends or an arm leaves it (#1119). */
+        IronHIR_Block *match_blk = blk;
+        if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
+            scrut_ty->enu.decl->has_payloads && match_subject_is_temporary(scrut)) {
+            match_blk = iron_hir_block_create(mod);
+            IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
+            iron_hir_block_add_stmt(match_blk,
+                iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span));
+            scrut = iron_hir_expr_ident(mod, sv, "__match_subj", scrut_ty, span);
+        }
 
         for (int i = 0; i < ms->case_count; i++) {
             Iron_MatchCase *mc = (Iron_MatchCase *)ms->cases[i];
@@ -1802,7 +1846,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         int arm_count = (int)arrlen(arms);
         /* NOTE: arms stb_ds array ownership transfers to the HIR stmt — do NOT arrfree */
         IronHIR_Stmt *s = iron_hir_stmt_match(mod, scrut, arms, arm_count, span);
-        iron_hir_block_add_stmt(blk, s);
+        iron_hir_block_add_stmt(match_blk, s);
+        if (match_blk != blk)
+            iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, match_blk, span));
         return NULL;
     }
 

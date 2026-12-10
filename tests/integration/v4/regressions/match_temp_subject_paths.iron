@@ -1,0 +1,56 @@
+// A field or element read off a call result as a match subject is moved
+// out of the temporary and owned by the match, which drops it (#1119); a
+// list element read with get() or by index from a binding stays the
+// binding's.
+enum Res[T] {
+    Ok(T),
+    Err(String),
+}
+
+object Tracked {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+
+object Box2 {
+    val res: Res[[Int]]
+    val obj: Res[Tracked]
+    val name: String
+}
+
+func wrap(n: Int) -> Box2 {
+    var xs: [Int] = []
+    for i in range(n) { xs.push(i) }
+    return Box2(Res.Ok(xs.take()), Res.Ok(Tracked(n)), "w{n}")
+}
+
+func pair(n: Int) -> [Res[[Int]]] {
+    var xs: [Int] = []
+    for i in range(n) { xs.push(i) }
+    return [Res.Ok(xs.take()), Res.Err("e{n}")]
+}
+
+func main() {
+    match wrap(3).res {
+        Res.Ok(xs) -> println("res {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    match wrap(4).obj {
+        Res.Ok(t) -> println("obj {t.id}")
+        Res.Err(e) -> println(e)
+    }
+    match pair(2)[0] {
+        Res.Ok(xs) -> println("elem {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    val items = pair(5)
+    match items[1] {
+        Res.Ok(xs) -> println("bad")
+        Res.Err(e) -> println("place {e}")
+    }
+    match items.get(0) {
+        Res.Ok(xs) -> println("get {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    println("end")
+}

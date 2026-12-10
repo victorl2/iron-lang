@@ -1,0 +1,75 @@
+// A match subject that is a call result owns its payload: a list, string,
+// map, object with a drop block or shared handle (#1119). The temporary is
+// dropped when the match ends, as a bound subject is, so nothing leaks and
+// an ignored shared payload is released.
+enum Res[T] {
+    Ok(T),
+    Err(String),
+}
+
+object Tracked {
+    val id: Int
+    val tag: String
+    drop { println("drop {self.id}") }
+}
+
+nocopy object Owner {
+    val raw: Int
+    drop { println("owner drop {self.raw}") }
+}
+
+func make_str(ok: Bool) -> Res[String] {
+    if ok { return Res.Ok("hello {1 + 1} world") }
+    return Res.Err("bad {2}")
+}
+
+func make_map() -> Res[Map[String, Int]] {
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    m.put("b", 2)
+    return Res.Ok(m.take())
+}
+
+func make_obj(i: Int) -> Res[Tracked] {
+    return Res.Ok(Tracked(i, "t{i}"))
+}
+
+func make_shared(i: Int) -> Res[shared Owner] {
+    return Res.Ok(shared Owner(i))
+}
+
+func make_nested() -> Res[[[Int]]] {
+    return Res.Ok([[1, 2], [3]])
+}
+
+func main() {
+    match make_str(true) {
+        Res.Ok(s) -> println(s)
+        Res.Err(e) -> println(e)
+    }
+    match make_str(false) {
+        Res.Ok(s) -> println(s)
+        Res.Err(e) -> println(e)
+    }
+    match make_map() {
+        Res.Ok(m) -> println("{m.len()}")
+        Res.Err(e) -> println(e)
+    }
+    match make_obj(1) {
+        Res.Ok(t) -> println("got {t.id} {t.tag}")
+        Res.Err(e) -> println(e)
+    }
+    match make_shared(2) {
+        Res.Ok(o) -> println("owner {o.raw}")
+        Res.Err(e) -> println(e)
+    }
+    match make_shared(3) {
+        Res.Ok(_) -> println("ignored")
+        Res.Err(e) -> println(e)
+    }
+    match make_nested() {
+        Res.Ok(g) -> println("{g.len()}")
+        Res.Err(e) -> println(e)
+    }
+    println("end")
+}

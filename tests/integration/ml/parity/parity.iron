@@ -227,8 +227,7 @@ func case_1(dev: MlDevice) {
     o.alpha = MlScalar.float(0.5)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.add_tensor_with(a_other, o)
-    match res {
+    match a_self.add_tensor_with(a_other, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -246,8 +245,7 @@ func case_2(dev: MlDevice) {
     val a_other = P.t("f64", [3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.add_tensor(a_other)
-    match res {
+    match a_self.add_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -262,8 +260,7 @@ func case_3(dev: MlDevice) {
     val a_other = P.t("f64", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.add_tensor(a_other)
-    match res {
+    match a_self.add_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -279,8 +276,7 @@ func case_4(dev: MlDevice) {
     o.alpha = MlScalar.int(3)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.add_scalar_with(MlScalar.int(2), o)
-    match res {
+    match a_self.add_scalar_with(MlScalar.int(2), o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -295,8 +291,7 @@ func case_5(dev: MlDevice) {
     val a_other = P.t("f64", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.add_tensor_(a_other)
-    match res {
+    match a_self.add_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -313,8 +308,7 @@ func case_6(dev: MlDevice) {
     val a_out = P.t("f64", [2, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.add_out(a_self, a_other, a_out)
-    match res {
+    match Ml.add_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -330,8 +324,7 @@ func case_7(dev: MlDevice) {
     val a_other = P.t("f64", [2, 2], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.add_tensor(a_other)
-    match res {
+    match a_self.add_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -346,8 +339,7 @@ func case_8(dev: MlDevice) {
     val a_other = P.t("f32", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.mul_tensor(a_other)
-    match res {
+    match a_self.mul_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -362,8 +354,7 @@ func case_9(dev: MlDevice) {
     val a_other = P.t("f64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.mul_tensor_(a_other)
-    match res {
+    match a_self.mul_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -379,8 +370,7 @@ func case_10(dev: MlDevice) {
     val a_other = P.t("p64", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.div_tensor_mode(a_other, "floor")
-    match res {
+    match a_self.div_tensor_mode(a_other, "floor") {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -394,8 +384,7 @@ func case_11(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.pow_tensor_scalar(MlScalar.int(3))
-    match res {
+    match a_self.pow_tensor_scalar(MlScalar.int(3)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -411,8 +400,7 @@ func case_12(dev: MlDevice) {
     val a_exponent = P.t("f64", [4], 1, false, false, dev)
     val ins: [Tensor] = [a_exponent]
     val names: [String] = ["exponent"]
-    val res = Ml.pow_scalar(MlScalar.float(2.0), a_exponent)
-    match res {
+    match Ml.pow_scalar(MlScalar.float(2.0), a_exponent) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -427,8 +415,7 @@ func case_13(dev: MlDevice) {
     val a_other = P.t("f64", [3, 4], 2, false, true, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.matmul(a_other)
-    match res {
+    match a_self.matmul(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -446,8 +433,7 @@ func case_14(dev: MlDevice) {
     val a_other = P.t("f64", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.matmul(a_other)
-    match res {
+    match a_self.matmul(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -462,8 +448,7 @@ func case_15(dev: MlDevice) {
     val a_mat2 = P.t("f32", [2, 3, 2], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat2]
     val names: [String] = ["self", "mat2"]
-    val res = a_self.bmm(a_mat2)
-    match res {
+    match a_self.bmm(a_mat2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -478,8 +463,7 @@ func case_16(dev: MlDevice) {
     val a_tensor = P.t("f64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_tensor]
     val names: [String] = ["self", "tensor"]
-    val res = a_self.dot(a_tensor)
-    match res {
+    match a_self.dot(a_tensor) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -493,8 +477,7 @@ func case_17(dev: MlDevice) {
     val a_self = P.t("f64", [3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.square()
-    match res {
+    match a_self.square() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -510,8 +493,7 @@ func case_18(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.abs()
-    match res {
+    match a_self.abs() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -527,8 +509,7 @@ func case_19(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sum()
-    match res {
+    match a_self.sum() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -545,8 +526,7 @@ func case_20(dev: MlDevice) {
     o.dtype = o_dtype
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sum_with(o)
-    match res {
+    match a_self.sum_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -562,8 +542,7 @@ func case_21(dev: MlDevice) {
     o.keepdim = true
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sum_dim_intlist_with([0, 2], o)
-    match res {
+    match a_self.sum_dim_intlist_with([0, 2], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -579,8 +558,7 @@ func case_22(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sum_dim_intlist(null)
-    match res {
+    match a_self.sum_dim_intlist(null) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -594,8 +572,7 @@ func case_23(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.mean_dim([1])
-    match res {
+    match a_self.mean_dim([1]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -609,8 +586,7 @@ func case_24(dev: MlDevice) {
     val a_self = P.t("i64", [4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.mean()
-    match res {
+    match a_self.mean() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -626,8 +602,7 @@ func case_25(dev: MlDevice) {
     o.keepdim = true
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.max_dim_with(1, o)
-    match res {
+    match a_self.max_dim_with(1, o) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -644,8 +619,7 @@ func case_26(dev: MlDevice) {
     val a_max_values = P.t("i64", [4], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_max, a_max_values]
     val names: [String] = ["self", "max", "max_values"]
-    val res = Ml.max_dim_max(a_self, 0, a_max, a_max_values)
-    match res {
+    match Ml.max_dim_max(a_self, 0, a_max, a_max_values) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -662,8 +636,7 @@ func case_27(dev: MlDevice) {
     val a_self = P.t("f64", [3, 4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.max()
-    match res {
+    match a_self.max() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -677,8 +650,7 @@ func case_28(dev: MlDevice) {
     val a_self = P.t("f64", [3, 4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.min_dim(-1)
-    match res {
+    match a_self.min_dim(-1) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -696,8 +668,7 @@ func case_29(dev: MlDevice) {
     o.dim = o_dim
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.argmax_with(o)
-    match res {
+    match a_self.argmax_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -715,8 +686,7 @@ func case_30(dev: MlDevice) {
     o.correction = o_correction
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.var_correction_with(o)
-    match res {
+    match a_self.var_correction_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -732,8 +702,7 @@ func case_31(dev: MlDevice) {
     o.unbiased = false
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.std_with(o)
-    match res {
+    match a_self.std_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -747,8 +716,7 @@ func case_32(dev: MlDevice) {
     val a_self = P.t("p64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.prod_dim_int(1)
-    match res {
+    match a_self.prod_dim_int(1) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -765,8 +733,7 @@ func case_33(dev: MlDevice) {
     o.dtype = o_dtype
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.cumsum_with(1, o)
-    match res {
+    match a_self.cumsum_with(1, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -780,8 +747,7 @@ func case_34(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.norm_scalaropt_dim(MlScalar.float(3.0), [1])
-    match res {
+    match a_self.norm_scalaropt_dim(MlScalar.float(3.0), [1]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -795,8 +761,7 @@ func case_35(dev: MlDevice) {
     val a_self = P.t("f64", [6], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.topk(3)
-    match res {
+    match a_self.topk(3) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -813,8 +778,7 @@ func case_36(dev: MlDevice) {
     o.descending = true
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sort_stable_with(true, o)
-    match res {
+    match a_self.sort_stable_with(true, o) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -830,8 +794,7 @@ func case_37(dev: MlDevice) {
     val a_other = P.t("f64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.allclose(a_other)
-    match res {
+    match a_self.allclose(a_other) {
         MlResult.Ok(v) -> {
             println("  bool {v}")
         }
@@ -849,8 +812,7 @@ func case_38(dev: MlDevice) {
     o.equal_nan = true
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.allclose_with(a_other, o)
-    match res {
+    match a_self.allclose_with(a_other, o) {
         MlResult.Ok(v) -> {
             println("  bool {v}")
         }
@@ -864,8 +826,7 @@ func case_39(dev: MlDevice) {
     val a_other = P.t("f64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.equal(a_other)
-    match res {
+    match a_self.equal(a_other) {
         MlResult.Ok(v) -> {
             println("  bool {v}")
         }
@@ -878,8 +839,7 @@ func case_40(dev: MlDevice) {
     val a_self = P.t("f64", [1], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.item()
-    match res {
+    match a_self.item() {
         MlResult.Ok(v) -> {
             P.scalar(v)
         }
@@ -892,8 +852,7 @@ func case_41(dev: MlDevice) {
     val a_self = P.t("i64", [1], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.item()
-    match res {
+    match a_self.item() {
         MlResult.Ok(v) -> {
             P.scalar(v)
         }
@@ -906,8 +865,7 @@ func case_42(dev: MlDevice) {
     val a_self = P.t("f64", [3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.item()
-    match res {
+    match a_self.item() {
         MlResult.Ok(v) -> {
             P.scalar(v)
         }
@@ -920,8 +878,7 @@ func case_43(dev: MlDevice) {
     val a_self = P.t("f64", [2, 6], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.view([3, 4])
-    match res {
+    match a_self.view([3, 4]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -935,8 +892,7 @@ func case_44(dev: MlDevice) {
     val a_self = P.t("f64", [3, 2], 1, true, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.view([6])
-    match res {
+    match a_self.view([6]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -950,8 +906,7 @@ func case_45(dev: MlDevice) {
     val a_self = P.t("f64", [3, 2], 1, true, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.reshape([6])
-    match res {
+    match a_self.reshape([6]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -965,8 +920,7 @@ func case_46(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.transpose_int(0, 1)
-    match res {
+    match a_self.transpose_int(0, 1) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -980,8 +934,7 @@ func case_47(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.t()
-    match res {
+    match a_self.t() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -995,8 +948,7 @@ func case_48(dev: MlDevice) {
     val a_self = P.t("f64", [4, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.narrow(0, 1, 2)
-    match res {
+    match a_self.narrow(0, 1, 2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1010,8 +962,7 @@ func case_49(dev: MlDevice) {
     val a_self = P.t("f64", [4, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.select_int(1, 2)
-    match res {
+    match a_self.select_int(1, 2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1025,8 +976,7 @@ func case_50(dev: MlDevice) {
     val a_self = P.t("f64", [4, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.select_int(1, 5)
-    match res {
+    match a_self.select_int(1, 5) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1040,8 +990,7 @@ func case_51(dev: MlDevice) {
     val a_self = P.t("f64", [3, 1], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.expand([3, 4])
-    match res {
+    match a_self.expand([3, 4]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1055,8 +1004,7 @@ func case_52(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3, 4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.permute([2, 0, 1])
-    match res {
+    match a_self.permute([2, 0, 1]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1070,8 +1018,7 @@ func case_53(dev: MlDevice) {
     val a_self = P.t("f64", [3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.unsqueeze(0)
-    match res {
+    match a_self.unsqueeze(0) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1085,8 +1032,7 @@ func case_54(dev: MlDevice) {
     val a_self = P.t("f64", [1, 3, 1], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.squeeze_dims([0, 2])
-    match res {
+    match a_self.squeeze_dims([0, 2]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1102,8 +1048,7 @@ func case_55(dev: MlDevice) {
     o.start_dim = 1
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.flatten_using_ints_with(o)
-    match res {
+    match a_self.flatten_using_ints_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1117,8 +1062,7 @@ func case_56(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.contiguous()
-    match res {
+    match a_self.contiguous() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1132,8 +1076,7 @@ func case_57(dev: MlDevice) {
     val a_self = P.t("f64", [3, 2], 1, true, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.contiguous()
-    match res {
+    match a_self.contiguous() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1149,8 +1092,7 @@ func case_58(dev: MlDevice) {
     o.memory_format = MlMemoryFormat.ChannelsLast
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.contiguous_with(o)
-    match res {
+    match a_self.contiguous_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1167,8 +1109,7 @@ func case_59(dev: MlDevice) {
     o.memory_format = o_memory_format
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.clone_with(o)
-    match res {
+    match a_self.clone_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1182,8 +1123,7 @@ func case_60(dev: MlDevice) {
     val a_self = P.t("f64", [3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.detach()
-    match res {
+    match a_self.detach() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1197,8 +1137,7 @@ func case_61(dev: MlDevice) {
     val a_self = P.t("f64", [5, 2], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.split_tensor(2)
-    match res {
+    match a_self.split_tensor(2) {
         MlResult.Ok(v) -> {
             P.tensors(v, ins, names)
         }
@@ -1211,8 +1150,7 @@ func case_62(dev: MlDevice) {
     val a_self = P.t("f64", [6], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.chunk(3)
-    match res {
+    match a_self.chunk(3) {
         MlResult.Ok(v) -> {
             P.tensors(v, ins, names)
         }
@@ -1225,8 +1163,7 @@ func case_63(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.unbind_int()
-    match res {
+    match a_self.unbind_int() {
         MlResult.Ok(v) -> {
             P.tensors(v, ins, names)
         }
@@ -1242,8 +1179,7 @@ func case_64(dev: MlDevice) {
     o.dim = 0
     val ins: [Tensor] = [a_tensors_0, a_tensors_1]
     val names: [String] = ["tensors.0", "tensors.1"]
-    val res = Ml.cat_with([a_tensors_0, a_tensors_1], o)
-    match res {
+    match Ml.cat_with([a_tensors_0, a_tensors_1], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1258,8 +1194,7 @@ func case_65(dev: MlDevice) {
     val a_tensors_1 = P.t("f64", [2, 2], 2, false, false, dev)
     val ins: [Tensor] = [a_tensors_0, a_tensors_1]
     val names: [String] = ["tensors.0", "tensors.1"]
-    val res = Ml.cat([a_tensors_0, a_tensors_1])
-    match res {
+    match Ml.cat([a_tensors_0, a_tensors_1]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1277,8 +1212,7 @@ func case_66(dev: MlDevice) {
     o.dim = 1
     val ins: [Tensor] = [a_tensors_0, a_tensors_1, a_tensors_2]
     val names: [String] = ["tensors.0", "tensors.1", "tensors.2"]
-    val res = Ml.stack_with([a_tensors_0, a_tensors_1, a_tensors_2], o)
-    match res {
+    match Ml.stack_with([a_tensors_0, a_tensors_1, a_tensors_2], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1294,8 +1228,7 @@ func case_67(dev: MlDevice) {
     val a_other = P.t("f64", [2, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_condition, a_self, a_other]
     val names: [String] = ["condition", "self", "other"]
-    val res = a_self.where_self(a_condition, a_other)
-    match res {
+    match a_self.where_self(a_condition, a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1310,8 +1243,7 @@ func case_68(dev: MlDevice) {
     val a_mask = P.t("b8", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask]
     val names: [String] = ["self", "mask"]
-    val res = a_self.masked_fill_scalar(a_mask, MlScalar.float(-1.0))
-    match res {
+    match a_self.masked_fill_scalar(a_mask, MlScalar.float(-1.0)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1326,8 +1258,7 @@ func case_69(dev: MlDevice) {
     val a_index = P.t("x64", [2], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_index]
     val names: [String] = ["self", "index"]
-    val res = a_self.index_select(1, a_index)
-    match res {
+    match a_self.index_select(1, a_index) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1342,8 +1273,7 @@ func case_70(dev: MlDevice) {
     val a_index = P.t("x64", [3, 2], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_index]
     val names: [String] = ["self", "index"]
-    val res = a_self.gather(1, a_index)
-    match res {
+    match a_self.gather(1, a_index) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1359,8 +1289,7 @@ func case_71(dev: MlDevice) {
     val a_values = P.t("f64", [1], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_indices_0, a_values]
     val names: [String] = ["self", "indices.0", "values"]
-    val res = a_self.index_put([a_indices_0, null], a_values)
-    match res {
+    match a_self.index_put([a_indices_0, null], a_values) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1379,8 +1308,7 @@ func case_72(dev: MlDevice) {
     o.max = o_max
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.clamp_with(o)
-    match res {
+    match a_self.clamp_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1400,8 +1328,7 @@ func case_73(dev: MlDevice) {
     o.max = o_max
     val ins: [Tensor] = [a_self, a_min]
     val names: [String] = ["self", "min"]
-    val res = a_self.clamp_tensor_with(o)
-    match res {
+    match a_self.clamp_tensor_with(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1420,8 +1347,7 @@ func case_74(dev: MlDevice) {
     o.reduction = 2
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.nll_loss_with(a_self, a_target, o)
-    match res {
+    match Ml.nll_loss_with(a_self, a_target, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1442,8 +1368,7 @@ func case_75(dev: MlDevice) {
     o.bias = o_bias
     val ins: [Tensor] = [a_input, a_weight, a_bias]
     val names: [String] = ["input", "weight", "bias"]
-    val res = Ml.linear_with(a_input, a_weight, o)
-    match res {
+    match Ml.linear_with(a_input, a_weight, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1461,8 +1386,7 @@ func case_76(dev: MlDevice) {
     val a_weight = P.t("f64", [4, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_input, a_weight]
     val names: [String] = ["input", "weight"]
-    val res = Ml.linear(a_input, a_weight)
-    match res {
+    match Ml.linear(a_input, a_weight) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1475,8 +1399,7 @@ func case_77(dev: MlDevice) {
     P.begin(77, "zeros", "zeros")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.zeros([2, 3])
-    match res {
+    match Ml.zeros([2, 3]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1491,8 +1414,7 @@ func case_78(dev: MlDevice) {
     o = MlTensorOptions(MlDtype.Int32, null, null, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.zeros_with([2, 3], o)
-    match res {
+    match Ml.zeros_with([2, 3], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1507,8 +1429,7 @@ func case_79(dev: MlDevice) {
     o = MlTensorOptions(MlDtype.Float32, null, dev, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.ones_with([4], o)
-    match res {
+    match Ml.ones_with([4], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1521,8 +1442,7 @@ func case_80(dev: MlDevice) {
     P.begin(80, "full", "full")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.full([2, 2], MlScalar.float(2.5))
-    match res {
+    match Ml.full([2, 2], MlScalar.float(2.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1538,8 +1458,7 @@ func case_81(dev: MlDevice) {
     o.tensor = MlTensorOptions(MlDtype.Int64, null, null, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.arange_start_step_with(MlScalar.int(1), MlScalar.int(10), o)
-    match res {
+    match Ml.arange_start_step_with(MlScalar.int(1), MlScalar.int(10), o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1552,8 +1471,7 @@ func case_82(dev: MlDevice) {
     P.begin(82, "linspace", "linspace")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.linspace(MlScalar.float(0.0), MlScalar.float(1.0), 5)
-    match res {
+    match Ml.linspace(MlScalar.float(0.0), MlScalar.float(1.0), 5) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1568,8 +1486,7 @@ func case_83(dev: MlDevice) {
     o = MlTensorOptions(MlDtype.Float64, null, null, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.eye_m_with(2, 3, o)
-    match res {
+    match Ml.eye_m_with(2, 3, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1583,8 +1500,7 @@ func case_84(dev: MlDevice) {
     val a_self = P.t("f32", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.zeros_like(a_self)
-    match res {
+    match Ml.zeros_like(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1600,8 +1516,7 @@ func case_85(dev: MlDevice) {
     o = MlTensorOptions(MlDtype.Float64, null, dev, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.rand_generator_with([2, 3], a_generator, o)
-    match res {
+    match Ml.rand_generator_with([2, 3], a_generator, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1616,8 +1531,7 @@ func case_86(dev: MlDevice) {
     o = MlTensorOptions(MlDtype.Float64, null, dev, null)
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.randn_with([3], o)
-    match res {
+    match Ml.randn_with([3], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1634,8 +1548,7 @@ func case_87(dev: MlDevice) {
     o.device = o_device
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.randint_low_generator_with(0, 10, [5], a_generator, o)
-    match res {
+    match Ml.randint_low_generator_with(0, 10, [5], a_generator, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1651,8 +1564,7 @@ func case_88(dev: MlDevice) {
     o.device = o_device
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.randperm_with(6, o)
-    match res {
+    match Ml.randperm_with(6, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1672,8 +1584,7 @@ func case_89(dev: MlDevice) {
     o.generator = o_generator
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.normal_with_(o)
-    match res {
+    match a_self.normal_with_(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1691,8 +1602,7 @@ func case_90(dev: MlDevice) {
     o.to = 1.0
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.uniform_with_(o)
-    match res {
+    match a_self.uniform_with_(o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1707,8 +1617,7 @@ func case_91(dev: MlDevice) {
     val a_self = P.t("f64", [4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.to_dtype(MlDtype.Float32)
-    match res {
+    match a_self.to_dtype(MlDtype.Float32) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1724,8 +1633,7 @@ func case_92(dev: MlDevice) {
     o.copy_arg = true
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.to_dtype_with(MlDtype.Float64, o)
-    match res {
+    match a_self.to_dtype_with(MlDtype.Float64, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1739,8 +1647,7 @@ func case_93(dev: MlDevice) {
     val a_self = P.t("f64", [4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.to_device(dev, MlDtype.Float64)
-    match res {
+    match a_self.to_device(dev, MlDtype.Float64) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1755,8 +1662,7 @@ func case_94(dev: MlDevice) {
     val a_other = P.t("b8", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_and(a_other)
-    match res {
+    match a_self.logical_and(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1770,8 +1676,7 @@ func case_95(dev: MlDevice) {
     val a_self = P.t("i64", [4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.eq_scalar(MlScalar.int(0))
-    match res {
+    match a_self.eq_scalar(MlScalar.int(0)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1785,8 +1690,7 @@ func case_96(dev: MlDevice) {
     val a_self = P.t("b8", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.nonzero()
-    match res {
+    match a_self.nonzero() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1803,8 +1707,7 @@ func case_97(dev: MlDevice) {
     o.return_counts = true
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.unique_dim_with(a_self, 0, o)
-    match res {
+    match Ml.unique_dim_with(a_self, 0, o) {
         MlResult.Ok(v) -> {
             val (r0, r1, r2) = v
             P.tensor("r0", r0, ins, names)
@@ -1820,8 +1723,7 @@ func case_98(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.relu()
-    match res {
+    match a_self.relu() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1837,8 +1739,7 @@ func case_99(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.relu_()
-    match res {
+    match a_self.relu_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1853,8 +1754,7 @@ func case_100(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, true, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.softmax_int(1)
-    match res {
+    match a_self.softmax_int(1) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1873,8 +1773,7 @@ func case_101(dev: MlDevice) {
     o.dtype = o_dtype
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log_softmax_int_with(1, o)
-    match res {
+    match a_self.log_softmax_int_with(1, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1890,8 +1789,7 @@ func case_102(dev: MlDevice) {
     o.approximate = "tanh"
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.gelu_with(a_self, o)
-    match res {
+    match Ml.gelu_with(a_self, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1905,8 +1803,7 @@ func case_103(dev: MlDevice) {
     val a_input = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_input]
     val names: [String] = ["input"]
-    val res = Ml.dropout(a_input, 0.5, false)
-    match res {
+    match Ml.dropout(a_input, 0.5, false) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1920,8 +1817,7 @@ func case_104(dev: MlDevice) {
     val a_input = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_input]
     val names: [String] = ["input"]
-    val res = Ml.dropout(a_input, 0.5, true)
-    match res {
+    match Ml.dropout(a_input, 0.5, true) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1940,8 +1836,7 @@ func case_105(dev: MlDevice) {
     o.padding = [1, 1]
     val ins: [Tensor] = [a_input, a_weight]
     val names: [String] = ["input", "weight"]
-    val res = Ml.conv2d_with(a_input, a_weight, o)
-    match res {
+    match Ml.conv2d_with(a_input, a_weight, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1958,8 +1853,7 @@ func case_106(dev: MlDevice) {
     val a_self = P.t("f64", [1, 1, 4, 4], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.max_pool2d(a_self, [2, 2])
-    match res {
+    match Ml.max_pool2d(a_self, [2, 2]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1975,8 +1869,7 @@ func case_107(dev: MlDevice) {
     val a_running_var = P.t("p64", [3], 3, false, false, dev)
     val ins: [Tensor] = [a_input, a_running_mean, a_running_var]
     val names: [String] = ["input", "running_mean", "running_var"]
-    val res = Ml.batch_norm(a_input, null, null, a_running_mean, a_running_var, false, 0.1, 0.00001, false)
-    match res {
+    match Ml.batch_norm(a_input, null, null, a_running_mean, a_running_var, false, 0.1, 0.00001, false) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -1995,8 +1888,7 @@ func case_108(dev: MlDevice) {
     o.bias = o_bias
     val ins: [Tensor] = [a_input]
     val names: [String] = ["input"]
-    val res = Ml.layer_norm_with(a_input, [3], o)
-    match res {
+    match Ml.layer_norm_with(a_input, [3], o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2013,8 +1905,7 @@ func case_109(dev: MlDevice) {
     val a_indices = P.t("x64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_weight, a_indices]
     val names: [String] = ["weight", "indices"]
-    val res = Ml.embedding(a_weight, a_indices)
-    match res {
+    match Ml.embedding(a_weight, a_indices) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2029,8 +1920,7 @@ func case_110(dev: MlDevice) {
     val a_target = P.t("f64", [2, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.mse_loss(a_self, a_target)
-    match res {
+    match Ml.mse_loss(a_self, a_target) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2049,8 +1939,7 @@ func case_111(dev: MlDevice) {
     o.label_smoothing = 0.1
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.cross_entropy_loss_with(a_self, a_target, o)
-    match res {
+    match Ml.cross_entropy_loss_with(a_self, a_target, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2065,8 +1954,7 @@ func case_112(dev: MlDevice) {
     val a_target = P.t("p64", [4], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.binary_cross_entropy_with_logits(a_self, a_target)
-    match res {
+    match Ml.binary_cross_entropy_with_logits(a_self, a_target) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2080,8 +1968,7 @@ func case_113(dev: MlDevice) {
     val a_A = P.t("p64", [2, 2], 1, false, false, dev)
     val ins: [Tensor] = [a_A]
     val names: [String] = ["A"]
-    val res = Ml.linalg_inv(a_A)
-    match res {
+    match Ml.linalg_inv(a_A) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2095,8 +1982,7 @@ func case_114(dev: MlDevice) {
     val a_A = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_A]
     val names: [String] = ["A"]
-    val res = Ml.linalg_det(a_A)
-    match res {
+    match Ml.linalg_det(a_A) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2111,8 +1997,7 @@ func case_115(dev: MlDevice) {
     val a_B = P.t("f64", [2, 1], 2, false, false, dev)
     val ins: [Tensor] = [a_A, a_B]
     val names: [String] = ["A", "B"]
-    val res = Ml.linalg_solve(a_A, a_B)
-    match res {
+    match Ml.linalg_solve(a_A, a_B) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2128,8 +2013,7 @@ func case_116(dev: MlDevice) {
     o.full_matrices = false
     val ins: [Tensor] = [a_A]
     val names: [String] = ["A"]
-    val res = Ml.linalg_svd_with(a_A, o)
-    match res {
+    match Ml.linalg_svd_with(a_A, o) {
         MlResult.Ok(v) -> {
             val (r0, r1, r2) = v
             P.tensor("r0", r0, ins, names)
@@ -2147,8 +2031,7 @@ func case_117(dev: MlDevice) {
     o.mode = "reduced"
     val ins: [Tensor] = [a_A]
     val names: [String] = ["A"]
-    val res = Ml.linalg_qr_with(a_A, o)
-    match res {
+    match Ml.linalg_qr_with(a_A, o) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -2166,8 +2049,7 @@ func case_118(dev: MlDevice) {
     o.dim = [1]
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_vector_norm_with(a_self, o)
-    match res {
+    match Ml.linalg_vector_norm_with(a_self, o) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2181,8 +2063,7 @@ func case_119(dev: MlDevice) {
     val a_A = P.t("f64", [2, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_A]
     val names: [String] = ["A"]
-    val res = Ml.linalg_inv(a_A)
-    match res {
+    match Ml.linalg_inv(a_A) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2197,8 +2078,7 @@ func case_120(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.abs_out(a_self, a_out)
-    match res {
+    match Ml.abs_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2213,8 +2093,7 @@ func case_121(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.abs_()
-    match res {
+    match a_self.abs_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2229,8 +2108,7 @@ func case_122(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.acos()
-    match res {
+    match a_self.acos() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2245,8 +2123,7 @@ func case_123(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.acos_out(a_self, a_out)
-    match res {
+    match Ml.acos_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2261,8 +2138,7 @@ func case_124(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.acos_()
-    match res {
+    match a_self.acos_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2277,8 +2153,7 @@ func case_125(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.acosh()
-    match res {
+    match a_self.acosh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2293,8 +2168,7 @@ func case_126(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.acosh_out(a_self, a_out)
-    match res {
+    match Ml.acosh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2309,8 +2183,7 @@ func case_127(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.acosh_()
-    match res {
+    match a_self.acosh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2326,8 +2199,7 @@ func case_128(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.add_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.add_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2342,8 +2214,7 @@ func case_129(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.add_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.add_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2360,8 +2231,7 @@ func case_130(dev: MlDevice) {
     val a_mat2 = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat1, a_mat2]
     val names: [String] = ["self", "mat1", "mat2"]
-    val res = a_self.addmm(a_mat1, a_mat2)
-    match res {
+    match a_self.addmm(a_mat1, a_mat2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2378,8 +2248,7 @@ func case_131(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat1, a_mat2, a_out]
     val names: [String] = ["self", "mat1", "mat2", "out"]
-    val res = Ml.addmm_out(a_self, a_mat1, a_mat2, a_out)
-    match res {
+    match Ml.addmm_out(a_self, a_mat1, a_mat2, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2396,8 +2265,7 @@ func case_132(dev: MlDevice) {
     val a_mat2 = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat1, a_mat2]
     val names: [String] = ["self", "mat1", "mat2"]
-    val res = a_self.addmm_(a_mat1, a_mat2)
-    match res {
+    match a_self.addmm_(a_mat1, a_mat2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2412,8 +2280,7 @@ func case_133(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.alias()
-    match res {
+    match a_self.alias() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2427,8 +2294,7 @@ func case_134(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.amax()
-    match res {
+    match a_self.amax() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2443,8 +2309,7 @@ func case_135(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.amax_out(a_self, a_out)
-    match res {
+    match Ml.amax_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2459,8 +2324,7 @@ func case_136(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.amin()
-    match res {
+    match a_self.amin() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2475,8 +2339,7 @@ func case_137(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.amin_out(a_self, a_out)
-    match res {
+    match Ml.amin_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2491,8 +2354,7 @@ func case_138(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.any()
-    match res {
+    match a_self.any() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2507,8 +2369,7 @@ func case_139(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.any_all_out(a_self, a_out)
-    match res {
+    match Ml.any_all_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2523,8 +2384,7 @@ func case_140(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.any_dims()
-    match res {
+    match a_self.any_dims() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2539,8 +2399,7 @@ func case_141(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.any_dims_out(a_self, a_out)
-    match res {
+    match Ml.any_dims_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2554,8 +2413,7 @@ func case_142(dev: MlDevice) {
     P.begin(142, "auto_arange", "arange")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.arange(MlScalar.float(0.5))
-    match res {
+    match Ml.arange(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2569,8 +2427,7 @@ func case_143(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_out]
     val names: [String] = ["out"]
-    val res = Ml.arange_out(MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.arange_out(MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2584,8 +2441,7 @@ func case_144(dev: MlDevice) {
     P.begin(144, "auto_arange_start", "arange.start")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.arange_start(MlScalar.float(0.5), MlScalar.float(0.5))
-    match res {
+    match Ml.arange_start(MlScalar.float(0.5), MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2599,8 +2455,7 @@ func case_145(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_out]
     val names: [String] = ["out"]
-    val res = Ml.arange_start_out(MlScalar.float(0.5), MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.arange_start_out(MlScalar.float(0.5), MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2616,8 +2471,7 @@ func case_146(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.argmax_out(a_self, a_out)
-    match res {
+    match Ml.argmax_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2632,8 +2486,7 @@ func case_147(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.argmin()
-    match res {
+    match a_self.argmin() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2648,8 +2501,7 @@ func case_148(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.argmin_out(a_self, a_out)
-    match res {
+    match Ml.argmin_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2664,8 +2516,7 @@ func case_149(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.asin()
-    match res {
+    match a_self.asin() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2680,8 +2531,7 @@ func case_150(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.asin_out(a_self, a_out)
-    match res {
+    match Ml.asin_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2696,8 +2546,7 @@ func case_151(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.asin_()
-    match res {
+    match a_self.asin_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2712,8 +2561,7 @@ func case_152(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.asinh()
-    match res {
+    match a_self.asinh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2728,8 +2576,7 @@ func case_153(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.asinh_out(a_self, a_out)
-    match res {
+    match Ml.asinh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2744,8 +2591,7 @@ func case_154(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.asinh_()
-    match res {
+    match a_self.asinh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2760,8 +2606,7 @@ func case_155(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.atan()
-    match res {
+    match a_self.atan() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2776,8 +2621,7 @@ func case_156(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.atan_out(a_self, a_out)
-    match res {
+    match Ml.atan_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2793,8 +2637,7 @@ func case_157(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.atan2(a_other)
-    match res {
+    match a_self.atan2(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2810,8 +2653,7 @@ func case_158(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.atan2_out(a_self, a_other, a_out)
-    match res {
+    match Ml.atan2_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2827,8 +2669,7 @@ func case_159(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.atan2_(a_other)
-    match res {
+    match a_self.atan2_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2843,8 +2684,7 @@ func case_160(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.atan_()
-    match res {
+    match a_self.atan_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2859,8 +2699,7 @@ func case_161(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.atanh()
-    match res {
+    match a_self.atanh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2875,8 +2714,7 @@ func case_162(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.atanh_out(a_self, a_out)
-    match res {
+    match Ml.atanh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2891,8 +2729,7 @@ func case_163(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.atanh_()
-    match res {
+    match a_self.atanh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2907,8 +2744,7 @@ func case_164(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bernoulli()
-    match res {
+    match a_self.bernoulli() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2923,8 +2759,7 @@ func case_165(dev: MlDevice) {
     val a_p = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_p]
     val names: [String] = ["self", "p"]
-    val res = Ml.bernoulli_tensor(a_self, a_p)
-    match res {
+    match Ml.bernoulli_tensor(a_self, a_p) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2940,8 +2775,7 @@ func case_166(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_p, a_out]
     val names: [String] = ["self", "p", "out"]
-    val res = Ml.bernoulli_tensor_out(a_self, a_p, a_out)
-    match res {
+    match Ml.bernoulli_tensor_out(a_self, a_p, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2957,8 +2791,7 @@ func case_167(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bernoulli_float_out(a_self, a_out)
-    match res {
+    match Ml.bernoulli_float_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2974,8 +2807,7 @@ func case_168(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bernoulli_out(a_self, a_out)
-    match res {
+    match Ml.bernoulli_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -2991,8 +2823,7 @@ func case_169(dev: MlDevice) {
     val a_p = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_p]
     val names: [String] = ["self", "p"]
-    val res = a_self.bernoulli_tensor_(a_p)
-    match res {
+    match a_self.bernoulli_tensor_(a_p) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3007,8 +2838,7 @@ func case_170(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bernoulli_float_()
-    match res {
+    match a_self.bernoulli_float_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3024,8 +2854,7 @@ func case_171(dev: MlDevice) {
     val a_target = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.binary_cross_entropy(a_self, a_target)
-    match res {
+    match Ml.binary_cross_entropy(a_self, a_target) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3041,8 +2870,7 @@ func case_172(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_target, a_out]
     val names: [String] = ["self", "target", "out"]
-    val res = Ml.binary_cross_entropy_out(a_self, a_target, a_out)
-    match res {
+    match Ml.binary_cross_entropy_out(a_self, a_target, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3059,8 +2887,7 @@ func case_173(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_target, a_out]
     val names: [String] = ["self", "target", "out"]
-    val res = Ml.binary_cross_entropy_with_logits_out(a_self, a_target, a_out)
-    match res {
+    match Ml.binary_cross_entropy_with_logits_out(a_self, a_target, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3075,8 +2902,7 @@ func case_174(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_and_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_and_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3090,8 +2916,7 @@ func case_175(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_other]
     val names: [String] = ["other"]
-    val res = Ml.bitwise_and_scalar_tensor(MlScalar.float(0.5), a_other)
-    match res {
+    match Ml.bitwise_and_scalar_tensor(MlScalar.float(0.5), a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3106,8 +2931,7 @@ func case_176(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_other, a_out]
     val names: [String] = ["other", "out"]
-    val res = Ml.bitwise_and_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out)
-    match res {
+    match Ml.bitwise_and_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3123,8 +2947,7 @@ func case_177(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bitwise_and_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.bitwise_and_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3140,8 +2963,7 @@ func case_178(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_and_tensor(a_other)
-    match res {
+    match a_self.bitwise_and_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3157,8 +2979,7 @@ func case_179(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.bitwise_and_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.bitwise_and_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3173,8 +2994,7 @@ func case_180(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_and_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_and_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3190,8 +3010,7 @@ func case_181(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_and_tensor_(a_other)
-    match res {
+    match a_self.bitwise_and_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3206,8 +3025,7 @@ func case_182(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_not()
-    match res {
+    match a_self.bitwise_not() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3222,8 +3040,7 @@ func case_183(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bitwise_not_out(a_self, a_out)
-    match res {
+    match Ml.bitwise_not_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3238,8 +3055,7 @@ func case_184(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_not_()
-    match res {
+    match a_self.bitwise_not_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3254,8 +3070,7 @@ func case_185(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_or_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_or_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3269,8 +3084,7 @@ func case_186(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_other]
     val names: [String] = ["other"]
-    val res = Ml.bitwise_or_scalar_tensor(MlScalar.float(0.5), a_other)
-    match res {
+    match Ml.bitwise_or_scalar_tensor(MlScalar.float(0.5), a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3285,8 +3099,7 @@ func case_187(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_other, a_out]
     val names: [String] = ["other", "out"]
-    val res = Ml.bitwise_or_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out)
-    match res {
+    match Ml.bitwise_or_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3302,8 +3115,7 @@ func case_188(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bitwise_or_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.bitwise_or_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3319,8 +3131,7 @@ func case_189(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_or_tensor(a_other)
-    match res {
+    match a_self.bitwise_or_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3336,8 +3147,7 @@ func case_190(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.bitwise_or_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.bitwise_or_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3352,8 +3162,7 @@ func case_191(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_or_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_or_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3369,8 +3178,7 @@ func case_192(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_or_tensor_(a_other)
-    match res {
+    match a_self.bitwise_or_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3385,8 +3193,7 @@ func case_193(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_xor_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_xor_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3400,8 +3207,7 @@ func case_194(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_other]
     val names: [String] = ["other"]
-    val res = Ml.bitwise_xor_scalar_tensor(MlScalar.float(0.5), a_other)
-    match res {
+    match Ml.bitwise_xor_scalar_tensor(MlScalar.float(0.5), a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3416,8 +3222,7 @@ func case_195(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_other, a_out]
     val names: [String] = ["other", "out"]
-    val res = Ml.bitwise_xor_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out)
-    match res {
+    match Ml.bitwise_xor_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3433,8 +3238,7 @@ func case_196(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.bitwise_xor_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.bitwise_xor_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3450,8 +3254,7 @@ func case_197(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_xor_tensor(a_other)
-    match res {
+    match a_self.bitwise_xor_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3467,8 +3270,7 @@ func case_198(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.bitwise_xor_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.bitwise_xor_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3483,8 +3285,7 @@ func case_199(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.bitwise_xor_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.bitwise_xor_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3500,8 +3301,7 @@ func case_200(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.bitwise_xor_tensor_(a_other)
-    match res {
+    match a_self.bitwise_xor_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3518,8 +3318,7 @@ func case_201(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat2, a_out]
     val names: [String] = ["self", "mat2", "out"]
-    val res = Ml.bmm_out(a_self, a_mat2, a_out)
-    match res {
+    match Ml.bmm_out(a_self, a_mat2, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3536,8 +3335,7 @@ func case_202(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_tensors_0, a_tensors_1, a_out]
     val names: [String] = ["tensors.0", "tensors.1", "out"]
-    val res = Ml.cat_out([a_tensors_0, a_tensors_1], a_out)
-    match res {
+    match Ml.cat_out([a_tensors_0, a_tensors_1], a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3552,8 +3350,7 @@ func case_203(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ceil()
-    match res {
+    match a_self.ceil() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3568,8 +3365,7 @@ func case_204(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.ceil_out(a_self, a_out)
-    match res {
+    match Ml.ceil_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3584,8 +3380,7 @@ func case_205(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ceil_()
-    match res {
+    match a_self.ceil_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3601,8 +3396,7 @@ func case_206(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.clamp_tensor_out(a_self, a_out)
-    match res {
+    match Ml.clamp_tensor_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3618,8 +3412,7 @@ func case_207(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.clamp_out(a_self, a_out)
-    match res {
+    match Ml.clamp_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3634,8 +3427,7 @@ func case_208(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.clamp_()
-    match res {
+    match a_self.clamp_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3650,8 +3442,7 @@ func case_209(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.clamp_tensor_()
-    match res {
+    match a_self.clamp_tensor_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3667,8 +3458,7 @@ func case_210(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.clone_out(a_self, a_out)
-    match res {
+    match Ml.clone_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3684,8 +3474,7 @@ func case_211(dev: MlDevice) {
     val a_weight = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_input, a_weight]
     val names: [String] = ["input", "weight"]
-    val res = Ml.conv2d_padding(a_input, a_weight)
-    match res {
+    match Ml.conv2d_padding(a_input, a_weight) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3700,8 +3489,7 @@ func case_212(dev: MlDevice) {
     val a_src = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_src]
     val names: [String] = ["self", "src"]
-    val res = Ml.copy_from(a_self, a_src)
-    match res {
+    match Ml.copy_from(a_self, a_src) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3717,8 +3505,7 @@ func case_213(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_src, a_out]
     val names: [String] = ["self", "src", "out"]
-    val res = Ml.copy_out(a_self, a_src, a_out)
-    match res {
+    match Ml.copy_out(a_self, a_src, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3734,8 +3521,7 @@ func case_214(dev: MlDevice) {
     val a_src = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_src]
     val names: [String] = ["self", "src"]
-    val res = a_self.copy_(a_src)
-    match res {
+    match a_self.copy_(a_src) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3750,8 +3536,7 @@ func case_215(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.cos()
-    match res {
+    match a_self.cos() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3766,8 +3551,7 @@ func case_216(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.cos_out(a_self, a_out)
-    match res {
+    match Ml.cos_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3782,8 +3566,7 @@ func case_217(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.cos_()
-    match res {
+    match a_self.cos_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3798,8 +3581,7 @@ func case_218(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.cosh()
-    match res {
+    match a_self.cosh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3814,8 +3596,7 @@ func case_219(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.cosh_out(a_self, a_out)
-    match res {
+    match Ml.cosh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3830,8 +3611,7 @@ func case_220(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.cosh_()
-    match res {
+    match a_self.cosh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3846,8 +3626,7 @@ func case_221(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.detach_()
-    match res {
+    match a_self.detach_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3862,8 +3641,7 @@ func case_222(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.diagonal()
-    match res {
+    match a_self.diagonal() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3877,8 +3655,7 @@ func case_223(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.div_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.div_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3893,8 +3670,7 @@ func case_224(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.div_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.div_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3910,8 +3686,7 @@ func case_225(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.div_tensor(a_other)
-    match res {
+    match a_self.div_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3927,8 +3702,7 @@ func case_226(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.div_out(a_self, a_other, a_out)
-    match res {
+    match Ml.div_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3943,8 +3717,7 @@ func case_227(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.div_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.div_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3960,8 +3733,7 @@ func case_228(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.div_tensor_(a_other)
-    match res {
+    match a_self.div_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3978,8 +3750,7 @@ func case_229(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_tensor, a_out]
     val names: [String] = ["self", "tensor", "out"]
-    val res = Ml.dot_out(a_self, a_tensor, a_out)
-    match res {
+    match Ml.dot_out(a_self, a_tensor, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -3994,8 +3765,7 @@ func case_230(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.elu(a_self)
-    match res {
+    match Ml.elu(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4010,8 +3780,7 @@ func case_231(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.elu_out(a_self, a_out)
-    match res {
+    match Ml.elu_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4026,8 +3795,7 @@ func case_232(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.elu_(a_self)
-    match res {
+    match Ml.elu_(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4044,8 +3812,7 @@ func case_233(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_weight, a_indices, a_out]
     val names: [String] = ["weight", "indices", "out"]
-    val res = Ml.embedding_out(a_weight, a_indices, a_out)
-    match res {
+    match Ml.embedding_out(a_weight, a_indices, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4061,8 +3828,7 @@ func case_234(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.eq_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.eq_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4078,8 +3844,7 @@ func case_235(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.eq_tensor(a_other)
-    match res {
+    match a_self.eq_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4095,8 +3860,7 @@ func case_236(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.eq_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.eq_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4111,8 +3875,7 @@ func case_237(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.eq_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.eq_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4128,8 +3891,7 @@ func case_238(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.eq_tensor_(a_other)
-    match res {
+    match a_self.eq_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4144,8 +3906,7 @@ func case_239(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.erf()
-    match res {
+    match a_self.erf() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4160,8 +3921,7 @@ func case_240(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.erf_out(a_self, a_out)
-    match res {
+    match Ml.erf_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4176,8 +3936,7 @@ func case_241(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.erf_()
-    match res {
+    match a_self.erf_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4192,8 +3951,7 @@ func case_242(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.exp()
-    match res {
+    match a_self.exp() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4208,8 +3966,7 @@ func case_243(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.exp_out(a_self, a_out)
-    match res {
+    match Ml.exp_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4224,8 +3981,7 @@ func case_244(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.exp_()
-    match res {
+    match a_self.exp_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4240,8 +3996,7 @@ func case_245(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.expm1()
-    match res {
+    match a_self.expm1() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4256,8 +4011,7 @@ func case_246(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.expm1_out(a_self, a_out)
-    match res {
+    match Ml.expm1_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4272,8 +4026,7 @@ func case_247(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.expm1_()
-    match res {
+    match a_self.expm1_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4288,8 +4041,7 @@ func case_248(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.fill_scalar(a_self, MlScalar.float(0.5))
-    match res {
+    match Ml.fill_scalar(a_self, MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4304,8 +4056,7 @@ func case_249(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.fill_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.fill_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4321,8 +4072,7 @@ func case_250(dev: MlDevice) {
     val a_value = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_value]
     val names: [String] = ["self", "value"]
-    val res = Ml.fill_tensor(a_self, a_value)
-    match res {
+    match Ml.fill_tensor(a_self, a_value) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4338,8 +4088,7 @@ func case_251(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_value, a_out]
     val names: [String] = ["self", "value", "out"]
-    val res = Ml.fill_tensor_out(a_self, a_value, a_out)
-    match res {
+    match Ml.fill_tensor_out(a_self, a_value, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4354,8 +4103,7 @@ func case_252(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.fill_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.fill_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4371,8 +4119,7 @@ func case_253(dev: MlDevice) {
     val a_value = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_value]
     val names: [String] = ["self", "value"]
-    val res = a_self.fill_tensor_(a_value)
-    match res {
+    match a_self.fill_tensor_(a_value) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4387,8 +4134,7 @@ func case_254(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.floor()
-    match res {
+    match a_self.floor() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4403,8 +4149,7 @@ func case_255(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.floor_out(a_self, a_out)
-    match res {
+    match Ml.floor_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4419,8 +4164,7 @@ func case_256(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.floor_()
-    match res {
+    match a_self.floor_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4435,8 +4179,7 @@ func case_257(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.fmod_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.fmod_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4451,8 +4194,7 @@ func case_258(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.fmod_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.fmod_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4468,8 +4210,7 @@ func case_259(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.fmod_tensor(a_other)
-    match res {
+    match a_self.fmod_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4485,8 +4226,7 @@ func case_260(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.fmod_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.fmod_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4501,8 +4241,7 @@ func case_261(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.fmod_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.fmod_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4518,8 +4257,7 @@ func case_262(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.fmod_tensor_(a_other)
-    match res {
+    match a_self.fmod_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4534,8 +4272,7 @@ func case_263(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.full_like(a_self, MlScalar.float(0.5))
-    match res {
+    match Ml.full_like(a_self, MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4550,8 +4287,7 @@ func case_264(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.full_like_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.full_like_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4566,8 +4302,7 @@ func case_265(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ge_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.ge_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4582,8 +4317,7 @@ func case_266(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.ge_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.ge_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4599,8 +4333,7 @@ func case_267(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.ge_tensor(a_other)
-    match res {
+    match a_self.ge_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4616,8 +4349,7 @@ func case_268(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.ge_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.ge_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4632,8 +4364,7 @@ func case_269(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ge_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.ge_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4649,8 +4380,7 @@ func case_270(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.ge_tensor_(a_other)
-    match res {
+    match a_self.ge_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4666,8 +4396,7 @@ func case_271(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.gelu_out(a_self, a_out)
-    match res {
+    match Ml.gelu_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4682,8 +4411,7 @@ func case_272(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.gelu_(a_self)
-    match res {
+    match Ml.gelu_(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4698,8 +4426,7 @@ func case_273(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.gt_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.gt_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4714,8 +4441,7 @@ func case_274(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.gt_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.gt_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4731,8 +4457,7 @@ func case_275(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.gt_tensor(a_other)
-    match res {
+    match a_self.gt_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4748,8 +4473,7 @@ func case_276(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.gt_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.gt_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4764,8 +4488,7 @@ func case_277(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.gt_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.gt_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4781,8 +4504,7 @@ func case_278(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.gt_tensor_(a_other)
-    match res {
+    match a_self.gt_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4797,8 +4519,7 @@ func case_279(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.hardtanh(a_self)
-    match res {
+    match Ml.hardtanh(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4813,8 +4534,7 @@ func case_280(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.hardtanh_out(a_self, a_out)
-    match res {
+    match Ml.hardtanh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4829,8 +4549,7 @@ func case_281(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.hardtanh_(a_self)
-    match res {
+    match Ml.hardtanh_(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4845,8 +4564,7 @@ func case_282(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.isinf()
-    match res {
+    match a_self.isinf() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4861,8 +4579,7 @@ func case_283(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.isinf_out(a_self, a_out)
-    match res {
+    match Ml.isinf_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4877,8 +4594,7 @@ func case_284(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.isnan()
-    match res {
+    match a_self.isnan() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4893,8 +4609,7 @@ func case_285(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.isnan_out(a_self, a_out)
-    match res {
+    match Ml.isnan_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4909,8 +4624,7 @@ func case_286(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.le_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.le_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4925,8 +4639,7 @@ func case_287(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.le_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.le_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4942,8 +4655,7 @@ func case_288(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.le_tensor(a_other)
-    match res {
+    match a_self.le_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4959,8 +4671,7 @@ func case_289(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.le_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.le_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4975,8 +4686,7 @@ func case_290(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.le_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.le_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -4992,8 +4702,7 @@ func case_291(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.le_tensor_(a_other)
-    match res {
+    match a_self.le_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5008,8 +4717,7 @@ func case_292(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.leaky_relu(a_self)
-    match res {
+    match Ml.leaky_relu(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5024,8 +4732,7 @@ func case_293(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.leaky_relu_out(a_self, a_out)
-    match res {
+    match Ml.leaky_relu_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5040,8 +4747,7 @@ func case_294(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.leaky_relu_(a_self)
-    match res {
+    match Ml.leaky_relu_(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5056,8 +4762,7 @@ func case_295(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_cholesky(a_self)
-    match res {
+    match Ml.linalg_cholesky(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5072,8 +4777,7 @@ func case_296(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.linalg_cholesky_out(a_self, a_out)
-    match res {
+    match Ml.linalg_cholesky_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5089,8 +4793,7 @@ func case_297(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_A, a_out]
     val names: [String] = ["A", "out"]
-    val res = Ml.linalg_det_out(a_A, a_out)
-    match res {
+    match Ml.linalg_det_out(a_A, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5105,8 +4808,7 @@ func case_298(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_eigh(a_self)
-    match res {
+    match Ml.linalg_eigh(a_self) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -5123,8 +4825,7 @@ func case_299(dev: MlDevice) {
     val a_eigvecs = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_eigvals, a_eigvecs]
     val names: [String] = ["self", "eigvals", "eigvecs"]
-    val res = Ml.linalg_eigh_eigvals(a_self, a_eigvals, a_eigvecs)
-    match res {
+    match Ml.linalg_eigh_eigvals(a_self, a_eigvals, a_eigvecs) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -5142,8 +4843,7 @@ func case_300(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_A, a_out]
     val names: [String] = ["A", "out"]
-    val res = Ml.linalg_inv_out(a_A, a_out)
-    match res {
+    match Ml.linalg_inv_out(a_A, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5158,8 +4858,7 @@ func case_301(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_matrix_norm(a_self, MlScalar.float(0.5))
-    match res {
+    match Ml.linalg_matrix_norm(a_self, MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5174,8 +4873,7 @@ func case_302(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.linalg_matrix_norm_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.linalg_matrix_norm_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5190,8 +4888,7 @@ func case_303(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_matrix_norm_str_ord(a_self)
-    match res {
+    match Ml.linalg_matrix_norm_str_ord(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5206,8 +4903,7 @@ func case_304(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.linalg_matrix_norm_str_ord_out(a_self, a_out)
-    match res {
+    match Ml.linalg_matrix_norm_str_ord_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5222,8 +4918,7 @@ func case_305(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.linalg_norm(a_self)
-    match res {
+    match Ml.linalg_norm(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5238,8 +4933,7 @@ func case_306(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.linalg_norm_out(a_self, a_out)
-    match res {
+    match Ml.linalg_norm_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5256,8 +4950,7 @@ func case_307(dev: MlDevice) {
     val a_R = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_A, a_Q, a_R]
     val names: [String] = ["A", "Q", "R"]
-    val res = Ml.linalg_qr_out(a_A, a_Q, a_R)
-    match res {
+    match Ml.linalg_qr_out(a_A, a_Q, a_R) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -5276,8 +4969,7 @@ func case_308(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_A, a_B, a_out]
     val names: [String] = ["A", "B", "out"]
-    val res = Ml.linalg_solve_out(a_A, a_B, a_out)
-    match res {
+    match Ml.linalg_solve_out(a_A, a_B, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5295,8 +4987,7 @@ func case_309(dev: MlDevice) {
     val a_Vh = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_A, a_U, a_S, a_Vh]
     val names: [String] = ["A", "U", "S", "Vh"]
-    val res = Ml.linalg_svd_u(a_A, a_U, a_S, a_Vh)
-    match res {
+    match Ml.linalg_svd_u(a_A, a_U, a_S, a_Vh) {
         MlResult.Ok(v) -> {
             val (r0, r1, r2) = v
             P.tensor("r0", r0, ins, names)
@@ -5316,8 +5007,7 @@ func case_310(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.linalg_vector_norm_out(a_self, a_out)
-    match res {
+    match Ml.linalg_vector_norm_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5334,8 +5024,7 @@ func case_311(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_input, a_weight, a_out]
     val names: [String] = ["input", "weight", "out"]
-    val res = Ml.linear_out(a_input, a_weight, a_out)
-    match res {
+    match Ml.linear_out(a_input, a_weight, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5350,8 +5039,7 @@ func case_312(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log()
-    match res {
+    match a_self.log() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5366,8 +5054,7 @@ func case_313(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.log_out(a_self, a_out)
-    match res {
+    match Ml.log_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5382,8 +5069,7 @@ func case_314(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log10()
-    match res {
+    match a_self.log10() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5398,8 +5084,7 @@ func case_315(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.log10_out(a_self, a_out)
-    match res {
+    match Ml.log10_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5414,8 +5099,7 @@ func case_316(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log10_()
-    match res {
+    match a_self.log10_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5430,8 +5114,7 @@ func case_317(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log1p()
-    match res {
+    match a_self.log1p() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5446,8 +5129,7 @@ func case_318(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.log1p_out(a_self, a_out)
-    match res {
+    match Ml.log1p_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5462,8 +5144,7 @@ func case_319(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log1p_()
-    match res {
+    match a_self.log1p_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5478,8 +5159,7 @@ func case_320(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log2()
-    match res {
+    match a_self.log2() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5494,8 +5174,7 @@ func case_321(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.log2_out(a_self, a_out)
-    match res {
+    match Ml.log2_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5510,8 +5189,7 @@ func case_322(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log2_()
-    match res {
+    match a_self.log2_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5526,8 +5204,7 @@ func case_323(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.log_()
-    match res {
+    match a_self.log_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5544,8 +5221,7 @@ func case_324(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.logical_and_out(a_self, a_other, a_out)
-    match res {
+    match Ml.logical_and_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5561,8 +5237,7 @@ func case_325(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_and_(a_other)
-    match res {
+    match a_self.logical_and_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5577,8 +5252,7 @@ func case_326(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.logical_not()
-    match res {
+    match a_self.logical_not() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5593,8 +5267,7 @@ func case_327(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.logical_not_out(a_self, a_out)
-    match res {
+    match Ml.logical_not_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5609,8 +5282,7 @@ func case_328(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.logical_not_()
-    match res {
+    match a_self.logical_not_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5626,8 +5298,7 @@ func case_329(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_or(a_other)
-    match res {
+    match a_self.logical_or(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5643,8 +5314,7 @@ func case_330(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.logical_or_out(a_self, a_other, a_out)
-    match res {
+    match Ml.logical_or_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5660,8 +5330,7 @@ func case_331(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_or_(a_other)
-    match res {
+    match a_self.logical_or_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5677,8 +5346,7 @@ func case_332(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_xor(a_other)
-    match res {
+    match a_self.logical_xor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5694,8 +5362,7 @@ func case_333(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.logical_xor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.logical_xor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5711,8 +5378,7 @@ func case_334(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.logical_xor_(a_other)
-    match res {
+    match a_self.logical_xor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5727,8 +5393,7 @@ func case_335(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.lt_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.lt_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5743,8 +5408,7 @@ func case_336(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.lt_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.lt_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5760,8 +5424,7 @@ func case_337(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.lt_tensor(a_other)
-    match res {
+    match a_self.lt_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5777,8 +5440,7 @@ func case_338(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.lt_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.lt_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5793,8 +5455,7 @@ func case_339(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.lt_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.lt_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5810,8 +5471,7 @@ func case_340(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.lt_tensor_(a_other)
-    match res {
+    match a_self.lt_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5828,8 +5488,7 @@ func case_341(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_out]
     val names: [String] = ["self", "mask", "out"]
-    val res = Ml.masked_fill_scalar_out(a_self, a_mask, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.masked_fill_scalar_out(a_self, a_mask, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5846,8 +5505,7 @@ func case_342(dev: MlDevice) {
     val a_value = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_value]
     val names: [String] = ["self", "mask", "value"]
-    val res = a_self.masked_fill_tensor(a_mask, a_value)
-    match res {
+    match a_self.masked_fill_tensor(a_mask, a_value) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5864,8 +5522,7 @@ func case_343(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_value, a_out]
     val names: [String] = ["self", "mask", "value", "out"]
-    val res = Ml.masked_fill_tensor_out(a_self, a_mask, a_value, a_out)
-    match res {
+    match Ml.masked_fill_tensor_out(a_self, a_mask, a_value, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5881,8 +5538,7 @@ func case_344(dev: MlDevice) {
     val a_mask = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask]
     val names: [String] = ["self", "mask"]
-    val res = a_self.masked_fill_scalar_(a_mask, MlScalar.float(0.5))
-    match res {
+    match a_self.masked_fill_scalar_(a_mask, MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5899,8 +5555,7 @@ func case_345(dev: MlDevice) {
     val a_value = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_value]
     val names: [String] = ["self", "mask", "value"]
-    val res = a_self.masked_fill_tensor_(a_mask, a_value)
-    match res {
+    match a_self.masked_fill_tensor_(a_mask, a_value) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5917,8 +5572,7 @@ func case_346(dev: MlDevice) {
     val a_source = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_source]
     val names: [String] = ["self", "mask", "source"]
-    val res = a_self.masked_scatter(a_mask, a_source)
-    match res {
+    match a_self.masked_scatter(a_mask, a_source) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5935,8 +5589,7 @@ func case_347(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_source, a_out]
     val names: [String] = ["self", "mask", "source", "out"]
-    val res = Ml.masked_scatter_out(a_self, a_mask, a_source, a_out)
-    match res {
+    match Ml.masked_scatter_out(a_self, a_mask, a_source, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5953,8 +5606,7 @@ func case_348(dev: MlDevice) {
     val a_source = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mask, a_source]
     val names: [String] = ["self", "mask", "source"]
-    val res = a_self.masked_scatter_(a_mask, a_source)
-    match res {
+    match a_self.masked_scatter_(a_mask, a_source) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5971,8 +5623,7 @@ func case_349(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.matmul_out(a_self, a_other, a_out)
-    match res {
+    match Ml.matmul_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -5988,8 +5639,7 @@ func case_350(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.max_other(a_other)
-    match res {
+    match a_self.max_other(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6005,8 +5655,7 @@ func case_351(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.max_out(a_self, a_other, a_out)
-    match res {
+    match Ml.max_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6022,8 +5671,7 @@ func case_352(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.max_unary_out(a_self, a_out)
-    match res {
+    match Ml.max_unary_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6039,8 +5687,7 @@ func case_353(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.maximum(a_other)
-    match res {
+    match a_self.maximum(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6056,8 +5703,7 @@ func case_354(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.maximum_out(a_self, a_other, a_out)
-    match res {
+    match Ml.maximum_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6073,8 +5719,7 @@ func case_355(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.mean_dtype_out(a_self, a_out)
-    match res {
+    match Ml.mean_dtype_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6089,8 +5734,7 @@ func case_356(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.min()
-    match res {
+    match a_self.min() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6105,8 +5749,7 @@ func case_357(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.min_other(a_other)
-    match res {
+    match a_self.min_other(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6122,8 +5765,7 @@ func case_358(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.min_out(a_self, a_other, a_out)
-    match res {
+    match Ml.min_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6139,8 +5781,7 @@ func case_359(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.min_unary_out(a_self, a_out)
-    match res {
+    match Ml.min_unary_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6156,8 +5797,7 @@ func case_360(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.minimum(a_other)
-    match res {
+    match a_self.minimum(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6173,8 +5813,7 @@ func case_361(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.minimum_out(a_self, a_other, a_out)
-    match res {
+    match Ml.minimum_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6190,8 +5829,7 @@ func case_362(dev: MlDevice) {
     val a_mat2 = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat2]
     val names: [String] = ["self", "mat2"]
-    val res = a_self.mm(a_mat2)
-    match res {
+    match a_self.mm(a_mat2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6207,8 +5845,7 @@ func case_363(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_mat2, a_out]
     val names: [String] = ["self", "mat2", "out"]
-    val res = Ml.mm_out(a_self, a_mat2, a_out)
-    match res {
+    match Ml.mm_out(a_self, a_mat2, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6225,8 +5862,7 @@ func case_364(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_target, a_out]
     val names: [String] = ["self", "target", "out"]
-    val res = Ml.mse_loss_out(a_self, a_target, a_out)
-    match res {
+    match Ml.mse_loss_out(a_self, a_target, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6241,8 +5877,7 @@ func case_365(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.mul_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.mul_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6257,8 +5892,7 @@ func case_366(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.mul_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.mul_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6275,8 +5909,7 @@ func case_367(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.mul_out(a_self, a_other, a_out)
-    match res {
+    match Ml.mul_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6291,8 +5924,7 @@ func case_368(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.mul_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.mul_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6307,8 +5939,7 @@ func case_369(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ne_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.ne_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6323,8 +5954,7 @@ func case_370(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.ne_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.ne_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6340,8 +5970,7 @@ func case_371(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.ne_tensor(a_other)
-    match res {
+    match a_self.ne_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6357,8 +5986,7 @@ func case_372(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.ne_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.ne_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6373,8 +6001,7 @@ func case_373(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.ne_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.ne_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6390,8 +6017,7 @@ func case_374(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.ne_tensor_(a_other)
-    match res {
+    match a_self.ne_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6406,8 +6032,7 @@ func case_375(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.neg()
-    match res {
+    match a_self.neg() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6422,8 +6047,7 @@ func case_376(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.neg_out(a_self, a_out)
-    match res {
+    match Ml.neg_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6438,8 +6062,7 @@ func case_377(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.neg_()
-    match res {
+    match a_self.neg_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6456,8 +6079,7 @@ func case_378(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_target, a_out]
     val names: [String] = ["self", "target", "out"]
-    val res = Ml.nll_loss_out(a_self, a_target, a_out)
-    match res {
+    match Ml.nll_loss_out(a_self, a_target, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6473,8 +6095,7 @@ func case_379(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.nonzero_out(a_self, a_out)
-    match res {
+    match Ml.nonzero_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6489,8 +6110,7 @@ func case_380(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.norm_scalar()
-    match res {
+    match a_self.norm_scalar() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6505,8 +6125,7 @@ func case_381(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.norm_scalar_out(a_self, a_out)
-    match res {
+    match Ml.norm_scalar_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6522,8 +6141,7 @@ func case_382(dev: MlDevice) {
     val a_std = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_mean, a_std]
     val names: [String] = ["mean", "std"]
-    val res = Ml.normal_tensor_tensor(a_mean, a_std)
-    match res {
+    match Ml.normal_tensor_tensor(a_mean, a_std) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6539,8 +6157,7 @@ func case_383(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_mean, a_std, a_out]
     val names: [String] = ["mean", "std", "out"]
-    val res = Ml.normal_tensor_tensor_out(a_mean, a_std, a_out)
-    match res {
+    match Ml.normal_tensor_tensor_out(a_mean, a_std, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6555,8 +6172,7 @@ func case_384(dev: MlDevice) {
     val a_mean = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_mean]
     val names: [String] = ["mean"]
-    val res = Ml.normal_tensor_float(a_mean)
-    match res {
+    match Ml.normal_tensor_float(a_mean) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6571,8 +6187,7 @@ func case_385(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_mean, a_out]
     val names: [String] = ["mean", "out"]
-    val res = Ml.normal_tensor_float_out(a_mean, a_out)
-    match res {
+    match Ml.normal_tensor_float_out(a_mean, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6588,8 +6203,7 @@ func case_386(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.normal_out(a_self, a_out)
-    match res {
+    match Ml.normal_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6604,8 +6218,7 @@ func case_387(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.ones_like(a_self)
-    match res {
+    match Ml.ones_like(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6620,8 +6233,7 @@ func case_388(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.ones_like_out(a_self, a_out)
-    match res {
+    match Ml.ones_like_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6637,8 +6249,7 @@ func case_389(dev: MlDevice) {
     val a_vec2 = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_vec2]
     val names: [String] = ["self", "vec2"]
-    val res = a_self.outer(a_vec2)
-    match res {
+    match a_self.outer(a_vec2) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6654,8 +6265,7 @@ func case_390(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_vec2, a_out]
     val names: [String] = ["self", "vec2", "out"]
-    val res = Ml.outer_out(a_self, a_vec2, a_out)
-    match res {
+    match Ml.outer_out(a_self, a_vec2, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6671,8 +6281,7 @@ func case_391(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_exponent, a_out]
     val names: [String] = ["exponent", "out"]
-    val res = Ml.pow_scalar_out(MlScalar.float(0.5), a_exponent, a_out)
-    match res {
+    match Ml.pow_scalar_out(MlScalar.float(0.5), a_exponent, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6688,8 +6297,7 @@ func case_392(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.pow_tensor_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.pow_tensor_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6705,8 +6313,7 @@ func case_393(dev: MlDevice) {
     val a_exponent = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_exponent]
     val names: [String] = ["self", "exponent"]
-    val res = a_self.pow_tensor_tensor(a_exponent)
-    match res {
+    match a_self.pow_tensor_tensor(a_exponent) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6722,8 +6329,7 @@ func case_394(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_exponent, a_out]
     val names: [String] = ["self", "exponent", "out"]
-    val res = Ml.pow_tensor_tensor_out(a_self, a_exponent, a_out)
-    match res {
+    match Ml.pow_tensor_tensor_out(a_self, a_exponent, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6738,8 +6344,7 @@ func case_395(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.pow_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.pow_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6755,8 +6360,7 @@ func case_396(dev: MlDevice) {
     val a_exponent = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_exponent]
     val names: [String] = ["self", "exponent"]
-    val res = a_self.pow_tensor_(a_exponent)
-    match res {
+    match a_self.pow_tensor_(a_exponent) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6771,8 +6375,7 @@ func case_397(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.prod()
-    match res {
+    match a_self.prod() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6787,8 +6390,7 @@ func case_398(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.prod_out(a_self, a_out)
-    match res {
+    match Ml.prod_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6803,8 +6405,7 @@ func case_399(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.rand_like(a_self)
-    match res {
+    match Ml.rand_like(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6819,8 +6420,7 @@ func case_400(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.rand_like_out(a_self, a_out)
-    match res {
+    match Ml.rand_like_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6835,8 +6435,7 @@ func case_401(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.randn_like(a_self)
-    match res {
+    match Ml.randn_like(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6851,8 +6450,7 @@ func case_402(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.randn_like_out(a_self, a_out)
-    match res {
+    match Ml.randn_like_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6867,8 +6465,7 @@ func case_403(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.reciprocal()
-    match res {
+    match a_self.reciprocal() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6883,8 +6480,7 @@ func case_404(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.reciprocal_out(a_self, a_out)
-    match res {
+    match Ml.reciprocal_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6899,8 +6495,7 @@ func case_405(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.reciprocal_()
-    match res {
+    match a_self.reciprocal_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6916,8 +6511,7 @@ func case_406(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.relu_out(a_self, a_out)
-    match res {
+    match Ml.relu_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6932,8 +6526,7 @@ func case_407(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.remainder_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.remainder_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6947,8 +6540,7 @@ func case_408(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_other]
     val names: [String] = ["other"]
-    val res = Ml.remainder_scalar_tensor(MlScalar.float(0.5), a_other)
-    match res {
+    match Ml.remainder_scalar_tensor(MlScalar.float(0.5), a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6963,8 +6555,7 @@ func case_409(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_other, a_out]
     val names: [String] = ["other", "out"]
-    val res = Ml.remainder_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out)
-    match res {
+    match Ml.remainder_scalar_tensor_out(MlScalar.float(0.5), a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6980,8 +6571,7 @@ func case_410(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.remainder_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.remainder_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -6997,8 +6587,7 @@ func case_411(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.remainder_tensor(a_other)
-    match res {
+    match a_self.remainder_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7014,8 +6603,7 @@ func case_412(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.remainder_tensor_out(a_self, a_other, a_out)
-    match res {
+    match Ml.remainder_tensor_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7030,8 +6618,7 @@ func case_413(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.remainder_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.remainder_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7047,8 +6634,7 @@ func case_414(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.remainder_tensor_(a_other)
-    match res {
+    match a_self.remainder_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7063,8 +6649,7 @@ func case_415(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.requires_grad_()
-    match res {
+    match a_self.requires_grad_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7079,8 +6664,7 @@ func case_416(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.round()
-    match res {
+    match a_self.round() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7095,8 +6679,7 @@ func case_417(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.round_out(a_self, a_out)
-    match res {
+    match Ml.round_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7111,8 +6694,7 @@ func case_418(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.round_()
-    match res {
+    match a_self.round_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7127,8 +6709,7 @@ func case_419(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.rsqrt()
-    match res {
+    match a_self.rsqrt() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7143,8 +6724,7 @@ func case_420(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.rsqrt_out(a_self, a_out)
-    match res {
+    match Ml.rsqrt_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7159,8 +6739,7 @@ func case_421(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.rsqrt_()
-    match res {
+    match a_self.rsqrt_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7174,8 +6753,7 @@ func case_422(dev: MlDevice) {
     P.begin(422, "auto_scalar_tensor", "scalar_tensor")
     val ins: [Tensor] = []
     val names: [String] = []
-    val res = Ml.scalar_tensor(MlScalar.float(0.5))
-    match res {
+    match Ml.scalar_tensor(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7189,8 +6767,7 @@ func case_423(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_out]
     val names: [String] = ["out"]
-    val res = Ml.scalar_tensor_out(MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.scalar_tensor_out(MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7205,8 +6782,7 @@ func case_424(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sigmoid()
-    match res {
+    match a_self.sigmoid() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7221,8 +6797,7 @@ func case_425(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sigmoid_out(a_self, a_out)
-    match res {
+    match Ml.sigmoid_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7237,8 +6812,7 @@ func case_426(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sigmoid_()
-    match res {
+    match a_self.sigmoid_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7253,8 +6827,7 @@ func case_427(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sign()
-    match res {
+    match a_self.sign() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7269,8 +6842,7 @@ func case_428(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sign_out(a_self, a_out)
-    match res {
+    match Ml.sign_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7285,8 +6857,7 @@ func case_429(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sign_()
-    match res {
+    match a_self.sign_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7301,8 +6872,7 @@ func case_430(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.silu(a_self)
-    match res {
+    match Ml.silu(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7317,8 +6887,7 @@ func case_431(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.silu_out(a_self, a_out)
-    match res {
+    match Ml.silu_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7333,8 +6902,7 @@ func case_432(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.silu_(a_self)
-    match res {
+    match Ml.silu_(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7349,8 +6917,7 @@ func case_433(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sin()
-    match res {
+    match a_self.sin() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7365,8 +6932,7 @@ func case_434(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sin_out(a_self, a_out)
-    match res {
+    match Ml.sin_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7381,8 +6947,7 @@ func case_435(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sin_()
-    match res {
+    match a_self.sin_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7397,8 +6962,7 @@ func case_436(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sinh()
-    match res {
+    match a_self.sinh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7413,8 +6977,7 @@ func case_437(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sinh_out(a_self, a_out)
-    match res {
+    match Ml.sinh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7429,8 +6992,7 @@ func case_438(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sinh_()
-    match res {
+    match a_self.sinh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7445,8 +7007,7 @@ func case_439(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.slice_tensor()
-    match res {
+    match a_self.slice_tensor() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7461,8 +7022,7 @@ func case_440(dev: MlDevice) {
     val a_src = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_src]
     val names: [String] = ["self", "src"]
-    val res = a_self.slice_scatter(a_src)
-    match res {
+    match a_self.slice_scatter(a_src) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7478,8 +7038,7 @@ func case_441(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_src, a_out]
     val names: [String] = ["self", "src", "out"]
-    val res = Ml.slice_scatter_out(a_self, a_src, a_out)
-    match res {
+    match Ml.slice_scatter_out(a_self, a_src, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7495,8 +7054,7 @@ func case_442(dev: MlDevice) {
     val a_target = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
-    val res = Ml.smooth_l1_loss(a_self, a_target)
-    match res {
+    match Ml.smooth_l1_loss(a_self, a_target) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7512,8 +7070,7 @@ func case_443(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_target, a_out]
     val names: [String] = ["self", "target", "out"]
-    val res = Ml.smooth_l1_loss_out(a_self, a_target, a_out)
-    match res {
+    match Ml.smooth_l1_loss_out(a_self, a_target, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7528,8 +7085,7 @@ func case_444(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sort()
-    match res {
+    match a_self.sort() {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -7546,8 +7102,7 @@ func case_445(dev: MlDevice) {
     val a_indices = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_values, a_indices]
     val names: [String] = ["self", "values", "indices"]
-    val res = Ml.sort_values(a_self, a_values, a_indices)
-    match res {
+    match Ml.sort_values(a_self, a_values, a_indices) {
         MlResult.Ok(v) -> {
             val (r0, r1) = v
             P.tensor("r0", r0, ins, names)
@@ -7564,8 +7119,7 @@ func case_446(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sqrt()
-    match res {
+    match a_self.sqrt() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7580,8 +7134,7 @@ func case_447(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sqrt_out(a_self, a_out)
-    match res {
+    match Ml.sqrt_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7596,8 +7149,7 @@ func case_448(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sqrt_()
-    match res {
+    match a_self.sqrt_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7613,8 +7165,7 @@ func case_449(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.square_out(a_self, a_out)
-    match res {
+    match Ml.square_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7629,8 +7180,7 @@ func case_450(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.square_()
-    match res {
+    match a_self.square_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7645,8 +7195,7 @@ func case_451(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.squeeze()
-    match res {
+    match a_self.squeeze() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7660,8 +7209,7 @@ func case_452(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.squeeze_()
-    match res {
+    match a_self.squeeze_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7678,8 +7226,7 @@ func case_453(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_tensors_0, a_tensors_1, a_out]
     val names: [String] = ["tensors.0", "tensors.1", "out"]
-    val res = Ml.stack_out([a_tensors_0, a_tensors_1], a_out)
-    match res {
+    match Ml.stack_out([a_tensors_0, a_tensors_1], a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7694,8 +7241,7 @@ func case_454(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.std_correction()
-    match res {
+    match a_self.std_correction() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7710,8 +7256,7 @@ func case_455(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.std_correction_out(a_self, a_out)
-    match res {
+    match Ml.std_correction_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7726,8 +7271,7 @@ func case_456(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sub_scalar(MlScalar.float(0.5))
-    match res {
+    match a_self.sub_scalar(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7742,8 +7286,7 @@ func case_457(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sub_scalar_out(a_self, MlScalar.float(0.5), a_out)
-    match res {
+    match Ml.sub_scalar_out(a_self, MlScalar.float(0.5), a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7759,8 +7302,7 @@ func case_458(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.sub_tensor(a_other)
-    match res {
+    match a_self.sub_tensor(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7776,8 +7318,7 @@ func case_459(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_other, a_out]
     val names: [String] = ["self", "other", "out"]
-    val res = Ml.sub_out(a_self, a_other, a_out)
-    match res {
+    match Ml.sub_out(a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7792,8 +7333,7 @@ func case_460(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.sub_scalar_(MlScalar.float(0.5))
-    match res {
+    match a_self.sub_scalar_(MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7809,8 +7349,7 @@ func case_461(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.sub_tensor_(a_other)
-    match res {
+    match a_self.sub_tensor_(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7826,8 +7365,7 @@ func case_462(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.sum_out(a_self, a_out)
-    match res {
+    match Ml.sum_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7842,8 +7380,7 @@ func case_463(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.sym_numel(a_self)
-    match res {
+    match Ml.sym_numel(a_self) {
         MlResult.Ok(v) -> {
             println("  int {v}")
         }
@@ -7856,8 +7393,7 @@ func case_464(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.sym_storage_offset(a_self)
-    match res {
+    match Ml.sym_storage_offset(a_self) {
         MlResult.Ok(v) -> {
             println("  int {v}")
         }
@@ -7870,8 +7406,7 @@ func case_465(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.t_()
-    match res {
+    match a_self.t_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7886,8 +7421,7 @@ func case_466(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.tan()
-    match res {
+    match a_self.tan() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7902,8 +7436,7 @@ func case_467(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.tan_out(a_self, a_out)
-    match res {
+    match Ml.tan_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7918,8 +7451,7 @@ func case_468(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.tan_()
-    match res {
+    match a_self.tan_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7934,8 +7466,7 @@ func case_469(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.tanh()
-    match res {
+    match a_self.tanh() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7950,8 +7481,7 @@ func case_470(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.tanh_out(a_self, a_out)
-    match res {
+    match Ml.tanh_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7966,8 +7496,7 @@ func case_471(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.tanh_()
-    match res {
+    match a_self.tanh_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7982,8 +7511,7 @@ func case_472(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.to_dtype_layout()
-    match res {
+    match a_self.to_dtype_layout() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -7998,8 +7526,7 @@ func case_473(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_other]
     val names: [String] = ["self", "other"]
-    val res = a_self.to_other(a_other)
-    match res {
+    match a_self.to_other(a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8013,8 +7540,7 @@ func case_474(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.trunc()
-    match res {
+    match a_self.trunc() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8029,8 +7555,7 @@ func case_475(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.trunc_out(a_self, a_out)
-    match res {
+    match Ml.trunc_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8045,8 +7570,7 @@ func case_476(dev: MlDevice) {
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.trunc_()
-    match res {
+    match a_self.trunc_() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8061,8 +7585,7 @@ func case_477(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = Ml.uniform(a_self)
-    match res {
+    match Ml.uniform(a_self) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8077,8 +7600,7 @@ func case_478(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.uniform_out(a_self, a_out)
-    match res {
+    match Ml.uniform_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8093,8 +7615,7 @@ func case_479(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
-    val res = a_self.variance()
-    match res {
+    match a_self.variance() {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8109,8 +7630,7 @@ func case_480(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.var_correction_out(a_self, a_out)
-    match res {
+    match Ml.var_correction_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8125,8 +7645,7 @@ func case_481(dev: MlDevice) {
     val a_condition = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_condition]
     val names: [String] = ["condition"]
-    val res = Ml.where(a_condition)
-    match res {
+    match Ml.where(a_condition) {
         MlResult.Ok(v) -> {
             P.tensors(v, ins, names)
         }
@@ -8139,8 +7658,7 @@ func case_482(dev: MlDevice) {
     val a_condition = P.t("u64", [3, 3], 1, false, false, dev)
     val ins: [Tensor] = [a_condition]
     val names: [String] = ["condition"]
-    val res = Ml.where_scalar(a_condition, MlScalar.float(0.5), MlScalar.float(0.5))
-    match res {
+    match Ml.where_scalar(a_condition, MlScalar.float(0.5), MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8155,8 +7673,7 @@ func case_483(dev: MlDevice) {
     val a_self = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_condition, a_self]
     val names: [String] = ["condition", "self"]
-    val res = a_self.where_scalarother(a_condition, MlScalar.float(0.5))
-    match res {
+    match a_self.where_scalarother(a_condition, MlScalar.float(0.5)) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8171,8 +7688,7 @@ func case_484(dev: MlDevice) {
     val a_other = P.t("u64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_condition, a_other]
     val names: [String] = ["condition", "other"]
-    val res = Ml.where_scalarself(a_condition, MlScalar.float(0.5), a_other)
-    match res {
+    match Ml.where_scalarself(a_condition, MlScalar.float(0.5), a_other) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8189,8 +7705,7 @@ func case_485(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_condition, a_self, a_other, a_out]
     val names: [String] = ["condition", "self", "other", "out"]
-    val res = Ml.where_self_out(a_condition, a_self, a_other, a_out)
-    match res {
+    match Ml.where_self_out(a_condition, a_self, a_other, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -8206,8 +7721,7 @@ func case_486(dev: MlDevice) {
     val a_out = P.t("f64", [3, 3], 2, false, false, dev)
     val ins: [Tensor] = [a_self, a_out]
     val names: [String] = ["self", "out"]
-    val res = Ml.zeros_like_out(a_self, a_out)
-    match res {
+    match Ml.zeros_like_out(a_self, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
