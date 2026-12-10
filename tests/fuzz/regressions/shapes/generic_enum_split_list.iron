@@ -1,4 +1,4 @@
-// #1221: a generic enum over a list of an interface is emitted before the
+// #1221: a generic enum over a list of an interface was emitted before the
 // split list type.
 
 interface I1 {

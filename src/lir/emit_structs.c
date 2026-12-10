@@ -71,11 +71,19 @@ _Static_assert(sizeof(Iron_TypeAnnotation) > 0, "Iron_TypeAnnotation layout sani
 #define IR_TOPO_GRAY  1
 #define IR_TOPO_BLACK 2
 
+/* One entry of the order: an object or ADT enum, or an interface's union. */
 typedef struct {
-    IronLIR_TypeDecl **sorted; /* stb_ds array */
-    IronLIR_Module    *module;
-    int              *colors;
-    bool              has_cycle;
+    IronLIR_TypeDecl *td;
+    Iron_IfaceEntry  *iface;
+} IrTopoItem;
+
+typedef struct {
+    IrTopoItem         *sorted; /* stb_ds array */
+    IronLIR_Module     *module;
+    int                *colors;
+    Iron_IfaceRegistry *iface_reg;
+    int                *iface_colors; /* by index in iface_reg->map */
+    bool                has_cycle;
 } IrTopoState;
 
 /* Phase 33 OQ-02 / box-arena-codegen unblock: a small set of stdlib SURFACE
@@ -134,6 +142,7 @@ static int find_ir_type_decl_idx(IronLIR_Module *module, const char *name) {
 }
 
 static void ir_topo_visit(IrTopoState *state, int idx);
+static void ir_topo_visit_iface(IrTopoState *state, const char *name);
 
 /* The type decl a value of resolved type t is stored inline as: an object,
  * or an ADT enum (a generic enum instance is registered under its mangled
@@ -176,6 +185,11 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
         break;
     }
     if (!t) return;
+    /* An interface value is its tagged union, inline. */
+    if (t->kind == IRON_TYPE_INTERFACE) {
+        if (t->interface.decl) ir_topo_visit_iface(state, t->interface.decl->name);
+        return;
+    }
     /* A tuple holds its components inline. */
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
@@ -206,6 +220,10 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
             e->object.elem && (strcmp(e->object.decl->name, "Map") == 0 ||
                                strcmp(e->object.decl->name, "Set") == 0))
             ir_topo_visit_type(state, idx, e);
+        /* A list of an interface is a split list, declared with the
+         * interface's union (#1221: `Mb[[I1]]` came before it). */
+        if (e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl)
+            ir_topo_visit_iface(state, e->interface.decl->name);
         return;
     }
     const char *name = NULL;
@@ -289,7 +307,34 @@ static void ir_topo_visit(IrTopoState *state, int idx) {
     }
 
     state->colors[idx] = IR_TOPO_BLACK;
-    arrput(state->sorted, td);
+    IrTopoItem item = { td, NULL };
+    arrput(state->sorted, item);
+}
+
+/* An interface's union holds each live implementor inline, and its
+ * constructors and split list take them by value: the implementors come
+ * first, with what they hold (#1239: an implementor of I1 holding an I2 was
+ * emitted after I1's union). */
+static void ir_topo_visit_iface(IrTopoState *state, const char *name) {
+    if (!state->iface_reg || !state->iface_colors || !name) return;
+    ptrdiff_t k = shgeti(state->iface_reg->map, name);
+    if (k < 0) return;
+    if (state->iface_colors[k] == IR_TOPO_BLACK) return;
+    if (state->iface_colors[k] == IR_TOPO_GRAY) {
+        state->has_cycle = true;
+        return;
+    }
+    state->iface_colors[k] = IR_TOPO_GRAY;
+    Iron_IfaceEntry *entry = &state->iface_reg->map[k].value;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->type_name) continue;
+        int dep = find_ir_type_decl_idx(state->module, impl->type_name);
+        if (dep >= 0) ir_topo_visit(state, dep);
+    }
+    state->iface_colors[k] = IR_TOPO_BLACK;
+    IrTopoItem item = { NULL, entry };
+    arrput(state->sorted, item);
 }
 
 /* ── Phase 56: Monomorphic list type decl emission ──────────────────────
@@ -1922,6 +1967,348 @@ static bool resolved_embeds_iface(IronLIR_Module *module, const bool *needs_ifac
     return idx >= 0 && needs_iface[idx];
 }
 
+/* An interface's tagged union with its constructors and reference
+ * helpers, its split collection and its reduced-storage constructors.
+ * Each live implementor's struct is complete by now: the dependency walk
+ * puts them first (ir_topo_visit_iface). */
+static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
+    /* An interface with no (live) implementor still needs its type
+     * and dispatch functions: it can be a parameter type, and code
+     * using it must compile even though no value of it can exist. */
+
+    const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx->arena);
+    Iron_StrBuf *sb = &ctx->struct_bodies;
+
+    /* Forward declaration */
+    iron_strbuf_appendf(&ctx->forward_decls,
+                         "typedef struct %s %s;\n", iface_mangled, iface_mangled);
+
+    /* Tag enum — canonical alphabetical order */
+    iron_strbuf_appendf(sb, "typedef enum %s_Tag {\n", iface_mangled);
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive) continue;
+        const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
+        iron_strbuf_appendf(sb, "    %s_TAG_%s = %d,\n",
+                             iface_mangled, impl_c, impl->tag);
+    }
+    if (entry->alive_count == 0)
+        iron_strbuf_appendf(sb, "    %s_TAG__NONE = 0,\n", iface_mangled);
+    iron_strbuf_appendf(sb, "} %s_Tag;\n\n", iface_mangled);
+
+    /* Phase 48-03: Variant size analysis for large variant indirection.
+     * If the largest variant is >2x the smallest AND >64 bytes, store
+     * it via pointer indirection to avoid union padding waste. */
+    int smallest_size = 999999, largest_size = 0;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->decl) continue;
+        int sz = emit_estimate_type_size(impl->decl);
+        if (sz < smallest_size) smallest_size = sz;
+        if (sz > largest_size)  largest_size = sz;
+    }
+    bool has_indirect = (largest_size > 2 * smallest_size && largest_size > 64);
+
+    /* Union of concrete types */
+    iron_strbuf_appendf(sb, "typedef union {\n");
+    iron_strbuf_appendf(sb, "    char _dummy;\n");
+    iron_strbuf_appendf(sb, "    void *_iron_source;\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive) continue;
+        const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
+        const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
+        bool is_indirect = false;
+        if (has_indirect && impl->decl) {
+            int sz = emit_estimate_type_size(impl->decl);
+            if (sz > 2 * smallest_size && sz > 64) {
+                is_indirect = true;
+                /* Track this variant as indirect (arena-alloc key for stb_ds) */
+                char ikey_buf[512];
+                snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
+                const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
+                if (!ikey_str) iron_oom_abort("emit_structs.c:emit_type_decls indirect_variant_key");
+                shput(ctx->indirect_variants, ikey_str, true);
+            }
+        }
+        if (is_indirect) {
+            iron_strbuf_appendf(sb, "    %s *%s;\n", impl_mangled, impl_c);
+        } else {
+            iron_strbuf_appendf(sb, "    %s %s;\n", impl_mangled, impl_c);
+        }
+    }
+    iron_strbuf_appendf(sb, "} %s_data_t;\n\n", iface_mangled);
+
+    /* The tagged union struct */
+    iron_strbuf_appendf(sb, "struct %s {\n", iface_mangled);
+    iron_strbuf_appendf(sb, "    %s_Tag tag;\n", iface_mangled);
+    iron_strbuf_appendf(sb, "    %s_data_t data;\n", iface_mangled);
+    iron_strbuf_appendf(sb, "};\n\n");
+
+    /* Wrapping constructors: ConcreteType -> Interface tagged union */
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive) continue;
+        const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
+        const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
+
+        /* Check if this variant uses pointer indirection */
+        char ikey[512];
+        snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
+        bool is_indirect = (shgeti(ctx->indirect_variants, ikey) >= 0);
+
+        if (is_indirect) {
+            /* Large variant: heap-allocate and store pointer */
+            iron_strbuf_appendf(sb,
+                "static inline %s %s_from_%s(%s val) {\n"
+                "    %s result;\n"
+                "    result.tag = %s_TAG_%s;\n"
+                "    result.data.%s = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    *result.data.%s = val;\n"
+                "    return result;\n"
+                "}\n\n",
+                iface_mangled, iface_mangled, impl_c, impl_mangled,
+                iface_mangled,
+                iface_mangled, impl_c,
+                impl_c, impl_mangled, impl_mangled,
+                impl_c);
+        } else {
+            /* Small variant: inline storage (original behavior) */
+            iron_strbuf_appendf(sb,
+                "static inline %s %s_from_%s(%s val) {\n"
+                "    %s result;\n"
+                "    result.tag = %s_TAG_%s;\n"
+                "    result.data.%s = val;\n"
+                "    return result;\n"
+                "}\n\n",
+                iface_mangled, iface_mangled, impl_c, impl_mangled,
+                iface_mangled,
+                iface_mangled, impl_c,
+                impl_c);
+        }
+
+    }
+
+    bool lent_rows = shgeti(ctx->iface_elem_lent, iface_mangled) >= 0;
+    if (lent_rows) {
+        iron_strbuf_appendf(sb, "static inline %s %s_project_row(IronIfaceRow *row);\n"
+            "static inline void %s_assign_row(IronIfaceRow *row, %s value);\n",
+            iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+    }
+    /* A var-interface argument can refer directly to a concrete
+     * object. Only the call's temporary descriptor has the ref tag.
+     * Reading the interface as a value produces an ordinary union. */
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *im = &entry->impls[j];
+        if (!im->is_alive) continue;
+        const char *type = emit_mangle_name(im->type_name, ctx->arena);
+        const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        char key[512];
+        snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
+        bool boxed = shgeti(ctx->indirect_variants, key) >= 0;
+        iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {"
+            " return p->tag & IRON_IFACE_REF ? (%s *)p->data._iron_source : %sp->data.%s; }\n",
+            type, iface_mangled, member, iface_mangled, type, boxed ? "" : "&", member);
+    }
+    iron_strbuf_appendf(sb, "static inline %s %s_read_ref(%s *p) { ",
+                        iface_mangled, iface_mangled, iface_mangled);
+    if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
+        "resolved = %s_project_row(p->data._iron_source); p = &resolved; } ", iface_mangled, iface_mangled);
+    iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *im = &entry->impls[j];
+        if (!im->is_alive) continue;
+        const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
+                            iface_mangled, member, iface_mangled, member, iface_mangled, member);
+    }
+    iron_strbuf_appendf(sb, "default: return *p; } }\n");
+    iron_strbuf_appendf(sb, "static inline void %s_store_ref(%s *p, %s value) { IRON_RECV_PIN_CHECK(p); ",
+                        iface_mangled, iface_mangled, iface_mangled);
+    if (lent_rows) iron_strbuf_appendf(sb, "if (p->tag == IRON_IFACE_ROW) { "
+        "%s_assign_row(p->data._iron_source, value); return; } ", iface_mangled);
+    iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *im = &entry->impls[j];
+        if (!im->is_alive) continue;
+        const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: "
+            "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); "
+            "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
+            iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name,
+            iface_mangled, member, iface_mangled, member);
+    }
+    iron_strbuf_appendf(sb, "default: *p = value; } }\n");
+
+    /* Phase 52-03: Split collection emission (delegated to emit_split) */
+    emit_split_collection_for_iface(ctx, iface_mangled, entry);
+
+    /* Phase 57: Reduced-storage sibling constructors.
+     *
+     * These MUST be emitted after emit_split_collection_for_iface()
+     * because that helper populates BOTH ctx->reduced_storage_types
+     * AND ctx->soa_types, AND emits the Iron_<Type>_Stor typedef that
+     * these siblings reference. All three must exist before this loop
+     * runs.
+     *
+     * The sibling is needed whenever the split collection's per-type
+     * sub-array stores the reduced Iron_<Type>_Stor variant rather than
+     * the full Iron_<Type>. That happens in TWO independent cases:
+     *
+     *   (a) Phase 48 picked SoA layout for this (iface, impl) pair --
+     *       per-field arrays plus a stor view; soa_types is set.
+     *
+     *   (b) Phase 48 dead-field elimination removed at least one field
+     *       even on the AoS path -- emit_split.c emits
+     *       <Type>_Stor *items instead of <Type> *items, and
+     *       reduced_storage_types is set. SoA need not be active for
+     *       this case to trigger.
+     *
+     * Both cases share the same problem: the fused per-type loop in
+     * emit_fusion.c indexes the sub-array and wraps the element into
+     * an Iron_<Iface>, but the existing _from_<Type> constructor takes
+     * the full Iron_<Type>. So we emit a sibling _from_<Type>_Stor:
+     *
+     *   - copies every alive (non-dead-eliminated) field from stor
+     *     into the matching slot of the full Iron_<Type> inside
+     *     u.data.<type>
+     *   - widens any Phase 50 VRC-narrowed alive field via an
+     *     explicit (int64_t) cast on the copy
+     *   - zero-initializes every dead field (safe per Phase 48
+     *     dead-field elimination -- those fields are unread through
+     *     the interface and never observed by user code)
+     *
+     * The sibling is skipped for pointer-indirect variants because
+     * the indirect path stores full structs through malloc; no
+     * Iron_<Type>_Stor exists for them.
+     *
+     * Note: the plan (57-01) framed the trigger as ctx->soa_types,
+     * but the actual storage selection in emit_split.c lines 343-353
+     * uses ctx->reduced_storage_types -- which is a SUPERSET of SoA
+     * (it's also set on AoS+dead-fields). The bug therefore manifests
+     * for AoS+dead-fields fused chains too (e.g. when a fused .map.sum
+     * is the only thing accessing the collection so layout_select sees
+     * no for_pre loop and falls through to AoS, but dead-field elim
+     * still triggers reduced storage). Triggering on
+     * reduced_storage_types fixes both the documented SoA case and
+     * the previously-undocumented AoS+dead-fields case.
+     */
+    {
+        /* Build iface_collection_vids once for all impls of this iface,
+         * mirroring emit_split.c:125-133. */
+        IronLIR_ValueId *iface_collection_vids57 = NULL; /* stb_ds */
+        if (ctx->split_collection_ids) {
+            for (ptrdiff_t si = 0;
+                 si < hmlen(ctx->split_collection_ids); si++) {
+                if (strcmp(ctx->split_collection_ids[si].value,
+                           iface_mangled) == 0) {
+                    arrput(iface_collection_vids57,
+                           ctx->split_collection_ids[si].key);
+                }
+            }
+        }
+
+        for (int j57 = 0; j57 < entry->impl_count; j57++) {
+            Iron_IfaceImpl *impl57 = &entry->impls[j57];
+            if (!impl57->is_alive) continue;
+            if (!impl57->decl) continue;
+
+            const char *impl_mangled57 = emit_mangle_name(
+                impl57->type_name, ctx->arena);
+            const char *impl_c57 = emit_c_user_identifier(impl57->type_name,
+                                                          ctx->arena);
+
+            /* Skip pointer-indirect variants: no reduced storage exists. */
+            char ikey57[512];
+            snprintf(ikey57, sizeof(ikey57), "%s:%s",
+                     iface_mangled, impl57->type_name);
+            bool is_indirect57 =
+                (shgeti(ctx->indirect_variants, ikey57) >= 0);
+            if (is_indirect57) continue;
+
+            /* Emit sibling for any (iface, impl) pair whose per-type
+             * sub-array stores Iron_<Type>_Stor. That includes both
+             * SoA-selected pairs (soa_types set) and AoS pairs whose
+             * dead-field elimination triggered reduced storage
+             * (reduced_storage_types set). reduced_storage_types is
+             * a SUPERSET of the soa_types case. */
+            bool is_reduced57 =
+                (ctx->reduced_storage_types &&
+                 shgeti(ctx->reduced_storage_types,
+                        impl57->type_name) >= 0);
+            if (!is_reduced57) continue;
+
+            Iron_ObjectDecl *od57 = impl57->decl;
+            iron_strbuf_appendf(sb,
+                "static inline %s %s_from_%s_Stor(%s_Stor val) {\n"
+                "    %s u;\n"
+                "    u.tag = %s_TAG_%s;\n",
+                iface_mangled, iface_mangled, impl_c57,
+                impl_mangled57,
+                iface_mangled,
+                iface_mangled, impl_c57);
+
+            for (int fi = 0; fi < od57->field_count; fi++) {
+                /* PROT-03 unenumerated bonus (AUDIT-01 M-severity sibling
+                 * of rows 27/29/30): loop-bound + non-NULL assert before
+                 * the Iron_Field cast in the Phase 57 split-collection
+                 * from-Stor constructor emitter. */
+                assert(fi >= 0 && fi < od57->field_count);
+                assert(od57->fields[fi] != NULL);
+                Iron_Field *f57 = (Iron_Field *)od57->fields[fi];
+
+                /* Alive = any collection vid of this iface uses this field */
+                bool any_used57 = false;
+                if (arrlen(iface_collection_vids57) > 0) {
+                    for (int ci = 0;
+                         ci < (int)arrlen(iface_collection_vids57);
+                         ci++) {
+                        if (iron_layout_is_field_used(&ctx->layout,
+                                iface_collection_vids57[ci], f57->name)) {
+                            any_used57 = true;
+                            break;
+                        }
+                    }
+                } else {
+                    /* No collections recorded: defensive -- treat as alive */
+                    any_used57 = true;
+                }
+
+                if (any_used57) {
+                    /* Phase 50: widen VRC-compressed fields on copy */
+                    const char *narrowed57 = iron_vr_get_narrowed_type(
+                        &ctx->value_range, impl57->type_name, f57->name);
+                    if (narrowed57) {
+                        iron_strbuf_appendf(sb,
+                            "    u.data.%s.%s = (int64_t)val.%s;\n",
+                            emit_c_user_identifier(impl57->type_name, ctx->arena),
+                            emit_c_user_identifier(f57->name, ctx->arena),
+                            emit_c_user_identifier(f57->name, ctx->arena));
+                    } else {
+                        iron_strbuf_appendf(sb,
+                            "    u.data.%s.%s = val.%s;\n",
+                            emit_c_user_identifier(impl57->type_name, ctx->arena),
+                            emit_c_user_identifier(f57->name, ctx->arena),
+                            emit_c_user_identifier(f57->name, ctx->arena));
+                    }
+                } else {
+                    /* Dead field: zero-init (safe per Phase 48 elimination) */
+                    iron_strbuf_appendf(sb,
+                        "    u.data.%s.%s = 0;\n",
+                        emit_c_user_identifier(impl57->type_name, ctx->arena),
+                        emit_c_user_identifier(f57->name, ctx->arena));
+                }
+            }
+
+            iron_strbuf_appendf(sb,
+                "    return u;\n"
+                "}\n\n");
+        }
+
+        arrfree(iface_collection_vids57);
+    }
+}
+
 void emit_type_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
 
@@ -1980,12 +2367,6 @@ void emit_type_decls(EmitCtx *ctx) {
     }
     if (ctx->forward_decls.len > 0) {
         iron_strbuf_appendf(&ctx->forward_decls, "\n");
-    }
-
-    /* Topological sort for object struct bodies */
-    int obj_count = 0;
-    for (int i = 0; i < module->type_decl_count; i++) {
-        if (module->type_decls[i]->kind == IRON_LIR_TYPE_OBJECT) obj_count++;
     }
 
     /* Objects whose layout embeds an interface tagged union — directly
@@ -2073,411 +2454,74 @@ void emit_type_decls(EmitCtx *ctx) {
         }
     }
 
-    int *topo_colors = NULL;
-    if (obj_count > 0) {
-        int *colors = (int *)iron_arena_alloc(ctx->arena,
-                                               sizeof(int) * (size_t)module->type_decl_count,
-                                               _Alignof(int));
-        if (!colors) iron_oom_abort("emit_structs.c:emit_type_decls topo_colors");
-        memset(colors, 0, sizeof(int) * (size_t)module->type_decl_count);
-        topo_colors = colors;
+    /* One dependency walk orders the structs and the interface unions: a
+     * union follows its implementors, and a type holding an interface value
+     * or list follows the union (#1239: an implementor of I1 holding an I2
+     * was emitted after I1's union). The walk runs twice, first from the
+     * types that hold no interface, then from the unions and the rest, so
+     * that a program whose implementors hold no interface keeps the order
+     * of its declarations: the structs, then the unions, then the types
+     * holding them. */
+    int *topo_colors = (int *)iron_arena_alloc(
+        ctx->arena, sizeof(int) * (size_t)(module->type_decl_count + 1), _Alignof(int));
+    if (!topo_colors) iron_oom_abort("emit_structs.c:emit_type_decls topo_colors");
+    memset(topo_colors, 0, sizeof(int) * (size_t)(module->type_decl_count + 1));
+    int iface_n = ctx->iface_reg ? (int)shlen(ctx->iface_reg->map) : 0;
+    int *iface_colors = (int *)iron_arena_alloc(
+        ctx->arena, sizeof(int) * (size_t)(iface_n + 1), _Alignof(int));
+    if (!iface_colors) iron_oom_abort("emit_structs.c:emit_type_decls iface_colors");
+    memset(iface_colors, 0, sizeof(int) * (size_t)(iface_n + 1));
+    bool split_helpers = false;
 
+    for (int pass = 0; pass < 2; pass++) {
         IrTopoState topo;
-        topo.sorted    = NULL;
-        topo.module    = module;
-        topo.colors    = colors;
-        topo.has_cycle = false;
-
-        for (int i = 0; i < module->type_decl_count; i++) {
-            if ((module->type_decls[i]->kind == IRON_LIR_TYPE_OBJECT ||
-                 ir_type_decl_is_adt(module->type_decls[i])) &&
-                !needs_iface[i] &&
-                colors[i] == IR_TOPO_WHITE) {
-                ir_topo_visit(&topo, i);
+        topo.sorted       = NULL;
+        topo.module       = module;
+        topo.colors       = topo_colors;
+        topo.iface_reg    = ctx->iface_reg;
+        topo.iface_colors = iface_colors;
+        topo.has_cycle    = false;
+        if (pass == 1) {
+            /* Phase 52-03: arena-tracked allocation helpers (delegated to
+             * emit_split), before the first union unless one came earlier. */
+            if (ctx->iface_reg && !split_helpers) {
+                emit_split_arena_helpers(ctx);
+                split_helpers = true;
             }
-        }
-
-        for (int i = 0; i < (int)arrlen(topo.sorted); i++) {
-            if (ir_type_decl_is_adt(topo.sorted[i])) emit_enum_decl(ctx, topo.sorted[i]);
-            else emit_object_struct_body(ctx, topo.sorted[i], ctx->next_type_tag++);
-        }
-        if (arrlen(topo.sorted) > 0) {
-            iron_strbuf_appendf(&ctx->struct_bodies, "\n");
-        }
-        arrfree(topo.sorted);
-    }
-
-    /* Interface tagged union structs (static dispatch) */
-    if (ctx->iface_reg) {
-        /* Phase 52-03: Arena-tracked allocation helpers (delegated to emit_split) */
-        emit_split_arena_helpers(ctx);
-        for (int i = 0; i < shlen(ctx->iface_reg->map); i++) {
-            Iron_IfaceEntry *entry = &ctx->iface_reg->map[i].value;
             /* An interface with no (live) implementor still needs its type
              * and dispatch functions: it can be a parameter type, and code
              * using it must compile even though no value of it can exist. */
-
-            const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx->arena);
-            Iron_StrBuf *sb = &ctx->struct_bodies;
-
-            /* Forward declaration */
-            iron_strbuf_appendf(&ctx->forward_decls,
-                                 "typedef struct %s %s;\n", iface_mangled, iface_mangled);
-
-            /* Tag enum — canonical alphabetical order */
-            iron_strbuf_appendf(sb, "typedef enum %s_Tag {\n", iface_mangled);
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *impl = &entry->impls[j];
-                if (!impl->is_alive) continue;
-                const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
-                iron_strbuf_appendf(sb, "    %s_TAG_%s = %d,\n",
-                                     iface_mangled, impl_c, impl->tag);
-            }
-            if (entry->alive_count == 0)
-                iron_strbuf_appendf(sb, "    %s_TAG__NONE = 0,\n", iface_mangled);
-            iron_strbuf_appendf(sb, "} %s_Tag;\n\n", iface_mangled);
-
-            /* Phase 48-03: Variant size analysis for large variant indirection.
-             * If the largest variant is >2x the smallest AND >64 bytes, store
-             * it via pointer indirection to avoid union padding waste. */
-            int smallest_size = 999999, largest_size = 0;
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *impl = &entry->impls[j];
-                if (!impl->is_alive || !impl->decl) continue;
-                int sz = emit_estimate_type_size(impl->decl);
-                if (sz < smallest_size) smallest_size = sz;
-                if (sz > largest_size)  largest_size = sz;
-            }
-            bool has_indirect = (largest_size > 2 * smallest_size && largest_size > 64);
-
-            /* Union of concrete types */
-            iron_strbuf_appendf(sb, "typedef union {\n");
-            iron_strbuf_appendf(sb, "    char _dummy;\n");
-            iron_strbuf_appendf(sb, "    void *_iron_source;\n");
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *impl = &entry->impls[j];
-                if (!impl->is_alive) continue;
-                const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
-                const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
-                bool is_indirect = false;
-                if (has_indirect && impl->decl) {
-                    int sz = emit_estimate_type_size(impl->decl);
-                    if (sz > 2 * smallest_size && sz > 64) {
-                        is_indirect = true;
-                        /* Track this variant as indirect (arena-alloc key for stb_ds) */
-                        char ikey_buf[512];
-                        snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
-                        const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
-                        if (!ikey_str) iron_oom_abort("emit_structs.c:emit_type_decls indirect_variant_key");
-                        shput(ctx->indirect_variants, ikey_str, true);
-                    }
-                }
-                if (is_indirect) {
-                    iron_strbuf_appendf(sb, "    %s *%s;\n", impl_mangled, impl_c);
-                } else {
-                    iron_strbuf_appendf(sb, "    %s %s;\n", impl_mangled, impl_c);
-                }
-            }
-            iron_strbuf_appendf(sb, "} %s_data_t;\n\n", iface_mangled);
-
-            /* The tagged union struct */
-            iron_strbuf_appendf(sb, "struct %s {\n", iface_mangled);
-            iron_strbuf_appendf(sb, "    %s_Tag tag;\n", iface_mangled);
-            iron_strbuf_appendf(sb, "    %s_data_t data;\n", iface_mangled);
-            iron_strbuf_appendf(sb, "};\n\n");
-
-            /* Wrapping constructors: ConcreteType -> Interface tagged union */
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *impl = &entry->impls[j];
-                if (!impl->is_alive) continue;
-                const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
-                const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
-
-                /* Check if this variant uses pointer indirection */
-                char ikey[512];
-                snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
-                bool is_indirect = (shgeti(ctx->indirect_variants, ikey) >= 0);
-
-                if (is_indirect) {
-                    /* Large variant: heap-allocate and store pointer */
-                    iron_strbuf_appendf(sb,
-                        "static inline %s %s_from_%s(%s val) {\n"
-                        "    %s result;\n"
-                        "    result.tag = %s_TAG_%s;\n"
-                        "    result.data.%s = (%s *)iron_mem_alloc(sizeof(%s));\n"
-                        "    *result.data.%s = val;\n"
-                        "    return result;\n"
-                        "}\n\n",
-                        iface_mangled, iface_mangled, impl_c, impl_mangled,
-                        iface_mangled,
-                        iface_mangled, impl_c,
-                        impl_c, impl_mangled, impl_mangled,
-                        impl_c);
-                } else {
-                    /* Small variant: inline storage (original behavior) */
-                    iron_strbuf_appendf(sb,
-                        "static inline %s %s_from_%s(%s val) {\n"
-                        "    %s result;\n"
-                        "    result.tag = %s_TAG_%s;\n"
-                        "    result.data.%s = val;\n"
-                        "    return result;\n"
-                        "}\n\n",
-                        iface_mangled, iface_mangled, impl_c, impl_mangled,
-                        iface_mangled,
-                        iface_mangled, impl_c,
-                        impl_c);
-                }
-
-            }
-
-            bool lent_rows = shgeti(ctx->iface_elem_lent, iface_mangled) >= 0;
-            if (lent_rows) {
-                iron_strbuf_appendf(sb, "static inline %s %s_project_row(IronIfaceRow *row);\n"
-                    "static inline void %s_assign_row(IronIfaceRow *row, %s value);\n",
-                    iface_mangled, iface_mangled, iface_mangled, iface_mangled);
-            }
-            /* A var-interface argument can refer directly to a concrete
-             * object. Only the call's temporary descriptor has the ref tag.
-             * Reading the interface as a value produces an ordinary union. */
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *im = &entry->impls[j];
-                if (!im->is_alive) continue;
-                const char *type = emit_mangle_name(im->type_name, ctx->arena);
-                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-                char key[512];
-                snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
-                bool boxed = shgeti(ctx->indirect_variants, key) >= 0;
-                iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {"
-                    " return p->tag & IRON_IFACE_REF ? (%s *)p->data._iron_source : %sp->data.%s; }\n",
-                    type, iface_mangled, member, iface_mangled, type, boxed ? "" : "&", member);
-            }
-            iron_strbuf_appendf(sb, "static inline %s %s_read_ref(%s *p) { ",
-                                iface_mangled, iface_mangled, iface_mangled);
-            if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
-                "resolved = %s_project_row(p->data._iron_source); p = &resolved; } ", iface_mangled, iface_mangled);
-            iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *im = &entry->impls[j];
-                if (!im->is_alive) continue;
-                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
-                                    iface_mangled, member, iface_mangled, member, iface_mangled, member);
-            }
-            iron_strbuf_appendf(sb, "default: return *p; } }\n");
-            iron_strbuf_appendf(sb, "static inline void %s_store_ref(%s *p, %s value) { IRON_RECV_PIN_CHECK(p); ",
-                                iface_mangled, iface_mangled, iface_mangled);
-            if (lent_rows) iron_strbuf_appendf(sb, "if (p->tag == IRON_IFACE_ROW) { "
-                "%s_assign_row(p->data._iron_source, value); return; } ", iface_mangled);
-            iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
-            for (int j = 0; j < entry->impl_count; j++) {
-                Iron_IfaceImpl *im = &entry->impls[j];
-                if (!im->is_alive) continue;
-                const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: "
-                    "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); "
-                    "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
-                    iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name,
-                    iface_mangled, member, iface_mangled, member);
-            }
-            iron_strbuf_appendf(sb, "default: *p = value; } }\n");
-
-            /* Phase 52-03: Split collection emission (delegated to emit_split) */
-            emit_split_collection_for_iface(ctx, iface_mangled, entry);
-
-            /* Phase 57: Reduced-storage sibling constructors.
-             *
-             * These MUST be emitted after emit_split_collection_for_iface()
-             * because that helper populates BOTH ctx->reduced_storage_types
-             * AND ctx->soa_types, AND emits the Iron_<Type>_Stor typedef that
-             * these siblings reference. All three must exist before this loop
-             * runs.
-             *
-             * The sibling is needed whenever the split collection's per-type
-             * sub-array stores the reduced Iron_<Type>_Stor variant rather than
-             * the full Iron_<Type>. That happens in TWO independent cases:
-             *
-             *   (a) Phase 48 picked SoA layout for this (iface, impl) pair --
-             *       per-field arrays plus a stor view; soa_types is set.
-             *
-             *   (b) Phase 48 dead-field elimination removed at least one field
-             *       even on the AoS path -- emit_split.c emits
-             *       <Type>_Stor *items instead of <Type> *items, and
-             *       reduced_storage_types is set. SoA need not be active for
-             *       this case to trigger.
-             *
-             * Both cases share the same problem: the fused per-type loop in
-             * emit_fusion.c indexes the sub-array and wraps the element into
-             * an Iron_<Iface>, but the existing _from_<Type> constructor takes
-             * the full Iron_<Type>. So we emit a sibling _from_<Type>_Stor:
-             *
-             *   - copies every alive (non-dead-eliminated) field from stor
-             *     into the matching slot of the full Iron_<Type> inside
-             *     u.data.<type>
-             *   - widens any Phase 50 VRC-narrowed alive field via an
-             *     explicit (int64_t) cast on the copy
-             *   - zero-initializes every dead field (safe per Phase 48
-             *     dead-field elimination -- those fields are unread through
-             *     the interface and never observed by user code)
-             *
-             * The sibling is skipped for pointer-indirect variants because
-             * the indirect path stores full structs through malloc; no
-             * Iron_<Type>_Stor exists for them.
-             *
-             * Note: the plan (57-01) framed the trigger as ctx->soa_types,
-             * but the actual storage selection in emit_split.c lines 343-353
-             * uses ctx->reduced_storage_types -- which is a SUPERSET of SoA
-             * (it's also set on AoS+dead-fields). The bug therefore manifests
-             * for AoS+dead-fields fused chains too (e.g. when a fused .map.sum
-             * is the only thing accessing the collection so layout_select sees
-             * no for_pre loop and falls through to AoS, but dead-field elim
-             * still triggers reduced storage). Triggering on
-             * reduced_storage_types fixes both the documented SoA case and
-             * the previously-undocumented AoS+dead-fields case.
-             */
-            {
-                /* Build iface_collection_vids once for all impls of this iface,
-                 * mirroring emit_split.c:125-133. */
-                IronLIR_ValueId *iface_collection_vids57 = NULL; /* stb_ds */
-                if (ctx->split_collection_ids) {
-                    for (ptrdiff_t si = 0;
-                         si < hmlen(ctx->split_collection_ids); si++) {
-                        if (strcmp(ctx->split_collection_ids[si].value,
-                                   iface_mangled) == 0) {
-                            arrput(iface_collection_vids57,
-                                   ctx->split_collection_ids[si].key);
-                        }
-                    }
-                }
-
-                for (int j57 = 0; j57 < entry->impl_count; j57++) {
-                    Iron_IfaceImpl *impl57 = &entry->impls[j57];
-                    if (!impl57->is_alive) continue;
-                    if (!impl57->decl) continue;
-
-                    const char *impl_mangled57 = emit_mangle_name(
-                        impl57->type_name, ctx->arena);
-                    const char *impl_c57 = emit_c_user_identifier(impl57->type_name,
-                                                                  ctx->arena);
-
-                    /* Skip pointer-indirect variants: no reduced storage exists. */
-                    char ikey57[512];
-                    snprintf(ikey57, sizeof(ikey57), "%s:%s",
-                             iface_mangled, impl57->type_name);
-                    bool is_indirect57 =
-                        (shgeti(ctx->indirect_variants, ikey57) >= 0);
-                    if (is_indirect57) continue;
-
-                    /* Emit sibling for any (iface, impl) pair whose per-type
-                     * sub-array stores Iron_<Type>_Stor. That includes both
-                     * SoA-selected pairs (soa_types set) and AoS pairs whose
-                     * dead-field elimination triggered reduced storage
-                     * (reduced_storage_types set). reduced_storage_types is
-                     * a SUPERSET of the soa_types case. */
-                    bool is_reduced57 =
-                        (ctx->reduced_storage_types &&
-                         shgeti(ctx->reduced_storage_types,
-                                impl57->type_name) >= 0);
-                    if (!is_reduced57) continue;
-
-                    Iron_ObjectDecl *od57 = impl57->decl;
-                    iron_strbuf_appendf(sb,
-                        "static inline %s %s_from_%s_Stor(%s_Stor val) {\n"
-                        "    %s u;\n"
-                        "    u.tag = %s_TAG_%s;\n",
-                        iface_mangled, iface_mangled, impl_c57,
-                        impl_mangled57,
-                        iface_mangled,
-                        iface_mangled, impl_c57);
-
-                    for (int fi = 0; fi < od57->field_count; fi++) {
-                        /* PROT-03 unenumerated bonus (AUDIT-01 M-severity sibling
-                         * of rows 27/29/30): loop-bound + non-NULL assert before
-                         * the Iron_Field cast in the Phase 57 split-collection
-                         * from-Stor constructor emitter. */
-                        assert(fi >= 0 && fi < od57->field_count);
-                        assert(od57->fields[fi] != NULL);
-                        Iron_Field *f57 = (Iron_Field *)od57->fields[fi];
-
-                        /* Alive = any collection vid of this iface uses this field */
-                        bool any_used57 = false;
-                        if (arrlen(iface_collection_vids57) > 0) {
-                            for (int ci = 0;
-                                 ci < (int)arrlen(iface_collection_vids57);
-                                 ci++) {
-                                if (iron_layout_is_field_used(&ctx->layout,
-                                        iface_collection_vids57[ci], f57->name)) {
-                                    any_used57 = true;
-                                    break;
-                                }
-                            }
-                        } else {
-                            /* No collections recorded: defensive -- treat as alive */
-                            any_used57 = true;
-                        }
-
-                        if (any_used57) {
-                            /* Phase 50: widen VRC-compressed fields on copy */
-                            const char *narrowed57 = iron_vr_get_narrowed_type(
-                                &ctx->value_range, impl57->type_name, f57->name);
-                            if (narrowed57) {
-                                iron_strbuf_appendf(sb,
-                                    "    u.data.%s.%s = (int64_t)val.%s;\n",
-                                    emit_c_user_identifier(impl57->type_name, ctx->arena),
-                                    emit_c_user_identifier(f57->name, ctx->arena),
-                                    emit_c_user_identifier(f57->name, ctx->arena));
-                            } else {
-                                iron_strbuf_appendf(sb,
-                                    "    u.data.%s.%s = val.%s;\n",
-                                    emit_c_user_identifier(impl57->type_name, ctx->arena),
-                                    emit_c_user_identifier(f57->name, ctx->arena),
-                                    emit_c_user_identifier(f57->name, ctx->arena));
-                            }
-                        } else {
-                            /* Dead field: zero-init (safe per Phase 48 elimination) */
-                            iron_strbuf_appendf(sb,
-                                "    u.data.%s.%s = 0;\n",
-                                emit_c_user_identifier(impl57->type_name, ctx->arena),
-                                emit_c_user_identifier(f57->name, ctx->arena));
-                        }
-                    }
-
-                    iron_strbuf_appendf(sb,
-                        "    return u;\n"
-                        "}\n\n");
-                }
-
-                arrfree(iface_collection_vids57);
-            }
+            for (int k = 0; k < iface_n; k++)
+                ir_topo_visit_iface(&topo, ctx->iface_reg->map[k].key);
         }
-    }
-
-    /* Deferred objects: those embedding an interface tagged union (see the
-     * needs_iface fixpoint above) are emitted now that every union is
-     * complete. Same color array as the first pass, so dependencies that
-     * were already written are skipped. */
-    if (topo_colors) {
-        IrTopoState topo2;
-        topo2.sorted    = NULL;
-        topo2.module    = module;
-        topo2.colors    = topo_colors;
-        topo2.has_cycle = false;
         for (int i = 0; i < module->type_decl_count; i++) {
             if ((module->type_decls[i]->kind == IRON_LIR_TYPE_OBJECT ||
                  ir_type_decl_is_adt(module->type_decls[i])) &&
-                needs_iface[i] &&
+                needs_iface[i] == (pass == 1) &&
                 topo_colors[i] == IR_TOPO_WHITE) {
-                ir_topo_visit(&topo2, i);
+                ir_topo_visit(&topo, i);
             }
         }
-        for (int i = 0; i < (int)arrlen(topo2.sorted); i++) {
-            if (ir_type_decl_is_adt(topo2.sorted[i])) emit_enum_decl(ctx, topo2.sorted[i]);
-            else emit_object_struct_body(ctx, topo2.sorted[i], ctx->next_type_tag++);
+        int structs = 0;
+        for (int i = 0; i < (int)arrlen(topo.sorted); i++) {
+            IrTopoItem *it = &topo.sorted[i];
+            if (it->td) structs++;
+            if (it->iface) {
+                if (!split_helpers) {
+                    emit_split_arena_helpers(ctx);
+                    split_helpers = true;
+                }
+                emit_iface_union(ctx, it->iface);
+            } else if (ir_type_decl_is_adt(it->td)) {
+                emit_enum_decl(ctx, it->td);
+            } else {
+                emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
+            }
         }
-        if (arrlen(topo2.sorted) > 0) {
-            iron_strbuf_appendf(&ctx->struct_bodies, "\n");
-        }
-        arrfree(topo2.sorted);
+        if (structs > 0) iron_strbuf_appendf(&ctx->struct_bodies, "\n");
+        arrfree(topo.sorted);
     }
+
 
     /* Enum definitions not reached by the dependency walk (plain enums,
      * ADT enums outside the object order). */

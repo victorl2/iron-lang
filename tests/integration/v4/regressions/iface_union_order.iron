@@ -1,0 +1,128 @@
+// Interface unions are ordered with the structs they hold and the structs
+// holding them (#1239, #1221). The union of I1 holds A, and A holds an I2:
+// I2's union, then A, then I1's union. A generic enum over a list of an
+// interface holds the split list, declared with the interface's union.
+
+interface I1 {
+    readonly func show() -> String
+}
+
+interface I2 {
+    readonly func show() -> String
+}
+
+interface I3 {
+    readonly func show() -> String
+}
+
+interface I4 {
+    readonly func show() -> String
+}
+
+object A impl I1 {
+    val v: I2
+    readonly func show() -> String {
+        return "A(" + self.v.show() + ")"
+    }
+}
+
+object A2 impl I1 {
+    val xs: [I2]
+    readonly func show() -> String {
+        var s = "A2["
+        for x in self.xs {
+            s = s + x.show() + ","
+        }
+        return s + "]"
+    }
+}
+
+object B impl I2 {
+    val v: I3?
+    readonly func show() -> String {
+        val w = self.v
+        if w != null {
+            return "B(" + w.show() + ")"
+        }
+        return "B()"
+    }
+}
+
+object B2 impl I2 {
+    val n: Int
+    readonly func show() -> String {
+        return "B2({self.n})"
+    }
+}
+
+object C impl I3 {
+    val t: (Int, String)
+    readonly func show() -> String {
+        val (n, s) = self.t
+        return "C({n}, {s})"
+    }
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+enum E {
+    Holds(I1),
+    Empty,
+}
+
+object F impl I4 {
+    val n: Int
+    readonly func show() -> String {
+        return "F({self.n})"
+    }
+}
+
+object D impl I3 {
+    val e: Mb[I4]
+    readonly func show() -> String {
+        match self.e {
+            Mb.So(x) -> return "D(" + x.show() + ")"
+            Mb.No -> return "D()"
+        }
+    }
+}
+
+func mk() -> Mb[[I1]] {
+    return Mb.So([A(B2(1)), A2([B2(2), B(C((3, "c")))])])
+}
+
+func count(m: Mb[[I1]]) -> Int {
+    match m {
+        Mb.So(xs) -> return xs.len()
+        Mb.No -> return 0
+    }
+}
+
+func main() {
+    val x: I1 = A(B(null))
+    println(x.show())
+    val y: I1 = A(B(C((1, "one"))))
+    println(y.show())
+    val z: I1 = A(B(D(Mb.So(F(7)))))
+    println(z.show())
+    val w: I1 = A2([B2(1), B(D(Mb.No))])
+    println(w.show())
+    val m = mk()
+    println("{count(m)}")
+    match m {
+        Mb.So(xs) -> {
+            for e in xs {
+                println(e.show())
+            }
+        }
+        Mb.No -> println("none")
+    }
+    val e = E.Holds(A(B2(5)))
+    match e {
+        E.Holds(v) -> println(v.show())
+        E.Empty -> println("empty")
+    }
+}

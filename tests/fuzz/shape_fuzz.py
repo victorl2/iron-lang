@@ -61,13 +61,11 @@ MAX_ALTS = 3
 KNOWN = [
     ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
     ('memory', r'closure_env_alloc', 1207),
-    ('cc', r"no member named '(count|items)' in 'Iron_SplitList|"
-           r"unknown type name 'Iron_SplitList", 1221),
+    ('cc', r"no member named '(count|items)' in 'Iron_SplitList", 1221),
     ('cc', r"assigning to 'Iron_List_\w+' .*from incompatible type '\w+\[\d+\]'", 1241),
     ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),
     ('drops', r'^assign', 1234),
-    ('cc', r"incomplete type 'Iron_\w+'", 1239),
     ('reject', r"unknown type 'Null'", 1240),
 ]
 

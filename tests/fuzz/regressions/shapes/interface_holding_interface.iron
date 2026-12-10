@@ -1,4 +1,4 @@
-// #1239: an implementor of I1 holding an I2 value is emitted after I1's union.
+// #1239: an implementor of I1 holding an I2 value was emitted after I1's union.
 
 interface I1 {
     readonly func show() -> String
