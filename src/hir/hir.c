@@ -852,3 +852,52 @@ IronHIR_Expr *iron_hir_expr_deref(IronHIR_Module *mod, IronHIR_Expr *target,
     e->deref.gen_source = gen_source;
     return e;
 }
+
+/* ── Ownership of expression results ─────────────────────────────────────── */
+
+bool iron_hir_tuple_temp_name_moves(const char *name) {
+    return name && strncmp(name, "__tuple_mv_", 11) == 0;
+}
+
+bool iron_hir_tuple_temp_moves(const IronHIR_Expr *base) {
+    return base && base->kind == IRON_HIR_EXPR_IDENT &&
+           iron_hir_tuple_temp_name_moves(base->ident.name);
+}
+
+bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
+    /* `m.get(k)` on a Map hands out an owned copy (#193), not a view. */
+    if (e->method_call.object && e->method_call.object->type &&
+        e->method_call.object->type->kind != IRON_TYPE_ARRAY) return false;
+    return strcmp(e->method_call.method, "get") == 0 ||
+           strcmp(e->method_call.method, "get_unchecked") == 0;
+}
+
+bool iron_hir_expr_is_place(const IronHIR_Expr *e) {
+    /* An element of a moving tuple temporary is owned by whoever reads it:
+     * the tuple is only taken apart (`val (a, b) = f()`, every position
+     * bound, see hir_lower.c), and the temporary is never dropped. An
+     * element of a tuple binding is a place like any field. */
+    if (e && e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
+        e->field_access.object->type &&
+        e->field_access.object->type->kind == IRON_TYPE_TUPLE &&
+        iron_hir_tuple_temp_moves(e->field_access.object))
+        return false;
+    /* A cast (an interface view, an unwrap) of a place still names it. */
+    while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
+                 e->kind == IRON_HIR_EXPR_CAST)) {
+        /* A field reached through a pointer belongs to the pointee, even
+         * when a call produced the pointer. */
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
+            e->field_access.object->type && e->field_access.object->type->kind == IRON_TYPE_PTR)
+            return true;
+        /* A view borrows its elements even when the descriptor is temporary. */
+        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array &&
+            e->index.array->type && e->index.array->type->kind == IRON_TYPE_VIEW)
+            return true;
+        e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+          : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
+                                                   : e->cast.value;
+    }
+    return e && (e->kind == IRON_HIR_EXPR_IDENT || iron_hir_expr_is_borrowed_elem(e));
+}

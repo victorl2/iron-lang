@@ -2404,6 +2404,9 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy) {
             if (pt->kind == IRON_TYPE_INTERFACE && iface_needs_glue(ctx, pt, want_copy)) return true;
             if (emit_type_is_bvec(pt) && bvec_needs_glue(ctx, pt, want_copy)) return true;
             if (pt->kind == IRON_TYPE_NULLABLE && optional_needs_glue(ctx, pt, want_copy)) return true;
+            /* A tuple payload owns its elements: the enum's glue applies
+             * the tuple's (the list in `E.A((xs, 1))` leaked). */
+            if (pt->kind == IRON_TYPE_TUPLE && tuple_needs_glue(ctx, pt, want_copy)) return true;
             /* Another enum, or another instance of this generic enum
              * (`Opt[Opt[rc T]]`: the inner rc leaked); only the same
              * instance (a recursive payload) is skipped. */

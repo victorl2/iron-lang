@@ -674,6 +674,21 @@ const char     *iron_hir_var_name(IronHIR_Module *mod, IronHIR_VarId id);
 void            iron_hir_var_set_boxed(IronHIR_Module *mod, IronHIR_VarId id);
 bool            iron_hir_var_is_boxed(IronHIR_Module *mod, IronHIR_VarId id);
 
+/* Ownership of expression results */
+/* An expression whose value another holder owns: a binding, a borrowed list
+ * element, or a field / element path rooted at one. Copying out of a place
+ * duplicates what it owns, so the new owner needs a copy fixup. A path
+ * rooted at a temporary (`make_probe().name`) is not a place: lowering
+ * copies the field out and drops the temporary, so the read is owned. */
+bool iron_hir_expr_is_place(const IronHIR_Expr *e);
+/* A list `get` / `get_unchecked` result: an element the list keeps owning. */
+bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e);
+/* The temporary of a destructuring `val (a, b) = expr` whose tuple belongs
+ * to nothing else (hir_lower.c names it `__tuple_mv_`): its elements move
+ * into the bindings and the temporary itself is not dropped. */
+bool iron_hir_tuple_temp_name_moves(const char *name);
+bool iron_hir_tuple_temp_moves(const IronHIR_Expr *base);
+
 /* Function */
 IronHIR_Func   *iron_hir_func_create(IronHIR_Module *mod, const char *name,
                                       IronHIR_Param *params, int param_count,
