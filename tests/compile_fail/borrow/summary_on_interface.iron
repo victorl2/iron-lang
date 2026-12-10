@@ -1,4 +1,5 @@
-// An interface call takes the summaries of the implementors.
+// An interface call takes the summaries of the implementors; user code
+// declares none (#1132).
 interface Shape {
     //iron:summary self>result
     func area() -> Int

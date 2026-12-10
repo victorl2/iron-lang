@@ -1,5 +1,0 @@
-// An item that is not one of the summary items.
-//iron:summary keeps(name)
-extern func getenv(name: String) -> String
-
-func main() {}

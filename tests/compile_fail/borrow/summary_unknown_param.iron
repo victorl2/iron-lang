@@ -1,5 +1,0 @@
-// An item names a parameter the function does not have.
-//iron:summary value>result
-extern func getenv(name: String) -> String
-
-func main() {}

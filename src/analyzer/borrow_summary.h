@@ -4,10 +4,11 @@
  * loan rules need: there is no lifetime syntax, so a rule that reaches a
  * call applies the callee's summary to the arguments.
  *
- * A function with no Iron body (an `extern func`, a runtime stub of the
- * standard library, a declaration of a `.iron-stub`) may declare its
- * summary with `//iron:summary`; without one it has the default: it borrows
- * its arguments for the call and keeps, ends and restructures nothing.
+ * A function with no Iron body of the standard library (a runtime stub) or
+ * of a `.iron-stub` may declare its summary with `//iron:summary`; nothing
+ * else may (#1132). Without one it has the default: it borrows its
+ * arguments for the call and keeps, ends and restructures nothing. A user
+ * `extern func` always has the default.
  *
  * Every fact is "may": the join is the union and the bottom is the default. */
 #ifndef IRON_BORROW_SUMMARY_H
@@ -174,6 +175,14 @@ typedef struct Iron_BorrowSummary {
 
 /* The summaries of one program. */
 typedef struct Iron_BorrowSummaries Iron_BorrowSummaries;
+
+/* E0382 on a `//iron:summary` outside the standard library and library
+ * stubs (#1132): the reason, and what to do instead. */
+#define IRON_SUMMARY_USER_REASON \
+    "summaries are inferred for Iron code and declared only by the standard library"
+#define IRON_SUMMARY_USER_HELP                                                    \
+    "remove it; call C code from a `//iron:noborrow` function, whose summary is " \
+    "inferred with the `extern func` taken to keep nothing"
 
 /* Reads and validates every `//iron:summary` of the program (E0382, an
  * error whatever the borrow-check mode) and builds the table. Never NULL.

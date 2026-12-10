@@ -376,11 +376,15 @@ void test_report(void) {
 }
 
 void test_report_marks_the_bodiless_functions_taken_on_trust(void) {
+    /* Only the standard library declares a summary (#1132). */
+    iron_stdlib_origin_add("stdlib/peek.iron");
     Iron_BorrowResult *res = analyze_mode(
+        "-- @file: stdlib/peek.iron\n"
+        "//iron:summary none\n"
+        "pub extern func c_peek(p: *Int) -> Int\n"
+        "-- @file: src/main.iron\n"
         "extern func getpid() -> Int32\n"
         "extern func c_fill(p: *Int)\n"
-        "//iron:summary none\n"
-        "extern func c_peek(p: *Int) -> Int\n"
         "//iron:noborrow\n"
         "func a() -> Int {\n"
         "    val x = 1\n"

@@ -1,4 +1,5 @@
-// A summary is declared only where there is no Iron body to infer it from.
+// A function with an Iron body has its summary inferred; user code declares
+// none (#1132).
 //iron:summary a>result
 func keep(a: Int) -> Int {
     return a

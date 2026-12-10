@@ -1,4 +1,5 @@
-// An empty body in user code is still an Iron body.
+// An empty body in user code is still an Iron body, and user code declares
+// no summary (#1132).
 object Slot {
     val n: Int
 

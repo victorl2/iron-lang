@@ -476,8 +476,9 @@ static bool complete_hint(const IronLsp_Document *doc, size_t cursor, Iron_Arena
     while (start < cursor && (doc->text[start] == ' ' || doc->text[start] == '\t')) start++;
     if (cursor - start < 7 || memcmp(doc->text + start, "//iron:", 7)) return false;
     size_t n = cursor - start - 7;
+    /* Not `summary`: only the standard library declares one (#1132). */
     const char *names[] = {"align=", "borrow", "cold", "fusible", "inline", "multiversion=",
-                           "noborrow", "noinline", "summary ", "target="};
+                           "noborrow", "noinline", "target="};
     const size_t count = sizeof(names) / sizeof(names[0]);
     IronLsp_CompletionCandidate *items = iron_arena_alloc(arena, sizeof(*items) * count,
                                                           _Alignof(IronLsp_CompletionCandidate));

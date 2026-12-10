@@ -1,1 +1,1 @@
-error[E0382]: `//iron:summary` on `Slot.set`, which has an Iron body
+error[E0382]: `//iron:summary` on `Slot.set`: summaries are inferred for Iron code and declared only by the standard library

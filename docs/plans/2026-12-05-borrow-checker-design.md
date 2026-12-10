@@ -156,8 +156,10 @@ otherwise: no amount of work turns `foreign` into `verified`. It is kept
 apart from `unverified` only because the two call for different actions.
 An unverified function is Iron code that can be fixed; a foreign one is a
 boundary that can only be reviewed. What the checker does at the boundary
-is limited to an assumption about arguments (the declared summary, see
-"Calls"), which is an input the checker trusts, not a result it proved.
+is limited to an assumption about arguments (the declared summary of a
+runtime function of the standard library, see "Calls", or the default for
+a program's own `extern func`), which is an input the checker trusts, not
+a result it proved.
 
 From the stamps the compiler derives one more fact over the call graph: a
 function is **fully verified** when it is verified and all the Iron code
@@ -272,7 +274,7 @@ from the free range after `E0372` (to be confirmed free when each lands):
 | `E0379` | B7: a task captures or sends a value that is not sendable, or writes a captured `var` |
 | `E0380` | B7: unsynchronized access to a mutable global from a task |
 | `E0381` | `"strict"`: a call can reach an unverified function |
-| `E0382` | a malformed `//iron:summary` or `//iron:stamp`, or one on a declaration it does not apply to |
+| `E0382` | `//iron:summary` outside the standard library and library stubs; a malformed `//iron:summary` or `//iron:stamp`, or one on a declaration it does not apply to |
 
 **B1. A loan does not outlive its origin.** An origin may not end while a
 loan of it is live. This covers a pointer to a local kept past its block, a
@@ -348,11 +350,15 @@ triggers B4, `restructures` and `resets` trigger B1/B3 against live loans.
   what it captures and what it is given.
 - A function with no Iron body (an `extern func`, a runtime stub of the
   standard library, a library stub) has a **declared summary**: the hint
-  line described under "Stamps", written by hand for `extern` and runtime
-  stubs and generated for library stubs. Without one it gets the default:
-  it borrows its arguments for the call and keeps, ends and restructures
-  nothing. For user `extern` functions this trust is placed where B5
-  already forces an explicit `//iron:noborrow`.
+  line described under "Stamps", written by hand for the runtime stubs of
+  the standard library and generated for library stubs. Without one it
+  gets the default: it borrows its arguments for the call and keeps, ends
+  and restructures nothing. A user `extern func` always has the default:
+  summaries are inferred for Iron code and declared only by the standard
+  library (#1132). The trust is placed where B5 already forces an explicit
+  `//iron:noborrow`: that function's summary is inferred from its body,
+  with the extern taken as `none`, and its author answers for the
+  boundary.
 
 **Declared summary syntax** (proposed). One hint above a bodyless
 declaration, items separated by commas, parameters referred to by name:
@@ -378,8 +384,10 @@ readonly func view() -> View[T] {}
 | `detaches` | starts a task it does not await |
 | `none` | the default, stated explicitly |
 
-`//iron:summary` is accepted only on an `extern func`, a runtime stub of the
-standard library and a declaration in a `.iron-stub` (`E0382` elsewhere). A
+`//iron:summary` is accepted only in standard library sources, on a
+function without an Iron body, and in a `.iron-stub` (`E0382` elsewhere,
+above a user's `extern func` included, #1132). Which file is standard
+library is decided by what the driver prepended, not by the file name. A
 generated library stub additionally carries `//iron:stamp verified`,
 `vouched` or `unverified`, with ` full` appended when the function is fully
 verified, and the stub's first line gains a format version.

@@ -317,27 +317,43 @@ void test_json_report_is_stable(void) {
 }
 
 void test_report_shows_summaries(void) {
+    /* A declared summary comes from the standard library (#1132); an
+     * inferred one from the body. */
+    iron_stdlib_origin_add("stdlib/keep.iron");
+    iron_file_markers_set_test_mode(true);
     Iron_BorrowResult *res = analyze(
+        "-- @file: stdlib/keep.iron\n"
         "//iron:summary a>result, globals(r)\n"
-        "extern func c_keep(a: Int) -> Int\n"
+        "pub extern func c_keep(a: Int) -> Int\n"
+        "-- @file: src/main.iron\n"
         "extern func c_plain(a: Int) -> Int\n"
+        "func keep(p: *Int) -> *Int {\n"
+        "    return p\n"
+        "}\n"
         "func main() {}\n",
         "src/main.iron");
+    iron_file_markers_set_test_mode(false);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     char *json = render(res, true);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
-        "\"name\": \"c_keep\", \"stamp\": \"foreign\", \"enforcement\": \"off\", "
-        "\"summary\": \"a>result, globals(r)\""), json);
+    const char *keep = strstr(json, "\"name\": \"c_keep\", \"stamp\": \"foreign\"");
+    TEST_ASSERT_NOT_NULL_MESSAGE(keep, json);
+    const char *end = strchr(keep, '}');
+    const char *stated = strstr(keep, "\"summary\": \"a>result, globals(r)\"");
+    TEST_ASSERT_TRUE_MESSAGE(stated && stated < end, json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"name\": \"c_plain\", \"stamp\": \"foreign\", \"enforcement\": \"off\", "
         "\"summary\": \"none\""), json);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"name\": \"keep\""), json);
     free(json);
-    /* The text form shows a summary only where one is declared. */
+    /* The text form shows a summary only where it is not the default, and
+     * lists no function of the standard library. */
     char *text = render(res, false);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "            summary: a>result, globals(r)\n"), text);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "c_keep"), text);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "            summary: p>result\n"), text);
     const char *first = strstr(text, "summary:");
     TEST_ASSERT_NULL_MESSAGE(strstr(first + 1, "summary:"), text);
-    TEST_ASSERT_TRUE(strstr(text, "c_keep") < first && first < strstr(text, "c_plain"));
+    TEST_ASSERT_TRUE(strstr(text, "c_plain") < strstr(text, "keep ") &&
+                     strstr(text, "keep ") < first);
     free(text);
 }
 

@@ -128,7 +128,7 @@ is language syntax instead. The hints are:
 | `//iron:fusible` | a function or method, on the line above `func` | the function can run inside a fused list loop: no effects, no panics (sections 5.2 and 9.3.2) |
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 6.9) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
-| `//iron:summary ITEMS` | an `extern func`, or a function or method of a library stub | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
+| `//iron:summary ITEMS` | a runtime function or method of the standard library, or a function or method of a library stub; anywhere else it is an error (`E0382`) | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
@@ -2262,8 +2262,9 @@ func main() {
 
 In a borrow-checked function a direct call to an `extern func` is an error
 (`E0374`): the call goes in a function marked `//iron:noborrow` (section
-6.9.3). What a C function does with the pointers it is given can be stated
-with `//iron:summary` above its declaration (section 6.9.9).
+6.9.3). That function's summary is inferred from its body, with the
+`extern func` taken to keep nothing of what it is given; a program cannot
+declare a summary for an `extern func` (section 6.9.9).
 
 ### 5.9 Imports
 
@@ -3175,7 +3176,8 @@ functions without an Iron body it calls itself; the totals and the two
 counts follow as `totals`, `fully_verified` and `foreign_boundary`, whose
 `functions` names each function of the boundary with its `kind`
 (`runtime` or `extern`). A function of the boundary that takes or returns
-a pointer, a view or a function and declares no `//iron:summary` is marked
+a pointer, a view or a function and has no declared summary (an
+`extern func` never has one) is marked
 `"summary": "assumed"`: the checker takes it to keep nothing of what it is
 given (6.9.9), which nothing checks. They are counted as `assumed`, and
 the text report adds a line with that count when there are any. This is how a package
@@ -3986,11 +3988,10 @@ is never the main thread, may not call either (`E0380`):
 
 <!-- doctest-expect-error: E0380 -->
 ```iron
-//iron:summary main-thread
-extern func paint(shade: Int)
+import raylib
 
 func frame() {
-    paint(7)
+    Draw.rectangle(Int32(0), Int32(0), Int32(10), Int32(10), RED)
 }
 
 //iron:borrow
@@ -4004,11 +4005,12 @@ func main() {
 ```
 
 The message is ``task `renderer` calls `frame`, which must run on the main
-thread (it calls `paint`)``. A lambda the task builds and hands back is not
+thread (it calls `Draw.rectangle`)``. A lambda the task builds and hands back is not
 a call by the task. The window, input and drawing functions of `raylib`
 (9.13) are declared this way; its functions that work only on their
 arguments (decoding and filtering an `Image`, the vector math) are not, and
-a task may call them.
+a task may call them. Only the standard library declares a function
+`main-thread`.
 
 #### 6.9.9 Summaries
 
@@ -4051,22 +4053,55 @@ the source; `--report-borrow` shows what was inferred.
 
 A function with no Iron body (an `extern func`, a function of the runtime,
 a declaration of a library stub) cannot be analyzed, so the checker assumes
-`none` about it. `//iron:summary`
-above the declaration **declares** anything else, as items separated by
-commas:
+`none` about it, unless a summary is declared for it. Only two places
+declare one, with `//iron:summary` above the declaration, as items
+separated by commas:
 
-```iron
-//iron:summary name>result, globals(r)
-extern func getenv(name: String) -> String
+- the standard library, for its functions that are implemented in the
+  runtime;
+- a library stub, which carries the summaries its build inferred (6.9.11).
+
+```text
+//iron:summary self>result, result>self
+func Mutex.lock[T]() -> MutexGuard[T] {}
 ```
 
-Several `//iron:summary` lines above one declaration add up. A declared
-summary is trusted, not checked against the foreign code. A malformed item,
-a name that is not a parameter, `self` on a function with no receiver,
-`result` on a function that returns nothing, and the hint above anything
-that is not a function without an Iron body (a function with a body has its
-summary inferred; an interface method takes those of its implementors) are
-errors (`E0382`), whatever the borrow-check setting.
+Anywhere else, above a program's own `extern func` included, the hint is
+an error (`E0382`): summaries are inferred for Iron code and declared only
+by the standard library. A program reaches C only from a function marked
+`//iron:noborrow` (6.9.3), whose summary is inferred from its body like any
+other, with the `extern func` taken as `none`. That function's author
+answers for what the C code does with what it is given;
+`--report-borrow=json` marks each `extern func` that takes or returns a
+pointer, a view or a function as `"summary": "assumed"` (6.9.2), and the
+run-time checks stay in place.
+
+<!-- doctest-expect-error: E0382 -->
+```iron
+//iron:summary name>result
+extern func getenv(name: String) -> String
+
+//iron:noborrow
+func home() -> String {
+    return getenv("HOME")
+}
+
+func main() {
+    println(home())
+}
+```
+
+The message is `` `//iron:summary` on `getenv`: summaries are inferred for
+Iron code and declared only by the standard library ``.
+
+In the standard library, several `//iron:summary` lines above one
+declaration add up. A declared summary is trusted, not checked against the
+foreign code. A malformed item, a name that is not a parameter, `self` on
+a function with no receiver, `result` on a function that returns nothing,
+and the hint above anything that is not a function without an Iron body (a
+function with a body has its summary inferred; an interface method takes
+those of its implementors) are errors (`E0382`), whatever the borrow-check
+setting.
 
 The functions of the standard library that are implemented in the runtime
 declare their summaries this way, so `Mutex.lock()`, `Box.new()`,
@@ -5926,7 +5961,7 @@ codes cited in this manual:
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
-| E0382 | a malformed `//iron:summary`, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
+| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |

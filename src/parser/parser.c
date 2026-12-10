@@ -1,6 +1,7 @@
 #include "parser/parser.h"
 #include "parser/ast.h"
 #include "lexer/lexer.h"
+#include "hir/stdlib_origin.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 #include "util/strbuf.h"
@@ -541,11 +542,20 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                 (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
                 continue;
             if (p->quiet_hints) continue;
+            if (!iron_origin_may_declare_summary(sp.filename)) {
+                /* Outside the standard library and library stubs it is
+                 * never right, wherever it stands (#1132). */
+                iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                               "`//iron:summary` outside the standard library: summaries are "
+                               "inferred for Iron code and declared only by the standard library",
+                               "remove it");
+                continue;
+            }
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
                            dirs[i].trailing
                                ? "`//iron:summary` must be above the function it describes"
                                : "`//iron:summary` applies to a function or method with no Iron body",
-                           "move it directly above an `extern func` or a stub declaration");
+                           "move it directly above the runtime declaration it describes");
             continue;
         }
         if (vl >= 5 && memcmp(v, "stamp", 5) == 0 &&

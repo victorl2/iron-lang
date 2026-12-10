@@ -32,7 +32,13 @@ void tearDown(void) {
     iron_arena_free(&arena);
 }
 
+/* `//iron:summary` is accepted only in the standard library and in library
+ * stubs (#1132), so the tests of what it means are compiled as a prepended
+ * stdlib file: the origin registry, not the name, makes it one. */
+#define STDLIB_FILE "src/stdlib/fixture.iron"
+
 static Iron_BorrowResult *analyze(const char *src, const char *filename) {
+    if (strcmp(filename, STDLIB_FILE) == 0) iron_stdlib_origin_add(STDLIB_FILE);
     Iron_AnalyzeResult r = iron_analyze_buffer(src, strlen(src), filename,
                                                IRON_ANALYSIS_MODE_CLI, &arena, &diags, NULL, 0);
     TEST_ASSERT_NOT_NULL(r.borrow);
@@ -75,7 +81,7 @@ void test_call_order_guarded_and_stale_are_read_and_printed(void) {
         "//iron:summary stale(a), calls(f: a b), calls(g), globals(guarded)\n"
         "extern func mix(a: *Int, b: *Int, f: func(), g: func())\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "mix");
     TEST_ASSERT_TRUE(s->params[0].stale);
@@ -100,7 +106,7 @@ void test_replaces_is_read_printed_and_inferred(void) {
         "//iron:summary replaces(a)\n"
         "extern func c_bad(a: *Int, var b: Int)\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(1, diags.error_count);
     TEST_ASSERT_TRUE(has_message("invalid item `replaces(a)`"));
     const Iron_BorrowSummary *s = summary(res, "c_put");
@@ -155,7 +161,7 @@ void test_writes_and_lent_are_read_and_printed(void) {
         "//iron:summary writes(a)\n"
         "extern func c_poke(a: *Int, b: *Int)\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "c_lock");
     TEST_ASSERT_TRUE(s->params[0].lent);
@@ -175,7 +181,7 @@ void test_result_into_a_function_without_a_result_is_rejected(void) {
         "//iron:summary result>a\n"
         "extern func c_poke(a: *Int)\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_TRUE(has_message("names `result`, but `c_poke` returns nothing"));
 }
 
@@ -221,7 +227,7 @@ void test_main_thread_is_read_printed_and_inferred(void) {
         "    await t\n"
         "}\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "paint");
     TEST_ASSERT_EQUAL_STRING("paint", s->main_thread);
@@ -241,7 +247,7 @@ void test_calls_names_parameters(void) {
             "//iron:summary calls()\n"
             "extern func c(f: func())\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("names `h`, which is not a parameter"));
     TEST_ASSERT_TRUE(has_message("names `z`, which is not a parameter"));
@@ -307,7 +313,7 @@ void test_every_item_is_read(void) {
         "//iron:summary globals(rw), detaches\n"
         "extern func mix(a: Int, b: Int, c: Int) -> Int\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "mix");
     TEST_ASSERT_TRUE(s->declared);
@@ -359,7 +365,7 @@ void test_default_and_none(void) {
         "extern func reads() -> Int\n"
         "func body(a: Int) -> Int { return a }\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     TEST_ASSERT_FALSE(summary(res, "plain")->declared);
     TEST_ASSERT_TRUE(iron_borrow_summary_is_default(summary(res, "plain")));
@@ -430,7 +436,7 @@ static void expect_rejected(const char *hint, const char *message_part) {
              hint);
     iron_diaglist_free(&diags);
     diags = iron_diaglist_create();
-    Iron_BorrowResult *res = analyze(src, "src/main.iron");
+    Iron_BorrowResult *res = analyze(src, STDLIB_FILE);
     if (count_code(IRON_ERR_BORROW_SUMMARY) < 1 || !has_message(message_part)) {
         for (int i = 0; i < diags.count; i++) printf("  %s\n", diags.items[i].message);
         TEST_FAIL_MESSAGE(hint);
@@ -469,7 +475,7 @@ void test_result_needs_a_result(void) {
     analyze("//iron:summary a>result\n"
             "extern func f(a: Int)\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("`result`, but `f` returns nothing"));
 }
@@ -479,23 +485,108 @@ void test_only_on_a_function_without_a_body(void) {
         "//iron:summary a>result\n"
         "func body(a: Int) -> Int { return a }\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("on `body`, which has an Iron body"));
     TEST_ASSERT_EQUAL_UINT(1, diags.items[0].span.line);
     TEST_ASSERT_FALSE(summary(res, "body")->declared);
 }
 
-void test_an_empty_body_in_user_code_is_a_body(void) {
-    analyze("object Slot {\n"
-            "    val n: Int\n"
-            "    //iron:summary value>self\n"
-            "    func set(value: Int) {}\n"
-            "}\n"
-            "func main() {}\n",
-            "src/main.iron");
+void test_an_empty_body_in_stdlib_code_is_a_runtime_function(void) {
+    Iron_BorrowResult *res = analyze("object Slot {\n"
+                                     "    val n: Int\n"
+                                     "    //iron:summary value>self\n"
+                                     "    func set(value: Int) {}\n"
+                                     "}\n"
+                                     "func main() {}\n",
+                                     STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_SUMMARY));
+    TEST_ASSERT_TRUE(summary(res, "Slot.set")->declared);
+}
+
+/* ── Only the standard library and library stubs declare one (#1132) ───── */
+
+static void expect_user_rejected(const char *src, const char *filename, int count,
+                                 const char *message_part) {
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    (void)analyze(src, filename);
+    if (count_code(IRON_ERR_BORROW_SUMMARY) != count || !has_message(message_part)) {
+        for (int i = 0; i < diags.count; i++) printf("  %s\n", diags.items[i].message);
+        TEST_FAIL_MESSAGE(src);
+    }
+    TEST_ASSERT_TRUE(has_message("summaries are inferred for Iron code and declared only by "
+                                 "the standard library"));
+}
+
+void test_user_code_declares_no_summary(void) {
+    /* Well formed, above a user's `extern func`. */
+    expect_user_rejected("//iron:summary name>result, globals(r)\n"
+                         "extern func getenv(name: String) -> String\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `getenv`");
+    /* Malformed: the origin is reported, not the syntax. */
+    expect_user_rejected("//iron:summary keeps(a)\n"
+                         "extern func f(a: Int) -> Int\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `f`");
+    /* Several lines above one declaration: one error. */
+    expect_user_rejected("//iron:summary a>result\n"
+                         "//iron:summary globals(r)\n"
+                         "extern func f(a: Int) -> Int\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `f`");
+    expect_user_rejected("//iron:summary a>result\n"
+                         "func body(a: Int) -> Int { return a }\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `body`");
+    expect_user_rejected("object Slot {\n"
+                         "    val n: Int\n"
+                         "    //iron:summary value>self\n"
+                         "    func set(value: Int) {}\n"
+                         "}\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `Slot.set`");
+    expect_user_rejected("interface Shape {\n"
+                         "    //iron:summary self>result\n"
+                         "    func area() -> Int\n"
+                         "}\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `area`");
+    expect_user_rejected("//iron:summary none\n"
+                         "object Cell {\n"
+                         "    val x: Int\n"
+                         "}\n"
+                         "func main() {}\n",
+                         "src/main.iron", 1, "`//iron:summary` outside the standard library");
+    /* A generic function: reported on the template, not on each instance. */
+    expect_user_rejected("//iron:summary a>result\n"
+                         "func keep[T](a: T) -> T { return a }\n"
+                         "func main() {\n"
+                         "    val a = keep(1)\n"
+                         "    val b = keep(2.5)\n"
+                         "    println(\"{a} {b}\")\n"
+                         "}\n",
+                         "src/main.iron", 1, "`//iron:summary` on `keep`");
+}
+
+void test_a_stdlib_name_does_not_make_a_stdlib_file(void) {
+    /* Nothing registered this file as prepended standard library. */
+    expect_user_rejected("//iron:summary a>result\n"
+                         "extern func f(a: Int) -> Int\n"
+                         "func main() {}\n",
+                         "src/stdlib/mutex.iron", 1, "`//iron:summary` on `f`");
+}
+
+void test_a_user_summary_is_not_used(void) {
+    Iron_BorrowResult *res = analyze("//iron:summary a>result\n"
+                                     "extern func f(a: *Int) -> *Int\n"
+                                     "func main() {}\n",
+                                     "src/main.iron");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
-    TEST_ASSERT_TRUE(has_message("on `Slot.set`, which has an Iron body"));
+    TEST_ASSERT_FALSE(summary(res, "f")->declared);
+    TEST_ASSERT_TRUE(iron_borrow_summary_is_default(summary(res, "f")));
+    TEST_ASSERT_EQUAL_STRING("none", find(res, "f")->summary);
 }
 
 void test_not_on_an_interface_method(void) {
@@ -504,7 +595,7 @@ void test_not_on_an_interface_method(void) {
             "    func area() -> Int\n"
             "}\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("on the interface method `area`"));
 }
@@ -517,7 +608,7 @@ void test_not_on_another_declaration(void) {
             "//iron:summary none\n"
             "val LIMIT = 3\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(2, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("applies to a function or method with no Iron body"));
 }
@@ -529,7 +620,7 @@ void test_an_error_whatever_the_mode(void) {
         "extern func f(a: Int) -> Int\n"
         "func main() {}\n";
     iron_borrow_config_set_default(IRON_BORROW_OFF);
-    analyze(src, "src/main.iron");
+    analyze(src, STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_EQUAL_INT(1, diags.error_count);
     TEST_ASSERT_EQUAL_UINT(2, diags.items[0].span.line);
@@ -557,7 +648,7 @@ void test_own_storage_is_spelled_with_an_ampersand(void) {
         "extern func carried(a: Int, b: Int) -> Int\n"
         "extern func neither(a: Int, b: Int) -> Int\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *own = summary(res, "own"), *carried = summary(res, "carried");
     TEST_ASSERT_TRUE(iron_borrow_summary_direct(own, 0, IRON_BORROW_FACT_TO_RESULT));
@@ -590,7 +681,7 @@ void test_an_ampersand_needs_a_name(void) {
             "//iron:summary restructures(&a)\n"
             "extern func misplaced(a: Int) -> Int\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
 }
 
@@ -602,7 +693,7 @@ void test_join_is_the_union(void) {
         "extern func two(a: Int, b: Int) -> Int\n"
         "extern func three(a: Int, b: Int) -> Int\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     Iron_BorrowSummary *joined = iron_borrow_summary_default(find(res, "three")->decl, &arena);
     TEST_ASSERT_NOT_NULL(joined);
@@ -953,7 +1044,7 @@ void test_declared_globals_by_name(void) {
         "    unknown(2)\n"
         "}\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     const Iron_BorrowSummary *s = summary(res, "reseed");
     TEST_ASSERT_TRUE(s->declared);
@@ -978,7 +1069,7 @@ void test_declared_globals_by_name(void) {
             "//iron:summary globals(w: 9lives)\n"
             "extern func digit(n: Int)\n"
             "func main() {}\n",
-            "src/main.iron");
+            STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
     TEST_ASSERT_TRUE(has_message("invalid item `globals(x: seed)`"));
     TEST_ASSERT_TRUE(has_message("names no global"));
@@ -1048,7 +1139,7 @@ void test_a_declared_summary_is_not_inferred_over(void) {
         "    return strchr(p, c)\n"
         "}\n"
         "func main() {}\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     TEST_ASSERT_TRUE(find(res, "strchr")->summary_declared);
     TEST_ASSERT_EQUAL_STRING("p>result", find(res, "strchr")->summary);
@@ -1114,7 +1205,7 @@ void test_high_callback_preserves_uses_of_slot_zero(void) {
                         "//iron:summary calls(f: p0)\nextern func rd_stub(%s) -> Int\n",
                         iron_strbuf_get(&params), iron_strbuf_get(&params));
     iron_strbuf_free(&params);
-    Iron_BorrowResult *res = analyze(iron_strbuf_get(&src), "src/main.iron");
+    Iron_BorrowResult *res = analyze(iron_strbuf_get(&src), STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     TEST_ASSERT_EQUAL_STRING("calls(f: p0)", find(res, "rd")->summary);
     TEST_ASSERT_EQUAL_STRING(find(res, "rd")->summary, find(res, "rd_stub")->summary);
@@ -1131,7 +1222,7 @@ void test_restore_summary_names_its_point(void) {
         "extern func restore_to(var a: Arena, point: ArenaSave)\n"
         "func checkpoint(var a: Arena) { val m = a.save()\n a.restore(m) }\n"
         "func rewind(var a: Arena, point: ArenaSave) { restore_to(a, point) }\n",
-        "src/main.iron");
+        STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
     TEST_ASSERT_FALSE(summary(res, "checkpoint")->params[0].resets);
     TEST_ASSERT_FALSE(summary(res, "rewind")->params[0].resets);
@@ -1170,7 +1261,10 @@ int main(void) {
     RUN_TEST(test_malformed_items);
     RUN_TEST(test_result_needs_a_result);
     RUN_TEST(test_only_on_a_function_without_a_body);
-    RUN_TEST(test_an_empty_body_in_user_code_is_a_body);
+    RUN_TEST(test_an_empty_body_in_stdlib_code_is_a_runtime_function);
+    RUN_TEST(test_user_code_declares_no_summary);
+    RUN_TEST(test_a_stdlib_name_does_not_make_a_stdlib_file);
+    RUN_TEST(test_a_user_summary_is_not_used);
     RUN_TEST(test_not_on_an_interface_method);
     RUN_TEST(test_not_on_another_declaration);
     RUN_TEST(test_an_error_whatever_the_mode);

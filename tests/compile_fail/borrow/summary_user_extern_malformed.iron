@@ -1,0 +1,6 @@
+// Outside the standard library the hint is reported for where it stands,
+// whatever it says: one error, not one per malformed item (#1132).
+//iron:summary keeps(name), name>
+extern func getenv(name: String) -> String
+
+func main() {}

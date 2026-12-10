@@ -21,7 +21,6 @@ _USE_AFTER_FREE = (
 )
 
 _STAMPS = (
-    "//iron:summary name>result\n"
     "extern func getenv(name: String) -> String\n"
     "\n"
     "func plain() -> Int {\n"
@@ -35,6 +34,10 @@ _STAMPS = (
     "\n"
     "func raw() -> String {\n"
     "    return getenv(\"HOME\")\n"
+    "}\n"
+    "\n"
+    "func first(p: *Int) -> *Int {\n"
+    "    return p\n"
     "}\n"
     "\n"
     "func main() {\n"
@@ -110,22 +113,27 @@ async def test_hover_shows_stamp_and_summary(client, tmp_path):
     # no borrow diagnostics: nothing here is enforced
     assert not [d for d in client.diagnostics.get(uri, []) if "E037" in str(d.code)]
 
-    foreign = await _hover(client, uri, 1, 14)      # getenv
+    foreign = await _hover(client, uri, 0, 14)      # getenv
     assert "borrow check: foreign" in foreign, foreign
-    assert "summary: name>result" in foreign, foreign
+    # a user extern declares no summary (#1132): the default is not shown
+    assert "summary:" not in foreign, foreign
 
-    plain = await _hover(client, uri, 3, 6)         # plain
+    plain = await _hover(client, uri, 2, 6)         # plain
     assert "borrow check: verified" in plain, plain
     assert "summary:" not in plain, plain
 
-    vouched = await _hover(client, uri, 8, 6)       # vouched
+    vouched = await _hover(client, uri, 7, 6)       # vouched
     assert "borrow check: vouched" in vouched, vouched
 
-    raw = await _hover(client, uri, 12, 6)          # raw: calls C directly
+    raw = await _hover(client, uri, 11, 6)          # raw: calls C directly
     assert "borrow check: unverified" in raw, raw
 
+    # an inferred summary is shown
+    first = await _hover(client, uri, 15, 6)        # first
+    assert "summary: p>result" in first, first
+
     # a call shows the callee's stamp too
-    call = await _hover(client, uri, 17, 16)        # plain() in main
+    call = await _hover(client, uri, 20, 16)        # plain() in main
     assert "borrow check: verified" in call, call
 
 
@@ -135,8 +143,10 @@ async def test_hints_complete(client, tmp_path):
     uri = (tmp_path / "hints.iron").as_uri()
     await _open(client, uri, text)
     labels = await _complete(client, uri, 0, 7)
-    for name in ("borrow", "noborrow", "summary ", "inline"):
+    for name in ("borrow", "noborrow", "inline"):
         assert name in labels, labels
+    # only the standard library declares a summary (#1132)
+    assert "summary " not in labels, labels
 
     text2 = "//iron:nob\nfunc main() {}\n"
     uri2 = (tmp_path / "hints_prefix.iron").as_uri()

@@ -1,5 +1,0 @@
-// `self` on a function that has no receiver.
-//iron:summary name>self
-extern func getenv(name: String) -> String
-
-func main() {}

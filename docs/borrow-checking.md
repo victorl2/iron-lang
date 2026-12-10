@@ -185,13 +185,13 @@ true
 In an editor, the quick fix on `E0374` inserts the hint above the function
 when the function has no borrow hint of its own.
 
-When a C function keeps or returns a pointer it is given, say so above its
-declaration, so the callers of your wrapper are checked against it:
-
-```iron
-//iron:summary name>result
-extern func getenv(name: String) -> String
-```
+The wrapper's summary is inferred from its body like any other, with the C
+function taken to keep nothing of what it is given. A program cannot
+declare a summary for its own `extern func`: summaries are inferred for
+Iron code and declared only by the standard library, and
+`//iron:summary` anywhere else is `E0382`. When the C code keeps or
+returns a pointer it is given, keep that pointer inside the wrapper and
+hand checked code ordinary values.
 
 ## Adopt it across a package
 
@@ -301,8 +301,8 @@ rejected. What remains outside is C code and what you vouched for; the
 `--report-borrow=json` names each function of it. Those that handle a
 pointer, a view or a function without a declared summary are marked
 `"summary": "assumed"` there: for them the checker assumes the default,
-that they keep nothing. Declare a `//iron:summary` for each one whose C
-code you have read.
+that they keep nothing. Read the C code behind each one, and keep what it
+keeps inside the `//iron:noborrow` function that calls it.
 
 ## Libraries
 
