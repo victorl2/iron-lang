@@ -28,8 +28,12 @@ struct Iron_Scope;
 void iron_generics_reset(void);
 
 /* Is `decl` a user generic template (function, object, or a method of a
- * generic object)? Stdlib generics are compiler-handled and are not. */
-bool iron_generics_is_template(Iron_Program *program, Iron_Node *decl);
+ * generic object)? Stdlib generics are compiler-handled and are not.
+ * `index` holds the objects of the program's declarations
+ * decls[0..decl_count), where the object of a method or patch is looked
+ * up. */
+struct Iron_ObjectIndex;
+bool iron_generics_is_template(const struct Iron_ObjectIndex *index, Iron_Node *decl);
 
 /* The mangled name of the instance of template `decl` (a FuncDecl or
  * ObjectDecl) for `args`, recording it if new. NULL when an argument has

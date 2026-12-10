@@ -254,6 +254,8 @@ typedef struct {
     /* The program's methods by type and name (tc_methods), so a call's
      * lookup is not a scan of every declaration (#1165). */
     Iron_MethodIndex  *methods;
+    /* Its objects by name (tc_objects), for iron_generics_is_template. */
+    Iron_ObjectIndex  *objects;
 } TypeCtx;
 
 /* The method index of ctx->program, current with its declarations. */
@@ -264,6 +266,16 @@ static Iron_MethodIndex *tc_methods(TypeCtx *ctx) {
     else
         iron_method_index_sync(ctx->methods, ctx->program->decls, ctx->program->decl_count);
     return ctx->methods;
+}
+
+/* The object index of ctx->program, current with its declarations. */
+static Iron_ObjectIndex *tc_objects(TypeCtx *ctx) {
+    if (!ctx->program) return NULL;
+    if (!ctx->objects)
+        ctx->objects = iron_object_index_new(ctx->program->decls, ctx->program->decl_count);
+    else
+        iron_object_index_sync(ctx->objects, ctx->program->decls, ctx->program->decl_count);
+    return ctx->objects;
 }
 
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
@@ -2818,7 +2830,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                  * cloned after this round (generics.c). Until it exists the
                  * annotation is unresolved; the round is redone. */
                 if (ctx->program &&
-                    iron_generics_is_template(ctx->program, (Iron_Node *)od)) {
+                    iron_generics_is_template(tc_objects(ctx), (Iron_Node *)od)) {
                     const char *mangled = (ac == gc)
                         ? iron_generics_request((Iron_Node *)od, concrete, gc, ctx->arena)
                         : NULL;
@@ -5781,7 +5793,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     if (!base || base->kind != IRON_NODE_IDENT) return false;
     Iron_Ident *bid = (Iron_Ident *)base;
     Iron_Symbol *sym = bid->name ? iron_scope_lookup(ctx->global_scope, bid->name) : NULL;
-    if (!sym || !sym->decl_node || !iron_generics_is_template(ctx->program, sym->decl_node))
+    if (!sym || !sym->decl_node || !iron_generics_is_template(tc_objects(ctx), sym->decl_node))
         return false;
     Iron_Node *tmpl = sym->decl_node;
     if (tmpl->kind != IRON_NODE_FUNC_DECL && tmpl->kind != IRON_NODE_OBJECT_DECL) return false;
@@ -5893,7 +5905,7 @@ static bool is_open_generic_construct(TypeCtx *ctx, Iron_Node *n) {
         return true;
     Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
     if (!sym || !sym->decl_node || !ctx->program ||
-        !iron_generics_is_template(ctx->program, sym->decl_node))
+        !iron_generics_is_template(tc_objects(ctx), sym->decl_node))
         return false;
 
     Iron_Node *tmpl = sym->decl_node;
@@ -5994,7 +6006,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     for (int i = 0; i < cand_n && !gmd; i++) {
         Iron_MethodDecl *md = cands[i];
         if (md->generic_param_count > 0 &&
-            iron_generics_is_template(ctx->program, (Iron_Node *)md))
+            iron_generics_is_template(tc_objects(ctx), (Iron_Node *)md))
             gmd = md;
     }
     if (!gmd) return 0;
@@ -6755,7 +6767,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Symbol *gs = (gb && gb->kind == IRON_NODE_IDENT && ((Iron_Ident *)gb)->name)
                     ? iron_scope_lookup(ctx->global_scope, ((Iron_Ident *)gb)->name) : NULL;
                 if (gs && gs->decl_node && ctx->program &&
-                    iron_generics_is_template(ctx->program, gs->decl_node) &&
+                    iron_generics_is_template(tc_objects(ctx), gs->decl_node) &&
                     !redirect_generic_call(ctx, ce, expd)) {
                     for (int i = 0; i < ce->arg_count; i++) check_expr(ctx, ce->args[i]);
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -9445,7 +9457,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, ce->type_name);
             /* User generic object `C[A](...)`: construct the instance. */
             if (sym && sym->decl_node && ctx->program &&
-                iron_generics_is_template(ctx->program, sym->decl_node)) {
+                iron_generics_is_template(tc_objects(ctx), sym->decl_node)) {
                 Iron_ObjectDecl *god = (Iron_ObjectDecl *)sym->decl_node;
                 Iron_Type *gargs[16] = {0};
                 int gn = god->generic_param_count;
@@ -14469,7 +14481,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * generic params (T, U) are not real types in the global scope.
              * Call-site type resolution is handled by resolve_array_ext_method. */
             if (md->is_array_extension) continue;
-            if (iron_generics_is_template(program, decl)) continue;
+            if (iron_generics_is_template(tc_objects(&ctx), decl)) continue;
             /* Phase 87-02 SELF-01: set enclosing_type_name so that a method
              * return annotation of `Self` resolves correctly (and does not
              * trigger E0259) during this pre-pass signature building step. */
@@ -14643,7 +14655,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         for (int i = 0; i < program->decl_count; i++) {
             Iron_Node *d = program->decls[i];
             if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-            if (iron_generics_is_template(program, d)) continue;
+            if (iron_generics_is_template(tc_objects(&ctx), d)) continue;
             Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
             if (!od->is_patch) continue;
             const char *target = od->target_type_name
@@ -14707,7 +14719,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl || decl->kind != IRON_NODE_OBJECT_DECL) continue;
-        if (iron_generics_is_template(program, decl)) continue;
+        if (iron_generics_is_template(tc_objects(&ctx), decl)) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
 
         /* Two methods (or static functions) of the same name in one object
@@ -14788,7 +14800,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         if (od->is_patch) continue;
         Iron_Scope *outer = ctx.global_scope;
-        if (iron_generics_is_template(program, d)) {
+        if (iron_generics_is_template(tc_objects(&ctx), d)) {
             if (!od->is_threadsafe && !iron_thread_interface(od, outer)) continue;
             ctx.global_scope = iron_scope_create(arena, outer, IRON_SCOPE_BLOCK);
             for (int k = 0; k < od->generic_param_count; k++) {
@@ -14816,7 +14828,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
-        if (iron_generics_is_template(program, decl)) {
+        if (iron_generics_is_template(tc_objects(&ctx), decl)) {
             if (decl->kind == IRON_NODE_FUNC_DECL) {
                 Iron_FuncDecl *tfd = (Iron_FuncDecl *)decl;
                 check_template_static_calls(&ctx, tfd->generic_params,
@@ -14893,4 +14905,5 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         iron_ast_walk((Iron_Node *)program, &bv);
     }
     iron_method_index_free(ctx.methods);
+    iron_object_index_free(ctx.objects);
 }

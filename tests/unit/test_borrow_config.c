@@ -6,6 +6,7 @@
 
 #include "unity.h"
 #include "analyzer/borrow_config.h"
+#include "analyzer/method_index.h"
 #include "hir/stdlib_origin.h"
 #include "parser/parser.h"
 #include "parser/ast.h"
@@ -75,8 +76,17 @@ static const Iron_Node *find_method(const Iron_Program *pr, const char *type, co
     return NULL;
 }
 
+/* The enforcement of d, its object looked up among pr's declarations. */
+static Iron_BorrowEnforcement enforcement(const Iron_Program *pr, const Iron_Node *d) {
+    Iron_ObjectIndex *objects =
+        iron_object_index_new(pr->decls, pr->decl_count + pr->prelude_decl_count);
+    Iron_BorrowEnforcement e = iron_borrow_enforcement(objects, d);
+    iron_object_index_free(objects);
+    return e;
+}
+
 static void expect(const Iron_Program *pr, const Iron_Node *d, Iron_BorrowMode mode, bool vouched) {
-    Iron_BorrowEnforcement e = iron_borrow_enforcement(pr, d);
+    Iron_BorrowEnforcement e = enforcement(pr, d);
     TEST_ASSERT_EQUAL_INT(mode, e.mode);
     TEST_ASSERT_EQUAL_INT(vouched, e.vouched);
 }
@@ -311,7 +321,7 @@ void test_matrix_of_default_path_object_and_function_hints(void) {
             int hint = (method && fh == 0) ? oh : fh;
             Iron_BorrowMode want = hint == 2 ? IRON_BORROW_OFF
                                  : (hint == 1 && base == IRON_BORROW_OFF) ? IRON_BORROW_ON : base;
-            Iron_BorrowEnforcement e = iron_borrow_enforcement(
+            Iron_BorrowEnforcement e = enforcement(
                 pr, method ? find_method(pr, "T", "m") : find_func(pr, "f"));
             char what[96];
             snprintf(what, sizeof(what), "default %d path %d object %d function %d %s", def, path,

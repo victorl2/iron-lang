@@ -1,5 +1,6 @@
 #include "analyzer/expand.h"
 #include "analyzer/generics.h"
+#include "analyzer/method_index.h"
 
 #include "lexer/lexer.h"
 #include "parser/parser.h"
@@ -1257,6 +1258,8 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
                            Iron_DiagList *diags) {
     if (!program) return 0;
     int changed = 0;
+    /* The objects of methods, for iron_generics_is_template. */
+    Iron_ObjectIndex *index = NULL;
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         Iron_Node *body = NULL;
@@ -1277,7 +1280,9 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
         ctx.arena = arena;
         ctx.diags = diags;
         ctx.current_type = current_type;
-        ctx.defer_unresolved = iron_generics_is_template(program, d);
+        if (!index) index = iron_object_index_new(program->decls, program->decl_count);
+        else iron_object_index_sync(index, program->decls, program->decl_count);
+        ctx.defer_unresolved = iron_generics_is_template(index, d);
         ctx.allow_fields_builder = d->kind == IRON_NODE_METHOD_DECL &&
             ((Iron_MethodDecl *)d)->is_iface_default;
         BuilderState *builders = NULL;
@@ -1286,5 +1291,6 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
         arrfree(builders);
         changed += ctx.changed;
     }
+    iron_object_index_free(index);
     return changed;
 }

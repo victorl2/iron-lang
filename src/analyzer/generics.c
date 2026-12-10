@@ -1,6 +1,7 @@
 /* User generics by monomorphisation. See generics.h. */
 
 #include "analyzer/generics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/resolve.h"
 #include "analyzer/capture.h"
 #include "hir/stdlib_origin.h"
@@ -90,17 +91,7 @@ static bool is_user_decl(Iron_Node *d) {
            iron_stdlib_origin_classify(d->span.filename) != 1;
 }
 
-static Iron_ObjectDecl *find_object(Iron_Program *program, const char *name) {
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
-        if (!od->is_patch && od->name && strcmp(od->name, name) == 0) return od;
-    }
-    return NULL;
-}
-
-bool iron_generics_is_template(Iron_Program *program, Iron_Node *decl) {
+bool iron_generics_is_template(const Iron_ObjectIndex *index, Iron_Node *decl) {
     if (!decl || !is_user_decl(decl)) return false;
     if (decl->kind == IRON_NODE_FUNC_DECL) {
         Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;
@@ -110,7 +101,7 @@ bool iron_generics_is_template(Iron_Program *program, Iron_Node *decl) {
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
         if (od->generic_param_count > 0 && !od->is_patch) return true;
         if (od->is_patch && od->target_type_name) {
-            Iron_ObjectDecl *t = find_object(program, od->target_type_name);
+            Iron_ObjectDecl *t = iron_object_index_find(index, od->target_type_name);
             return t && t->generic_param_count > 0 && is_user_decl((Iron_Node *)t);
         }
         return false;
@@ -119,7 +110,7 @@ bool iron_generics_is_template(Iron_Program *program, Iron_Node *decl) {
         Iron_MethodDecl *md = (Iron_MethodDecl *)decl;
         if (md->generic_param_count > 0 && !md->is_array_extension) return true;
         if (!md->type_name) return false;
-        Iron_ObjectDecl *t = find_object(program, md->type_name);
+        Iron_ObjectDecl *t = iron_object_index_find(index, md->type_name);
         return t && t->generic_param_count > 0 && is_user_decl((Iron_Node *)t);
     }
     return false;
@@ -565,8 +556,10 @@ void iron_generics_drop_templates(Iron_Program *program, Iron_Scope *scope, Iron
     bool *drop = (bool *)calloc((size_t)(program->decl_count > 0 ? program->decl_count : 1),
                                 sizeof(bool));
     if (!drop) return;
+    Iron_ObjectIndex *index = iron_object_index_new(program->decls, program->decl_count);
     for (int i = 0; i < program->decl_count; i++)
-        drop[i] = program->decls[i] && iron_generics_is_template(program, program->decls[i]);
+        drop[i] = program->decls[i] && iron_generics_is_template(index, program->decls[i]);
+    iron_object_index_free(index);
     int count = 0;
     for (int i = 0; i < program->decl_count; i++) count += drop[i];
     program->generic_templates = count ? iron_arena_alloc(arena, (size_t)count * sizeof(Iron_Node *),

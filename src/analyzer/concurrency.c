@@ -1772,13 +1772,15 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     ctx.par_loop_var = NULL;
     ctx.program      = program;
     ctx.methods      = NULL;
+    Iron_ObjectIndex *objects =
+        iron_object_index_new(program->decls, program->decl_count + program->prelude_decl_count);
 
     for (int i = 0; i < program->decl_count; i++) {
         /* HARD-05: cancel poll inside top-level decl loop. */
         if (iron_cancel_requested(cancel_flag)) break;
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
-        Iron_BorrowEnforcement enforcement = iron_borrow_enforcement(program, decl);
+        Iron_BorrowEnforcement enforcement = iron_borrow_enforcement(objects, decl);
         ctx.race_is_error = enforcement.mode != IRON_BORROW_OFF && !enforcement.vouched;
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL: {
@@ -1803,4 +1805,5 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     arrfree(ctx.spawn_reads);
     arrfree(ctx.spawn_mutable_reads);
     iron_method_index_free(ctx.methods);
+    iron_object_index_free(objects);
 }

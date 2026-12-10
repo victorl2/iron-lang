@@ -12,6 +12,7 @@
 #include "hir/stdlib_origin.h"
 #include "comptime/comptime.h"
 #include "analyzer/generics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/resolve.h"
 #include "analyzer/typo_candidate.h"
 #include "parser/ast.h"
@@ -79,6 +80,9 @@ typedef struct {
      * is bound) still gets E0200 on `y`. */
     bool is_assign_lhs;
     Iron_Program *program;   /* for user-generic template classification */
+    /* The program's objects by name (resolve_is_template), so finding the
+     * object of each method is not a scan of every declaration. */
+    Iron_ObjectIndex *objects;
     /* True while resolving a bare-identifier match arm pattern, the one
      * place an unqualified enum variant name is allowed. */
     bool in_match_pattern;
@@ -87,6 +91,17 @@ typedef struct {
 /* ── Forward declarations ────────────────────────────────────────────────── */
 
 static void resolve_node(ResolveCtx *ctx, Iron_Node *node);
+
+/* Whether decl is a user generic template, which is resolved through its
+ * instances. */
+static bool resolve_is_template(ResolveCtx *ctx, Iron_Node *decl) {
+    if (!ctx->program) return false;
+    if (!ctx->objects)
+        ctx->objects = iron_object_index_new(ctx->program->decls, ctx->program->decl_count);
+    else
+        iron_object_index_sync(ctx->objects, ctx->program->decls, ctx->program->decl_count);
+    return iron_generics_is_template(ctx->objects, decl);
+}
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node);
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -812,7 +827,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             /* Extern funcs have no body — skip resolution entirely */
             if (fd->is_extern) break;
             /* A user generic template is resolved through its instances. */
-            if (ctx->program && iron_generics_is_template(ctx->program, node)) break;
+            if (resolve_is_template(ctx, node)) break;
 
             push_scope(ctx, IRON_SCOPE_FUNCTION);
             if (ctx->current_scope) ctx->current_scope->owner_name = fd->name;
@@ -838,7 +853,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_METHOD_DECL: {
             Iron_MethodDecl *md = (Iron_MethodDecl *)node;
-            if (ctx->program && iron_generics_is_template(ctx->program, node)) break;
+            if (resolve_is_template(ctx, node)) break;
 
             /* Save previous method context */
             Iron_MethodDecl *prev_method = ctx->current_method;
@@ -1635,10 +1650,14 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
 typedef struct { Iron_Node *key; int value; } GlobalIdxEntry;
 typedef struct { Iron_Node *key; bool value; } VisitedEntry;
+/* Declarations by a name, in declaration order. */
+typedef struct { char *key; Iron_Node **value; } GdepNameEntry;
 
 typedef struct {
     Iron_Program   *program;
     GlobalIdxEntry *gidx;
+    GdepNameEntry  *methods_by_name;   /* every method, by method name */
+    GdepNameEntry  *inits_by_type;     /* the inits of each type */
     VisitedEntry   *visited;
     bool            hard;
     int           **hard_deps;   /* per global: stb_ds array of indices */
@@ -1667,26 +1686,31 @@ static bool gdep_visit(Iron_Visitor *v, Iron_Node *node) {
                    sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
             gdep_walk(g, sym->decl_node, g->hard);
         } else if (sym->sym_kind == IRON_SYM_TYPE && sym->name) {
-            for (int i = 0; i < g->program->decl_count; i++) {
-                Iron_Node *d = g->program->decls[i];
-                if (d && d->kind == IRON_NODE_METHOD_DECL &&
-                    ((Iron_MethodDecl *)d)->is_init &&
-                    ((Iron_MethodDecl *)d)->type_name &&
-                    strcmp(((Iron_MethodDecl *)d)->type_name, sym->name) == 0)
-                    gdep_walk(g, d, false);
-            }
+            GdepNameEntry *e = shgetp_null(g->inits_by_type, sym->name);
+            for (ptrdiff_t i = 0; e && i < arrlen(e->value); i++) gdep_walk(g, e->value[i], false);
         }
     } else if (node->kind == IRON_NODE_METHOD_CALL) {
         const char *m = ((Iron_MethodCallExpr *)node)->method;
-        for (int i = 0; m && i < g->program->decl_count; i++) {
-            Iron_Node *d = g->program->decls[i];
-            if (d && d->kind == IRON_NODE_METHOD_DECL &&
-                ((Iron_MethodDecl *)d)->method_name &&
-                strcmp(((Iron_MethodDecl *)d)->method_name, m) == 0)
-                gdep_walk(g, d, false);
-        }
+        GdepNameEntry *e = m ? shgetp_null(g->methods_by_name, m) : NULL;
+        for (ptrdiff_t i = 0; e && i < arrlen(e->value); i++) gdep_walk(g, e->value[i], false);
     }
     return true;
+}
+
+static void gdep_name_add(GdepNameEntry **map, const char *name, Iron_Node *d) {
+    GdepNameEntry *e = shgetp_null(*map, name);
+    if (e) {
+        arrput(e->value, d);
+        return;
+    }
+    Iron_Node **list = NULL;
+    arrput(list, d);
+    shput(*map, name, list);
+}
+
+static void gdep_name_free(GdepNameEntry **map) {
+    for (ptrdiff_t i = 0; i < shlen(*map); i++) arrfree((*map)[i].value);
+    shfree(*map);
 }
 
 /* Walk a function or method body once per global (a soft visit does not
@@ -1752,6 +1776,15 @@ static void order_global_inits(Iron_Program *program) {
     }
     int n = (int)arrlen(slots);
     if (n == 0) { hmfree(g.gidx); arrfree(slots); return; }
+    sh_new_strdup(g.methods_by_name);
+    sh_new_strdup(g.inits_by_type);
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
+        if (md->method_name) gdep_name_add(&g.methods_by_name, md->method_name, d);
+        if (md->is_init && md->type_name) gdep_name_add(&g.inits_by_type, md->type_name, d);
+    }
     g.hard_deps = (int **)calloc((size_t)n, sizeof(int *));
     g.soft_deps = (int **)calloc((size_t)n, sizeof(int *));
     int *order = (int *)calloc((size_t)n, sizeof(int));
@@ -1792,6 +1825,8 @@ out:
     free(order);
     hmfree(g.visited);
     hmfree(g.gidx);
+    gdep_name_free(&g.methods_by_name);
+    gdep_name_free(&g.inits_by_type);
     arrfree(slots);
 }
 
@@ -2412,5 +2447,6 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
      * Iron_Ident has its resolved_sym set (or NULL for unresolved). */
     validate_imports(&ctx, program);
 
+    iron_object_index_free(ctx.objects);
     return ctx.global_scope;
 }
