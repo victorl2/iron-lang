@@ -1,0 +1,91 @@
+-- A method called through a `shared` handle to an interface value (#1202):
+-- a readonly or pure method's dispatcher takes the value the handle points
+-- to, a mutating one takes the handle. Covered: a local handle and a copy
+-- of it, a weak handle made strong again, a generic `shared T` with T an
+-- interface type, a temporary, a threadsafe interface, an object field,
+-- and lists and maps of shared interface handles.
+interface Counter {
+    readonly func get() -> Int
+    pure func twice(k: Int) -> Int
+    func bump(by: Int)
+}
+object Bin impl Counter {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func get() -> Int { return self.n }
+    pure func twice(k: Int) -> Int { return k * 2 }
+    func bump(by: Int) { self.n = self.n + by }
+}
+object Name impl Counter {
+    var s: String
+    init(s: String) { self.s = s }
+    readonly func get() -> Int { return self.s.len() }
+    pure func twice(k: Int) -> Int { return k * 3 }
+    func bump(by: Int) { self.s = "{self.s}!" }
+}
+threadsafe interface Job {
+    readonly func run() -> Int
+}
+threadsafe object Count impl Job {
+    val n: Int
+    readonly func run() -> Int { return self.n + 1 }
+}
+func total[T: Counter](h: shared T) -> Int {
+    h.bump(1)
+    return h.get() + h.twice(1)
+}
+object Holder {
+    val h: shared Counter
+}
+func make() -> shared Counter {
+    val c: Counter = Bin(10)
+    return shared c
+}
+func main() {
+    val b: Counter = Bin(1)
+    val sh: shared Counter = shared b
+    println("{sh.get()}")
+    sh.bump(5)
+    println("{sh.get()} {sh.twice(4)}")
+    val other = sh
+    other.bump(1)
+    println("{sh.get()}")
+    val w: weak Counter = sh.weak()
+    val s = w.shared()
+    if s != null {
+        s.bump(2)
+        println("upgraded {s.get()} {s.twice(7)}")
+    }
+    println("generic {total(sh)}")
+    println("generic2 {total[Counter](sh)}")
+    println("temp {make().get()}")
+    val j: Job = Count(41)
+    val sj: shared Job = shared j
+    println("job {sj.run()}")
+    val n: Counter = Name("ab")
+    val xs: [shared Counter] = [sh, shared n]
+    for x in xs {
+        x.bump(1)
+        println("list {x.get()}")
+    }
+    println("index {xs[1].get()} {xs[0].twice(5)}")
+    xs[1].bump(1)
+    println("index2 {xs[1].get()}")
+    var m: Map[String, shared Counter] = Map()
+    m.put("a", sh)
+    m.put("b", xs[1])
+    val got = m.get("a")
+    got.bump(100)
+    val gb = m.get("b")
+    println("map {got.get()} {gb.get()}")
+    m.get("b").bump(3)
+    var sum = 0
+    for (k, v) in m {
+        sum = sum + v.get() + k.len()
+    }
+    println("map sum {sum}")
+    val hold = Holder(sh)
+    hold.h.bump(1)
+    println("field {hold.h.get()} {hold.h.twice(2)}")
+    println("final {sh.get()}")
+}

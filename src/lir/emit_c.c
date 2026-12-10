@@ -3688,6 +3688,12 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[i], use_block_id);
                 continue;
             }
+            if (instr->call.self_through_handle && i == 0) {
+                iron_strbuf_appendf(sb, "(*");
+                emit_expr_to_buf(sb, instr->call.args[i], fn, ctx, use_block_id, depth + 1);
+                iron_strbuf_appendf(sb, ")");
+                continue;
+            }
             /* Interface wrapping: if arg is concrete but callee is interface dispatch */
             IronLIR_ValueId arg_id = instr->call.args[i];
             Iron_Type *arg_type = (arg_id < (IronLIR_ValueId)arrlen(fn->value_table) &&
@@ -7766,6 +7772,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "(Iron_FatPtr){ .addr = (");
                 emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ").addr, .gen = _lpg%u_%d }", (unsigned)instr->id, i);
+                continue;
+            }
+            if (instr->call.self_through_handle && i == 0) {
+                /* A `shared` interface handle for a dispatcher that takes
+                 * the value (#1202). */
+                iron_strbuf_appendf(sb, "(*");
+                emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ")");
                 continue;
             }
             if (self_by_addr && i == 0) {

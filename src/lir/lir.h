@@ -355,6 +355,10 @@ struct IronLIR_Instr {
              * if a future extern happens to share a prefix but takes its
              * receiver by value. */
             bool            self_by_addr;
+            /* The receiver is a `shared` handle to an interface value (an
+             * Iron_I * in C) and the callee, the interface's dispatcher,
+             * takes the value: the emitter passes `(*args[0])` (#1202). */
+            bool            self_through_handle;
             /* Receiver provenance (#542): set by iron_lir_prune_stack_scopes
              * when the callee is a pointer-receiver method that needs its
              * receiver's generation (it takes `&self...`); the emitter then

@@ -4195,10 +4195,17 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * emitter in emit_c.c — so the receiver must be passed by address
          * exactly like a concrete pointer-receiver method. */
         Iron_FuncDecl *iface_sig = NULL;
-        /* (through a pointer to an interface value too, #575) */
+        /* (through a pointer to an interface value too, #575, and through
+         * a `shared` handle to one, #1202) */
         Iron_Type *iface_recv_t = expr->method_call.object ? expr->method_call.object->type : NULL;
+        bool iface_through_handle = false;
         if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_PTR && iface_recv_t->ptr.pointee)
             iface_recv_t = iface_recv_t->ptr.pointee;
+        else if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_RC && iface_recv_t->rc.inner &&
+                 iface_recv_t->rc.inner->kind == IRON_TYPE_INTERFACE) {
+            iface_recv_t = iface_recv_t->rc.inner;
+            iface_through_handle = true;
+        }
         if (!is_static_call &&
             iface_recv_t &&
             iface_recv_t->kind == IRON_TYPE_INTERFACE &&
@@ -4382,6 +4389,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             callee_is_mut_receiver) {
             call->call.self_by_addr = true;
         }
+        /* A `shared` handle is the address of the interface value: a
+         * mutating method's dispatcher takes it as it is (self_by_addr
+         * above), a readonly or pure one takes the value it points to. */
+        if (iface_through_handle && iface_sig && !callee_is_mut_receiver)
+            call->call.self_through_handle = true;
         call->call.args_by_addr = m_by_addr;
         call->call.var_scopes = var_scopes;
         arrfree(args);
