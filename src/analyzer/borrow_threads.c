@@ -96,6 +96,8 @@ typedef struct {
      * it (their declarations). */
     const Iron_Node **also;
     NodeSet   *unended;        /* spawn -> its await does not end its window */
+    struct { const Iron_Node *key; const Iron_Node *value; } *if_of;  /* block -> its `if` */
+    bool       if_built;
 } Ctx;
 
 static bool is_named_object(const Iron_Type *t, const char *name) {
@@ -531,6 +533,18 @@ static unsigned task_access(Window *w, Iron_Node *n) {
     return matches(w, place_root(place)) ? access : 0;
 }
 
+typedef struct Publication {
+    const Iron_Node *flag;      /* the `val` that declares the flag, or the channel */
+    long long initial, stored;
+    bool is_bool;
+    /* A channel the task sends on once: the `recv` that takes the value
+     * happens after the send (#1264). */
+    bool is_channel;
+} Publication;
+
+static bool is_flag_call(const Iron_Node *n, const Iron_Node *flag, const char *method);
+static bool block_after_store(const Window *w, const Iron_Node *block);
+
 static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Window *w = iron_flow_ctx(f);
     WindowState *s = state;
@@ -561,6 +575,10 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             ((const Iron_ValDecl *)b.decl)->init == w->start)) && !s->lost && !w->unended)
             s->active = false;
     }
+    /* The `recv` that takes the task's one send (#1264). */
+    if (w->pub && w->pub->is_channel && !s->lost && !w->unended &&
+        is_flag_call(n, w->pub->flag, "recv"))
+        s->active = false;
     if (!iron_flow_final(f) || !w->sym || w->found) return;
     if (!w->writes_only && n->kind == IRON_NODE_IDENT &&
         ((matches(w, (Iron_Ident *)n) && !iron_rc_copy(w->rc, n)) ||
@@ -629,6 +647,10 @@ static void window_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
     (void)kind;
     for (int i = 0; w->rc && i < count; i++)
         iron_rc_bind(w->rc, ((WindowState *)state)->holders, locals[i].decl, NULL);
+    WindowState *s = state;
+    if (w->pub && s->active && !s->lost && !w->unended && !w->measuring &&
+        block_after_store(w, scope))
+        s->active = false;
 }
 
 /* ── Publication through an atomic flag (#1169) ───────────────────────────── */
@@ -654,15 +676,18 @@ static void window_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
  *   - the code that started the task leaves a `while` whose condition is
  *     `flag.get() != v` or `flag.get() == i` (either side), or for an
  *     `AtomicBool` `not flag.get()` or `flag.get()`: leaving it by its
- *     condition, not by `break`, means the load read `v`.
+ *     condition, not by `break`, means the load read `v`; or it leaves the
+ *     block of an `if` whose condition shows the flag holds `v` (the then
+ *     block when it is true, the `else` when it is false), which is how
+ *     `while true { if flag.get() == v { break } }` waits (#1264).
+ *
+ * A channel takes the flag's place the same way (#1264): one `send` in the
+ * task's top-level statements, `recv()` as its only other use; a `send`
+ * happens before the `recv` that takes its value, and the `recv` that
+ * returns took that one.
  *
  * From there on the task's accesses are over and ordered before the
  * starter's, so its window closes as at an `await`. */
-typedef struct Publication {
-    const Iron_Node *flag;      /* the `val` that declares the flag */
-    long long initial, stored;
-    bool is_bool;
-} Publication;
 
 static bool literal_of(const Iron_Node *n, long long *out) {
     if (!n) return false;
@@ -706,6 +731,32 @@ static const Iron_Node *flag_decl(const Iron_Node *id, long long *initial, bool 
     return d;
 }
 
+/* The `val` a channel identifier names, made by `Channel[T](n)` in this
+ * function. */
+static const Iron_Node *channel_decl(const Iron_Node *id) {
+    if (!id || id->kind != IRON_NODE_IDENT || !((const Iron_Ident *)id)->resolved_sym) return NULL;
+    const Iron_Node *d = ((const Iron_Ident *)id)->resolved_sym->decl_node;
+    if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    if (vd->is_global || vd->binding_count > 0 || !vd->init) return NULL;
+    /* A new channel, not one taken from another place. */
+    int k = (int)vd->init->kind;
+    if (k != IRON_NODE_CONSTRUCT && k != IRON_NODE_CALL && k != IRON_NODE_METHOD_CALL) return NULL;
+    if (k != IRON_NODE_CONSTRUCT) {
+        const Iron_Node *callee = k == IRON_NODE_CALL ? ((const Iron_CallExpr *)vd->init)->callee : NULL;
+        if (k == IRON_NODE_METHOD_CALL || !callee ||
+            (callee->kind != IRON_NODE_INDEX && callee->kind != IRON_NODE_IDENT))
+            return NULL;
+        const Iron_Node *base = callee->kind == IRON_NODE_INDEX
+                                    ? ((const Iron_IndexExpr *)callee)->object : callee;
+        if (!base || base->kind != IRON_NODE_IDENT || !((const Iron_Ident *)base)->name ||
+            strcmp(((const Iron_Ident *)base)->name, "Channel") != 0)
+            return NULL;
+    }
+    if (!is_named_object(((const Iron_Ident *)id)->resolved_type, "Channel")) return NULL;
+    return d;
+}
+
 static bool names_decl(const Iron_Node *n, const Iron_Node *decl) {
     return n && n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym &&
            ((const Iron_Ident *)n)->resolved_sym->decl_node == decl;
@@ -719,6 +770,7 @@ static bool is_flag_call(const Iron_Node *n, const Iron_Node *flag, const char *
 
 typedef struct {
     const Iron_Node *flag, *store;
+    const char *load;            /* `get` for a flag, `recv` for a channel */
     const Iron_Node **ok;        /* stb_ds: flag identifiers used as a receiver */
     bool bad;
 } FlagUses;
@@ -728,7 +780,7 @@ static bool flag_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     if (u->bad) return false;
     if (n->kind == IRON_NODE_METHOD_CALL && names_decl(((Iron_MethodCallExpr *)n)->object, u->flag)) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        if (n == u->store || (is_flag_call(n, u->flag, "get") && mc->arg_count == 0))
+        if (n == u->store || (is_flag_call(n, u->flag, u->load) && mc->arg_count == 0))
             arrput(u->ok, mc->object);
         else u->bad = true;
     } else if (n->kind == IRON_NODE_IDENT && names_decl(n, u->flag)) {
@@ -843,11 +895,20 @@ static bool publication(Ctx *c, const Iron_SpawnStmt *task, const Iron_CaptureEn
         if (!st || st->kind != IRON_NODE_METHOD_CALL) continue;
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)st;
         Publication p = { 0 };
-        if (!mc->method || strcmp(mc->method, "set") != 0 || mc->arg_count != 1) continue;
-        p.flag = flag_decl(mc->object, &p.initial, &p.is_bool);
-        if (!p.flag || !literal_of(mc->args[0], &p.stored) || p.stored == p.initial) continue;
-        /* The flag: `get()` anywhere, this one store and nothing else. */
-        FlagUses fu = { .flag = p.flag, .store = st };
+        if (!mc->method || mc->arg_count != 1) continue;
+        if (strcmp(mc->method, "set") == 0) {
+            p.flag = flag_decl(mc->object, &p.initial, &p.is_bool);
+            if (!p.flag || !literal_of(mc->args[0], &p.stored) || p.stored == p.initial) continue;
+        } else if (strcmp(mc->method, "send") == 0) {
+            p.flag = channel_decl(mc->object);
+            if (!p.flag) continue;
+            p.is_channel = true;
+        } else {
+            continue;
+        }
+        /* The flag: `get()` anywhere, this one store and nothing else; the
+         * channel: `recv()` anywhere, this one send and nothing else. */
+        FlagUses fu = { .flag = p.flag, .store = st, .load = p.is_channel ? "recv" : "get" };
         Iron_Visitor fv = { &fu, flag_uses_visit, NULL };
         iron_ast_walk((Iron_Node *)c->fn->decl, &fv);
         arrfree(fu.ok);
@@ -891,6 +952,48 @@ static bool waits_for(const Publication *p, const Iron_Node *cond) {
     if (b->op == IRON_TOK_NOT_EQUALS) return x == p->stored;
     if (b->op == IRON_TOK_EQUALS) return x == p->initial;
     return false;
+}
+
+/* Does `cond` being true mean the flag holds `stored`? */
+static bool sees_store(const Publication *p, const Iron_Node *cond) {
+    if (!cond || p->is_channel) return false;
+    if (is_flag_call(cond, p->flag, "get"))     /* `if flag.get()` */
+        return p->is_bool && p->stored == 1;
+    if (cond->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)cond)->op == IRON_TOK_NOT)
+        return waits_for(p, ((const Iron_UnaryExpr *)cond)->operand);
+    if (cond->kind != IRON_NODE_BINARY) return false;
+    const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)cond;
+    const Iron_Node *lit = NULL;
+    if (is_flag_call(b->left, p->flag, "get")) lit = b->right;
+    else if (is_flag_call(b->right, p->flag, "get")) lit = b->left;
+    long long x;
+    if (!lit || !literal_of(lit, &x)) return false;
+    if (b->op == IRON_TOK_EQUALS) return x == p->stored;
+    if (b->op == IRON_TOK_NOT_EQUALS) return x == p->initial;
+    return false;
+}
+
+/* A block left on any path after its `if` saw the store: the then-block
+ * of `if flag.get() == v`, or the `else` of `if flag.get() != v`. What
+ * follows the block on that path happens after the load (#1264), which is
+ * how `while true { if flag.get() == v { break } }` waits. */
+static bool block_after_store(const Window *w, const Iron_Node *block) {
+    ptrdiff_t at = hmgeti(w->c->if_of, block);
+    if (at < 0) return false;
+    const Iron_IfStmt *ifs = (const Iron_IfStmt *)w->c->if_of[at].value;
+    if (ifs->body == block) return sees_store(w->pub, ifs->condition);
+    if (ifs->else_body == block && ifs->elif_count == 0) return waits_for(w->pub, ifs->condition);
+    return false;
+}
+
+static bool if_map_visit(Iron_Visitor *v, Iron_Node *n) {
+    Ctx *c = v->ctx;
+    if (n->kind == IRON_NODE_IF) {
+        const Iron_IfStmt *ifs = (const Iron_IfStmt *)n;
+        if (ifs->body) hmput(c->if_of, ifs->body, n);
+        if (ifs->else_body) hmput(c->if_of, ifs->else_body, n);
+    }
+    return true;
 }
 
 static void window_loop_exit(Iron_Flow *f, void *state, Iron_Node *loop) {
@@ -1171,7 +1274,7 @@ static Window run_window(Window w, Iron_Node *root) {
     if (bytes > SIZE_MAX - sizeof(WindowState)) iron_oom_abort("borrow task handle sets");
     Iron_FlowClient client = { &w, sizeof(WindowState) + bytes, window_init,
         window_copy, window_join, window_declare, window_node, window_node,
-        w.rc ? window_scope_exit : NULL, window_closure, window_exit,
+        w.rc || w.pub ? window_scope_exit : NULL, window_closure, window_exit,
         w.pub ? window_loop_exit : NULL };
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
@@ -1346,7 +1449,14 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
                      .task_writes = task_may_write(c, task, cap->sym),
                      .renews = binding_renews(c, cap->sym, task) };
         Publication pub;
-        if (publication(c, (const Iron_SpawnStmt *)task, cap, &pub)) w.pub = &pub;
+        if (publication(c, (const Iron_SpawnStmt *)task, cap, &pub)) {
+            w.pub = &pub;
+            if (!c->if_built) {
+                c->if_built = true;
+                Iron_Visitor iv = { c, if_map_visit, NULL };
+                iron_ast_walk((Iron_Node *)c->fn->decl, &iv);
+            }
+        }
         Window measure = { .c = c, .sym = cap->sym, .measuring = true };
         w.access = run_window(measure, task).access;
         return run_window(w, NULL).found;
@@ -1744,4 +1854,5 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     arrfree(c.scopes);
     hmfree(c.decl_home);
     hmfree(c.unended);
+    hmfree(c.if_of);
 }

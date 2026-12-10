@@ -1,0 +1,25 @@
+-- B7: another send on the channel can be the value the `recv` takes, so
+-- it does not show that the task is done with the object.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](2)
+    val cell = shared Cell(0)
+    val t = spawn("w") {
+        cell.v = 7
+        done.send(0)
+        return 0
+    }
+    done.send(1)
+    done.recv()
+    println("{cell.v}")
+    await t
+}

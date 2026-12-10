@@ -4215,10 +4215,16 @@ as at an `await`:
   `String` type, and not inside a closure, a nested task, a `defer` or a
   parallel `for`. After the store it names neither `h` nor any other
   `shared` or `weak` handle it captured;
-- the code that started the task leaves a `while` loop by its condition,
-  not by `break`, and the condition is `flag.get() != v` or
-  `flag.get() == i` (either side), or for an `AtomicBool`
-  `not flag.get()` (`v` is `true`) or `flag.get()` (`v` is `false`).
+- the code that started the task waits in one of two ways. It leaves a
+  `while` loop by its condition, not by `break`, and the condition is
+  `flag.get() != v` or `flag.get() == i` (either side), or for an
+  `AtomicBool` `not flag.get()` (`v` is `true`) or `flag.get()` (`v` is
+  `false`). Or it leaves the block of an `if` whose condition, when true,
+  shows the flag holds `v` (`flag.get() == v`, `flag.get() != i`, for an
+  `AtomicBool` `flag.get()` or `not flag.get()`), or the `else` block of
+  an `if` whose condition is one of the `while` conditions above. The
+  usual polling loop `while true { if flag.get() == v { break } }` is
+  this shape: the window closes where the `break` leaves the block.
 
 The task still holds its own handle after the store and releases it when
 it ends, possibly while the starting code copies or drops the object.
@@ -4226,6 +4232,45 @@ The counts of a `shared` object are atomic, and the release of the last
 handle happens after everything every holder did (7.5.2), so that release
 and the object's `drop` race with nothing. Accesses before the waiting
 loop, and on a path that skips it, are checked as before.
+
+**Signalling on a channel.** A `send` happens before the `recv` that
+takes its value (7.5.2). A task that makes its accesses and then sends
+on a channel that nothing else sends on hands the object back the same
+way: the window of the task closes where a `recv()` on that channel
+returns. The conditions are those of the flag, with the channel in its
+place: a local `val` made by `Channel[T](n)` in the function, used
+anywhere only by `recv()` and by one `send(x)` that is a statement of the
+task's own body, the spawn runs once per channel, the task reaches the
+object only as `h.f` before the send and names no handle in it or after
+it.
+
+```iron
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val t = spawn("worker") {
+        cell.v = 41
+        done.send(0)
+        return 0
+    }
+    done.recv()
+    cell.v = cell.v + 1
+    println("{cell.v}")
+    await t
+}
+```
+
+```output
+42
+```
 
 ```iron
 import atomic
@@ -4746,7 +4791,8 @@ body. It is not a proof about the program, for these reasons:
   - In the thread rule, an atomic that orders accesses in any other shape
     than the publication of 6.9.8: a flag stored with a value that changes
     from turn to turn (`flag.set(i + 1)`), a flag reused by several tasks,
-    `swap`, `add` or `compare_and_set` on the flag, a wait written as `if`,
+    `swap`, `add` or `compare_and_set` on the flag, a wait written as `if`
+    that does not leave the `if`'s block (an access inside the block),
     and a task that reaches the object through a method or a field that
     holds a handle. Such a program is rejected though it may be correct;
     vouch for it with `//iron:noborrow`.

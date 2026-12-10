@@ -1,0 +1,28 @@
+-- B7: the loop is left by `break` when the flag still holds its initial
+-- value, before the task stored into it.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val ready = AtomicBool.new(false)
+    val cell = shared Cell(0)
+    val t = spawn("w") {
+        cell.v = 7
+        ready.set(true)
+        return 0
+    }
+    while true {
+        if not ready.get() {
+            break
+        }
+    }
+    println("{cell.v}")
+    await t
+}

@@ -166,7 +166,8 @@ a weak upgrade or a channel receive (manual 6.9.12).
 
 ### Publication through an atomic flag (#1169)
 
-B7 knew spawn, await, channels and locks as happens-before edges, so a
+B7 closed a task's window only at `await` (channels and locks it knew
+only for what they carry: a value sent, a handle inside a `Mutex`), so a
 task that wrote a `shared` object and then set an atomic flag was
 rejected (`litmus_atomic.iron` was listed as an over-rejection). The
 window of `shared_use` now takes one more edge: `publication` in
@@ -191,6 +192,26 @@ condition necessary. The reference model has no thread rule, so it is
 unchanged. `litmus_atomic.iron` now checks the accepted shape under the
 thread sanitizer too, and keeps the shape that stays out of reach (one
 flag, a new value per turn) in a `//iron:noborrow` function.
+
+Two ordered shapes were still rejected (#1264). A polling loop left by
+`break` (`while true { if flag.get() { break } }`) never reached
+`window_loop_exit`, which sees only the false edge of a `while`
+condition. `window_scope_exit` now closes the window where the block of
+an `if` is left when its condition being true shows the flag holds the
+stored value (`sees_store`), or where the `else` block is left when the
+condition being false shows it (`waits_for`); `Ctx.if_of` maps each block
+to its `if`. Everything in that block runs after the load, so closing at
+its exit is safe on every exit kind. And a channel used as the
+completion signal: `publication` now also takes a top-level `send` of
+the task on a channel (`channel_decl`: a local `val` made by
+`Channel[T](n)`), with the same conditions as the flag (`FlagUses` with
+`recv` as the only other use, one task per channel, `h.f` only before
+the send, no handle in or after it); `window_node` closes the window
+after a `recv` on it. With one send in the whole function, the `recv`
+that returns took that value, and the send happens before it (manual
+7.5.2). Fixtures: `thread_publish_break_before_store.iron`,
+`thread_signal_*.iron`, and
+`borrow_accept/thread_signal_break_and_channel.iron`.
 
 ### Regressions found by the randomized differential test
 
