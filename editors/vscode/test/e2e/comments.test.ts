@@ -3,14 +3,26 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
 
-async function toggleAndCheck(doc: vscode.TextDocument, expected: string): Promise<void> {
-  const version = doc.version;
-  await vscode.commands.executeCommand('editor.action.commentLine');
-  // The workbench can acknowledge the command before the extension host
-  // receives the edit. Issue each toggle once and wait for that revision.
-  const deadline = Date.now() + 5_000;
-  while (doc.version === version && Date.now() < deadline) {
+async function waitFor(cond: () => boolean, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!cond() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return cond();
+}
+
+async function toggleAndCheck(doc: vscode.TextDocument, expected: string): Promise<void> {
+  // The command edits the active editor. Right after opening, another
+  // editor can still have focus and the command then changes nothing.
+  await vscode.window.showTextDocument(doc);
+  await waitFor(() => vscode.window.activeTextEditor?.document === doc, 5_000);
+  const version = doc.version;
+  // The workbench can acknowledge the command before the extension host
+  // receives the edit, so wait for the new revision. If none arrives the
+  // command found no editor: send it once more.
+  for (let attempt = 0; attempt < 2 && doc.version === version; attempt++) {
+    await vscode.commands.executeCommand('editor.action.commentLine');
+    await waitFor(() => doc.version !== version, 5_000);
   }
   assert.strictEqual(doc.lineAt(0).text, expected);
 }
