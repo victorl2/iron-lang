@@ -1,0 +1,109 @@
+-- #1200: a generic function or method called only inside a lambda that
+-- leaves out its types and is passed to a method. The lambda is typed
+-- against the method's parameter; each round of generic instantiation
+-- must check its body again so the call names the instance.
+
+object Cell {
+    val v: Int
+    readonly func visit(f: func()) -> Int {
+        f()
+        return self.v
+    }
+    readonly func apply(f: func(Int) -> Int) -> Int {
+        return f(self.v)
+    }
+    readonly func pair(p: (func(Int) -> Int, Int)) -> Int {
+        val (f, k) = p
+        return f(k)
+    }
+}
+
+object Holder {
+    val c: Cell
+}
+
+object Scale {
+    val k: Int
+    readonly func times[T](x: T) -> T {
+        return x
+    }
+    readonly func each[T](xs: [T], f: func(T) -> Int) -> Int {
+        var t = 0
+        for x in xs {
+            t += f(x)
+        }
+        return t
+    }
+}
+
+object Runner {
+    val f: func() -> Int
+    init(f: func() -> Int) {
+        self.f = f
+    }
+}
+
+func change[T](var xs: [T]) {
+    xs.clear()
+}
+
+func ident[T](x: T) -> T {
+    return x
+}
+
+func twice[T](x: T) -> [T] {
+    return [x, x]
+}
+
+func run(f: func()) {
+    f()
+}
+
+func make() -> Cell {
+    return Cell(40)
+}
+
+func main() {
+    -- The issue's shape: a method of a list element.
+    val xs: [Cell] = [Cell(1), Cell(2)]
+    var other: [String] = ["a", "b"]
+    val r = xs[1].visit(func() {
+        change(other)
+    })
+    println("element {r} {xs.len()} {other.len()}")
+
+    -- Receivers: a local, a field, a call result, a shared handle.
+    val c = Cell(10)
+    println("local {c.visit(func() { println("in {ident(1)}") })}")
+    val h = Holder(Cell(20))
+    println("field {h.c.visit(func() { println("in {ident("two")}") })}")
+    println("call {make().visit(func() { println("in {twice(3).len()}") })}")
+    val s = shared Cell(30)
+    println("shared {s.visit(func() { println("in {ident(4.5)}") })}")
+
+    -- A lambda that leaves out its parameter type or its result.
+    println("apply {c.apply(func(x) -> Int { return ident(x) + 1 })}")
+    println("apply {c.apply(func(x: Int) { return twice(x).len() })}")
+
+    -- Inside a tuple argument.
+    println("tuple {c.pair((func(x) -> Int { return ident(x) * 2 }, 7))}")
+
+    -- A generic method called in the lambda, and a lambda passed to a
+    -- generic method.
+    val g = Scale(3)
+    println("method {c.visit(func() { println("in {g.times("t")}") })}")
+    println("generic {g.each([1, 2, 3], func(x) -> Int { return ident(x) * g.k })}")
+
+    -- Nested lambdas, each passed to a method.
+    println("nested {c.visit(func() { println("mid {c.apply(func(x) -> Int { return ident(x) - 1 })}") })}")
+    run(func() {
+        println("free {c.visit(func() { println("in {ident(true)}") })}")
+    })
+
+    -- A list method and a constructor.
+    val ys = [1, 2, 3]
+    val zs = ys.map(func(x) -> Int { return ident(x) + 10 })
+    println("map {zs[0]} {zs[2]}")
+    val rn = Runner(func() { return twice("x").len() })
+    println("init {rn.f()}")
+}

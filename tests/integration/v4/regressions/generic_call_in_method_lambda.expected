@@ -1,0 +1,21 @@
+element 2 2 0
+in 1
+local 10
+in two
+field 20
+in 2
+call 40
+in 4.5
+shared 30
+apply 11
+apply 2
+tuple 14
+in t
+method 10
+generic 18
+mid 9
+nested 10
+in true
+free 10
+map 11 13
+init 2
