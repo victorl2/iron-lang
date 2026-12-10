@@ -1,0 +1,70 @@
+-- A closure or a task capturing a shared T?, a String? or a weak handle
+-- releases the count the capture took (#1247: the shared value leaked).
+object P1 {
+    val f1: Int
+}
+func call1(f: func() -> String) -> String {
+    return f()
+}
+func closures() {
+    val x4: shared P1? = shared P1(3)
+    val f = func() -> String {
+        if x4 != null {
+            return "y"
+        }
+        return "n"
+    }
+    println(f())
+    val x5: shared [Bool]? = shared [false]
+    println(call1(func() -> String {
+        if x5 != null {
+            return "z{x5.len()}"
+        }
+        return "n"
+    }))
+    val s: String? = "a string that is long enough to be on the heap"
+    val g = func() -> Int {
+        if s != null {
+            return s.len()
+        }
+        return 0
+    }
+    println("{g()}")
+    val strong = shared P1(4)
+    val w: weak P1 = strong.weak()
+    val h = func() -> Int {
+        val p = w.shared()
+        if p != null {
+            return p.f1
+        }
+        return 0
+    }
+    println("{h()}")
+    val none: shared P1? = null
+    val k = func() -> Bool {
+        return none == null
+    }
+    println("{k()}")
+}
+
+func tasks() {
+    val x4: shared P1? = shared P1(3)
+    val t = spawn("t") {
+        if x4 != null {
+            println("y{x4.f1}")
+        }
+    }
+    await t
+    val s: String? = "a string that is long enough to be on the heap"
+    val t2 = spawn("t") {
+        if s != null {
+            println("{s.len()}")
+        }
+    }
+    await t2
+}
+
+func main() {
+    closures()
+    tasks()
+}
