@@ -28,7 +28,7 @@ Case lines:   NAME | ID | ARG=VALUE ... | FLAGS
               print the gradient of every .g input
 Auto lines:   auto        cases for every declared overload whose required
               arguments are all tensors (u64[3,3]; f64[3,3] for an
-              output) or Scalars (float:0.5), except those an
+              output, a list of two for a list output) or Scalars (float:0.5), except those an
               `auto-skip PATTERN` line names.
 """
 
@@ -128,7 +128,7 @@ def read_cases(path: str, ops) -> List[Case]:
             for p in req:
                 v = AUTO_TYPES[p.lo.iron_type]
                 if p.arg.type.mutable:
-                    v = "f64[3,3]"
+                    v = "[f64[3,3],f64[3,3]]" if p.lo.iron_type == "[Tensor]" else "f64[3,3]"
                 kv[p.arg.name] = v
             name = "auto_" + sid.replace(".", "_")
             cases.append(Case(name, sid, kv, set(), op))

@@ -25,6 +25,27 @@ Iron_MlHandleResult Iron_mlnative_op_abs_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_absolute(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_absolute(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_absolute_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_absolute_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_absolute_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_absolute_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_acos(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -81,6 +102,104 @@ Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool1d_out(int64_t self_, Iron
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool2d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_avg_pool2d(AS_TENSOR(self_), output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool2d_out(int64_t self_, Iron_List_int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_avg_pool2d_out(AS_TENSOR(self_), output_size.items, output_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool3d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_avg_pool3d(AS_TENSOR(self_), output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool3d_out(int64_t self_, Iron_List_int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_avg_pool3d_out(AS_TENSOR(self_), output_size.items, output_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_avg_pool3d_backward_grad_input(int64_t grad_output, int64_t self_, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_avg_pool3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_adaptive_max_pool1d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_adaptive_max_pool1d(AS_TENSOR(self_), output_size.items, output_size.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_adaptive_max_pool2d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_adaptive_max_pool2d(AS_TENSOR(self_), output_size.items, output_size.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_adaptive_max_pool2d_out(int64_t self_, Iron_List_int64_t output_size, int64_t out_, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_adaptive_max_pool2d_out(AS_TENSOR(self_), output_size.items, output_size.count, AS_TENSOR(out_), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_max_pool2d_backward(int64_t grad_output, int64_t self_, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_max_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_max_pool2d_backward_grad_input(int64_t grad_output, int64_t self_, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_max_pool2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_adaptive_max_pool3d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_adaptive_max_pool3d(AS_TENSOR(self_), output_size.items, output_size.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_adaptive_max_pool3d_out(int64_t self_, Iron_List_int64_t output_size, int64_t out_, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_adaptive_max_pool3d_out(AS_TENSOR(self_), output_size.items, output_size.count, AS_TENSOR(out_), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_max_pool3d_backward(int64_t grad_output, int64_t self_, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_max_pool3d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adaptive_max_pool3d_backward_grad_input(int64_t grad_output, int64_t self_, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adaptive_max_pool3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_add_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -123,6 +242,69 @@ Iron_MlHandleResult Iron_mlnative_op_add_tensor_(int64_t self_, int64_t other, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_addbmm(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addbmm(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addbmm_out(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addbmm_out(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addbmm_(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addbmm_(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcdiv(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcdiv(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcdiv_out(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcdiv_out(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcdiv_(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcdiv_(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcmul(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcmul(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcmul_out(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcmul_out(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addcmul_(int64_t self_, int64_t tensor1, int64_t tensor2, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addcmul_(AS_TENSOR(self_), AS_TENSOR(tensor1), AS_TENSOR(tensor2), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_addmm(int64_t self_, int64_t mat1, int64_t mat2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -158,10 +340,136 @@ Iron_MlHandleResult Iron_mlnative_op_addmm_(int64_t self_, int64_t mat1, int64_t
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_addmv(int64_t self_, int64_t mat, int64_t vec, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addmv(AS_TENSOR(self_), AS_TENSOR(mat), AS_TENSOR(vec), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addmv_out(int64_t self_, int64_t mat, int64_t vec, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addmv_out(AS_TENSOR(self_), AS_TENSOR(mat), AS_TENSOR(vec), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addmv_(int64_t self_, int64_t mat, int64_t vec, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addmv_(AS_TENSOR(self_), AS_TENSOR(mat), AS_TENSOR(vec), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addr(int64_t self_, int64_t vec1, int64_t vec2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addr(AS_TENSOR(self_), AS_TENSOR(vec1), AS_TENSOR(vec2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addr_out(int64_t self_, int64_t vec1, int64_t vec2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addr_out(AS_TENSOR(self_), AS_TENSOR(vec1), AS_TENSOR(vec2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_addr_(int64_t self_, int64_t vec1, int64_t vec2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_addr_(AS_TENSOR(self_), AS_TENSOR(vec1), AS_TENSOR(vec2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_adjoint(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_adjoint(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_affine_grid_generator(int64_t theta, Iron_List_int64_t size, bool align_corners) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_affine_grid_generator(AS_TENSOR(theta), size.items, size.count, align_corners, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_affine_grid_generator_out(int64_t theta, Iron_List_int64_t size, bool align_corners, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_affine_grid_generator_out(AS_TENSOR(theta), size.items, size.count, align_corners, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_affine_grid_generator_backward(int64_t grad, Iron_List_int64_t size, bool align_corners) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_affine_grid_generator_backward(AS_TENSOR(grad), size.items, size.count, align_corners, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_alias(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_alias(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_alias_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_alias_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_alias_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_alias_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all_all_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all_all_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all_dim(int64_t self_, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all_dim(AS_TENSOR(self_), dim, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all_dims(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all_dims(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all_dims_out(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all_dims_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_all_out(int64_t self_, int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_all_out(AS_TENSOR(self_), dim, keepdim, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -170,6 +478,20 @@ Iron_MlBoolResult Iron_mlnative_op_allclose(int64_t self_, int64_t other, double
     int32_t v = 0;
     IronMlStatus st = iron_ml_op_allclose(AS_TENSOR(self_), AS_TENSOR(other), rtol, atol, equal_nan, &v, &message);
     return bool_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_alpha_dropout(int64_t input, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_alpha_dropout(AS_TENSOR(input), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_alpha_dropout_(int64_t self_, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_alpha_dropout_(AS_TENSOR(self_), p, train, &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_amax(int64_t self_, Iron_List_int64_t dim, bool keepdim) {
@@ -197,6 +519,34 @@ Iron_MlHandleResult Iron_mlnative_op_amin_out(int64_t self_, Iron_List_int64_t d
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_amin_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_aminmax(int64_t self_, bool dim_has, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_aminmax(AS_TENSOR(self_), dim_has, dim, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_aminmax_out(int64_t self_, bool dim_has, int64_t dim, bool keepdim, int64_t min, int64_t max) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_aminmax_out(AS_TENSOR(self_), dim_has, dim, keepdim, AS_TENSOR(min), AS_TENSOR(max), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_angle(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_angle(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_angle_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_angle_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -277,6 +627,153 @@ Iron_MlHandleResult Iron_mlnative_op_arange_start_step(int64_t start_kind, int64
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_arccos(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccos(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arccos_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccos_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arccos_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccos_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arccosh(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccosh(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arccosh_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccosh_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arccosh_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arccosh_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsin(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsin(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsin_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsin_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsin_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsin_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsinh(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsinh(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsinh_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsinh_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arcsinh_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arcsinh_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan2(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan2(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan2_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan2_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan2_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan2_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctan_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctan_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctanh(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctanh(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctanh_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctanh_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_arctanh_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_arctanh_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_argmax(int64_t self_, bool dim_has, int64_t dim, bool keepdim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -305,6 +802,34 @@ Iron_MlHandleResult Iron_mlnative_op_argmin_out(int64_t self_, bool dim_has, int
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_argsort(int64_t self_, int64_t dim, bool descending) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_argsort(AS_TENSOR(self_), dim, descending, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_argsort_stable(int64_t self_, bool stable, int64_t dim, bool descending) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_argsort_stable(AS_TENSOR(self_), stable, dim, descending, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_argsort_stable_out(int64_t self_, bool stable, int64_t dim, bool descending, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_argsort_stable_out(AS_TENSOR(self_), stable, dim, descending, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_argwhere(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_argwhere(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_as_strided(int64_t self_, Iron_List_int64_t size, Iron_List_int64_t stride, bool storage_offset_has, int64_t storage_offset) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -316,6 +841,34 @@ Iron_MlHandleResult Iron_mlnative_op_as_strided_(int64_t self_, Iron_List_int64_
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_as_strided_(AS_TENSOR(self_), size.items, size.count, stride.items, stride.count, storage_offset_has, storage_offset, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_as_strided_copy(int64_t self_, Iron_List_int64_t size, Iron_List_int64_t stride, bool storage_offset_has, int64_t storage_offset) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_as_strided_copy(AS_TENSOR(self_), size.items, size.count, stride.items, stride.count, storage_offset_has, storage_offset, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_as_strided_copy_out(int64_t self_, Iron_List_int64_t size, Iron_List_int64_t stride, bool storage_offset_has, int64_t storage_offset, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_as_strided_copy_out(AS_TENSOR(self_), size.items, size.count, stride.items, stride.count, storage_offset_has, storage_offset, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_as_strided_scatter(int64_t self_, int64_t src, Iron_List_int64_t size, Iron_List_int64_t stride, bool storage_offset_has, int64_t storage_offset) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_as_strided_scatter(AS_TENSOR(self_), AS_TENSOR(src), size.items, size.count, stride.items, stride.count, storage_offset_has, storage_offset, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_as_strided_scatter_out(int64_t self_, int64_t src, Iron_List_int64_t size, Iron_List_int64_t stride, bool storage_offset_has, int64_t storage_offset, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_as_strided_scatter_out(AS_TENSOR(self_), AS_TENSOR(src), size.items, size.count, stride.items, stride.count, storage_offset_has, storage_offset, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -424,6 +977,57 @@ Iron_MlHandleResult Iron_mlnative_op_atanh_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_atleast_1d(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_atleast_1d(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_atleast_1d_sequence(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_atleast_1d_sequence((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_atleast_2d(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_atleast_2d(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_atleast_2d_sequence(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_atleast_2d_sequence((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_atleast_3d(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_atleast_3d(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_atleast_3d_sequence(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_atleast_3d_sequence((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
 Iron_MlHandleResult Iron_mlnative_op_avg_pool1d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -452,6 +1056,20 @@ Iron_MlHandleResult Iron_mlnative_op_avg_pool2d_out(int64_t self_, Iron_List_int
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_avg_pool2d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad, bool divisor_override_has, int64_t divisor_override) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_avg_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, ceil_mode, count_include_pad, divisor_override_has, divisor_override, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_avg_pool2d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad, bool divisor_override_has, int64_t divisor_override, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_avg_pool2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, ceil_mode, count_include_pad, divisor_override_has, divisor_override, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_avg_pool3d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad, bool divisor_override_has, int64_t divisor_override) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -466,11 +1084,193 @@ Iron_MlHandleResult Iron_mlnative_op_avg_pool3d_out(int64_t self_, Iron_List_int
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_avg_pool3d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad, bool divisor_override_has, int64_t divisor_override) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_avg_pool3d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, ceil_mode, count_include_pad, divisor_override_has, divisor_override, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_avg_pool3d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, bool ceil_mode, bool count_include_pad, bool divisor_override_has, int64_t divisor_override, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_avg_pool3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, ceil_mode, count_include_pad, divisor_override_has, divisor_override, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_baddbmm(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_baddbmm(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_baddbmm_dtype(int64_t self_, int64_t batch1, int64_t batch2, int64_t out_dtype, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_baddbmm_dtype(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)out_dtype, (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_baddbmm_dtype_out(int64_t self_, int64_t batch1, int64_t batch2, int64_t out_dtype, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_baddbmm_dtype_out(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)out_dtype, (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_baddbmm_out(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_baddbmm_out(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_baddbmm_(int64_t self_, int64_t batch1, int64_t batch2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_baddbmm_(AS_TENSOR(self_), AS_TENSOR(batch1), AS_TENSOR(batch2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bartlett_window(int64_t window_length, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bartlett_window(window_length, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bartlett_window_out(int64_t window_length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bartlett_window_out(window_length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bartlett_window_periodic(int64_t window_length, bool periodic, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bartlett_window_periodic(window_length, periodic, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bartlett_window_periodic_out(int64_t window_length, bool periodic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bartlett_window_periodic_out(window_length, periodic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_batch_norm(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double momentum, double eps, bool cudnn_enabled) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_batch_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, momentum, eps, cudnn_enabled, &t, &message);
     return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_backward(int64_t grad_out, int64_t input, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_var, bool update, double eps, Iron_List_bool output_mask, int64_t reserve) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_backward(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_var), update, eps, output_mask.items, output_mask.count, AS_TENSOR(reserve), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_batch_norm_backward_elemt(int64_t grad_out, int64_t input, int64_t mean, int64_t invstd, int64_t weight, int64_t sum_dy, int64_t sum_dy_xmu, int64_t count) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_batch_norm_backward_elemt(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(weight), AS_TENSOR(sum_dy), AS_TENSOR(sum_dy_xmu), AS_TENSOR(count), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_batch_norm_backward_elemt_out(int64_t grad_out, int64_t input, int64_t mean, int64_t invstd, int64_t weight, int64_t sum_dy, int64_t sum_dy_xmu, int64_t count, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_batch_norm_backward_elemt_out(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(weight), AS_TENSOR(sum_dy), AS_TENSOR(sum_dy_xmu), AS_TENSOR(count), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_backward_reduce(int64_t grad_out, int64_t input, int64_t mean, int64_t invstd, int64_t weight, bool input_g, bool weight_g, bool bias_g) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_backward_reduce(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(weight), input_g, weight_g, bias_g, t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_backward_reduce_out(int64_t grad_out, int64_t input, int64_t mean, int64_t invstd, int64_t weight, bool input_g, bool weight_g, bool bias_g, int64_t out0, int64_t out1, int64_t out2, int64_t out3) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_backward_reduce_out(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(weight), input_g, weight_g, bias_g, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_batch_norm_elemt(int64_t input, int64_t weight, int64_t bias, int64_t mean, int64_t invstd, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_batch_norm_elemt(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(mean), AS_TENSOR(invstd), eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_batch_norm_elemt_out(int64_t input, int64_t weight, int64_t bias, int64_t mean, int64_t invstd, double eps, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_batch_norm_elemt_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(mean), AS_TENSOR(invstd), eps, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_gather_stats(int64_t input, int64_t mean, int64_t invstd, int64_t running_mean, int64_t running_var, double momentum, double eps, int64_t count) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_gather_stats(AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, eps, count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_gather_stats_out(int64_t input, int64_t mean, int64_t invstd, int64_t running_mean, int64_t running_var, double momentum, double eps, int64_t count, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_gather_stats_out(AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, eps, count, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_gather_stats_with_counts(int64_t input, int64_t mean, int64_t invstd, int64_t running_mean, int64_t running_var, double momentum, double eps, int64_t counts) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_gather_stats_with_counts(AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, eps, AS_TENSOR(counts), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_gather_stats_with_counts_out(int64_t input, int64_t mean, int64_t invstd, int64_t running_mean, int64_t running_var, double momentum, double eps, int64_t counts, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_gather_stats_with_counts_out(AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(invstd), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, eps, AS_TENSOR(counts), AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_stats(int64_t input, double eps) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_stats(AS_TENSOR(input), eps, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_stats_out(int64_t input, double eps, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_stats_out(AS_TENSOR(input), eps, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_update_stats(int64_t input, int64_t running_mean, int64_t running_var, double momentum) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_update_stats(AS_TENSOR(input), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_batch_norm_update_stats_out(int64_t input, int64_t running_mean, int64_t running_var, double momentum, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_batch_norm_update_stats_out(AS_TENSOR(input), AS_TENSOR(running_mean), AS_TENSOR(running_var), momentum, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_bernoulli(int64_t self_, int64_t generator) {
@@ -529,6 +1329,13 @@ Iron_MlHandleResult Iron_mlnative_op_bernoulli_float_(int64_t self_, double p, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_bilinear(int64_t input1, int64_t input2, int64_t weight, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bilinear(AS_TENSOR(input1), AS_TENSOR(input2), AS_TENSOR(weight), AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy(int64_t self_, int64_t target, int64_t weight, int64_t reduction) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -543,6 +1350,20 @@ Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy_out(int64_t self_, int
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_binary_cross_entropy_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_binary_cross_entropy_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy_with_logits(int64_t self_, int64_t target, int64_t weight, int64_t pos_weight, int64_t reduction) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -554,6 +1375,34 @@ Iron_MlHandleResult Iron_mlnative_op_binary_cross_entropy_with_logits_out(int64_
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_binary_cross_entropy_with_logits_out(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), AS_TENSOR(pos_weight), reduction, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bincount(int64_t self_, int64_t weights, int64_t minlength) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bincount(AS_TENSOR(self_), AS_TENSOR(weights), minlength, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bincount_out(int64_t self_, int64_t weights, int64_t minlength, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bincount_out(AS_TENSOR(self_), AS_TENSOR(weights), minlength, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_binomial(int64_t count, int64_t prob, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_binomial(AS_TENSOR(count), AS_TENSOR(prob), AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_binomial_out(int64_t count, int64_t prob, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_binomial_out(AS_TENSOR(count), AS_TENSOR(prob), AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -610,6 +1459,62 @@ Iron_MlHandleResult Iron_mlnative_op_bitwise_and_tensor_(int64_t self_, int64_t 
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_bitwise_and_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_scalar_tensor(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_scalar_tensor((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_scalar_tensor_out(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_scalar_tensor_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_left_shift_tensor_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_left_shift_tensor_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -690,6 +1595,62 @@ Iron_MlHandleResult Iron_mlnative_op_bitwise_or_tensor_(int64_t self_, int64_t o
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_scalar_tensor(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_scalar_tensor((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_scalar_tensor_out(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_scalar_tensor_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bitwise_right_shift_tensor_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bitwise_right_shift_tensor_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_bitwise_xor_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -746,6 +1707,48 @@ Iron_MlHandleResult Iron_mlnative_op_bitwise_xor_tensor_(int64_t self_, int64_t 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_blackman_window(int64_t window_length, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_blackman_window(window_length, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_blackman_window_out(int64_t window_length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_blackman_window_out(window_length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_blackman_window_periodic(int64_t window_length, bool periodic, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_blackman_window_periodic(window_length, periodic, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_blackman_window_periodic_out(int64_t window_length, bool periodic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_blackman_window_periodic_out(window_length, periodic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_block_diag(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_block_diag((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_block_diag_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_block_diag_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_bmm(int64_t self_, int64_t mat2) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -774,6 +1777,65 @@ Iron_MlHandleResult Iron_mlnative_op_bmm_out(int64_t self_, int64_t mat2, int64_
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_broadcast_tensors(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_broadcast_tensors((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_broadcast_to(int64_t self_, Iron_List_int64_t size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_broadcast_to(AS_TENSOR(self_), size.items, size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bucketize_scalar(int64_t self__kind, int64_t self__i, double self__f, int64_t boundaries, bool out_int32, bool right) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bucketize_scalar((int32_t)self__kind, self__i, self__f, AS_TENSOR(boundaries), out_int32, right, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bucketize_scalar_out(int64_t self__kind, int64_t self__i, double self__f, int64_t boundaries, bool out_int32, bool right, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bucketize_scalar_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(boundaries), out_int32, right, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bucketize_tensor(int64_t self_, int64_t boundaries, bool out_int32, bool right) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bucketize_tensor(AS_TENSOR(self_), AS_TENSOR(boundaries), out_int32, right, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_bucketize_tensor_out(int64_t self_, int64_t boundaries, bool out_int32, bool right, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_bucketize_tensor_out(AS_TENSOR(self_), AS_TENSOR(boundaries), out_int32, right, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_can_cast(int64_t from_, int64_t to) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_can_cast((int32_t)from_, (int32_t)to, &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cartesian_prod(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cartesian_prod((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_cat(Iron_List_int64_t tensors, int64_t dim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -785,6 +1847,55 @@ Iron_MlHandleResult Iron_mlnative_op_cat_out(Iron_List_int64_t tensors, int64_t 
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_cat_out((IronMlTensor *const *)tensors.items, tensors.count, dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cauchy(int64_t self_, double median, double sigma, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cauchy(AS_TENSOR(self_), median, sigma, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cauchy_out(int64_t self_, double median, double sigma, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cauchy_out(AS_TENSOR(self_), median, sigma, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cauchy_(int64_t self_, double median, double sigma, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cauchy_(AS_TENSOR(self_), median, sigma, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ccol_indices(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ccol_indices(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ccol_indices_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ccol_indices_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ccol_indices_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ccol_indices_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cdist(int64_t x1, int64_t x2, double p, bool compute_mode_has, int64_t compute_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cdist(AS_TENSOR(x1), AS_TENSOR(x2), p, compute_mode_has, compute_mode, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -807,6 +1918,97 @@ Iron_MlHandleResult Iron_mlnative_op_ceil_(int64_t self_) {
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_ceil_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_celu(int64_t self_, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_celu(AS_TENSOR(self_), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_celu_out(int64_t self_, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_celu_out(AS_TENSOR(self_), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_celu_(int64_t self_, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_celu_(AS_TENSOR(self_), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_chain_matmul(Iron_List_int64_t matrices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_chain_matmul((IronMlTensor *const *)matrices.items, matrices.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_chain_matmul_out(Iron_List_int64_t matrices, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_chain_matmul_out((IronMlTensor *const *)matrices.items, matrices.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_chalf(int64_t self_, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_chalf(AS_TENSOR(self_), memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_channel_shuffle(int64_t self_, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_channel_shuffle(AS_TENSOR(self_), groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_channel_shuffle_out(int64_t self_, int64_t groups, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_channel_shuffle_out(AS_TENSOR(self_), groups, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cholesky_inverse(int64_t self_, bool upper) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cholesky_inverse(AS_TENSOR(self_), upper, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cholesky_inverse_out(int64_t self_, bool upper, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cholesky_inverse_out(AS_TENSOR(self_), upper, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cholesky_solve(int64_t self_, int64_t input2, bool upper) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cholesky_solve(AS_TENSOR(self_), AS_TENSOR(input2), upper, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cholesky_solve_out(int64_t self_, int64_t input2, bool upper, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cholesky_solve_out(AS_TENSOR(self_), AS_TENSOR(input2), upper, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_choose_qparams_optimized(int64_t input, int64_t numel, int64_t n_bins, double ratio, int64_t bit_width) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_choose_qparams_optimized(AS_TENSOR(input), numel, n_bins, ratio, bit_width, t, &message);
+    return handles_result(st, t, 2, message);
 }
 
 Iron_MlHandlesResult Iron_mlnative_op_chunk(int64_t self_, int64_t chunks, int64_t dim) {
@@ -861,6 +2063,132 @@ Iron_MlHandleResult Iron_mlnative_op_clamp_tensor_(int64_t self_, int64_t min, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_clamp_max(int64_t self_, int64_t max_kind, int64_t max_i, double max_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max(AS_TENSOR(self_), (int32_t)max_kind, max_i, max_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_max_tensor(int64_t self_, int64_t max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max_tensor(AS_TENSOR(self_), AS_TENSOR(max), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_max_tensor_out(int64_t self_, int64_t max, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max_tensor_out(AS_TENSOR(self_), AS_TENSOR(max), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_max_out(int64_t self_, int64_t max_kind, int64_t max_i, double max_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max_out(AS_TENSOR(self_), (int32_t)max_kind, max_i, max_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_max_(int64_t self_, int64_t max_kind, int64_t max_i, double max_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max_(AS_TENSOR(self_), (int32_t)max_kind, max_i, max_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_max_tensor_(int64_t self_, int64_t max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_max_tensor_(AS_TENSOR(self_), AS_TENSOR(max), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min(int64_t self_, int64_t min_kind, int64_t min_i, double min_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min_tensor(int64_t self_, int64_t min) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min_tensor(AS_TENSOR(self_), AS_TENSOR(min), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min_tensor_out(int64_t self_, int64_t min, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min_tensor_out(AS_TENSOR(self_), AS_TENSOR(min), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min_out(int64_t self_, int64_t min_kind, int64_t min_i, double min_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min_out(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min_(int64_t self_, int64_t min_kind, int64_t min_i, double min_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min_(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clamp_min_tensor_(int64_t self_, int64_t min) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clamp_min_tensor_(AS_TENSOR(self_), AS_TENSOR(min), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip(int64_t self_, int64_t min_kind, int64_t min_i, double min_f, int64_t max_kind, int64_t max_i, double max_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, (int32_t)max_kind, max_i, max_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip_tensor(int64_t self_, int64_t min, int64_t max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip_tensor(AS_TENSOR(self_), AS_TENSOR(min), AS_TENSOR(max), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip_tensor_out(int64_t self_, int64_t min, int64_t max, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip_tensor_out(AS_TENSOR(self_), AS_TENSOR(min), AS_TENSOR(max), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip_out(int64_t self_, int64_t min_kind, int64_t min_i, double min_f, int64_t max_kind, int64_t max_i, double max_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip_out(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, (int32_t)max_kind, max_i, max_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip_(int64_t self_, int64_t min_kind, int64_t min_i, double min_f, int64_t max_kind, int64_t max_i, double max_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip_(AS_TENSOR(self_), (int32_t)min_kind, min_i, min_f, (int32_t)max_kind, max_i, max_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_clip_tensor_(int64_t self_, int64_t min, int64_t max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_clip_tensor_(AS_TENSOR(self_), AS_TENSOR(min), AS_TENSOR(max), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_clone(int64_t self_, bool memory_format_has, int64_t memory_format) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -875,6 +2203,13 @@ Iron_MlHandleResult Iron_mlnative_op_clone_out(int64_t self_, bool memory_format
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_coalesce(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_coalesce(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_col2im(int64_t self_, Iron_List_int64_t output_size, Iron_List_int64_t kernel_size, Iron_List_int64_t dilation, Iron_List_int64_t padding, Iron_List_int64_t stride) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -886,6 +2221,118 @@ Iron_MlHandleResult Iron_mlnative_op_col2im_out(int64_t self_, Iron_List_int64_t
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_col2im_out(AS_TENSOR(self_), output_size.items, output_size.count, kernel_size.items, kernel_size.count, dilation.items, dilation.count, padding.items, padding.count, stride.items, stride.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_col_indices(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_col_indices(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_col_indices_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_col_indices_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_col_indices_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_col_indices_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_column_stack(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_column_stack((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_column_stack_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_column_stack_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_combinations(int64_t self_, int64_t r, bool with_replacement) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_combinations(AS_TENSOR(self_), r, with_replacement, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_complex(int64_t real, int64_t imag) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_complex(AS_TENSOR(real), AS_TENSOR(imag), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_complex_out(int64_t real, int64_t imag, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_complex_out(AS_TENSOR(real), AS_TENSOR(imag), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_concat(Iron_List_int64_t tensors, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_concat((IronMlTensor *const *)tensors.items, tensors.count, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_concat_out(Iron_List_int64_t tensors, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_concat_out((IronMlTensor *const *)tensors.items, tensors.count, dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_concatenate(Iron_List_int64_t tensors, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_concatenate((IronMlTensor *const *)tensors.items, tensors.count, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_concatenate_out(Iron_List_int64_t tensors, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_concatenate_out((IronMlTensor *const *)tensors.items, tensors.count, dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conj(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conj(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conj_physical(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conj_physical(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conj_physical_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conj_physical_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conj_physical_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conj_physical_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -910,6 +2357,20 @@ Iron_MlHandleResult Iron_mlnative_op_contiguous(int64_t self_, int64_t memory_fo
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_conv1d(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv1d(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv1d_padding(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_String padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv1d_padding(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, iron_string_data_p(&padding), iron_string_len_p(&padding), dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_conv2d(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -924,6 +2385,76 @@ Iron_MlHandleResult Iron_mlnative_op_conv2d_padding(int64_t input, int64_t weigh
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_conv3d(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv3d(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv3d_padding(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_String padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv3d_padding(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, iron_string_data_p(&padding), iron_string_len_p(&padding), dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_depthwise3d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_depthwise3d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_depthwise3d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_depthwise3d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_tbc(int64_t self_, int64_t weight, int64_t bias, int64_t pad) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_tbc(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), pad, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_tbc_out(int64_t self_, int64_t weight, int64_t bias, int64_t pad, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_tbc_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), pad, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_conv_tbc_backward(int64_t self_, int64_t input, int64_t weight, int64_t bias, int64_t pad) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_conv_tbc_backward(AS_TENSOR(self_), AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), pad, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_transpose1d(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, int64_t groups, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_transpose1d(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, groups, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_transpose2d_input(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, int64_t groups, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_transpose2d_input(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, groups, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_conv_transpose3d_input(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, int64_t groups, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_conv_transpose3d_input(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, groups, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_convolution(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -935,6 +2466,48 @@ Iron_MlHandleResult Iron_mlnative_op_convolution_out(int64_t input, int64_t weig
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_convolution_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_convolution_backward(int64_t grad_output, int64_t input, int64_t weight, bool bias_sizes_has, Iron_List_int64_t bias_sizes, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_convolution_backward(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), bias_sizes_has, bias_sizes.items, bias_sizes.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_convolution_backward_out(int64_t grad_output, int64_t input, int64_t weight, bool bias_sizes_has, Iron_List_int64_t bias_sizes, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_convolution_backward_out(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), bias_sizes_has, bias_sizes.items, bias_sizes.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_convolution_backward_overrideable(int64_t grad_output, int64_t input, int64_t weight, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_convolution_backward_overrideable(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_convolution_backward_overrideable_out(int64_t grad_output, int64_t input, int64_t weight, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_convolution_backward_overrideable_out(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_convolution_overrideable(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_convolution_overrideable(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_convolution_overrideable_out(int64_t input, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool transposed, Iron_List_int64_t output_padding, int64_t groups, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_convolution_overrideable_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, transposed, output_padding.items, output_padding.count, groups, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -956,6 +2529,76 @@ Iron_MlHandleResult Iron_mlnative_op_copy_(int64_t self_, int64_t src, bool non_
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_copy_(AS_TENSOR(self_), AS_TENSOR(src), non_blocking, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copy_sparse_to_sparse(int64_t self_, int64_t src, bool non_blocking) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copy_sparse_to_sparse(AS_TENSOR(self_), AS_TENSOR(src), non_blocking, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copy_sparse_to_sparse_out(int64_t self_, int64_t src, bool non_blocking, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copy_sparse_to_sparse_out(AS_TENSOR(self_), AS_TENSOR(src), non_blocking, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copy_sparse_to_sparse_(int64_t self_, int64_t src, bool non_blocking) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copy_sparse_to_sparse_(AS_TENSOR(self_), AS_TENSOR(src), non_blocking, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_copysign_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_copysign_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_corrcoef(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_corrcoef(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1001,10 +2644,318 @@ Iron_MlHandleResult Iron_mlnative_op_cosh_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_cosine_embedding_loss(int64_t input1, int64_t input2, int64_t target, double margin, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cosine_embedding_loss(AS_TENSOR(input1), AS_TENSOR(input2), AS_TENSOR(target), margin, reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cosine_similarity(int64_t x1, int64_t x2, int64_t dim, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cosine_similarity(AS_TENSOR(x1), AS_TENSOR(x2), dim, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_count_nonzero(int64_t self_, bool dim_has, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_count_nonzero(AS_TENSOR(self_), dim_has, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_count_nonzero_dim_intlist(int64_t self_, Iron_List_int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_count_nonzero_dim_intlist(AS_TENSOR(self_), dim.items, dim.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_count_nonzero_dim_intlist_out(int64_t self_, Iron_List_int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_count_nonzero_dim_intlist_out(AS_TENSOR(self_), dim.items, dim.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_count_nonzero_out(int64_t self_, bool dim_has, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_count_nonzero_out(AS_TENSOR(self_), dim_has, dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cov(int64_t self_, int64_t correction, int64_t fweights, int64_t aweights) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cov(AS_TENSOR(self_), correction, AS_TENSOR(fweights), AS_TENSOR(aweights), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cross(int64_t self_, int64_t other, bool dim_has, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cross(AS_TENSOR(self_), AS_TENSOR(other), dim_has, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cross_out(int64_t self_, int64_t other, bool dim_has, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cross_out(AS_TENSOR(self_), AS_TENSOR(other), dim_has, dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_cross_entropy_loss(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, double label_smoothing) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_cross_entropy_loss(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, label_smoothing, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_crow_indices(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_crow_indices(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_crow_indices_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_crow_indices_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_crow_indices_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_crow_indices_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ctc_loss_intlist(int64_t log_probs, int64_t targets, Iron_List_int64_t input_lengths, Iron_List_int64_t target_lengths, int64_t blank, int64_t reduction, bool zero_infinity) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ctc_loss_intlist(AS_TENSOR(log_probs), AS_TENSOR(targets), input_lengths.items, input_lengths.count, target_lengths.items, target_lengths.count, blank, reduction, zero_infinity, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ctc_loss_tensor(int64_t log_probs, int64_t targets, int64_t input_lengths, int64_t target_lengths, int64_t blank, int64_t reduction, bool zero_infinity) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ctc_loss_tensor(AS_TENSOR(log_probs), AS_TENSOR(targets), AS_TENSOR(input_lengths), AS_TENSOR(target_lengths), blank, reduction, zero_infinity, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_affine_grid_generator(int64_t theta, int64_t N, int64_t C, int64_t H, int64_t W) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_affine_grid_generator(AS_TENSOR(theta), N, C, H, W, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_affine_grid_generator_out(int64_t theta, int64_t N, int64_t C, int64_t H, int64_t W, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_affine_grid_generator_out(AS_TENSOR(theta), N, C, H, W, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_affine_grid_generator_backward(int64_t grad, int64_t N, int64_t C, int64_t H, int64_t W) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_affine_grid_generator_backward(AS_TENSOR(grad), N, C, H, W, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_affine_grid_generator_backward_out(int64_t grad, int64_t N, int64_t C, int64_t H, int64_t W, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_affine_grid_generator_backward_out(AS_TENSOR(grad), N, C, H, W, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_batch_norm(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double exponential_average_factor, double epsilon) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_batch_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, exponential_average_factor, epsilon, t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_batch_norm_out(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double exponential_average_factor, double epsilon, int64_t out0, int64_t out1, int64_t out2, int64_t out3) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_batch_norm_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, exponential_average_factor, epsilon, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_batch_norm_backward(int64_t input, int64_t grad_output, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_var, double epsilon, int64_t reserveSpace) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_batch_norm_backward(AS_TENSOR(input), AS_TENSOR(grad_output), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_var), epsilon, AS_TENSOR(reserveSpace), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_batch_norm_backward_out(int64_t input, int64_t grad_output, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_var, double epsilon, int64_t reserveSpace, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_batch_norm_backward_out(AS_TENSOR(input), AS_TENSOR(grad_output), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_var), epsilon, AS_TENSOR(reserveSpace), AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution(int64_t self_, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, bool allow_tf32) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution(AS_TENSOR(self_), AS_TENSOR(weight), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, allow_tf32, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_out(int64_t self_, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, bool allow_tf32, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_out(AS_TENSOR(self_), AS_TENSOR(weight), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, allow_tf32, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_add_relu(int64_t self_, int64_t weight, int64_t z, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_add_relu(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(z), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_add_relu_out(int64_t self_, int64_t weight, int64_t z, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_add_relu_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(z), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_relu(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_relu(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_relu_out(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_relu_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_transpose(int64_t self_, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, bool allow_tf32) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_transpose(AS_TENSOR(self_), AS_TENSOR(weight), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, allow_tf32, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_convolution_transpose_out(int64_t self_, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, bool allow_tf32, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_convolution_transpose_out(AS_TENSOR(self_), AS_TENSOR(weight), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, allow_tf32, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_grid_sampler(int64_t self_, int64_t grid) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_grid_sampler(AS_TENSOR(self_), AS_TENSOR(grid), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cudnn_grid_sampler_out(int64_t self_, int64_t grid, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cudnn_grid_sampler_out(AS_TENSOR(self_), AS_TENSOR(grid), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_grid_sampler_backward(int64_t self_, int64_t grid, int64_t grad_output) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_grid_sampler_backward(AS_TENSOR(self_), AS_TENSOR(grid), AS_TENSOR(grad_output), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cudnn_grid_sampler_backward_out(int64_t self_, int64_t grid, int64_t grad_output, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cudnn_grid_sampler_backward_out(AS_TENSOR(self_), AS_TENSOR(grid), AS_TENSOR(grad_output), AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_cudnn_is_acceptable(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_cudnn_is_acceptable(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cummax(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cummax(AS_TENSOR(self_), dim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cummax_out(int64_t self_, int64_t dim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cummax_out(AS_TENSOR(self_), dim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cummaxmin_backward(int64_t grad, int64_t input, int64_t indices, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cummaxmin_backward(AS_TENSOR(grad), AS_TENSOR(input), AS_TENSOR(indices), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cummin(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cummin(AS_TENSOR(self_), dim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_cummin_out(int64_t self_, int64_t dim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_cummin_out(AS_TENSOR(self_), dim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cumprod(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumprod(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cumprod_out(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumprod_out(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cumprod_(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumprod_(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cumprod_backward(int64_t grad, int64_t input, int64_t dim, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumprod_backward(AS_TENSOR(grad), AS_TENSOR(input), dim, AS_TENSOR(output), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1029,6 +2980,92 @@ Iron_MlHandleResult Iron_mlnative_op_cumsum_(int64_t self_, int64_t dim, bool dt
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_cumulative_trapezoid_dx(int64_t y, int64_t dx_kind, int64_t dx_i, double dx_f, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumulative_trapezoid_dx(AS_TENSOR(y), (int32_t)dx_kind, dx_i, dx_f, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_cumulative_trapezoid_x(int64_t y, int64_t x, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_cumulative_trapezoid_x(AS_TENSOR(y), AS_TENSOR(x), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_data(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_data(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_deg2rad(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_deg2rad(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_deg2rad_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_deg2rad_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_deg2rad_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_deg2rad_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dense_dim(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_dense_dim(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dequantize_self(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dequantize_self(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dequantize_self_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dequantize_self_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_dequantize_tensors(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_dequantize_tensors((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_dequantize_tensors_out(Iron_List_int64_t tensors, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_dequantize_tensors_out((IronMlTensor *const *)tensors.items, tensors.count, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_det(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_det(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_detach(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1043,10 +3080,150 @@ Iron_MlHandleResult Iron_mlnative_op_detach_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_detach_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_detach_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_detach_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_detach_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diag(int64_t self_, int64_t diagonal) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diag(AS_TENSOR(self_), diagonal, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diag_out(int64_t self_, int64_t diagonal, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diag_out(AS_TENSOR(self_), diagonal, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diag_embed(int64_t self_, int64_t offset, int64_t dim1, int64_t dim2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diag_embed(AS_TENSOR(self_), offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diag_embed_out(int64_t self_, int64_t offset, int64_t dim1, int64_t dim2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diag_embed_out(AS_TENSOR(self_), offset, dim1, dim2, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagflat(int64_t self_, int64_t offset) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagflat(AS_TENSOR(self_), offset, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_diagonal(int64_t self_, int64_t offset, int64_t dim1, int64_t dim2) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_diagonal(AS_TENSOR(self_), offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_backward(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t offset, int64_t dim1, int64_t dim2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_backward(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_backward_out(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t offset, int64_t dim1, int64_t dim2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_backward_out(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, offset, dim1, dim2, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_copy(int64_t self_, int64_t offset, int64_t dim1, int64_t dim2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_copy(AS_TENSOR(self_), offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_copy_out(int64_t self_, int64_t offset, int64_t dim1, int64_t dim2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_copy_out(AS_TENSOR(self_), offset, dim1, dim2, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_scatter(int64_t self_, int64_t src, int64_t offset, int64_t dim1, int64_t dim2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_scatter(AS_TENSOR(self_), AS_TENSOR(src), offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diagonal_scatter_out(int64_t self_, int64_t src, int64_t offset, int64_t dim1, int64_t dim2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diagonal_scatter_out(AS_TENSOR(self_), AS_TENSOR(src), offset, dim1, dim2, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diff(int64_t self_, int64_t n, int64_t dim, int64_t prepend, int64_t append) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diff(AS_TENSOR(self_), n, dim, AS_TENSOR(prepend), AS_TENSOR(append), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_diff_out(int64_t self_, int64_t n, int64_t dim, int64_t prepend, int64_t append, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_diff_out(AS_TENSOR(self_), n, dim, AS_TENSOR(prepend), AS_TENSOR(append), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_digamma(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_digamma(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_digamma_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_digamma_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_digamma_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_digamma_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dist(int64_t self_, int64_t other, int64_t p_kind, int64_t p_i, double p_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dist(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)p_kind, p_i, p_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dist_out(int64_t self_, int64_t other, int64_t p_kind, int64_t p_i, double p_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dist_out(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)p_kind, p_i, p_f, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1134,6 +3311,76 @@ Iron_MlHandleResult Iron_mlnative_op_div_tensor_mode_(int64_t self_, int64_t oth
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_divide_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_scalar_mode(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, bool rounding_mode_has, Iron_String rounding_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_scalar_mode(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, rounding_mode_has, iron_string_data_p(&rounding_mode), iron_string_len_p(&rounding_mode), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_tensor_mode(int64_t self_, int64_t other, bool rounding_mode_has, Iron_String rounding_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_tensor_mode(AS_TENSOR(self_), AS_TENSOR(other), rounding_mode_has, iron_string_data_p(&rounding_mode), iron_string_len_p(&rounding_mode), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_out_mode(int64_t self_, int64_t other, bool rounding_mode_has, Iron_String rounding_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_out_mode(AS_TENSOR(self_), AS_TENSOR(other), rounding_mode_has, iron_string_data_p(&rounding_mode), iron_string_len_p(&rounding_mode), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_scalar_mode_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, bool rounding_mode_has, Iron_String rounding_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_scalar_mode_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, rounding_mode_has, iron_string_data_p(&rounding_mode), iron_string_len_p(&rounding_mode), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_divide_tensor_mode_(int64_t self_, int64_t other, bool rounding_mode_has, Iron_String rounding_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_divide_tensor_mode_(AS_TENSOR(self_), AS_TENSOR(other), rounding_mode_has, iron_string_data_p(&rounding_mode), iron_string_len_p(&rounding_mode), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_dot(int64_t self_, int64_t tensor) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1159,6 +3406,40 @@ Iron_MlHandleResult Iron_mlnative_op_dropout_(int64_t self_, double p, bool trai
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_dropout_(AS_TENSOR(self_), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_dsplit_array(int64_t self_, Iron_List_int64_t indices) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_dsplit_array(AS_TENSOR(self_), indices.items, indices.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_dsplit_int(int64_t self_, int64_t sections) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_dsplit_int(AS_TENSOR(self_), sections, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dstack(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dstack((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_dstack_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_dstack_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1190,6 +3471,20 @@ Iron_MlHandleResult Iron_mlnative_op_elu_(int64_t self_, int64_t alpha_kind, int
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_elu_backward(int64_t grad_output, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t scale_kind, int64_t scale_i, double scale_f, int64_t input_scale_kind, int64_t input_scale_i, double input_scale_f, bool is_result, int64_t self_or_result) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_elu_backward(AS_TENSOR(grad_output), (int32_t)alpha_kind, alpha_i, alpha_f, (int32_t)scale_kind, scale_i, scale_f, (int32_t)input_scale_kind, input_scale_i, input_scale_f, is_result, AS_TENSOR(self_or_result), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_elu_backward_grad_input(int64_t grad_output, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t scale_kind, int64_t scale_i, double scale_f, int64_t input_scale_kind, int64_t input_scale_i, double input_scale_f, bool is_result, int64_t self_or_result, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_elu_backward_grad_input(AS_TENSOR(grad_output), (int32_t)alpha_kind, alpha_i, alpha_f, (int32_t)scale_kind, scale_i, scale_f, (int32_t)input_scale_kind, input_scale_i, input_scale_f, is_result, AS_TENSOR(self_or_result), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_embedding(int64_t weight, int64_t indices, int64_t padding_idx, bool scale_grad_by_freq, bool sparse) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1201,6 +3496,69 @@ Iron_MlHandleResult Iron_mlnative_op_embedding_out(int64_t weight, int64_t indic
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_embedding_out(AS_TENSOR(weight), AS_TENSOR(indices), padding_idx, scale_grad_by_freq, sparse, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_backward(int64_t grad, int64_t indices, int64_t num_weights, int64_t padding_idx, bool scale_grad_by_freq, bool sparse) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_backward(AS_TENSOR(grad), AS_TENSOR(indices), num_weights, padding_idx, scale_grad_by_freq, sparse, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_embedding_bag(int64_t weight, int64_t indices, int64_t offsets, bool scale_grad_by_freq, int64_t mode, bool sparse, int64_t per_sample_weights, bool include_last_offset) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_embedding_bag(AS_TENSOR(weight), AS_TENSOR(indices), AS_TENSOR(offsets), scale_grad_by_freq, mode, sparse, AS_TENSOR(per_sample_weights), include_last_offset, t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_embedding_bag_padding_idx(int64_t weight, int64_t indices, int64_t offsets, bool scale_grad_by_freq, int64_t mode, bool sparse, int64_t per_sample_weights, bool include_last_offset, bool padding_idx_has, int64_t padding_idx) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_embedding_bag_padding_idx(AS_TENSOR(weight), AS_TENSOR(indices), AS_TENSOR(offsets), scale_grad_by_freq, mode, sparse, AS_TENSOR(per_sample_weights), include_last_offset, padding_idx_has, padding_idx, t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_dense_backward(int64_t grad_output, int64_t indices, int64_t num_weights, int64_t padding_idx, bool scale_grad_by_freq) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_dense_backward(AS_TENSOR(grad_output), AS_TENSOR(indices), num_weights, padding_idx, scale_grad_by_freq, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_dense_backward_out(int64_t grad_output, int64_t indices, int64_t num_weights, int64_t padding_idx, bool scale_grad_by_freq, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_dense_backward_out(AS_TENSOR(grad_output), AS_TENSOR(indices), num_weights, padding_idx, scale_grad_by_freq, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_renorm(int64_t self_, int64_t indices, double max_norm, double norm_type) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_renorm(AS_TENSOR(self_), AS_TENSOR(indices), max_norm, norm_type, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_renorm_out(int64_t self_, int64_t indices, double max_norm, double norm_type, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_renorm_out(AS_TENSOR(self_), AS_TENSOR(indices), max_norm, norm_type, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_renorm_(int64_t self_, int64_t indices, double max_norm, double norm_type) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_renorm_(AS_TENSOR(self_), AS_TENSOR(indices), max_norm, norm_type, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_embedding_sparse_backward(int64_t grad, int64_t indices, int64_t num_weights, int64_t padding_idx, bool scale_grad_by_freq) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_embedding_sparse_backward(AS_TENSOR(grad), AS_TENSOR(indices), num_weights, padding_idx, scale_grad_by_freq, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1229,6 +3587,34 @@ Iron_MlHandleResult Iron_mlnative_op_empty_like_out(int64_t self_, bool memory_f
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_empty_like_out(AS_TENSOR(self_), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_empty_permuted(Iron_List_int64_t size, Iron_List_int64_t physical_layout, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_empty_permuted(size.items, size.count, physical_layout.items, physical_layout.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_empty_permuted_out(Iron_List_int64_t size, Iron_List_int64_t physical_layout, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_empty_permuted_out(size.items, size.count, physical_layout.items, physical_layout.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_empty_quantized(Iron_List_int64_t size, int64_t qtensor, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_empty_quantized(size.items, size.count, AS_TENSOR(qtensor), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_empty_quantized_out(Iron_List_int64_t size, int64_t qtensor, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_empty_quantized_out(size.items, size.count, AS_TENSOR(qtensor), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1316,6 +3702,48 @@ Iron_MlHandleResult Iron_mlnative_op_erf_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_erfc(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfc(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_erfc_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfc_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_erfc_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfc_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_erfinv(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfinv(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_erfinv_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfinv_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_erfinv_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_erfinv_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_exp(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1330,6 +3758,27 @@ Iron_MlHandleResult Iron_mlnative_op_exp_out(int64_t self_, int64_t out_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_exp2(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exp2(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_exp2_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exp2_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_exp2_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exp2_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_exp_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1341,6 +3790,27 @@ Iron_MlHandleResult Iron_mlnative_op_expand(int64_t self_, Iron_List_int64_t siz
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_expand(AS_TENSOR(self_), size.items, size.count, implicit, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_expand_as(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_expand_as(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_expand_copy(int64_t self_, Iron_List_int64_t size, bool implicit) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_expand_copy(AS_TENSOR(self_), size.items, size.count, implicit, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_expand_copy_out(int64_t self_, Iron_List_int64_t size, bool implicit, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_expand_copy_out(AS_TENSOR(self_), size.items, size.count, implicit, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1362,6 +3832,27 @@ Iron_MlHandleResult Iron_mlnative_op_expm1_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_expm1_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_exponential(int64_t self_, double lambd, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exponential(AS_TENSOR(self_), lambd, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_exponential_out(int64_t self_, double lambd, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exponential_out(AS_TENSOR(self_), lambd, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_exponential_(int64_t self_, double lambd, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_exponential_(AS_TENSOR(self_), lambd, AS_GENERATOR(generator), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1390,6 +3881,454 @@ Iron_MlHandleResult Iron_mlnative_op_eye_out(int64_t n, int64_t out_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_eye_out(n, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fake_quantize_per_channel_affine(int64_t self_, int64_t scale, int64_t zero_point, int64_t axis, int64_t quant_min, int64_t quant_max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fake_quantize_per_channel_affine(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), axis, quant_min, quant_max, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fake_quantize_per_channel_affine_cachemask(int64_t self_, int64_t scale, int64_t zero_point, int64_t axis, int64_t quant_min, int64_t quant_max) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fake_quantize_per_channel_affine_cachemask(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), axis, quant_min, quant_max, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fake_quantize_per_channel_affine_cachemask_out(int64_t self_, int64_t scale, int64_t zero_point, int64_t axis, int64_t quant_min, int64_t quant_max, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fake_quantize_per_channel_affine_cachemask_out(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), axis, quant_min, quant_max, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fake_quantize_per_channel_affine_cachemask_backward(int64_t grad, int64_t mask) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fake_quantize_per_channel_affine_cachemask_backward(AS_TENSOR(grad), AS_TENSOR(mask), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fake_quantize_per_tensor_affine(int64_t self_, double scale, int64_t zero_point, int64_t quant_min, int64_t quant_max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fake_quantize_per_tensor_affine(AS_TENSOR(self_), scale, zero_point, quant_min, quant_max, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fake_quantize_per_tensor_affine_tensor_qparams(int64_t self_, int64_t scale, int64_t zero_point, int64_t quant_min, int64_t quant_max) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fake_quantize_per_tensor_affine_tensor_qparams(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), quant_min, quant_max, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fake_quantize_per_tensor_affine_cachemask(int64_t self_, double scale, int64_t zero_point, int64_t quant_min, int64_t quant_max) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fake_quantize_per_tensor_affine_cachemask(AS_TENSOR(self_), scale, zero_point, quant_min, quant_max, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fake_quantize_per_tensor_affine_cachemask_out(int64_t self_, double scale, int64_t zero_point, int64_t quant_min, int64_t quant_max, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fake_quantize_per_tensor_affine_cachemask_out(AS_TENSOR(self_), scale, zero_point, quant_min, quant_max, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fake_quantize_per_tensor_affine_cachemask_backward(int64_t grad, int64_t mask) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fake_quantize_per_tensor_affine_cachemask_backward(AS_TENSOR(grad), AS_TENSOR(mask), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_fp16_weight(int64_t input, int64_t packed_weight, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_fp16_weight(AS_TENSOR(input), AS_TENSOR(packed_weight), AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_fp16_weight_out(int64_t input, int64_t packed_weight, int64_t bias, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_fp16_weight_out(AS_TENSOR(input), AS_TENSOR(packed_weight), AS_TENSOR(bias), AS_TENSOR(output), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_fp16_weight_fp32_activation(int64_t input, int64_t packed_weight, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_fp16_weight_fp32_activation(AS_TENSOR(input), AS_TENSOR(packed_weight), AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_fp16_weight_fp32_activation_out(int64_t input, int64_t packed_weight, int64_t bias, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_fp16_weight_fp32_activation_out(AS_TENSOR(input), AS_TENSOR(packed_weight), AS_TENSOR(bias), AS_TENSOR(output), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_int8_weight(int64_t input, int64_t weight, int64_t packed, int64_t col_offsets, int64_t weight_scale_kind, int64_t weight_scale_i, double weight_scale_f, int64_t weight_zero_point_kind, int64_t weight_zero_point_i, double weight_zero_point_f, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_int8_weight(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(packed), AS_TENSOR(col_offsets), (int32_t)weight_scale_kind, weight_scale_i, weight_scale_f, (int32_t)weight_zero_point_kind, weight_zero_point_i, weight_zero_point_f, AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_int8_weight_fp32_activation(int64_t input, int64_t weight, int64_t packed, int64_t col_offsets, int64_t weight_scale_kind, int64_t weight_scale_i, double weight_scale_f, int64_t weight_zero_point_kind, int64_t weight_zero_point_i, double weight_zero_point_f, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_linear_int8_weight_fp32_activation(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(packed), AS_TENSOR(col_offsets), (int32_t)weight_scale_kind, weight_scale_i, weight_scale_f, (int32_t)weight_zero_point_kind, weight_zero_point_i, weight_zero_point_f, AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_pack_gemm_matrix_fp16(int64_t input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_pack_gemm_matrix_fp16(AS_TENSOR(input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_pack_quantized_matrix(int64_t input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_pack_quantized_matrix(AS_TENSOR(input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fbgemm_pack_quantized_matrix_kn(int64_t input, int64_t K, int64_t N) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fbgemm_pack_quantized_matrix_kn(AS_TENSOR(input), K, N, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_feature_alpha_dropout(int64_t input, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_feature_alpha_dropout(AS_TENSOR(input), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_feature_alpha_dropout_(int64_t self_, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_feature_alpha_dropout_(AS_TENSOR(self_), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_feature_dropout(int64_t input, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_feature_dropout(AS_TENSOR(input), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_feature_dropout_(int64_t self_, double p, bool train) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_feature_dropout_(AS_TENSOR(self_), p, train, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fftfreq(int64_t n, double d, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fftfreq(n, d, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fftfreq_out(int64_t n, double d, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fftfreq_out(n, d, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_fftshift(int64_t self_, bool dim_has, Iron_List_int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_fftshift(AS_TENSOR(self_), dim_has, dim.items, dim.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_hfftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_hfftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ifftshift(int64_t self_, bool dim_has, Iron_List_int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ifftshift(AS_TENSOR(self_), dim_has, dim.items, dim.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_ihfftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_ihfftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_irfftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_irfftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfft(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfft(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfft_out(int64_t self_, bool n_has, int64_t n, int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfft_out(AS_TENSOR(self_), n_has, n, dim, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfft2(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfft2(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfft2_out(int64_t self_, bool s_has, Iron_List_int64_t s, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfft2_out(AS_TENSOR(self_), s_has, s.items, s.count, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfftfreq(int64_t n, double d, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfftfreq(n, d, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfftfreq_out(int64_t n, double d, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfftfreq_out(n, d, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfftn(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfftn(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fft_rfftn_out(int64_t self_, bool s_has, Iron_List_int64_t s, bool dim_has, Iron_List_int64_t dim, bool norm_has, Iron_String norm, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fft_rfftn_out(AS_TENSOR(self_), s_has, s.items, s.count, dim_has, dim.items, dim.count, norm_has, iron_string_data_p(&norm), iron_string_len_p(&norm), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1435,10 +4374,45 @@ Iron_MlHandleResult Iron_mlnative_op_fill_tensor_(int64_t self_, int64_t value) 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_fill_diagonal_(int64_t self_, int64_t fill_value_kind, int64_t fill_value_i, double fill_value_f, bool wrap) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fill_diagonal_(AS_TENSOR(self_), (int32_t)fill_value_kind, fill_value_i, fill_value_f, wrap, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fix(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fix(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fix_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fix_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fix_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fix_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_flatten_using_ints(int64_t self_, int64_t start_dim, int64_t end_dim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_flatten_using_ints(AS_TENSOR(self_), start_dim, end_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_flatten_dense_tensors(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_flatten_dense_tensors((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1453,6 +4427,76 @@ Iron_MlHandleResult Iron_mlnative_op_flip_out(int64_t self_, Iron_List_int64_t d
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_flip_out(AS_TENSOR(self_), dims.items, dims.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fliplr(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fliplr(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_flipud(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_flipud(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_scalar(int64_t self__kind, int64_t self__i, double self__f, int64_t exponent) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_scalar((int32_t)self__kind, self__i, self__f, AS_TENSOR(exponent), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_scalar_out(int64_t self__kind, int64_t self__i, double self__f, int64_t exponent, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_scalar_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(exponent), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_tensor_scalar(int64_t self_, int64_t exponent_kind, int64_t exponent_i, double exponent_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_tensor_scalar(AS_TENSOR(self_), (int32_t)exponent_kind, exponent_i, exponent_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_tensor_scalar_out(int64_t self_, int64_t exponent_kind, int64_t exponent_i, double exponent_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_tensor_scalar_out(AS_TENSOR(self_), (int32_t)exponent_kind, exponent_i, exponent_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_tensor_tensor(int64_t self_, int64_t exponent) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_tensor_tensor(AS_TENSOR(self_), AS_TENSOR(exponent), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_tensor_tensor_out(int64_t self_, int64_t exponent, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_tensor_tensor_out(AS_TENSOR(self_), AS_TENSOR(exponent), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_scalar_(int64_t self_, int64_t exponent_kind, int64_t exponent_i, double exponent_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_scalar_(AS_TENSOR(self_), (int32_t)exponent_kind, exponent_i, exponent_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_float_power_tensor_(int64_t self_, int64_t exponent) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_float_power_tensor_(AS_TENSOR(self_), AS_TENSOR(exponent), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1474,6 +4518,76 @@ Iron_MlHandleResult Iron_mlnative_op_floor_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_floor_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_floor_divide_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_floor_divide_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fmax(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fmax(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fmax_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fmax_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fmin(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fmin(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fmin_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fmin_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1519,6 +4633,125 @@ Iron_MlHandleResult Iron_mlnative_op_fmod_tensor_(int64_t self_, int64_t other) 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_frac(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_frac(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_frac_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_frac_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_frac_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_frac_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fractional_max_pool2d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t random_samples) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fractional_max_pool2d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(random_samples), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fractional_max_pool2d_output(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t random_samples, int64_t output, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fractional_max_pool2d_output(AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(random_samples), AS_TENSOR(output), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fractional_max_pool2d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fractional_max_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fractional_max_pool2d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fractional_max_pool2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fractional_max_pool3d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t random_samples) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fractional_max_pool3d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(random_samples), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_fractional_max_pool3d_output(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t random_samples, int64_t output, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_fractional_max_pool3d_output(AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(random_samples), AS_TENSOR(output), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fractional_max_pool3d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fractional_max_pool3d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_fractional_max_pool3d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t output_size, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fractional_max_pool3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, output_size.items, output_size.count, AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_frexp_tensor(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_frexp_tensor(AS_TENSOR(self_), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_frexp_tensor_out(int64_t self_, int64_t mantissa, int64_t exponent) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_frexp_tensor_out(AS_TENSOR(self_), AS_TENSOR(mantissa), AS_TENSOR(exponent), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_frobenius_norm_dim(int64_t self_, Iron_List_int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_frobenius_norm_dim(AS_TENSOR(self_), dim.items, dim.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_frobenius_norm_out(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_frobenius_norm_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_from_file(Iron_String filename, bool shared_arg_has, bool shared_arg, bool size_has, int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_from_file(iron_string_data_p(&filename), iron_string_len_p(&filename), shared_arg_has, shared_arg, size_has, size, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_from_file_out(Iron_String filename, bool shared_arg_has, bool shared_arg, bool size_has, int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_from_file_out(iron_string_data_p(&filename), iron_string_len_p(&filename), shared_arg_has, shared_arg, size_has, size, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_full(Iron_List_int64_t size, int64_t fill_value_kind, int64_t fill_value_i, double fill_value_f, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1547,6 +4780,13 @@ Iron_MlHandleResult Iron_mlnative_op_full_like_out(int64_t self_, int64_t fill_v
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_fused_moving_avg_obs_fake_quant(int64_t self_, int64_t observer_on, int64_t fake_quant_on, int64_t running_min, int64_t running_max, int64_t scale, int64_t zero_point, double averaging_const, int64_t quant_min, int64_t quant_max, int64_t ch_axis, bool per_row_fake_quant, bool symmetric_quant) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_fused_moving_avg_obs_fake_quant(AS_TENSOR(self_), AS_TENSOR(observer_on), AS_TENSOR(fake_quant_on), AS_TENSOR(running_min), AS_TENSOR(running_max), AS_TENSOR(scale), AS_TENSOR(zero_point), averaging_const, quant_min, quant_max, ch_axis, per_row_fake_quant, symmetric_quant, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_gather(int64_t self_, int64_t dim, int64_t index, bool sparse_grad) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1558,6 +4798,34 @@ Iron_MlHandleResult Iron_mlnative_op_gather_out(int64_t self_, int64_t dim, int6
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_gather_out(AS_TENSOR(self_), dim, AS_TENSOR(index), sparse_grad, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gather_backward(int64_t grad, int64_t self_, int64_t dim, int64_t index, bool sparse_grad) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gather_backward(AS_TENSOR(grad), AS_TENSOR(self_), dim, AS_TENSOR(index), sparse_grad, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gcd(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gcd(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gcd_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gcd_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gcd_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gcd_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1624,6 +4892,273 @@ Iron_MlHandleResult Iron_mlnative_op_gelu_(int64_t self_, Iron_String approximat
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_gelu_backward(int64_t grad_output, int64_t self_, Iron_String approximate) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gelu_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), iron_string_data_p(&approximate), iron_string_len_p(&approximate), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gelu_backward_grad_input(int64_t grad_output, int64_t self_, Iron_String approximate, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gelu_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), iron_string_data_p(&approximate), iron_string_len_p(&approximate), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_geometric(int64_t self_, double p, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_geometric(AS_TENSOR(self_), p, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_geometric_out(int64_t self_, double p, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_geometric_out(AS_TENSOR(self_), p, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_geometric_(int64_t self_, double p, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_geometric_(AS_TENSOR(self_), p, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_geqrf(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_geqrf(AS_TENSOR(self_), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_geqrf_a(int64_t self_, int64_t a, int64_t tau) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_geqrf_a(AS_TENSOR(self_), AS_TENSOR(a), AS_TENSOR(tau), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ger(int64_t self_, int64_t vec2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ger(AS_TENSOR(self_), AS_TENSOR(vec2), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ger_out(int64_t self_, int64_t vec2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ger_out(AS_TENSOR(self_), AS_TENSOR(vec2), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_get_device(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_get_device(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu(AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_out(int64_t self_, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_out(AS_TENSOR(self_), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_backward(int64_t grad_output, int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_backward_grad_input(int64_t grad_output, int64_t self_, int64_t dim, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), dim, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_backward_jvp(int64_t grad_x, int64_t grad_glu, int64_t x, int64_t dgrad_glu, int64_t dx, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_backward_jvp(AS_TENSOR(grad_x), AS_TENSOR(grad_glu), AS_TENSOR(x), AS_TENSOR(dgrad_glu), AS_TENSOR(dx), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_backward_jvp_out(int64_t grad_x, int64_t grad_glu, int64_t x, int64_t dgrad_glu, int64_t dx, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_backward_jvp_out(AS_TENSOR(grad_x), AS_TENSOR(grad_glu), AS_TENSOR(x), AS_TENSOR(dgrad_glu), AS_TENSOR(dx), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_jvp(int64_t glu, int64_t x, int64_t dx, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_jvp(AS_TENSOR(glu), AS_TENSOR(x), AS_TENSOR(dx), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_glu_jvp_out(int64_t glu, int64_t x, int64_t dx, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_glu_jvp_out(AS_TENSOR(glu), AS_TENSOR(x), AS_TENSOR(dx), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_array(int64_t self_, Iron_List_int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_array(AS_TENSOR(self_), dim.items, dim.count, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_scalararray(int64_t self_, int64_t spacing_kind, int64_t spacing_i, double spacing_f, Iron_List_int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_scalararray(AS_TENSOR(self_), (int32_t)spacing_kind, spacing_i, spacing_f, dim.items, dim.count, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_scalarint(int64_t self_, int64_t spacing_kind, int64_t spacing_i, double spacing_f, bool dim_has, int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_scalarint(AS_TENSOR(self_), (int32_t)spacing_kind, spacing_i, spacing_f, dim_has, dim, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_tensorarray(int64_t self_, Iron_List_int64_t spacing, Iron_List_int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_tensorarray(AS_TENSOR(self_), (IronMlTensor *const *)spacing.items, spacing.count, dim.items, dim.count, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_tensorarrayint(int64_t self_, Iron_List_int64_t spacing, bool dim_has, int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_tensorarrayint(AS_TENSOR(self_), (IronMlTensor *const *)spacing.items, spacing.count, dim_has, dim, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_greater_equal_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_greater_equal_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_grid_sampler(int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_grid_sampler(AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_grid_sampler_2d(int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1638,10 +5173,73 @@ Iron_MlHandleResult Iron_mlnative_op_grid_sampler_2d_out(int64_t input, int64_t 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_grid_sampler_2d_backward(int64_t grad_output, int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_grid_sampler_2d_backward(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_grid_sampler_2d_backward_out(int64_t grad_output, int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners, Iron_List_bool output_mask, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_grid_sampler_2d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_grid_sampler_3d(int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_grid_sampler_3d(AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_grid_sampler_3d_out(int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_grid_sampler_3d_out(AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_grid_sampler_3d_backward(int64_t grad_output, int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_grid_sampler_3d_backward(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_grid_sampler_3d_backward_out(int64_t grad_output, int64_t input, int64_t grid, int64_t interpolation_mode, int64_t padding_mode, bool align_corners, Iron_List_bool output_mask, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_grid_sampler_3d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(grid), interpolation_mode, padding_mode, align_corners, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_group_norm(int64_t input, int64_t num_groups, int64_t weight, int64_t bias, double eps, bool cudnn_enabled) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_group_norm(AS_TENSOR(input), num_groups, AS_TENSOR(weight), AS_TENSOR(bias), eps, cudnn_enabled, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gru_data(int64_t data, int64_t batch_sizes, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_gru_data(AS_TENSOR(data), AS_TENSOR(batch_sizes), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gru_input(int64_t input, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_gru_input(AS_TENSOR(input), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_gru_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_gru_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1687,6 +5285,188 @@ Iron_MlHandleResult Iron_mlnative_op_gt_tensor_(int64_t self_, int64_t other) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_hamming_window(int64_t window_length, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window(window_length, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_out(int64_t window_length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_out(window_length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic(int64_t window_length, bool periodic, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic(window_length, periodic, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic_alpha(int64_t window_length, bool periodic, double alpha, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic_alpha(window_length, periodic, alpha, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic_alpha_beta(int64_t window_length, bool periodic, double alpha, double beta, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic_alpha_beta(window_length, periodic, alpha, beta, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic_alpha_beta_out(int64_t window_length, bool periodic, double alpha, double beta, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic_alpha_beta_out(window_length, periodic, alpha, beta, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic_alpha_out(int64_t window_length, bool periodic, double alpha, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic_alpha_out(window_length, periodic, alpha, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hamming_window_periodic_out(int64_t window_length, bool periodic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hamming_window_periodic_out(window_length, periodic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hann_window(int64_t window_length, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hann_window(window_length, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hann_window_out(int64_t window_length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hann_window_out(window_length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hann_window_periodic(int64_t window_length, bool periodic, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hann_window_periodic(window_length, periodic, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hann_window_periodic_out(int64_t window_length, bool periodic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hann_window_periodic_out(window_length, periodic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardshrink(int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardshrink(AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardshrink_out(int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardshrink_out(AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardshrink_backward(int64_t grad_out, int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardshrink_backward(AS_TENSOR(grad_out), AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardshrink_backward_grad_input(int64_t grad_out, int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardshrink_backward_grad_input(AS_TENSOR(grad_out), AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardsigmoid(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardsigmoid(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardsigmoid_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardsigmoid_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardsigmoid_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardsigmoid_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardsigmoid_backward(int64_t grad_output, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardsigmoid_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardsigmoid_backward_grad_input(int64_t grad_output, int64_t self_, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardsigmoid_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardswish(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardswish(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardswish_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardswish_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardswish_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardswish_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardswish_backward(int64_t grad_output, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardswish_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardswish_backward_out(int64_t grad_output, int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardswish_backward_out(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_hardtanh(int64_t self_, int64_t min_val_kind, int64_t min_val_i, double min_val_f, int64_t max_val_kind, int64_t max_val_i, double max_val_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1708,6 +5488,285 @@ Iron_MlHandleResult Iron_mlnative_op_hardtanh_(int64_t self_, int64_t min_val_ki
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_hardtanh_backward(int64_t grad_output, int64_t self_, int64_t min_val_kind, int64_t min_val_i, double min_val_f, int64_t max_val_kind, int64_t max_val_i, double max_val_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardtanh_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)min_val_kind, min_val_i, min_val_f, (int32_t)max_val_kind, max_val_i, max_val_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hardtanh_backward_grad_input(int64_t grad_output, int64_t self_, int64_t min_val_kind, int64_t min_val_i, double min_val_f, int64_t max_val_kind, int64_t max_val_i, double max_val_f, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hardtanh_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)min_val_kind, min_val_i, min_val_f, (int32_t)max_val_kind, max_val_i, max_val_f, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hash_tensor(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hash_tensor(AS_TENSOR(self_), dim.items, dim.count, keepdim, mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hash_tensor_out(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hash_tensor_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_heaviside(int64_t self_, int64_t values) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_heaviside(AS_TENSOR(self_), AS_TENSOR(values), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_heaviside_out(int64_t self_, int64_t values, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_heaviside_out(AS_TENSOR(self_), AS_TENSOR(values), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_heaviside_(int64_t self_, int64_t values) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_heaviside_(AS_TENSOR(self_), AS_TENSOR(values), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hinge_embedding_loss(int64_t self_, int64_t target, double margin, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hinge_embedding_loss(AS_TENSOR(self_), AS_TENSOR(target), margin, reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_histc(int64_t self_, int64_t bins, int64_t min_kind, int64_t min_i, double min_f, int64_t max_kind, int64_t max_i, double max_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_histc(AS_TENSOR(self_), bins, (int32_t)min_kind, min_i, min_f, (int32_t)max_kind, max_i, max_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_histc_out(int64_t self_, int64_t bins, int64_t min_kind, int64_t min_i, double min_f, int64_t max_kind, int64_t max_i, double max_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_histc_out(AS_TENSOR(self_), bins, (int32_t)min_kind, min_i, min_f, (int32_t)max_kind, max_i, max_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_histogram_bin_ct(int64_t self_, int64_t bins, bool range_has, Iron_List_double range, int64_t weight, bool density) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_histogram_bin_ct(AS_TENSOR(self_), bins, range_has, range.items, range.count, AS_TENSOR(weight), density, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_histogram_bin_ct_out(int64_t self_, int64_t bins, bool range_has, Iron_List_double range, int64_t weight, bool density, int64_t hist, int64_t bin_edges) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_histogram_bin_ct_out(AS_TENSOR(self_), bins, range_has, range.items, range.count, AS_TENSOR(weight), density, AS_TENSOR(hist), AS_TENSOR(bin_edges), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_histogram_bins_tensor(int64_t self_, int64_t bins, int64_t weight, bool density) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_histogram_bins_tensor(AS_TENSOR(self_), AS_TENSOR(bins), AS_TENSOR(weight), density, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_histogram_bins_tensor_out(int64_t self_, int64_t bins, int64_t weight, bool density, int64_t hist, int64_t bin_edges) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_histogram_bins_tensor_out(AS_TENSOR(self_), AS_TENSOR(bins), AS_TENSOR(weight), density, AS_TENSOR(hist), AS_TENSOR(bin_edges), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_hsplit_array(int64_t self_, Iron_List_int64_t indices) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_hsplit_array(AS_TENSOR(self_), indices.items, indices.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_hsplit_int(int64_t self_, int64_t sections) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_hsplit_int(AS_TENSOR(self_), sections, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hspmm(int64_t mat1, int64_t mat2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hspmm(AS_TENSOR(mat1), AS_TENSOR(mat2), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hspmm_out(int64_t mat1, int64_t mat2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hspmm_out(AS_TENSOR(mat1), AS_TENSOR(mat2), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hstack(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hstack((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hstack_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hstack_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_huber_loss(int64_t self_, int64_t target, int64_t reduction, double delta) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_huber_loss(AS_TENSOR(self_), AS_TENSOR(target), reduction, delta, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_huber_loss_out(int64_t self_, int64_t target, int64_t reduction, double delta, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_huber_loss_out(AS_TENSOR(self_), AS_TENSOR(target), reduction, delta, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_huber_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, double delta) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_huber_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, delta, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_huber_loss_backward_out(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, double delta, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_huber_loss_backward_out(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, delta, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hypot(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hypot(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hypot_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hypot_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_hypot_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_hypot_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_i0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_i0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_i0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_i0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_i0_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_i0_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igamma(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igamma(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igamma_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igamma_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igamma_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igamma_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igammac(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igammac(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igammac_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igammac_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_igammac_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_igammac_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_im2col(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t dilation, Iron_List_int64_t padding, Iron_List_int64_t stride) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_im2col(AS_TENSOR(self_), kernel_size.items, kernel_size.count, dilation.items, dilation.count, padding.items, padding.count, stride.items, stride.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_im2col_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t dilation, Iron_List_int64_t padding, Iron_List_int64_t stride, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_im2col_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, dilation.items, dilation.count, padding.items, padding.count, stride.items, stride.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_imag(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_imag(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_index_tensor(int64_t self_, Iron_List_int64_t indices) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1719,6 +5778,90 @@ Iron_MlHandleResult Iron_mlnative_op_index_tensor_out(int64_t self_, Iron_List_i
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_index_tensor_out(AS_TENSOR(self_), (IronMlTensor *const *)indices.items, indices.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_add(int64_t self_, int64_t dim, int64_t index, int64_t source, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_add(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_add_out(int64_t self_, int64_t dim, int64_t index, int64_t source, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_add_out(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_add_(int64_t self_, int64_t dim, int64_t index, int64_t source, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_add_(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_copy(int64_t self_, int64_t dim, int64_t index, int64_t source) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_copy(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_copy_out(int64_t self_, int64_t dim, int64_t index, int64_t source, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_copy_out(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_copy_(int64_t self_, int64_t dim, int64_t index, int64_t source) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_copy_(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_scalar(int64_t self_, int64_t dim, int64_t index, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_scalar(AS_TENSOR(self_), dim, AS_TENSOR(index), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_scalar_out(int64_t self_, int64_t dim, int64_t index, int64_t value_kind, int64_t value_i, double value_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_scalar_out(AS_TENSOR(self_), dim, AS_TENSOR(index), (int32_t)value_kind, value_i, value_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_tensor(int64_t self_, int64_t dim, int64_t index, int64_t value) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_tensor(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(value), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_tensor_out(int64_t self_, int64_t dim, int64_t index, int64_t value, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_tensor_out(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(value), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_scalar_(int64_t self_, int64_t dim, int64_t index, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_scalar_(AS_TENSOR(self_), dim, AS_TENSOR(index), (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_fill_int_tensor_(int64_t self_, int64_t dim, int64_t index, int64_t value) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_fill_int_tensor_(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(value), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1743,6 +5886,27 @@ Iron_MlHandleResult Iron_mlnative_op_index_put_(int64_t self_, Iron_List_int64_t
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_index_reduce(int64_t self_, int64_t dim, int64_t index, int64_t source, Iron_String reduce, bool include_self) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_reduce(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), iron_string_data_p(&reduce), iron_string_len_p(&reduce), include_self, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_reduce_out(int64_t self_, int64_t dim, int64_t index, int64_t source, Iron_String reduce, bool include_self, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_reduce_out(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), iron_string_data_p(&reduce), iron_string_len_p(&reduce), include_self, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_reduce_(int64_t self_, int64_t dim, int64_t index, int64_t source, Iron_String reduce, bool include_self) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_reduce_(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(source), iron_string_data_p(&reduce), iron_string_len_p(&reduce), include_self, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_index_select(int64_t self_, int64_t dim, int64_t index) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1754,6 +5918,251 @@ Iron_MlHandleResult Iron_mlnative_op_index_select_out(int64_t self_, int64_t dim
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_index_select_out(AS_TENSOR(self_), dim, AS_TENSOR(index), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_index_select_backward(int64_t grad, Iron_List_int64_t self_sizes, int64_t dim, int64_t index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_index_select_backward(AS_TENSOR(grad), self_sizes.items, self_sizes.count, dim, AS_TENSOR(index), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_indices(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_indices(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_indices_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_indices_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_indices_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_indices_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_infinitely_differentiable_gelu_backward(int64_t grad, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_infinitely_differentiable_gelu_backward(AS_TENSOR(grad), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_inner(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_inner(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_inner_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_inner_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_instance_norm(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool use_input_stats, double momentum, double eps, bool cudnn_enabled) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_instance_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), use_input_stats, momentum, eps, cudnn_enabled, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_int_repr(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_int_repr(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_int_repr_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_int_repr_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_inverse(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_inverse(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_inverse_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_inverse_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_coalesced(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_coalesced(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_complex(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_complex(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_conj(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_conj(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_contiguous_memory_format(int64_t self_, int64_t memory_format) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_contiguous_memory_format(AS_TENSOR(self_), (int32_t)memory_format, &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_distributed(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_distributed(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_floating_point(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_floating_point(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_inference(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_inference(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_leaf(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_leaf(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_neg(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_neg(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_nonzero(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_nonzero(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_pinned(int64_t self_, bool device_has, int64_t device_type, int64_t device_index) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_pinned(AS_TENSOR(self_), device_has, (int32_t)device_type, device_index, &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_same_size(int64_t self_, int64_t other) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_same_size(AS_TENSOR(self_), AS_TENSOR(other), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_set_to(int64_t self_, int64_t tensor) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_set_to(AS_TENSOR(self_), AS_TENSOR(tensor), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_signed(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_signed(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_is_vulkan_available(void) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_is_vulkan_available(&v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isclose(int64_t self_, int64_t other, double rtol, double atol, bool equal_nan) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isclose(AS_TENSOR(self_), AS_TENSOR(other), rtol, atol, equal_nan, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isfinite(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isfinite(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_scalar_tensor(int64_t element_kind, int64_t element_i, double element_f, int64_t test_elements, bool assume_unique, bool invert) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_scalar_tensor((int32_t)element_kind, element_i, element_f, AS_TENSOR(test_elements), assume_unique, invert, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_scalar_tensor_out(int64_t element_kind, int64_t element_i, double element_f, int64_t test_elements, bool assume_unique, bool invert, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_scalar_tensor_out((int32_t)element_kind, element_i, element_f, AS_TENSOR(test_elements), assume_unique, invert, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_tensor_scalar(int64_t elements, int64_t test_element_kind, int64_t test_element_i, double test_element_f, bool assume_unique, bool invert) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_tensor_scalar(AS_TENSOR(elements), (int32_t)test_element_kind, test_element_i, test_element_f, assume_unique, invert, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_tensor_scalar_out(int64_t elements, int64_t test_element_kind, int64_t test_element_i, double test_element_f, bool assume_unique, bool invert, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_tensor_scalar_out(AS_TENSOR(elements), (int32_t)test_element_kind, test_element_i, test_element_f, assume_unique, invert, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_tensor_tensor(int64_t elements, int64_t test_elements, bool assume_unique, bool invert) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_tensor_tensor(AS_TENSOR(elements), AS_TENSOR(test_elements), assume_unique, invert, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isin_tensor_tensor_out(int64_t elements, int64_t test_elements, bool assume_unique, bool invert, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isin_tensor_tensor_out(AS_TENSOR(elements), AS_TENSOR(test_elements), assume_unique, invert, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1785,6 +6194,48 @@ Iron_MlHandleResult Iron_mlnative_op_isnan_out(int64_t self_, int64_t out_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_isneginf(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isneginf(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isneginf_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isneginf_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isposinf(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isposinf(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isposinf_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isposinf_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_isreal(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_isreal(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_istft(int64_t self_, int64_t n_fft, bool hop_length_has, int64_t hop_length, bool win_length_has, int64_t win_length, int64_t window, bool center, bool normalized, bool onesided_has, bool onesided, bool length_has, int64_t length, bool return_complex) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_istft(AS_TENSOR(self_), n_fft, hop_length_has, hop_length, win_length_has, win_length, AS_TENSOR(window), center, normalized, onesided_has, onesided, length_has, length, return_complex, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlScalarResult Iron_mlnative_op_item(int64_t self_) {
     char *message = NULL;
     IronMlScalar v = {0, 0, 0.0};
@@ -1792,10 +6243,136 @@ Iron_MlScalarResult Iron_mlnative_op_item(int64_t self_) {
     return scalar_result(st, v, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window(int64_t window_length, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window(window_length, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window_beta(int64_t window_length, bool periodic, double beta, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window_beta(window_length, periodic, beta, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window_beta_out(int64_t window_length, bool periodic, double beta, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window_beta_out(window_length, periodic, beta, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window_out(int64_t window_length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window_out(window_length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window_periodic(int64_t window_length, bool periodic, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window_periodic(window_length, periodic, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kaiser_window_periodic_out(int64_t window_length, bool periodic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kaiser_window_periodic_out(window_length, periodic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kl_div(int64_t self_, int64_t target, int64_t reduction, bool log_target) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kl_div(AS_TENSOR(self_), AS_TENSOR(target), reduction, log_target, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kron(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kron(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_kron_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_kron_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_kthvalue(int64_t self_, int64_t k, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_kthvalue(AS_TENSOR(self_), k, dim, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_kthvalue_values(int64_t self_, int64_t k, int64_t dim, bool keepdim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_kthvalue_values(AS_TENSOR(self_), k, dim, keepdim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_l1_loss(int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_l1_loss(AS_TENSOR(self_), AS_TENSOR(target), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_layer_norm(int64_t input, Iron_List_int64_t normalized_shape, int64_t weight, int64_t bias, double eps, bool cudnn_enable) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_layer_norm(AS_TENSOR(input), normalized_shape.items, normalized_shape.count, AS_TENSOR(weight), AS_TENSOR(bias), eps, cudnn_enable, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lcm(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lcm(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lcm_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lcm_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lcm_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lcm_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ldexp_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ldexp_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ldexp_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ldexp_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ldexp_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ldexp_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1862,6 +6439,209 @@ Iron_MlHandleResult Iron_mlnative_op_leaky_relu_(int64_t self_, int64_t negative
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_leaky_relu_backward(int64_t grad_output, int64_t self_, int64_t negative_slope_kind, int64_t negative_slope_i, double negative_slope_f, bool self_is_result) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_leaky_relu_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)negative_slope_kind, negative_slope_i, negative_slope_f, self_is_result, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_leaky_relu_backward_grad_input(int64_t grad_output, int64_t self_, int64_t negative_slope_kind, int64_t negative_slope_i, double negative_slope_f, bool self_is_result, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_leaky_relu_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)negative_slope_kind, negative_slope_i, negative_slope_f, self_is_result, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_scalar(int64_t self_, int64_t end, int64_t weight_kind, int64_t weight_i, double weight_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_scalar(AS_TENSOR(self_), AS_TENSOR(end), (int32_t)weight_kind, weight_i, weight_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_scalar_out(int64_t self_, int64_t end, int64_t weight_kind, int64_t weight_i, double weight_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_scalar_out(AS_TENSOR(self_), AS_TENSOR(end), (int32_t)weight_kind, weight_i, weight_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_tensor(int64_t self_, int64_t end, int64_t weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_tensor(AS_TENSOR(self_), AS_TENSOR(end), AS_TENSOR(weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_tensor_out(int64_t self_, int64_t end, int64_t weight, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_tensor_out(AS_TENSOR(self_), AS_TENSOR(end), AS_TENSOR(weight), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_scalar_(int64_t self_, int64_t end, int64_t weight_kind, int64_t weight_i, double weight_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_scalar_(AS_TENSOR(self_), AS_TENSOR(end), (int32_t)weight_kind, weight_i, weight_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lerp_tensor_(int64_t self_, int64_t end, int64_t weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lerp_tensor_(AS_TENSOR(self_), AS_TENSOR(end), AS_TENSOR(weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_less_equal_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_less_equal_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lgamma(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lgamma(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lgamma_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lgamma_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lgamma_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lgamma_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lift(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lift(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lift_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lift_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lift_fresh(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lift_fresh(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lift_fresh_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lift_fresh_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lift_fresh_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lift_fresh_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg__powsum(int64_t self_, int64_t ord_kind, int64_t ord_i, double ord_f, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg__powsum(AS_TENSOR(self_), (int32_t)ord_kind, ord_i, ord_f, dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_linalg_cholesky(int64_t self_, bool upper) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1873,6 +6653,62 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_cholesky_out(int64_t self_, bool upp
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_linalg_cholesky_out(AS_TENSOR(self_), upper, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_cholesky_ex(int64_t self_, bool upper, bool check_errors) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_cholesky_ex(AS_TENSOR(self_), upper, check_errors, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_cholesky_ex_l(int64_t self_, bool upper, bool check_errors, int64_t L, int64_t info) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_cholesky_ex_l(AS_TENSOR(self_), upper, check_errors, AS_TENSOR(L), AS_TENSOR(info), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cond(int64_t self_, int64_t p_kind, int64_t p_i, double p_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cond(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cond_out(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cond_out(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cond_p_str(int64_t self_, Iron_String p) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cond_p_str(AS_TENSOR(self_), iron_string_data_p(&p), iron_string_len_p(&p), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cond_p_str_out(int64_t self_, Iron_String p, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cond_p_str_out(AS_TENSOR(self_), iron_string_data_p(&p), iron_string_len_p(&p), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cross(int64_t self_, int64_t other, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cross(AS_TENSOR(self_), AS_TENSOR(other), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_cross_out(int64_t self_, int64_t other, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_cross_out(AS_TENSOR(self_), AS_TENSOR(other), dim, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1890,6 +6726,27 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_det_out(int64_t A, int64_t out_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_linalg_diagonal(int64_t A, int64_t offset, int64_t dim1, int64_t dim2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_diagonal(AS_TENSOR(A), offset, dim1, dim2, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_eig(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_eig(AS_TENSOR(self_), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_eig_out(int64_t self_, int64_t eigenvalues, int64_t eigenvectors) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_eig_out(AS_TENSOR(self_), AS_TENSOR(eigenvalues), AS_TENSOR(eigenvectors), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_linalg_eigh(int64_t self_, Iron_String UPLO) {
     char *message = NULL;
     IronMlTensor *t[2] = {0};
@@ -1904,6 +6761,48 @@ Iron_MlHandlesResult Iron_mlnative_op_linalg_eigh_eigvals(int64_t self_, Iron_St
     return handles_result(st, t, 2, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_linalg_eigvals(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_eigvals(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_eigvals_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_eigvals_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_eigvalsh(int64_t self_, Iron_String UPLO) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_eigvalsh(AS_TENSOR(self_), iron_string_data_p(&UPLO), iron_string_len_p(&UPLO), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_eigvalsh_out(int64_t self_, Iron_String UPLO, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_eigvalsh_out(AS_TENSOR(self_), iron_string_data_p(&UPLO), iron_string_len_p(&UPLO), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_householder_product(int64_t input, int64_t tau) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_householder_product(AS_TENSOR(input), AS_TENSOR(tau), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_householder_product_out(int64_t input, int64_t tau, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_householder_product_out(AS_TENSOR(input), AS_TENSOR(tau), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_linalg_inv(int64_t A) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1915,6 +6814,160 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_inv_out(int64_t A, int64_t out_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_linalg_inv_out(AS_TENSOR(A), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_inv_ex(int64_t A, bool check_errors) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_inv_ex(AS_TENSOR(A), check_errors, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_inv_ex_inverse(int64_t A, bool check_errors, int64_t inverse, int64_t info) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_inv_ex_inverse(AS_TENSOR(A), check_errors, AS_TENSOR(inverse), AS_TENSOR(info), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_ldl_factor(int64_t self_, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_ldl_factor(AS_TENSOR(self_), hermitian, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_ldl_factor_out(int64_t self_, bool hermitian, int64_t LD, int64_t pivots) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_ldl_factor_out(AS_TENSOR(self_), hermitian, AS_TENSOR(LD), AS_TENSOR(pivots), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_ldl_factor_ex(int64_t self_, bool hermitian, bool check_errors) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_ldl_factor_ex(AS_TENSOR(self_), hermitian, check_errors, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_ldl_factor_ex_out(int64_t self_, bool hermitian, bool check_errors, int64_t LD, int64_t pivots, int64_t info) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_ldl_factor_ex_out(AS_TENSOR(self_), hermitian, check_errors, AS_TENSOR(LD), AS_TENSOR(pivots), AS_TENSOR(info), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_ldl_solve(int64_t LD, int64_t pivots, int64_t B, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_ldl_solve(AS_TENSOR(LD), AS_TENSOR(pivots), AS_TENSOR(B), hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_ldl_solve_out(int64_t LD, int64_t pivots, int64_t B, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_ldl_solve_out(AS_TENSOR(LD), AS_TENSOR(pivots), AS_TENSOR(B), hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lstsq(int64_t self_, int64_t b, bool rcond_has, double rcond, bool driver_has, Iron_String driver) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lstsq(AS_TENSOR(self_), AS_TENSOR(b), rcond_has, rcond, driver_has, iron_string_data_p(&driver), iron_string_len_p(&driver), t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lstsq_out(int64_t self_, int64_t b, bool rcond_has, double rcond, bool driver_has, Iron_String driver, int64_t solution, int64_t residuals, int64_t rank, int64_t singular_values) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lstsq_out(AS_TENSOR(self_), AS_TENSOR(b), rcond_has, rcond, driver_has, iron_string_data_p(&driver), iron_string_len_p(&driver), AS_TENSOR(solution), AS_TENSOR(residuals), AS_TENSOR(rank), AS_TENSOR(singular_values), t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu(int64_t A, bool pivot) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu(AS_TENSOR(A), pivot, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu_out(int64_t A, bool pivot, int64_t P, int64_t L, int64_t U) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu_out(AS_TENSOR(A), pivot, AS_TENSOR(P), AS_TENSOR(L), AS_TENSOR(U), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu_factor(int64_t A, bool pivot) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu_factor(AS_TENSOR(A), pivot, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu_factor_out(int64_t A, bool pivot, int64_t LU, int64_t pivots) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu_factor_out(AS_TENSOR(A), pivot, AS_TENSOR(LU), AS_TENSOR(pivots), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu_factor_ex(int64_t A, bool pivot, bool check_errors) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu_factor_ex(AS_TENSOR(A), pivot, check_errors, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_lu_factor_ex_out(int64_t A, bool pivot, bool check_errors, int64_t LU, int64_t pivots, int64_t info) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linalg_lu_factor_ex_out(AS_TENSOR(A), pivot, check_errors, AS_TENSOR(LU), AS_TENSOR(pivots), AS_TENSOR(info), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_lu_solve(int64_t LU, int64_t pivots, int64_t B, bool left, bool adjoint) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_lu_solve(AS_TENSOR(LU), AS_TENSOR(pivots), AS_TENSOR(B), left, adjoint, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_lu_solve_out(int64_t LU, int64_t pivots, int64_t B, bool left, bool adjoint, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_lu_solve_out(AS_TENSOR(LU), AS_TENSOR(pivots), AS_TENSOR(B), left, adjoint, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matmul(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matmul(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matmul_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matmul_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_exp(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_exp(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_exp_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_exp_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -1946,6 +6999,104 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_norm_str_ord_out(int64_t self
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_power(int64_t self_, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_power(AS_TENSOR(self_), n, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_power_out(int64_t self_, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_power_out(AS_TENSOR(self_), n, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank(int64_t self_, double tol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank(AS_TENSOR(self_), tol, hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_atol_rtol_float(int64_t self_, bool atol_has, double atol, bool rtol_has, double rtol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_atol_rtol_float(AS_TENSOR(self_), atol_has, atol, rtol_has, rtol, hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_atol_rtol_float_out(int64_t self_, bool atol_has, double atol, bool rtol_has, double rtol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_atol_rtol_float_out(AS_TENSOR(self_), atol_has, atol, rtol_has, rtol, hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_atol_rtol_tensor(int64_t input, int64_t atol, int64_t rtol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_atol_rtol_tensor(AS_TENSOR(input), AS_TENSOR(atol), AS_TENSOR(rtol), hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_atol_rtol_tensor_out(int64_t input, int64_t atol, int64_t rtol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_atol_rtol_tensor_out(AS_TENSOR(input), AS_TENSOR(atol), AS_TENSOR(rtol), hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_out(int64_t self_, double tol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_out(AS_TENSOR(self_), tol, hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_out_tol_tensor(int64_t input, int64_t tol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_out_tol_tensor(AS_TENSOR(input), AS_TENSOR(tol), hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_rank_tol_tensor(int64_t input, int64_t tol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_rank_tol_tensor(AS_TENSOR(input), AS_TENSOR(tol), hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_sqrth(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_sqrth(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_matrix_sqrth_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_matrix_sqrth_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_multi_dot(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_multi_dot((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_multi_dot_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_multi_dot_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_linalg_norm(int64_t self_, int64_t ord_kind, int64_t ord_i, double ord_f, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -1974,6 +7125,76 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_norm_out(int64_t self_, int64_t ord_
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv(int64_t self_, double rcond, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv(AS_TENSOR(self_), rcond, hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_atol_rtol_float(int64_t self_, bool atol_has, double atol, bool rtol_has, double rtol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_atol_rtol_float(AS_TENSOR(self_), atol_has, atol, rtol_has, rtol, hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_atol_rtol_float_out(int64_t self_, bool atol_has, double atol, bool rtol_has, double rtol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_atol_rtol_float_out(AS_TENSOR(self_), atol_has, atol, rtol_has, rtol, hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_atol_rtol_tensor(int64_t self_, int64_t atol, int64_t rtol, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_atol_rtol_tensor(AS_TENSOR(self_), AS_TENSOR(atol), AS_TENSOR(rtol), hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_atol_rtol_tensor_out(int64_t self_, int64_t atol, int64_t rtol, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_atol_rtol_tensor_out(AS_TENSOR(self_), AS_TENSOR(atol), AS_TENSOR(rtol), hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_out(int64_t self_, double rcond, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_out(AS_TENSOR(self_), rcond, hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_out_rcond_tensor(int64_t self_, int64_t rcond, bool hermitian, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_out_rcond_tensor(AS_TENSOR(self_), AS_TENSOR(rcond), hermitian, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_pinv_rcond_tensor(int64_t self_, int64_t rcond, bool hermitian) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_pinv_rcond_tensor(AS_TENSOR(self_), AS_TENSOR(rcond), hermitian, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_polar(int64_t A) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_polar(AS_TENSOR(A), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_polar_out(int64_t A, int64_t U, int64_t H) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_polar_out(AS_TENSOR(A), AS_TENSOR(U), AS_TENSOR(H), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_linalg_qr(int64_t A, Iron_String mode) {
     char *message = NULL;
     IronMlTensor *t[2] = {0};
@@ -1985,6 +7206,20 @@ Iron_MlHandlesResult Iron_mlnative_op_linalg_qr_out(int64_t A, Iron_String mode,
     char *message = NULL;
     IronMlTensor *t[2] = {0};
     IronMlStatus st = iron_ml_op_linalg_qr_out(AS_TENSOR(A), iron_string_data_p(&mode), iron_string_len_p(&mode), AS_TENSOR(Q), AS_TENSOR(R), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_slogdet(int64_t A) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_slogdet(AS_TENSOR(A), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_slogdet_out(int64_t A, int64_t sign, int64_t logabsdet) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_slogdet_out(AS_TENSOR(A), AS_TENSOR(sign), AS_TENSOR(logabsdet), t, &message);
     return handles_result(st, t, 2, message);
 }
 
@@ -2002,6 +7237,34 @@ Iron_MlHandleResult Iron_mlnative_op_linalg_solve_out(int64_t A, int64_t B, bool
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_linalg_solve_ex(int64_t A, int64_t B, bool left, bool check_errors) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_solve_ex(AS_TENSOR(A), AS_TENSOR(B), left, check_errors, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linalg_solve_ex_out(int64_t A, int64_t B, bool left, bool check_errors, int64_t result, int64_t info) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_linalg_solve_ex_out(AS_TENSOR(A), AS_TENSOR(B), left, check_errors, AS_TENSOR(result), AS_TENSOR(info), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_solve_triangular(int64_t self_, int64_t B, bool upper, bool left, bool unitriangular) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_solve_triangular(AS_TENSOR(self_), AS_TENSOR(B), upper, left, unitriangular, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_solve_triangular_out(int64_t self_, int64_t B, bool upper, bool left, bool unitriangular, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_solve_triangular_out(AS_TENSOR(self_), AS_TENSOR(B), upper, left, unitriangular, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_linalg_svd(int64_t A, bool full_matrices, bool driver_has, Iron_String driver) {
     char *message = NULL;
     IronMlTensor *t[3] = {0};
@@ -2014,6 +7277,69 @@ Iron_MlHandlesResult Iron_mlnative_op_linalg_svd_u(int64_t A, bool full_matrices
     IronMlTensor *t[3] = {0};
     IronMlStatus st = iron_ml_op_linalg_svd_u(AS_TENSOR(A), full_matrices, driver_has, iron_string_data_p(&driver), iron_string_len_p(&driver), AS_TENSOR(U), AS_TENSOR(S), AS_TENSOR(Vh), t, &message);
     return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_svdvals(int64_t A, bool driver_has, Iron_String driver) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_svdvals(AS_TENSOR(A), driver_has, iron_string_data_p(&driver), iron_string_len_p(&driver), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_svdvals_out(int64_t A, bool driver_has, Iron_String driver, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_svdvals_out(AS_TENSOR(A), driver_has, iron_string_data_p(&driver), iron_string_len_p(&driver), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_tensorinv(int64_t self_, int64_t ind) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_tensorinv(AS_TENSOR(self_), ind, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_tensorinv_out(int64_t self_, int64_t ind, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_tensorinv_out(AS_TENSOR(self_), ind, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_tensorsolve(int64_t self_, int64_t other, bool dims_has, Iron_List_int64_t dims) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_tensorsolve(AS_TENSOR(self_), AS_TENSOR(other), dims_has, dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_tensorsolve_out(int64_t self_, int64_t other, bool dims_has, Iron_List_int64_t dims, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_tensorsolve_out(AS_TENSOR(self_), AS_TENSOR(other), dims_has, dims.items, dims.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_vander(int64_t x, bool N_has, int64_t N) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_vander(AS_TENSOR(x), N_has, N, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_vecdot(int64_t x, int64_t y, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_vecdot(AS_TENSOR(x), AS_TENSOR(y), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_linalg_vecdot_out(int64_t x, int64_t y, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_linalg_vecdot_out(AS_TENSOR(x), AS_TENSOR(y), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_linalg_vector_norm(int64_t self_, int64_t ord_kind, int64_t ord_i, double ord_f, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
@@ -2042,6 +7368,20 @@ Iron_MlHandleResult Iron_mlnative_op_linear_out(int64_t input, int64_t weight, i
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_linear_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linear_backward(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linear_backward(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_linear_backward_out(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_linear_backward_out(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_linspace(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t steps, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
@@ -2184,6 +7524,69 @@ Iron_MlHandleResult Iron_mlnative_op_log_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_log_normal(int64_t self_, double mean, double std, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_normal(AS_TENSOR(self_), mean, std, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_normal_out(int64_t self_, double mean, double std, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_normal_out(AS_TENSOR(self_), mean, std, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_normal_(int64_t self_, double mean, double std, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_normal_(AS_TENSOR(self_), mean, std, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_sigmoid(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_sigmoid(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_sigmoid_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_sigmoid_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_sigmoid_backward(int64_t grad_output, int64_t self_, int64_t buffer) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_sigmoid_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(buffer), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_log_sigmoid_backward_grad_input(int64_t grad_output, int64_t self_, int64_t buffer, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_log_sigmoid_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(buffer), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_log_sigmoid_forward(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_log_sigmoid_forward(AS_TENSOR(self_), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_log_sigmoid_forward_output(int64_t self_, int64_t output, int64_t buffer) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_log_sigmoid_forward_output(AS_TENSOR(self_), AS_TENSOR(output), AS_TENSOR(buffer), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_log_softmax_int(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2195,6 +7598,55 @@ Iron_MlHandleResult Iron_mlnative_op_log_softmax_int_out(int64_t self_, int64_t 
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_log_softmax_int_out(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logaddexp(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logaddexp(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logaddexp_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logaddexp_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logaddexp2(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logaddexp2(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logaddexp2_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logaddexp2_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logcumsumexp(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logcumsumexp(AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logcumsumexp_out(int64_t self_, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logcumsumexp_out(AS_TENSOR(self_), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logdet(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logdet(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2282,6 +7734,138 @@ Iron_MlHandleResult Iron_mlnative_op_logical_xor_(int64_t self_, int64_t other) 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_logit(int64_t self_, bool eps_has, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logit(AS_TENSOR(self_), eps_has, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logit_out(int64_t self_, bool eps_has, double eps, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logit_out(AS_TENSOR(self_), eps_has, eps, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logit_(int64_t self_, bool eps_has, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logit_(AS_TENSOR(self_), eps_has, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logit_backward(int64_t grad_output, int64_t self_, bool eps_has, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logit_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), eps_has, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logit_backward_grad_input(int64_t grad_output, int64_t self_, bool eps_has, double eps, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logit_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), eps_has, eps, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t steps, double base, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, steps, base, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_scalar_tensor(int64_t start_kind, int64_t start_i, double start_f, int64_t end, int64_t steps, double base, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_scalar_tensor((int32_t)start_kind, start_i, start_f, AS_TENSOR(end), steps, base, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_scalar_tensor_out(int64_t start_kind, int64_t start_i, double start_f, int64_t end, int64_t steps, double base, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_scalar_tensor_out((int32_t)start_kind, start_i, start_f, AS_TENSOR(end), steps, base, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_tensor_scalar(int64_t start, int64_t end_kind, int64_t end_i, double end_f, int64_t steps, double base, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_tensor_scalar(AS_TENSOR(start), (int32_t)end_kind, end_i, end_f, steps, base, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_tensor_scalar_out(int64_t start, int64_t end_kind, int64_t end_i, double end_f, int64_t steps, double base, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_tensor_scalar_out(AS_TENSOR(start), (int32_t)end_kind, end_i, end_f, steps, base, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_tensor_tensor(int64_t start, int64_t end, int64_t steps, double base, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_tensor_tensor(AS_TENSOR(start), AS_TENSOR(end), steps, base, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_tensor_tensor_out(int64_t start, int64_t end, int64_t steps, double base, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_tensor_tensor_out(AS_TENSOR(start), AS_TENSOR(end), steps, base, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logspace_out(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t steps, double base, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logspace_out((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, steps, base, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logsumexp(int64_t self_, Iron_List_int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logsumexp(AS_TENSOR(self_), dim.items, dim.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_logsumexp_out(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_logsumexp_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_lstm_data(int64_t data, int64_t batch_sizes, Iron_List_int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_lstm_data(AS_TENSOR(data), AS_TENSOR(batch_sizes), (IronMlTensor *const *)hx.items, hx.count, (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_lstm_input(int64_t input, Iron_List_int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_lstm_input(AS_TENSOR(input), (IronMlTensor *const *)hx.items, hx.count, (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_lstm_cell(int64_t input, Iron_List_int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_lstm_cell(AS_TENSOR(input), (IronMlTensor *const *)hx.items, hx.count, AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_lstm_mps_backward_out(int64_t grad_y, int64_t grad_hy, int64_t grad_cy, int64_t z_state, int64_t cell_state_fwd, int64_t input, int64_t layersOutputs, Iron_List_int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first, int64_t out0, Iron_List_int64_t out1, Iron_List_int64_t out2) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_lstm_mps_backward_out(AS_TENSOR(grad_y), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), AS_TENSOR(z_state), AS_TENSOR(cell_state_fwd), AS_TENSOR(input), AS_TENSOR(layersOutputs), (IronMlTensor *const *)hx.items, hx.count, (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, AS_TENSOR(out0), (IronMlTensor *const *)out1.items, out1.count, (IronMlTensor *const *)out2.items, out2.count, &message);
+    return status_result(st, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_lt_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2321,6 +7905,55 @@ Iron_MlHandleResult Iron_mlnative_op_lt_tensor_(int64_t self_, int64_t other) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_lt_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lu_solve(int64_t self_, int64_t LU_data, int64_t LU_pivots) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lu_solve(AS_TENSOR(self_), AS_TENSOR(LU_data), AS_TENSOR(LU_pivots), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_lu_solve_out(int64_t self_, int64_t LU_data, int64_t LU_pivots, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_lu_solve_out(AS_TENSOR(self_), AS_TENSOR(LU_data), AS_TENSOR(LU_pivots), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_lu_unpack(int64_t LU_data, int64_t LU_pivots, bool unpack_data, bool unpack_pivots) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_lu_unpack(AS_TENSOR(LU_data), AS_TENSOR(LU_pivots), unpack_data, unpack_pivots, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_lu_unpack_out(int64_t LU_data, int64_t LU_pivots, bool unpack_data, bool unpack_pivots, int64_t P, int64_t L, int64_t U) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_lu_unpack_out(AS_TENSOR(LU_data), AS_TENSOR(LU_pivots), unpack_data, unpack_pivots, AS_TENSOR(P), AS_TENSOR(L), AS_TENSOR(U), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mH(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mH(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mT(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mT(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_margin_ranking_loss(int64_t input1, int64_t input2, int64_t target, double margin, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_margin_ranking_loss(AS_TENSOR(input1), AS_TENSOR(input2), AS_TENSOR(target), margin, reduction, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2387,6 +8020,34 @@ Iron_MlHandleResult Iron_mlnative_op_masked_scatter_(int64_t self_, int64_t mask
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_masked_scatter_backward(int64_t grad_output, int64_t mask, Iron_List_int64_t sizes) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_masked_scatter_backward(AS_TENSOR(grad_output), AS_TENSOR(mask), sizes.items, sizes.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_masked_select(int64_t self_, int64_t mask) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_masked_select(AS_TENSOR(self_), AS_TENSOR(mask), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_masked_select_out(int64_t self_, int64_t mask, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_masked_select_out(AS_TENSOR(self_), AS_TENSOR(mask), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_masked_select_backward(int64_t grad, int64_t input, int64_t mask) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_masked_select_backward(AS_TENSOR(grad), AS_TENSOR(input), AS_TENSOR(mask), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_matmul(int64_t self_, int64_t other) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2398,6 +8059,55 @@ Iron_MlHandleResult Iron_mlnative_op_matmul_out(int64_t self_, int64_t other, in
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_matmul_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_matmul_backward(int64_t grad, int64_t self_, int64_t other, Iron_List_bool mask) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_matmul_backward(AS_TENSOR(grad), AS_TENSOR(self_), AS_TENSOR(other), mask.items, mask.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_matmul_backward_out(int64_t grad, int64_t self_, int64_t other, Iron_List_bool mask, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_matmul_backward_out(AS_TENSOR(grad), AS_TENSOR(self_), AS_TENSOR(other), mask.items, mask.count, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_matrix_H(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_matrix_H(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_matrix_exp(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_matrix_exp(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_matrix_exp_backward(int64_t self_, int64_t grad) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_matrix_exp_backward(AS_TENSOR(self_), AS_TENSOR(grad), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_matrix_power(int64_t self_, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_matrix_power(AS_TENSOR(self_), n, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_matrix_power_out(int64_t self_, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_matrix_power_out(AS_TENSOR(self_), n, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2443,10 +8153,38 @@ Iron_MlHandleResult Iron_mlnative_op_max_unary_out(int64_t self_, int64_t out_) 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_max_pool1d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool1d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_max_pool1d_with_indices(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_max_pool1d_with_indices(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_max_pool2d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_max_pool2d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool2d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool2d_backward_out(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool2d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2464,6 +8202,27 @@ Iron_MlHandlesResult Iron_mlnative_op_max_pool2d_with_indices_out(int64_t self_,
     return handles_result(st, t, 2, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_max_pool2d_with_indices_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool2d_with_indices_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool2d_with_indices_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool2d_with_indices_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool3d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool3d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_max_pool3d_with_indices(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
     char *message = NULL;
     IronMlTensor *t[2] = {0};
@@ -2476,6 +8235,48 @@ Iron_MlHandlesResult Iron_mlnative_op_max_pool3d_with_indices_out(int64_t self_,
     IronMlTensor *t[2] = {0};
     IronMlStatus st = iron_ml_op_max_pool3d_with_indices_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), AS_TENSOR(indices), t, &message);
     return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool3d_with_indices_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool3d_with_indices_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(indices), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_pool3d_with_indices_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t indices, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_pool3d_with_indices_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(indices), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_unpool2d(int64_t self_, int64_t indices, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_unpool2d(AS_TENSOR(self_), AS_TENSOR(indices), output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_unpool2d_out(int64_t self_, int64_t indices, Iron_List_int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_unpool2d_out(AS_TENSOR(self_), AS_TENSOR(indices), output_size.items, output_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_unpool3d(int64_t self_, int64_t indices, Iron_List_int64_t output_size, Iron_List_int64_t stride, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_unpool3d(AS_TENSOR(self_), AS_TENSOR(indices), output_size.items, output_size.count, stride.items, stride.count, padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_max_unpool3d_out(int64_t self_, int64_t indices, Iron_List_int64_t output_size, Iron_List_int64_t stride, Iron_List_int64_t padding, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_max_unpool3d_out(AS_TENSOR(self_), AS_TENSOR(indices), output_size.items, output_size.count, stride.items, stride.count, padding.items, padding.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_maximum(int64_t self_, int64_t other) {
@@ -2518,6 +8319,54 @@ Iron_MlHandleResult Iron_mlnative_op_mean_out(int64_t self_, bool dim_has, Iron_
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_mean_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_median(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_median(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_median_dim(int64_t self_, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_median_dim(AS_TENSOR(self_), dim, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_median_dim_values(int64_t self_, int64_t dim, bool keepdim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_median_dim_values(AS_TENSOR(self_), dim, keepdim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_median_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_median_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_meshgrid(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_meshgrid((IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_meshgrid_indexing(Iron_List_int64_t tensors, Iron_String indexing) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_meshgrid_indexing((IronMlTensor *const *)tensors.items, tensors.count, iron_string_data_p(&indexing), iron_string_len_p(&indexing), &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
 }
 
 Iron_MlHandleResult Iron_mlnative_op_min(int64_t self_) {
@@ -2576,6 +8425,369 @@ Iron_MlHandleResult Iron_mlnative_op_minimum_out(int64_t self_, int64_t other, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_miopen_batch_norm(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double exponential_average_factor, double epsilon) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_miopen_batch_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, exponential_average_factor, epsilon, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_batch_norm_out(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double exponential_average_factor, double epsilon, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_miopen_batch_norm_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, exponential_average_factor, epsilon, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_batch_norm_backward(int64_t input, int64_t grad_output, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_var, double epsilon) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_miopen_batch_norm_backward(AS_TENSOR(input), AS_TENSOR(grad_output), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_var), epsilon, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_batch_norm_backward_out(int64_t input, int64_t grad_output, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_var, double epsilon, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_miopen_batch_norm_backward_out(AS_TENSOR(input), AS_TENSOR(grad_output), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_var), epsilon, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution_out(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution_add_relu(int64_t self_, int64_t weight, int64_t z, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution_add_relu(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(z), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution_relu(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution_relu(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution_transpose(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution_transpose(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_convolution_transpose_out(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_convolution_transpose_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_ctc_loss(int64_t log_probs, int64_t targets, Iron_List_int64_t input_lengths, Iron_List_int64_t target_lengths, int64_t blank, bool deterministic, bool zero_infinity) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_miopen_ctc_loss(AS_TENSOR(log_probs), AS_TENSOR(targets), input_lengths.items, input_lengths.count, target_lengths.items, target_lengths.count, blank, deterministic, zero_infinity, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_ctc_loss_tensor(int64_t log_probs, int64_t targets, int64_t input_lengths, int64_t target_lengths, int64_t blank, bool deterministic, bool zero_infinity) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_miopen_ctc_loss_tensor(AS_TENSOR(log_probs), AS_TENSOR(targets), AS_TENSOR(input_lengths), AS_TENSOR(target_lengths), blank, deterministic, zero_infinity, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_ctc_loss_out(int64_t log_probs, int64_t targets, Iron_List_int64_t input_lengths, Iron_List_int64_t target_lengths, int64_t blank, bool deterministic, bool zero_infinity, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_miopen_ctc_loss_out(AS_TENSOR(log_probs), AS_TENSOR(targets), input_lengths.items, input_lengths.count, target_lengths.items, target_lengths.count, blank, deterministic, zero_infinity, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_depthwise_convolution(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_depthwise_convolution(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_miopen_depthwise_convolution_out(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool benchmark, bool deterministic, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_miopen_depthwise_convolution_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, benchmark, deterministic, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_rnn(int64_t input, Iron_List_int64_t weight, int64_t weight_stride0, int64_t hx, int64_t cx, int64_t mode, int64_t hidden_size, int64_t num_layers, bool batch_first, double dropout, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, int64_t dropout_state) {
+    char *message = NULL;
+    IronMlTensor *t[5] = {0};
+    IronMlStatus st = iron_ml_op_miopen_rnn(AS_TENSOR(input), (IronMlTensor *const *)weight.items, weight.count, weight_stride0, AS_TENSOR(hx), AS_TENSOR(cx), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes.items, batch_sizes.count, AS_TENSOR(dropout_state), t, &message);
+    return handles_result(st, t, 5, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_miopen_rnn_out(int64_t input, Iron_List_int64_t weight, int64_t weight_stride0, int64_t hx, int64_t cx, int64_t mode, int64_t hidden_size, int64_t num_layers, bool batch_first, double dropout, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, int64_t dropout_state, int64_t out0, int64_t out1, int64_t out2, int64_t out3, int64_t out4) {
+    char *message = NULL;
+    IronMlTensor *t[5] = {0};
+    IronMlStatus st = iron_ml_op_miopen_rnn_out(AS_TENSOR(input), (IronMlTensor *const *)weight.items, weight.count, weight_stride0, AS_TENSOR(hx), AS_TENSOR(cx), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes.items, batch_sizes.count, AS_TENSOR(dropout_state), AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), AS_TENSOR(out4), t, &message);
+    return handles_result(st, t, 5, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_miopen_rnn_backward_out(int64_t input, Iron_List_int64_t weight, int64_t weight_stride0, int64_t weight_buf, int64_t hx, int64_t cx, int64_t output, int64_t grad_output, int64_t grad_hy, int64_t grad_cy, int64_t mode, int64_t hidden_size, int64_t num_layers, bool batch_first, double dropout, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, int64_t dropout_state, int64_t reserve, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2, Iron_List_int64_t out3) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_miopen_rnn_backward_out(AS_TENSOR(input), (IronMlTensor *const *)weight.items, weight.count, weight_stride0, AS_TENSOR(weight_buf), AS_TENSOR(hx), AS_TENSOR(cx), AS_TENSOR(output), AS_TENSOR(grad_output), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes.items, batch_sizes.count, AS_TENSOR(dropout_state), AS_TENSOR(reserve), output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), (IronMlTensor *const *)out3.items, out3.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mish(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mish(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mish_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mish_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mish_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mish_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mish_backward(int64_t grad_output, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mish_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_adaptive_avg_pool2d(int64_t self_, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_adaptive_avg_pool2d(AS_TENSOR(self_), output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_adaptive_avg_pool2d_out(int64_t self_, Iron_List_int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_adaptive_avg_pool2d_out(AS_TENSOR(self_), output_size.items, output_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_adaptive_avg_pool2d_backward(int64_t grad_output, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_adaptive_avg_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_adaptive_avg_pool2d_backward_out(int64_t grad_output, int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_adaptive_avg_pool2d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_convolution(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_convolution(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_convolution_out(int64_t self_, int64_t weight, int64_t bias, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_convolution_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_linear(int64_t self_, int64_t weight, int64_t bias) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_linear(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_linear_out(int64_t self_, int64_t weight, int64_t bias, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_linear_out(AS_TENSOR(self_), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_linear_backward(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_linear_backward_out(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward_out(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_linear_backward_input(Iron_List_int64_t input_size, int64_t grad_output, int64_t weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward_input(input_size.items, input_size.count, AS_TENSOR(grad_output), AS_TENSOR(weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_linear_backward_input_out(Iron_List_int64_t input_size, int64_t grad_output, int64_t weight, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward_input_out(input_size.items, input_size.count, AS_TENSOR(grad_output), AS_TENSOR(weight), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_linear_backward_weights(int64_t grad_output, int64_t input, int64_t weight, bool bias_defined) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward_weights(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), bias_defined, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_linear_backward_weights_out(int64_t grad_output, int64_t input, int64_t weight, bool bias_defined, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_linear_backward_weights_out(AS_TENSOR(grad_output), AS_TENSOR(input), AS_TENSOR(weight), bias_defined, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool2d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool2d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool2d_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool2d_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool2d_backward(int64_t grad_output, int64_t output, int64_t input, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool2d_backward(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(input), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool2d_backward_out(int64_t grad_output, int64_t output, int64_t input, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool2d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(input), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool3d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool3d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool3d_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool3d_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool3d_backward(int64_t grad_output, int64_t output, int64_t input, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool3d_backward(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(input), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_max_pool3d_backward_out(int64_t grad_output, int64_t output, int64_t input, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_max_pool3d_backward_out(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(input), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_reorder_conv2d_weight(int64_t self_, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool input_size_has, Iron_List_int64_t input_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_reorder_conv2d_weight(AS_TENSOR(self_), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, input_size_has, input_size.items, input_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_reorder_conv2d_weight_out(int64_t self_, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool input_size_has, Iron_List_int64_t input_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_reorder_conv2d_weight_out(AS_TENSOR(self_), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, input_size_has, input_size.items, input_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_reorder_conv3d_weight(int64_t self_, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool input_size_has, Iron_List_int64_t input_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_reorder_conv3d_weight(AS_TENSOR(self_), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, input_size_has, input_size.items, input_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mkldnn_reorder_conv3d_weight_out(int64_t self_, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, bool input_size_has, Iron_List_int64_t input_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mkldnn_reorder_conv3d_weight_out(AS_TENSOR(self_), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, input_size_has, input_size.items, input_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_rnn_layer(int64_t input, int64_t weight0, int64_t weight1, int64_t weight2, int64_t weight3, int64_t hx_, int64_t cx_, bool reverse, Iron_List_int64_t batch_sizes, int64_t mode, int64_t hidden_size, int64_t num_layers, bool has_biases, bool bidirectional, bool batch_first, bool train) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_rnn_layer(AS_TENSOR(input), AS_TENSOR(weight0), AS_TENSOR(weight1), AS_TENSOR(weight2), AS_TENSOR(weight3), AS_TENSOR(hx_), AS_TENSOR(cx_), reverse, batch_sizes.items, batch_sizes.count, mode, hidden_size, num_layers, has_biases, bidirectional, batch_first, train, t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_rnn_layer_out(int64_t input, int64_t weight0, int64_t weight1, int64_t weight2, int64_t weight3, int64_t hx_, int64_t cx_, bool reverse, Iron_List_int64_t batch_sizes, int64_t mode, int64_t hidden_size, int64_t num_layers, bool has_biases, bool bidirectional, bool batch_first, bool train, int64_t out0, int64_t out1, int64_t out2, int64_t out3) {
+    char *message = NULL;
+    IronMlTensor *t[4] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_rnn_layer_out(AS_TENSOR(input), AS_TENSOR(weight0), AS_TENSOR(weight1), AS_TENSOR(weight2), AS_TENSOR(weight3), AS_TENSOR(hx_), AS_TENSOR(cx_), reverse, batch_sizes.items, batch_sizes.count, mode, hidden_size, num_layers, has_biases, bidirectional, batch_first, train, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), t, &message);
+    return handles_result(st, t, 4, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_rnn_layer_backward(int64_t input, int64_t weight1, int64_t weight2, int64_t weight3, int64_t weight4, int64_t hx_, int64_t cx_tmp, int64_t output, int64_t hy_, int64_t cy_, int64_t grad_output, int64_t grad_hy, int64_t grad_cy, bool reverse, int64_t mode, int64_t hidden_size, int64_t num_layers, bool has_biases, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, bool batch_first, int64_t workspace) {
+    char *message = NULL;
+    IronMlTensor *t[7] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_rnn_layer_backward(AS_TENSOR(input), AS_TENSOR(weight1), AS_TENSOR(weight2), AS_TENSOR(weight3), AS_TENSOR(weight4), AS_TENSOR(hx_), AS_TENSOR(cx_tmp), AS_TENSOR(output), AS_TENSOR(hy_), AS_TENSOR(cy_), AS_TENSOR(grad_output), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), reverse, mode, hidden_size, num_layers, has_biases, train, bidirectional, batch_sizes.items, batch_sizes.count, batch_first, AS_TENSOR(workspace), t, &message);
+    return handles_result(st, t, 7, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mkldnn_rnn_layer_backward_out(int64_t input, int64_t weight1, int64_t weight2, int64_t weight3, int64_t weight4, int64_t hx_, int64_t cx_tmp, int64_t output, int64_t hy_, int64_t cy_, int64_t grad_output, int64_t grad_hy, int64_t grad_cy, bool reverse, int64_t mode, int64_t hidden_size, int64_t num_layers, bool has_biases, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, bool batch_first, int64_t workspace, int64_t out0, int64_t out1, int64_t out2, int64_t out3, int64_t out4, int64_t out5, int64_t out6) {
+    char *message = NULL;
+    IronMlTensor *t[7] = {0};
+    IronMlStatus st = iron_ml_op_mkldnn_rnn_layer_backward_out(AS_TENSOR(input), AS_TENSOR(weight1), AS_TENSOR(weight2), AS_TENSOR(weight3), AS_TENSOR(weight4), AS_TENSOR(hx_), AS_TENSOR(cx_tmp), AS_TENSOR(output), AS_TENSOR(hy_), AS_TENSOR(cy_), AS_TENSOR(grad_output), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), reverse, mode, hidden_size, num_layers, has_biases, train, bidirectional, batch_sizes.items, batch_sizes.count, batch_first, AS_TENSOR(workspace), AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), AS_TENSOR(out4), AS_TENSOR(out5), AS_TENSOR(out6), t, &message);
+    return handles_result(st, t, 7, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_mm(int64_t self_, int64_t mat2) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2604,6 +8816,76 @@ Iron_MlHandleResult Iron_mlnative_op_mm_out(int64_t self_, int64_t mat2, int64_t
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_mode(int64_t self_, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mode(AS_TENSOR(self_), dim, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mode_values(int64_t self_, int64_t dim, bool keepdim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mode_values(AS_TENSOR(self_), dim, keepdim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_moveaxis_int(int64_t self_, int64_t source, int64_t destination) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_moveaxis_int(AS_TENSOR(self_), source, destination, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_moveaxis_intlist(int64_t self_, Iron_List_int64_t source, Iron_List_int64_t destination) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_moveaxis_intlist(AS_TENSOR(self_), source.items, source.count, destination.items, destination.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_movedim_int(int64_t self_, int64_t source, int64_t destination) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_movedim_int(AS_TENSOR(self_), source, destination, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_movedim_intlist(int64_t self_, Iron_List_int64_t source, Iron_List_int64_t destination) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_movedim_intlist(AS_TENSOR(self_), source.items, source.count, destination.items, destination.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mps_convolution_backward(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_mps_convolution_backward(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mps_convolution_backward_out(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_mps_convolution_backward_out(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), padding.items, padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mps_convolution_transpose_backward(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mps_convolution_transpose_backward(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_mps_convolution_transpose_backward_out(int64_t self_, int64_t grad_output, int64_t weight, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t stride, Iron_List_int64_t dilation, int64_t groups, Iron_List_bool output_mask, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_mps_convolution_transpose_backward_out(AS_TENSOR(self_), AS_TENSOR(grad_output), AS_TENSOR(weight), padding.items, padding.count, output_padding.items, output_padding.count, stride.items, stride.count, dilation.items, dilation.count, groups, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_mse_loss(int64_t self_, int64_t target, int64_t reduction) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2615,6 +8897,34 @@ Iron_MlHandleResult Iron_mlnative_op_mse_loss_out(int64_t self_, int64_t target,
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_mse_loss_out(AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mse_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mse_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mse_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mse_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_msort(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_msort(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_msort_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_msort_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2660,6 +8970,76 @@ Iron_MlHandleResult Iron_mlnative_op_mul_tensor_(int64_t self_, int64_t other) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_multi_margin_loss(int64_t self_, int64_t target, int64_t p_kind, int64_t p_i, double p_f, int64_t margin_kind, int64_t margin_i, double margin_f, int64_t weight, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multi_margin_loss(AS_TENSOR(self_), AS_TENSOR(target), (int32_t)p_kind, p_i, p_f, (int32_t)margin_kind, margin_i, margin_f, AS_TENSOR(weight), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multi_margin_loss_out(int64_t self_, int64_t target, int64_t p_kind, int64_t p_i, double p_f, int64_t margin_kind, int64_t margin_i, double margin_f, int64_t weight, int64_t reduction, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multi_margin_loss_out(AS_TENSOR(self_), AS_TENSOR(target), (int32_t)p_kind, p_i, p_f, (int32_t)margin_kind, margin_i, margin_f, AS_TENSOR(weight), reduction, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multi_margin_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t p_kind, int64_t p_i, double p_f, int64_t margin_kind, int64_t margin_i, double margin_f, int64_t weight, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multi_margin_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), (int32_t)p_kind, p_i, p_f, (int32_t)margin_kind, margin_i, margin_f, AS_TENSOR(weight), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multi_margin_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t p_kind, int64_t p_i, double p_f, int64_t margin_kind, int64_t margin_i, double margin_f, int64_t weight, int64_t reduction, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multi_margin_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), (int32_t)p_kind, p_i, p_f, (int32_t)margin_kind, margin_i, margin_f, AS_TENSOR(weight), reduction, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multilabel_margin_loss(int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss(AS_TENSOR(self_), AS_TENSOR(target), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multilabel_margin_loss_out(int64_t self_, int64_t target, int64_t reduction, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss_out(AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multilabel_margin_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, int64_t is_target) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(is_target), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multilabel_margin_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, int64_t is_target, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(is_target), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_multilabel_margin_loss_forward(int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss_forward(AS_TENSOR(self_), AS_TENSOR(target), reduction, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_multilabel_margin_loss_forward_output(int64_t self_, int64_t target, int64_t reduction, int64_t output, int64_t is_target) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_multilabel_margin_loss_forward_output(AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(output), AS_TENSOR(is_target), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_multinomial(int64_t self_, int64_t num_samples, bool replacement, int64_t generator) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2671,6 +9051,181 @@ Iron_MlHandleResult Iron_mlnative_op_multinomial_out(int64_t self_, int64_t num_
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_multinomial_out(AS_TENSOR(self_), num_samples, replacement, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multiply_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multiply_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multiply_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multiply_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multiply_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multiply_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multiply_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multiply_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_multiply_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_multiply_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mv(int64_t self_, int64_t vec) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mv(AS_TENSOR(self_), AS_TENSOR(vec), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mv_out(int64_t self_, int64_t vec, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mv_out(AS_TENSOR(self_), AS_TENSOR(vec), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mvlgamma(int64_t self_, int64_t p) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mvlgamma(AS_TENSOR(self_), p, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mvlgamma_out(int64_t self_, int64_t p, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mvlgamma_out(AS_TENSOR(self_), p, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_mvlgamma_(int64_t self_, int64_t p) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_mvlgamma_(AS_TENSOR(self_), p, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nan_to_num(int64_t self_, bool nan_has, double nan, bool posinf_has, double posinf, bool neginf_has, double neginf) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nan_to_num(AS_TENSOR(self_), nan_has, nan, posinf_has, posinf, neginf_has, neginf, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nan_to_num_out(int64_t self_, bool nan_has, double nan, bool posinf_has, double posinf, bool neginf_has, double neginf, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nan_to_num_out(AS_TENSOR(self_), nan_has, nan, posinf_has, posinf, neginf_has, neginf, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nan_to_num_(int64_t self_, bool nan_has, double nan, bool posinf_has, double posinf, bool neginf_has, double neginf) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nan_to_num_(AS_TENSOR(self_), nan_has, nan, posinf_has, posinf, neginf_has, neginf, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanmean(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanmean(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanmean_out(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanmean_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanmedian(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanmedian(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nanmedian_dim(int64_t self_, int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nanmedian_dim(AS_TENSOR(self_), dim, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nanmedian_dim_values(int64_t self_, int64_t dim, bool keepdim, int64_t values, int64_t indices) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nanmedian_dim_values(AS_TENSOR(self_), dim, keepdim, AS_TENSOR(values), AS_TENSOR(indices), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanmedian_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanmedian_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanquantile(int64_t self_, int64_t q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanquantile(AS_TENSOR(self_), AS_TENSOR(q), dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanquantile_out(int64_t self_, int64_t q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanquantile_out(AS_TENSOR(self_), AS_TENSOR(q), dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanquantile_scalar(int64_t self_, double q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanquantile_scalar(AS_TENSOR(self_), q, dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nanquantile_scalar_out(int64_t self_, double q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nanquantile_scalar_out(AS_TENSOR(self_), q, dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nansum(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nansum(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nansum_out(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nansum_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2688,6 +9243,55 @@ Iron_MlHandleResult Iron_mlnative_op_narrow_tensor(int64_t self_, int64_t dim, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_narrow_copy(int64_t self_, int64_t dim, int64_t start, int64_t length) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_narrow_copy(AS_TENSOR(self_), dim, start, length, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_narrow_copy_out(int64_t self_, int64_t dim, int64_t start, int64_t length, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_narrow_copy_out(AS_TENSOR(self_), dim, start, length, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_batch_norm(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double momentum, double eps) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_batch_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, momentum, eps, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_batch_norm_out(int64_t input, int64_t weight, int64_t bias, int64_t running_mean, int64_t running_var, bool training, double momentum, double eps, int64_t out_, int64_t save_mean, int64_t save_invstd) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_batch_norm_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(running_mean), AS_TENSOR(running_var), training, momentum, eps, AS_TENSOR(out_), AS_TENSOR(save_mean), AS_TENSOR(save_invstd), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_batch_norm_backward(int64_t grad_out, int64_t input, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_invstd, bool train, double eps, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_batch_norm_backward(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_invstd), train, eps, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_batch_norm_backward_out(int64_t grad_out, int64_t input, int64_t weight, int64_t running_mean, int64_t running_var, int64_t save_mean, int64_t save_invstd, bool train, double eps, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_batch_norm_backward_out(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(running_mean), AS_TENSOR(running_var), AS_TENSOR(save_mean), AS_TENSOR(save_invstd), train, eps, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_channel_shuffle(int64_t self_, int64_t groups) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_channel_shuffle(AS_TENSOR(self_), groups, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_native_dropout(int64_t input, double p, bool train_has, bool train) {
     char *message = NULL;
     IronMlTensor *t[2] = {0};
@@ -2700,6 +9304,20 @@ Iron_MlHandlesResult Iron_mlnative_op_native_dropout_out(int64_t input, double p
     IronMlTensor *t[2] = {0};
     IronMlStatus st = iron_ml_op_native_dropout_out(AS_TENSOR(input), p, train_has, train, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
     return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_dropout_backward(int64_t grad_output, int64_t mask, double scale) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_dropout_backward(AS_TENSOR(grad_output), AS_TENSOR(mask), scale, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_dropout_backward_out(int64_t grad_output, int64_t mask, double scale, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_dropout_backward_out(AS_TENSOR(grad_output), AS_TENSOR(mask), scale, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandlesResult Iron_mlnative_op_native_group_norm(int64_t input, int64_t weight, int64_t bias, int64_t N, int64_t C, int64_t HxW, int64_t group, double eps) {
@@ -2716,6 +9334,20 @@ Iron_MlHandlesResult Iron_mlnative_op_native_group_norm_out(int64_t input, int64
     return handles_result(st, t, 3, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_native_group_norm_backward(int64_t grad_out, int64_t input, int64_t mean, int64_t rstd, int64_t weight, int64_t N, int64_t C, int64_t HxW, int64_t group, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_group_norm_backward(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(rstd), AS_TENSOR(weight), N, C, HxW, group, output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_group_norm_backward_out(int64_t grad_out, int64_t input, int64_t mean, int64_t rstd, int64_t weight, int64_t N, int64_t C, int64_t HxW, int64_t group, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_group_norm_backward_out(AS_TENSOR(grad_out), AS_TENSOR(input), AS_TENSOR(mean), AS_TENSOR(rstd), AS_TENSOR(weight), N, C, HxW, group, output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_native_layer_norm(int64_t input, Iron_List_int64_t normalized_shape, int64_t weight, int64_t bias, double eps) {
     char *message = NULL;
     IronMlTensor *t[3] = {0};
@@ -2728,6 +9360,48 @@ Iron_MlHandlesResult Iron_mlnative_op_native_layer_norm_out(int64_t input, Iron_
     IronMlTensor *t[3] = {0};
     IronMlStatus st = iron_ml_op_native_layer_norm_out(AS_TENSOR(input), normalized_shape.items, normalized_shape.count, AS_TENSOR(weight), AS_TENSOR(bias), eps, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
     return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_layer_norm_backward(int64_t grad_out, int64_t input, Iron_List_int64_t normalized_shape, int64_t mean, int64_t rstd, int64_t weight, int64_t bias, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_layer_norm_backward(AS_TENSOR(grad_out), AS_TENSOR(input), normalized_shape.items, normalized_shape.count, AS_TENSOR(mean), AS_TENSOR(rstd), AS_TENSOR(weight), AS_TENSOR(bias), output_mask.items, output_mask.count, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_native_layer_norm_backward_out(int64_t grad_out, int64_t input, Iron_List_int64_t normalized_shape, int64_t mean, int64_t rstd, int64_t weight, int64_t bias, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_native_layer_norm_backward_out(AS_TENSOR(grad_out), AS_TENSOR(input), normalized_shape.items, normalized_shape.count, AS_TENSOR(mean), AS_TENSOR(rstd), AS_TENSOR(weight), AS_TENSOR(bias), output_mask.items, output_mask.count, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_norm(int64_t self_, int64_t p_kind, int64_t p_i, double p_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_norm(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_norm_scalaropt_dim_dtype(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_norm_scalaropt_dim_dtype(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_norm_scalaropt_dim_dtype_out(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, Iron_List_int64_t dim, bool keepdim, bool dtype_has, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_norm_scalaropt_dim_dtype_out(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim.items, dim.count, keepdim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_native_norm_out(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_native_norm_out(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_ne_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
@@ -2793,6 +9467,125 @@ Iron_MlHandleResult Iron_mlnative_op_neg_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_negative(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_negative(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_negative_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_negative_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_negative_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_negative_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nested_to_padded_tensor(int64_t self_, double padding, bool output_size_has, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nested_to_padded_tensor(AS_TENSOR(self_), padding, output_size_has, output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_empty(int64_t self_, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_empty(AS_TENSOR(self_), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_empty_out(int64_t self_, Iron_List_int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_empty_out(AS_TENSOR(self_), size.items, size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_empty_strided(int64_t self_, Iron_List_int64_t size, Iron_List_int64_t stride, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_empty_strided(AS_TENSOR(self_), size.items, size.count, stride.items, stride.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_empty_strided_out(int64_t self_, Iron_List_int64_t size, Iron_List_int64_t stride, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_empty_strided_out(AS_TENSOR(self_), size.items, size.count, stride.items, stride.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_full(int64_t self_, Iron_List_int64_t size, int64_t fill_value_kind, int64_t fill_value_i, double fill_value_f, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_full(AS_TENSOR(self_), size.items, size.count, (int32_t)fill_value_kind, fill_value_i, fill_value_f, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_full_out(int64_t self_, Iron_List_int64_t size, int64_t fill_value_kind, int64_t fill_value_i, double fill_value_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_full_out(AS_TENSOR(self_), size.items, size.count, (int32_t)fill_value_kind, fill_value_i, fill_value_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_ones(int64_t self_, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_ones(AS_TENSOR(self_), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_ones_out(int64_t self_, Iron_List_int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_ones_out(AS_TENSOR(self_), size.items, size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_zeros(int64_t self_, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_zeros(AS_TENSOR(self_), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_new_zeros_out(int64_t self_, Iron_List_int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_new_zeros_out(AS_TENSOR(self_), size.items, size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nextafter(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nextafter(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nextafter_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nextafter_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nextafter_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nextafter_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_nll_loss(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2807,6 +9600,83 @@ Iron_MlHandleResult Iron_mlnative_op_nll_loss_out(int64_t self_, int64_t target,
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_nll_loss2d(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss2d(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss2d_out(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss2d_out(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss2d_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t total_weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(total_weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss2d_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t total_weight, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(total_weight), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nll_loss2d_forward(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nll_loss2d_forward(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nll_loss2d_forward_output(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t output, int64_t total_weight) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nll_loss2d_forward_output(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(output), AS_TENSOR(total_weight), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t total_weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(total_weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t total_weight, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(total_weight), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nll_loss_forward(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nll_loss_forward(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nll_loss_forward_output(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index, int64_t output, int64_t total_weight) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_nll_loss_forward_output(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, AS_TENSOR(output), AS_TENSOR(total_weight), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nll_loss_nd(int64_t self_, int64_t target, int64_t weight, int64_t reduction, int64_t ignore_index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nll_loss_nd(AS_TENSOR(self_), AS_TENSOR(target), AS_TENSOR(weight), reduction, ignore_index, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_nonzero(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2818,6 +9688,30 @@ Iron_MlHandleResult Iron_mlnative_op_nonzero_out(int64_t self_, int64_t out_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_nonzero_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_nonzero_numpy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_nonzero_numpy(AS_TENSOR(self_), &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nonzero_static(int64_t self_, int64_t size, int64_t fill_value) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nonzero_static(AS_TENSOR(self_), size, fill_value, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nonzero_static_out(int64_t self_, int64_t size, int64_t fill_value, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nonzero_static_out(AS_TENSOR(self_), size, fill_value, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2874,6 +9768,13 @@ Iron_MlHandleResult Iron_mlnative_op_norm_out(int64_t self_, int64_t p_kind, int
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_norm_out(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_norm_except_dim(int64_t v, int64_t pow, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_norm_except_dim(AS_TENSOR(v), pow, dim, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -2947,6 +9848,97 @@ Iron_MlHandleResult Iron_mlnative_op_normal_(int64_t self_, double mean, double 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_normal_functional(int64_t self_, double mean, double std, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_normal_functional(AS_TENSOR(self_), mean, std, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_tensor_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_not_equal_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_not_equal_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nuclear_norm(int64_t self_, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nuclear_norm(AS_TENSOR(self_), keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nuclear_norm_dim(int64_t self_, Iron_List_int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nuclear_norm_dim(AS_TENSOR(self_), dim.items, dim.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nuclear_norm_dim_out(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nuclear_norm_dim_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_nuclear_norm_out(int64_t self_, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_nuclear_norm_out(AS_TENSOR(self_), keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_numpy_T(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_numpy_T(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_one_hot(int64_t self_, int64_t num_classes) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_one_hot(AS_TENSOR(self_), num_classes, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_ones(Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2975,6 +9967,34 @@ Iron_MlHandleResult Iron_mlnative_op_ones_like_out(int64_t self_, bool memory_fo
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_orgqr(int64_t self_, int64_t input2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_orgqr(AS_TENSOR(self_), AS_TENSOR(input2), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_orgqr_out(int64_t self_, int64_t input2, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_orgqr_out(AS_TENSOR(self_), AS_TENSOR(input2), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ormqr(int64_t self_, int64_t input2, int64_t input3, bool left, bool transpose) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ormqr(AS_TENSOR(self_), AS_TENSOR(input2), AS_TENSOR(input3), left, transpose, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ormqr_out(int64_t self_, int64_t input2, int64_t input3, bool left, bool transpose, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ormqr_out(AS_TENSOR(self_), AS_TENSOR(input2), AS_TENSOR(input3), left, transpose, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_outer(int64_t self_, int64_t vec2) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -2989,10 +10009,164 @@ Iron_MlHandleResult Iron_mlnative_op_outer_out(int64_t self_, int64_t vec2, int6
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_output_nr(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_output_nr(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pad(int64_t self_, Iron_List_int64_t pad, Iron_String mode, bool value_has, double value) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pad(AS_TENSOR(self_), pad.items, pad.count, iron_string_data_p(&mode), iron_string_len_p(&mode), value_has, value, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pad_sequence(Iron_List_int64_t sequences, bool batch_first, double padding_value, Iron_String padding_side) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pad_sequence((IronMlTensor *const *)sequences.items, sequences.count, batch_first, padding_value, iron_string_data_p(&padding_side), iron_string_len_p(&padding_side), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pairwise_distance(int64_t x1, int64_t x2, double p, double eps, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pairwise_distance(AS_TENSOR(x1), AS_TENSOR(x2), p, eps, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pdist(int64_t self_, double p) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pdist(AS_TENSOR(self_), p, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_permute(int64_t self_, Iron_List_int64_t dims) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_permute(AS_TENSOR(self_), dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_permute_copy(int64_t self_, Iron_List_int64_t dims) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_permute_copy(AS_TENSOR(self_), dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_permute_copy_out(int64_t self_, Iron_List_int64_t dims, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_permute_copy_out(AS_TENSOR(self_), dims.items, dims.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pin_memory(int64_t self_, bool device_has, int64_t device_type, int64_t device_index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pin_memory(AS_TENSOR(self_), device_has, (int32_t)device_type, device_index, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pinverse(int64_t self_, double rcond) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pinverse(AS_TENSOR(self_), rcond, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pixel_shuffle(int64_t self_, int64_t upscale_factor) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pixel_shuffle(AS_TENSOR(self_), upscale_factor, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pixel_shuffle_out(int64_t self_, int64_t upscale_factor, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pixel_shuffle_out(AS_TENSOR(self_), upscale_factor, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pixel_unshuffle(int64_t self_, int64_t downscale_factor) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pixel_unshuffle(AS_TENSOR(self_), downscale_factor, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_pixel_unshuffle_out(int64_t self_, int64_t downscale_factor, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_pixel_unshuffle_out(AS_TENSOR(self_), downscale_factor, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_poisson(int64_t self_, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_poisson(AS_TENSOR(self_), AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_poisson_out(int64_t self_, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_poisson_out(AS_TENSOR(self_), AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_poisson_nll_loss(int64_t input, int64_t target, bool log_input, bool full, double eps, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_poisson_nll_loss(AS_TENSOR(input), AS_TENSOR(target), log_input, full, eps, reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_polar(int64_t abs, int64_t angle) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_polar(AS_TENSOR(abs), AS_TENSOR(angle), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_polar_out(int64_t abs, int64_t angle, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_polar_out(AS_TENSOR(abs), AS_TENSOR(angle), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_polygamma(int64_t n, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_polygamma(n, AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_polygamma_out(int64_t n, int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_polygamma_out(n, AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_polygamma_(int64_t self_, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_polygamma_(AS_TENSOR(self_), n, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_positive(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_positive(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3052,6 +10226,13 @@ Iron_MlHandleResult Iron_mlnative_op_pow_tensor_(int64_t self_, int64_t exponent
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_prelu(int64_t self_, int64_t weight) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_prelu(AS_TENSOR(self_), AS_TENSOR(weight), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_prod(int64_t self_, bool dtype_has, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3077,6 +10258,288 @@ Iron_MlHandleResult Iron_mlnative_op_prod_out(int64_t self_, bool dtype_has, int
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_prod_out(AS_TENSOR(self_), dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_promote_types(int64_t type1, int64_t type2) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_promote_types((int32_t)type1, (int32_t)type2, &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_put(int64_t self_, int64_t index, int64_t source, bool accumulate) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_put(AS_TENSOR(self_), AS_TENSOR(index), AS_TENSOR(source), accumulate, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_put_out(int64_t self_, int64_t index, int64_t source, bool accumulate, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_put_out(AS_TENSOR(self_), AS_TENSOR(index), AS_TENSOR(source), accumulate, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_put_(int64_t self_, int64_t index, int64_t source, bool accumulate) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_put_(AS_TENSOR(self_), AS_TENSOR(index), AS_TENSOR(source), accumulate, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_per_channel_axis(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_q_per_channel_axis(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_per_channel_scales(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_q_per_channel_scales(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_per_channel_scales_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_q_per_channel_scales_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_per_channel_zero_points(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_q_per_channel_zero_points(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_per_channel_zero_points_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_q_per_channel_zero_points_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlFloatResult Iron_mlnative_op_q_scale(int64_t self_) {
+    char *message = NULL;
+    double v = 0.0;
+    IronMlStatus st = iron_ml_op_q_scale(AS_TENSOR(self_), &v, &message);
+    return float_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_q_zero_point(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_q_zero_point(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantile(int64_t self_, int64_t q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantile(AS_TENSOR(self_), AS_TENSOR(q), dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantile_out(int64_t self_, int64_t q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantile_out(AS_TENSOR(self_), AS_TENSOR(q), dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantile_scalar(int64_t self_, double q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantile_scalar(AS_TENSOR(self_), q, dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantile_scalar_out(int64_t self_, double q, bool dim_has, int64_t dim, bool keepdim, Iron_String interpolation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantile_scalar_out(AS_TENSOR(self_), q, dim_has, dim, keepdim, iron_string_data_p(&interpolation), iron_string_len_p(&interpolation), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_channel(int64_t self_, int64_t scales, int64_t zero_points, int64_t axis, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_channel(AS_TENSOR(self_), AS_TENSOR(scales), AS_TENSOR(zero_points), axis, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_channel_out(int64_t self_, int64_t scales, int64_t zero_points, int64_t axis, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_channel_out(AS_TENSOR(self_), AS_TENSOR(scales), AS_TENSOR(zero_points), axis, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor(int64_t self_, double scale, int64_t zero_point, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor(AS_TENSOR(self_), scale, zero_point, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor_out(int64_t self_, double scale, int64_t zero_point, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_out(AS_TENSOR(self_), scale, zero_point, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor_tensor_qparams(int64_t self_, int64_t scale, int64_t zero_point, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_tensor_qparams(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor_tensor_qparams_out(int64_t self_, int64_t scale, int64_t zero_point, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_tensor_qparams_out(AS_TENSOR(self_), AS_TENSOR(scale), AS_TENSOR(zero_point), (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_quantize_per_tensor_tensors(Iron_List_int64_t tensors, int64_t scales, int64_t zero_points, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_tensors((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(scales), AS_TENSOR(zero_points), (int32_t)dtype, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_quantize_per_tensor_tensors_out(Iron_List_int64_t tensors, int64_t scales, int64_t zero_points, int64_t dtype, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_tensors_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(scales), AS_TENSOR(zero_points), (int32_t)dtype, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor_dynamic(int64_t self_, int64_t dtype, bool reduce_range) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_dynamic(AS_TENSOR(self_), (int32_t)dtype, reduce_range, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantize_per_tensor_dynamic_out(int64_t self_, int64_t dtype, bool reduce_range, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantize_per_tensor_dynamic_out(AS_TENSOR(self_), (int32_t)dtype, reduce_range, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_batch_norm(int64_t input, int64_t weight, int64_t bias, int64_t mean, int64_t var_arg, double eps, double output_scale, int64_t output_zero_point) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_batch_norm(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(mean), AS_TENSOR(var_arg), eps, output_scale, output_zero_point, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_batch_norm_out(int64_t input, int64_t weight, int64_t bias, int64_t mean, int64_t var_arg, double eps, double output_scale, int64_t output_zero_point, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_batch_norm_out(AS_TENSOR(input), AS_TENSOR(weight), AS_TENSOR(bias), AS_TENSOR(mean), AS_TENSOR(var_arg), eps, output_scale, output_zero_point, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_gru_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh, int64_t packed_ih, int64_t packed_hh, int64_t col_offsets_ih, int64_t col_offsets_hh, int64_t scale_ih_kind, int64_t scale_ih_i, double scale_ih_f, int64_t scale_hh_kind, int64_t scale_hh_i, double scale_hh_f, int64_t zero_point_ih_kind, int64_t zero_point_ih_i, double zero_point_ih_f, int64_t zero_point_hh_kind, int64_t zero_point_hh_i, double zero_point_hh_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_gru_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), AS_TENSOR(packed_ih), AS_TENSOR(packed_hh), AS_TENSOR(col_offsets_ih), AS_TENSOR(col_offsets_hh), (int32_t)scale_ih_kind, scale_ih_i, scale_ih_f, (int32_t)scale_hh_kind, scale_hh_i, scale_hh_f, (int32_t)zero_point_ih_kind, zero_point_ih_i, zero_point_ih_f, (int32_t)zero_point_hh_kind, zero_point_hh_i, zero_point_hh_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_quantized_lstm_cell(int64_t input, Iron_List_int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh, int64_t packed_ih, int64_t packed_hh, int64_t col_offsets_ih, int64_t col_offsets_hh, int64_t scale_ih_kind, int64_t scale_ih_i, double scale_ih_f, int64_t scale_hh_kind, int64_t scale_hh_i, double scale_hh_f, int64_t zero_point_ih_kind, int64_t zero_point_ih_i, double zero_point_ih_f, int64_t zero_point_hh_kind, int64_t zero_point_hh_i, double zero_point_hh_f) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_quantized_lstm_cell(AS_TENSOR(input), (IronMlTensor *const *)hx.items, hx.count, AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), AS_TENSOR(packed_ih), AS_TENSOR(packed_hh), AS_TENSOR(col_offsets_ih), AS_TENSOR(col_offsets_hh), (int32_t)scale_ih_kind, scale_ih_i, scale_ih_f, (int32_t)scale_hh_kind, scale_hh_i, scale_hh_f, (int32_t)zero_point_ih_kind, zero_point_ih_i, zero_point_ih_f, (int32_t)zero_point_hh_kind, zero_point_hh_i, zero_point_hh_f, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool1d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool1d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool1d_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool1d_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool2d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool2d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool2d_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool2d_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool3d(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool3d(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_max_pool3d_out(int64_t self_, Iron_List_int64_t kernel_size, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, bool ceil_mode, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_max_pool3d_out(AS_TENSOR(self_), kernel_size.items, kernel_size.count, stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, ceil_mode, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_rnn_relu_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh, int64_t packed_ih, int64_t packed_hh, int64_t col_offsets_ih, int64_t col_offsets_hh, int64_t scale_ih_kind, int64_t scale_ih_i, double scale_ih_f, int64_t scale_hh_kind, int64_t scale_hh_i, double scale_hh_f, int64_t zero_point_ih_kind, int64_t zero_point_ih_i, double zero_point_ih_f, int64_t zero_point_hh_kind, int64_t zero_point_hh_i, double zero_point_hh_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_rnn_relu_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), AS_TENSOR(packed_ih), AS_TENSOR(packed_hh), AS_TENSOR(col_offsets_ih), AS_TENSOR(col_offsets_hh), (int32_t)scale_ih_kind, scale_ih_i, scale_ih_f, (int32_t)scale_hh_kind, scale_hh_i, scale_hh_f, (int32_t)zero_point_ih_kind, zero_point_ih_i, zero_point_ih_f, (int32_t)zero_point_hh_kind, zero_point_hh_i, zero_point_hh_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_quantized_rnn_tanh_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh, int64_t packed_ih, int64_t packed_hh, int64_t col_offsets_ih, int64_t col_offsets_hh, int64_t scale_ih_kind, int64_t scale_ih_i, double scale_ih_f, int64_t scale_hh_kind, int64_t scale_hh_i, double scale_hh_f, int64_t zero_point_ih_kind, int64_t zero_point_ih_i, double zero_point_ih_f, int64_t zero_point_hh_kind, int64_t zero_point_hh_i, double zero_point_hh_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_quantized_rnn_tanh_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), AS_TENSOR(packed_ih), AS_TENSOR(packed_hh), AS_TENSOR(col_offsets_ih), AS_TENSOR(col_offsets_hh), (int32_t)scale_ih_kind, scale_ih_i, scale_ih_f, (int32_t)scale_hh_kind, scale_hh_i, scale_hh_f, (int32_t)zero_point_ih_kind, zero_point_ih_i, zero_point_ih_f, (int32_t)zero_point_hh_kind, zero_point_hh_i, zero_point_hh_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rad2deg(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rad2deg(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rad2deg_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rad2deg_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rad2deg_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rad2deg_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3192,6 +10655,90 @@ Iron_MlHandleResult Iron_mlnative_op_randint_out(int64_t high, Iron_List_int64_t
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_randint_like(int64_t self_, int64_t high, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like(AS_TENSOR(self_), high, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_tensor(int64_t self_, int64_t high, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_tensor(AS_TENSOR(self_), AS_TENSOR(high), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_tensor_generator(int64_t self_, int64_t high, int64_t generator, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_tensor_generator(AS_TENSOR(self_), AS_TENSOR(high), AS_GENERATOR(generator), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_tensor_generator_out(int64_t self_, int64_t high, int64_t generator, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_tensor_generator_out(AS_TENSOR(self_), AS_TENSOR(high), AS_GENERATOR(generator), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_tensor_out(int64_t self_, int64_t high, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_tensor_out(AS_TENSOR(self_), AS_TENSOR(high), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_generator(int64_t self_, int64_t high, int64_t generator, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_generator(AS_TENSOR(self_), high, AS_GENERATOR(generator), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_generator_out(int64_t self_, int64_t high, int64_t generator, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_generator_out(AS_TENSOR(self_), high, AS_GENERATOR(generator), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_low_dtype(int64_t self_, int64_t low, int64_t high, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_low_dtype(AS_TENSOR(self_), low, high, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_low_dtype_out(int64_t self_, int64_t low, int64_t high, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_low_dtype_out(AS_TENSOR(self_), low, high, memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_low_generator_dtype(int64_t self_, int64_t low, int64_t high, int64_t generator, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_low_generator_dtype(AS_TENSOR(self_), low, high, AS_GENERATOR(generator), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_low_generator_dtype_out(int64_t self_, int64_t low, int64_t high, int64_t generator, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_low_generator_dtype_out(AS_TENSOR(self_), low, high, AS_GENERATOR(generator), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_randint_like_out(int64_t self_, int64_t high, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_randint_like_out(AS_TENSOR(self_), high, memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_randn(Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3248,6 +10795,69 @@ Iron_MlHandleResult Iron_mlnative_op_randn_like_out(int64_t self_, bool memory_f
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_random(int64_t self_, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random(AS_TENSOR(self_), AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_from(int64_t self_, int64_t from, bool to_has, int64_t to, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_from(AS_TENSOR(self_), from, to_has, to, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_from_out(int64_t self_, int64_t from, bool to_has, int64_t to, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_from_out(AS_TENSOR(self_), from, to_has, to, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_out(int64_t self_, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_out(AS_TENSOR(self_), AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_to(int64_t self_, int64_t to, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_to(AS_TENSOR(self_), to, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_to_out(int64_t self_, int64_t to, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_to_out(AS_TENSOR(self_), to, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_(int64_t self_, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_(AS_TENSOR(self_), AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_from_(int64_t self_, int64_t from, bool to_has, int64_t to, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_from_(AS_TENSOR(self_), from, to_has, to, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_random_to_(int64_t self_, int64_t to, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_random_to_(AS_TENSOR(self_), to, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_randperm(int64_t n, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3273,6 +10883,48 @@ Iron_MlHandleResult Iron_mlnative_op_randperm_out(int64_t n, int64_t out_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_randperm_out(n, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_range(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_range((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_range_out(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t step_kind, int64_t step_i, double step_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_range_out((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, (int32_t)step_kind, step_i, step_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_range_out_(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_range_out_((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_range_step(int64_t start_kind, int64_t start_i, double start_f, int64_t end_kind, int64_t end_i, double end_f, int64_t step_kind, int64_t step_i, double step_f, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_range_step((int32_t)start_kind, start_i, start_f, (int32_t)end_kind, end_i, end_f, (int32_t)step_kind, step_i, step_f, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_ravel(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_ravel(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_real(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_real(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3311,6 +10963,20 @@ Iron_MlHandleResult Iron_mlnative_op_reflection_pad1d_out(int64_t self_, Iron_Li
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad1d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad1d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad1d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad1d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_reflection_pad2d(int64_t self_, Iron_List_int64_t padding) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3322,6 +10988,20 @@ Iron_MlHandleResult Iron_mlnative_op_reflection_pad2d_out(int64_t self_, Iron_Li
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_reflection_pad2d_out(AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad2d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad2d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3339,6 +11019,20 @@ Iron_MlHandleResult Iron_mlnative_op_reflection_pad3d_out(int64_t self_, Iron_Li
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad3d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad3d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_reflection_pad3d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reflection_pad3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_relu(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3350,6 +11044,20 @@ Iron_MlHandleResult Iron_mlnative_op_relu_out(int64_t self_, int64_t out_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_relu_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_relu6(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_relu6(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_relu6_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_relu6_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3416,6 +11124,27 @@ Iron_MlHandleResult Iron_mlnative_op_remainder_tensor_(int64_t self_, int64_t ot
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_renorm(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, int64_t dim, int64_t maxnorm_kind, int64_t maxnorm_i, double maxnorm_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_renorm(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim, (int32_t)maxnorm_kind, maxnorm_i, maxnorm_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_renorm_out(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, int64_t dim, int64_t maxnorm_kind, int64_t maxnorm_i, double maxnorm_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_renorm_out(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim, (int32_t)maxnorm_kind, maxnorm_i, maxnorm_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_renorm_(int64_t self_, int64_t p_kind, int64_t p_i, double p_f, int64_t dim, int64_t maxnorm_kind, int64_t maxnorm_i, double maxnorm_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_renorm_(AS_TENSOR(self_), (int32_t)p_kind, p_i, p_f, dim, (int32_t)maxnorm_kind, maxnorm_i, maxnorm_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_repeat(int64_t self_, Iron_List_int64_t repeats) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3427,6 +11156,62 @@ Iron_MlHandleResult Iron_mlnative_op_repeat_out(int64_t self_, Iron_List_int64_t
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_repeat_out(AS_TENSOR(self_), repeats.items, repeats.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_repeat_interleave_tensor(int64_t repeats, bool output_size_has, int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_repeat_interleave_tensor(AS_TENSOR(repeats), output_size_has, output_size, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_repeat_interleave_tensor_out(int64_t repeats, bool output_size_has, int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_repeat_interleave_tensor_out(AS_TENSOR(repeats), output_size_has, output_size, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_repeat_interleave_self_tensor(int64_t self_, int64_t repeats, bool dim_has, int64_t dim, bool output_size_has, int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_repeat_interleave_self_tensor(AS_TENSOR(self_), AS_TENSOR(repeats), dim_has, dim, output_size_has, output_size, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_repeat_interleave_self_int(int64_t self_, int64_t repeats, bool dim_has, int64_t dim, bool output_size_has, int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_repeat_interleave_self_int(AS_TENSOR(self_), repeats, dim_has, dim, output_size_has, output_size, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad1d(int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad1d(AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad1d_out(int64_t self_, Iron_List_int64_t padding, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad1d_out(AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad1d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad1d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad1d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad1d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3444,6 +11229,20 @@ Iron_MlHandleResult Iron_mlnative_op_replication_pad2d_out(int64_t self_, Iron_L
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_replication_pad2d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad2d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad2d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad2d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_replication_pad3d(int64_t self_, Iron_List_int64_t padding) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3458,6 +11257,20 @@ Iron_MlHandleResult Iron_mlnative_op_replication_pad3d_out(int64_t self_, Iron_L
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_replication_pad3d_backward(int64_t grad_output, int64_t self_, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad3d_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_replication_pad3d_backward_grad_input(int64_t grad_output, int64_t self_, Iron_List_int64_t padding, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_replication_pad3d_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), padding.items, padding.count, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_requires_grad_(int64_t self_, bool requires_grad) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3469,6 +11282,13 @@ Iron_MlHandleResult Iron_mlnative_op_reshape(int64_t self_, Iron_List_int64_t sh
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_reshape(AS_TENSOR(self_), shape.items, shape.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_reshape_as(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_reshape_as(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3490,6 +11310,180 @@ Iron_MlHandleResult Iron_mlnative_op_resize_(int64_t self_, Iron_List_int64_t si
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_resize_(AS_TENSOR(self_), size.items, size.count, memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as(int64_t self_, int64_t the_template, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as(AS_TENSOR(self_), AS_TENSOR(the_template), memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as_out(int64_t self_, int64_t the_template, bool memory_format_has, int64_t memory_format, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as_out(AS_TENSOR(self_), AS_TENSOR(the_template), memory_format_has, (int32_t)memory_format, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as_(int64_t self_, int64_t the_template, bool memory_format_has, int64_t memory_format) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as_(AS_TENSOR(self_), AS_TENSOR(the_template), memory_format_has, (int32_t)memory_format, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as_sparse(int64_t self_, int64_t the_template) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as_sparse(AS_TENSOR(self_), AS_TENSOR(the_template), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as_sparse_out(int64_t self_, int64_t the_template, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as_sparse_out(AS_TENSOR(self_), AS_TENSOR(the_template), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resize_as_sparse_(int64_t self_, int64_t the_template) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resize_as_sparse_(AS_TENSOR(self_), AS_TENSOR(the_template), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resolve_conj(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resolve_conj(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_resolve_neg(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_resolve_neg(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_result_type_scalar(int64_t tensor, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_result_type_scalar(AS_TENSOR(tensor), (int32_t)other_kind, other_i, other_f, &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_result_type_scalar_scalar(int64_t scalar1_kind, int64_t scalar1_i, double scalar1_f, int64_t scalar2_kind, int64_t scalar2_i, double scalar2_f) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_result_type_scalar_scalar((int32_t)scalar1_kind, scalar1_i, scalar1_f, (int32_t)scalar2_kind, scalar2_i, scalar2_f, &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_result_type_scalar_tensor(int64_t scalar_kind, int64_t scalar_i, double scalar_f, int64_t tensor) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_result_type_scalar_tensor((int32_t)scalar_kind, scalar_i, scalar_f, AS_TENSOR(tensor), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_result_type_tensor(int64_t tensor, int64_t other) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_result_type_tensor(AS_TENSOR(tensor), AS_TENSOR(other), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_retain_grad(int64_t self_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_retain_grad(AS_TENSOR(self_), &message);
+    return status_result(st, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_retains_grad(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_retains_grad(AS_TENSOR(self_), &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rms_norm(int64_t input, Iron_List_int64_t normalized_shape, int64_t weight, bool eps_has, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rms_norm(AS_TENSOR(input), normalized_shape.items, normalized_shape.count, AS_TENSOR(weight), eps_has, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_rnn_relu_data(int64_t data, int64_t batch_sizes, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_rnn_relu_data(AS_TENSOR(data), AS_TENSOR(batch_sizes), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_rnn_relu_input(int64_t input, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_rnn_relu_input(AS_TENSOR(input), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rnn_relu_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rnn_relu_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_rnn_tanh_data(int64_t data, int64_t batch_sizes, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_rnn_tanh_data(AS_TENSOR(data), AS_TENSOR(batch_sizes), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_rnn_tanh_input(int64_t input, int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_rnn_tanh_input(AS_TENSOR(input), AS_TENSOR(hx), (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rnn_tanh_cell(int64_t input, int64_t hx, int64_t w_ih, int64_t w_hh, int64_t b_ih, int64_t b_hh) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rnn_tanh_cell(AS_TENSOR(input), AS_TENSOR(hx), AS_TENSOR(w_ih), AS_TENSOR(w_hh), AS_TENSOR(b_ih), AS_TENSOR(b_hh), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_roll(int64_t self_, Iron_List_int64_t shifts, Iron_List_int64_t dims) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_roll(AS_TENSOR(self_), shifts.items, shifts.count, dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_roll_out(int64_t self_, Iron_List_int64_t shifts, Iron_List_int64_t dims, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_roll_out(AS_TENSOR(self_), shifts.items, shifts.count, dims.items, dims.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rot90(int64_t self_, int64_t k, Iron_List_int64_t dims) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rot90(AS_TENSOR(self_), k, dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rot90_out(int64_t self_, int64_t k, Iron_List_int64_t dims, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rot90_out(AS_TENSOR(self_), k, dims.items, dims.count, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3535,6 +11529,97 @@ Iron_MlHandleResult Iron_mlnative_op_round_decimals_(int64_t self_, int64_t deci
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_row_indices(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_row_indices(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_row_indices_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_row_indices_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_row_indices_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_row_indices_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_row_stack(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_row_stack((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_row_stack_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_row_stack_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu(int64_t self_, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu(AS_TENSOR(self_), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_(int64_t self_, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_(AS_TENSOR(self_), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_with_noise(int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_with_noise(AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_with_noise_out(int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_with_noise_out(AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_with_noise_(int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_with_noise_(AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_with_noise_backward(int64_t grad_output, int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, bool self_is_result) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_with_noise_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, self_is_result, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rrelu_with_noise_backward_out(int64_t grad_output, int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, bool self_is_result, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rrelu_with_noise_backward_out(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, self_is_result, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_rrelu_with_noise_functional(int64_t self_, int64_t noise, int64_t lower_kind, int64_t lower_i, double lower_f, int64_t upper_kind, int64_t upper_i, double upper_f, bool training, int64_t generator) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_rrelu_with_noise_functional(AS_TENSOR(self_), AS_TENSOR(noise), (int32_t)lower_kind, lower_i, lower_f, (int32_t)upper_kind, upper_i, upper_f, training, AS_GENERATOR(generator), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_rsqrt(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3556,6 +11641,34 @@ Iron_MlHandleResult Iron_mlnative_op_rsqrt_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_rsub_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rsub_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rsub_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rsub_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rsub_tensor(int64_t self_, int64_t other, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rsub_tensor(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_rsub_tensor_out(int64_t self_, int64_t other, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_rsub_tensor_out(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_scalar_tensor(int64_t s_kind, int64_t s_i, double s_f, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3567,6 +11680,13 @@ Iron_MlHandleResult Iron_mlnative_op_scalar_tensor_out(int64_t s_kind, int64_t s
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_scalar_tensor_out((int32_t)s_kind, s_i, s_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_scaled_dot_product_attention(int64_t query, int64_t key, int64_t value, int64_t attn_mask, double dropout_p, bool is_causal, bool scale_has, double scale, bool enable_gqa) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_scaled_dot_product_attention(AS_TENSOR(query), AS_TENSOR(key), AS_TENSOR(value), AS_TENSOR(attn_mask), dropout_p, is_causal, scale_has, scale, enable_gqa, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3696,10 +11816,80 @@ Iron_MlHandleResult Iron_mlnative_op_scatter_reduce_two_(int64_t self_, int64_t 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_searchsorted_scalar(int64_t sorted_sequence, int64_t self__kind, int64_t self__i, double self__f, bool out_int32, bool right, bool side_has, Iron_String side, int64_t sorter) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_searchsorted_scalar(AS_TENSOR(sorted_sequence), (int32_t)self__kind, self__i, self__f, out_int32, right, side_has, iron_string_data_p(&side), iron_string_len_p(&side), AS_TENSOR(sorter), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_searchsorted_scalar_out(int64_t sorted_sequence, int64_t self__kind, int64_t self__i, double self__f, bool out_int32, bool right, bool side_has, Iron_String side, int64_t sorter, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_searchsorted_scalar_out(AS_TENSOR(sorted_sequence), (int32_t)self__kind, self__i, self__f, out_int32, right, side_has, iron_string_data_p(&side), iron_string_len_p(&side), AS_TENSOR(sorter), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_searchsorted_tensor(int64_t sorted_sequence, int64_t self_, bool out_int32, bool right, bool side_has, Iron_String side, int64_t sorter) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_searchsorted_tensor(AS_TENSOR(sorted_sequence), AS_TENSOR(self_), out_int32, right, side_has, iron_string_data_p(&side), iron_string_len_p(&side), AS_TENSOR(sorter), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_searchsorted_tensor_out(int64_t sorted_sequence, int64_t self_, bool out_int32, bool right, bool side_has, Iron_String side, int64_t sorter, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_searchsorted_tensor_out(AS_TENSOR(sorted_sequence), AS_TENSOR(self_), out_int32, right, side_has, iron_string_data_p(&side), iron_string_len_p(&side), AS_TENSOR(sorter), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_segment_reduce(int64_t data, Iron_String reduce, int64_t lengths, int64_t indices, int64_t offsets, int64_t axis, bool unsafe, int64_t initial_kind, int64_t initial_i, double initial_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_segment_reduce(AS_TENSOR(data), iron_string_data_p(&reduce), iron_string_len_p(&reduce), AS_TENSOR(lengths), AS_TENSOR(indices), AS_TENSOR(offsets), axis, unsafe, (int32_t)initial_kind, initial_i, initial_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_segment_reduce_out(int64_t data, Iron_String reduce, int64_t lengths, int64_t indices, int64_t offsets, int64_t axis, bool unsafe, int64_t initial_kind, int64_t initial_i, double initial_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_segment_reduce_out(AS_TENSOR(data), iron_string_data_p(&reduce), iron_string_len_p(&reduce), AS_TENSOR(lengths), AS_TENSOR(indices), AS_TENSOR(offsets), axis, unsafe, (int32_t)initial_kind, initial_i, initial_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_select_int(int64_t self_, int64_t dim, int64_t index) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_select_int(AS_TENSOR(self_), dim, index, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_select_backward(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t dim, int64_t index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_select_backward(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, dim, index, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_select_backward_out(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t dim, int64_t index, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_select_backward_out(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, dim, index, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_select_copy_int(int64_t self_, int64_t dim, int64_t index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_select_copy_int(AS_TENSOR(self_), dim, index, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_select_copy_int_out(int64_t self_, int64_t dim, int64_t index, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_select_copy_int_out(AS_TENSOR(self_), dim, index, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3714,6 +11904,96 @@ Iron_MlHandleResult Iron_mlnative_op_select_scatter_out(int64_t self_, int64_t s
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_select_scatter_out(AS_TENSOR(self_), AS_TENSOR(src), dim, index, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_selu(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_selu(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_selu_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_selu_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_source_tensor(int64_t self_, int64_t source) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_source_tensor(AS_TENSOR(self_), AS_TENSOR(source), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_source_tensor_out(int64_t self_, int64_t source, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_source_tensor_out(AS_TENSOR(self_), AS_TENSOR(source), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_source_tensor_(int64_t self_, int64_t source) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_source_tensor_(AS_TENSOR(self_), AS_TENSOR(source), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_set_source_tensor_storage_offset_(int64_t self_, int64_t source, int64_t storage_offset, Iron_List_int64_t size, Iron_List_int64_t stride) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_set_source_tensor_storage_offset_(AS_TENSOR(self_), AS_TENSOR(source), storage_offset, size.items, size.count, stride.items, stride.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_set_data(int64_t self_, int64_t new_data) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_set_data(AS_TENSOR(self_), AS_TENSOR(new_data), &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sgn(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sgn(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sgn_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sgn_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sgn_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sgn_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3738,6 +12018,20 @@ Iron_MlHandleResult Iron_mlnative_op_sigmoid_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_sigmoid_backward(int64_t grad_output, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sigmoid_backward(AS_TENSOR(grad_output), AS_TENSOR(output), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sigmoid_backward_grad_input(int64_t grad_output, int64_t output, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sigmoid_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_sign(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3756,6 +12050,20 @@ Iron_MlHandleResult Iron_mlnative_op_sign_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_sign_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_signbit(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_signbit(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_signbit_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_signbit_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3780,6 +12088,20 @@ Iron_MlHandleResult Iron_mlnative_op_silu_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_silu_backward(int64_t grad_output, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_silu_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_silu_backward_grad_input(int64_t grad_output, int64_t self_, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_silu_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_sin(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3798,6 +12120,27 @@ Iron_MlHandleResult Iron_mlnative_op_sin_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_sin_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sinc(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sinc(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sinc_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sinc_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sinc_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sinc_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3822,10 +12165,52 @@ Iron_MlHandleResult Iron_mlnative_op_sinh_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_size_int(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_size_int(AS_TENSOR(self_), dim, &v, &message);
+    return int_result(st, v, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_slice_tensor(int64_t self_, int64_t dim, bool start_has, int64_t start, bool end_has, int64_t end, int64_t step) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_slice_tensor(AS_TENSOR(self_), dim, start_has, start, end_has, end, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slice_backward(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t dim, int64_t start, int64_t end, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slice_backward(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, dim, start, end, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slice_backward_out(int64_t grad_output, Iron_List_int64_t input_sizes, int64_t dim, int64_t start, int64_t end, int64_t step, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slice_backward_out(AS_TENSOR(grad_output), input_sizes.items, input_sizes.count, dim, start, end, step, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slice_copy_tensor(int64_t self_, int64_t dim, bool start_has, int64_t start, bool end_has, int64_t end, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slice_copy_tensor(AS_TENSOR(self_), dim, start_has, start, end_has, end, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slice_copy_tensor_out(int64_t self_, int64_t dim, bool start_has, int64_t start, bool end_has, int64_t end, int64_t step, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slice_copy_tensor_out(AS_TENSOR(self_), dim, start_has, start, end_has, end, step, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slice_inverse(int64_t self_, int64_t src, int64_t dim, bool start_has, int64_t start, bool end_has, int64_t end, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slice_inverse(AS_TENSOR(self_), AS_TENSOR(src), dim, start_has, start, end_has, end, step, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3843,6 +12228,111 @@ Iron_MlHandleResult Iron_mlnative_op_slice_scatter_out(int64_t self_, int64_t sr
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_slogdet(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_slogdet(AS_TENSOR(self_), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_slogdet_out(int64_t self_, int64_t sign, int64_t logabsdet) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_slogdet_out(AS_TENSOR(self_), AS_TENSOR(sign), AS_TENSOR(logabsdet), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv3d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv3d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv3d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv3d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv3d_forward(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv3d_forward(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv3d_forward_output(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv3d_forward_output(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, AS_TENSOR(output), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_dilated2d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_dilated2d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_dilated2d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_dilated2d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_dilated3d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_dilated3d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_dilated3d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t dilation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_dilated3d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, dilation.items, dilation.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_transpose2d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_transpose2d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_transpose2d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t dilation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_transpose2d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, dilation.items, dilation.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_transpose3d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t dilation) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_transpose3d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, dilation.items, dilation.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_slow_conv_transpose3d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, Iron_List_int64_t output_padding, Iron_List_int64_t dilation, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_slow_conv_transpose3d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, output_padding.items, output_padding.count, dilation.items, dilation.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_smm(int64_t self_, int64_t mat2) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_smm(AS_TENSOR(self_), AS_TENSOR(mat2), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_smooth_l1_loss(int64_t self_, int64_t target, int64_t reduction, double beta) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3857,6 +12347,48 @@ Iron_MlHandleResult Iron_mlnative_op_smooth_l1_loss_out(int64_t self_, int64_t t
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_smooth_l1_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, double beta) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_smooth_l1_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, beta, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_smooth_l1_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, double beta, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_smooth_l1_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, beta, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_soft_margin_loss(int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_soft_margin_loss(AS_TENSOR(self_), AS_TENSOR(target), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_soft_margin_loss_out(int64_t self_, int64_t target, int64_t reduction, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_soft_margin_loss_out(AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_soft_margin_loss_backward(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_soft_margin_loss_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_soft_margin_loss_backward_grad_input(int64_t grad_output, int64_t self_, int64_t target, int64_t reduction, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_soft_margin_loss_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), AS_TENSOR(target), reduction, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_softmax_int(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -3868,6 +12400,62 @@ Iron_MlHandleResult Iron_mlnative_op_softmax_int_out(int64_t self_, int64_t dim,
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_softmax_int_out(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softplus(int64_t self_, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t threshold_kind, int64_t threshold_i, double threshold_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softplus(AS_TENSOR(self_), (int32_t)beta_kind, beta_i, beta_f, (int32_t)threshold_kind, threshold_i, threshold_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softplus_out(int64_t self_, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softplus_out(AS_TENSOR(self_), (int32_t)beta_kind, beta_i, beta_f, (int32_t)threshold_kind, threshold_i, threshold_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softplus_backward(int64_t grad_output, int64_t self_, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t threshold_kind, int64_t threshold_i, double threshold_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softplus_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)beta_kind, beta_i, beta_f, (int32_t)threshold_kind, threshold_i, threshold_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softplus_backward_grad_input(int64_t grad_output, int64_t self_, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softplus_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)beta_kind, beta_i, beta_f, (int32_t)threshold_kind, threshold_i, threshold_f, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softshrink(int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softshrink(AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softshrink_out(int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softshrink_out(AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softshrink_backward(int64_t grad_output, int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softshrink_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_softshrink_backward_grad_input(int64_t grad_output, int64_t self_, int64_t lambd_kind, int64_t lambd_i, double lambd_f, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_softshrink_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)lambd_kind, lambd_i, lambd_f, AS_TENSOR(grad_input), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -3899,6 +12487,1371 @@ Iron_MlHandlesResult Iron_mlnative_op_sort_values_stable(int64_t self_, bool sta
     return handles_result(st, t, 2, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_sparse_bsc_tensor_ccol_row_value(int64_t ccol_indices, int64_t row_indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_bsc_tensor_ccol_row_value(AS_TENSOR(ccol_indices), AS_TENSOR(row_indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_bsc_tensor_ccol_row_value_size(int64_t ccol_indices, int64_t row_indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_bsc_tensor_ccol_row_value_size(AS_TENSOR(ccol_indices), AS_TENSOR(row_indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_bsr_tensor_crow_col_value(int64_t crow_indices, int64_t col_indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_bsr_tensor_crow_col_value(AS_TENSOR(crow_indices), AS_TENSOR(col_indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_bsr_tensor_crow_col_value_size(int64_t crow_indices, int64_t col_indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_bsr_tensor_crow_col_value_size(AS_TENSOR(crow_indices), AS_TENSOR(col_indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_compressed_tensor_comp_plain_value(int64_t compressed_indices, int64_t plain_indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_compressed_tensor_comp_plain_value(AS_TENSOR(compressed_indices), AS_TENSOR(plain_indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_compressed_tensor_comp_plain_value_size(int64_t compressed_indices, int64_t plain_indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_compressed_tensor_comp_plain_value_size(AS_TENSOR(compressed_indices), AS_TENSOR(plain_indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_coo_tensor_indices(int64_t indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool is_coalesced_has, bool is_coalesced) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_coo_tensor_indices(AS_TENSOR(indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, is_coalesced_has, is_coalesced, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_coo_tensor_indices_size(int64_t indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory, bool is_coalesced_has, bool is_coalesced) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_coo_tensor_indices_size(AS_TENSOR(indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, is_coalesced_has, is_coalesced, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_coo_tensor_size(Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_coo_tensor_size(size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_coo_tensor_size_out(Iron_List_int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_coo_tensor_size_out(size.items, size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_csc_tensor_ccol_row_value(int64_t ccol_indices, int64_t row_indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_csc_tensor_ccol_row_value(AS_TENSOR(ccol_indices), AS_TENSOR(row_indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_csc_tensor_ccol_row_value_size(int64_t ccol_indices, int64_t row_indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_csc_tensor_ccol_row_value_size(AS_TENSOR(ccol_indices), AS_TENSOR(row_indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_csr_tensor_crow_col_value(int64_t crow_indices, int64_t col_indices, int64_t values, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_csr_tensor_crow_col_value(AS_TENSOR(crow_indices), AS_TENSOR(col_indices), AS_TENSOR(values), dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_csr_tensor_crow_col_value_size(int64_t crow_indices, int64_t col_indices, int64_t values, Iron_List_int64_t size, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_csr_tensor_crow_col_value_size(AS_TENSOR(crow_indices), AS_TENSOR(col_indices), AS_TENSOR(values), size.items, size.count, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_dim(int64_t self_) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_sparse_dim(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_mask(int64_t self_, int64_t mask) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_mask(AS_TENSOR(self_), AS_TENSOR(mask), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_mask_out(int64_t self_, int64_t mask, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_mask_out(AS_TENSOR(self_), AS_TENSOR(mask), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize_out(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize_out(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize_(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize_(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize_and_clear(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize_and_clear(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize_and_clear_out(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize_and_clear_out(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_resize_and_clear_(int64_t self_, Iron_List_int64_t size, int64_t sparse_dim, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_resize_and_clear_(AS_TENSOR(self_), size.items, size.count, sparse_dim, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_sampled_addmm(int64_t self_, int64_t mat1, int64_t mat2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_sampled_addmm(AS_TENSOR(self_), AS_TENSOR(mat1), AS_TENSOR(mat2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sparse_sampled_addmm_out(int64_t self_, int64_t mat1, int64_t mat2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sparse_sampled_addmm_out(AS_TENSOR(self_), AS_TENSOR(mat1), AS_TENSOR(mat2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_airy_ai(int64_t x) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_airy_ai(AS_TENSOR(x), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_airy_ai_out(int64_t x, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_airy_ai_out(AS_TENSOR(x), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_j0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_j0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_j0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_j0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_j1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_j1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_j1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_j1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_y0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_y0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_y0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_y0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_y1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_y1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_bessel_y1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_bessel_y1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_t_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_t_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_u_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_u_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_v_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_v_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_chebyshev_polynomial_w_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_chebyshev_polynomial_w_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_digamma(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_digamma(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_digamma_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_digamma_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_entr(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_entr(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_entr_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_entr_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erf(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erf(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erf_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erf_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfc(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfc(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfc_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfc_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfcx(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfcx(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfcx_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfcx_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfinv(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfinv(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_erfinv_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_erfinv_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_exp2(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_exp2(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_exp2_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_exp2_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_expit(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_expit(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_expit_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_expit_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_expm1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_expm1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_expm1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_expm1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammainc(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammainc(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammainc_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammainc_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammaincc(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammaincc(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammaincc_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammaincc_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammaln(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammaln(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_gammaln_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_gammaln_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_h_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_h_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_hermite_polynomial_he_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_hermite_polynomial_he_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i0e(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i0e(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i0e_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i0e_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i1e(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i1e(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_i1e_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_i1e_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_laguerre_polynomial_l_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_laguerre_polynomial_l_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_legendre_polynomial_p_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_legendre_polynomial_p_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_log1p(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_log1p(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_log1p_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_log1p_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_log_ndtr(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_log_ndtr(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_log_ndtr_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_log_ndtr_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_log_softmax(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_log_softmax(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_logit(int64_t self_, bool eps_has, double eps) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_logit(AS_TENSOR(self_), eps_has, eps, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_logit_out(int64_t self_, bool eps_has, double eps, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_logit_out(AS_TENSOR(self_), eps_has, eps, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_logsumexp(int64_t self_, Iron_List_int64_t dim, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_logsumexp(AS_TENSOR(self_), dim.items, dim.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_logsumexp_out(int64_t self_, Iron_List_int64_t dim, bool keepdim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_logsumexp_out(AS_TENSOR(self_), dim.items, dim.count, keepdim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_i0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_i0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_i0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_i0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_i1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_i1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_i1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_i1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_k0(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_k0(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_k0_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_k0_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_k1(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_k1(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_modified_bessel_k1_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_modified_bessel_k1_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_multigammaln(int64_t self_, int64_t p) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_multigammaln(AS_TENSOR(self_), p, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_multigammaln_out(int64_t self_, int64_t p, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_multigammaln_out(AS_TENSOR(self_), p, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_ndtr(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_ndtr(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_ndtr_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_ndtr_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_ndtri(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_ndtri(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_ndtri_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_ndtri_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_polygamma(int64_t n, int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_polygamma(n, AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_polygamma_out(int64_t n, int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_polygamma_out(n, AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_psi(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_psi(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_psi_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_psi_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_round(int64_t self_, int64_t decimals) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_round(AS_TENSOR(self_), decimals, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_round_out(int64_t self_, int64_t decimals, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_round_out(AS_TENSOR(self_), decimals, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_scaled_modified_bessel_k0(int64_t x) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_scaled_modified_bessel_k0(AS_TENSOR(x), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_scaled_modified_bessel_k0_out(int64_t x, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_scaled_modified_bessel_k0_out(AS_TENSOR(x), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_scaled_modified_bessel_k1(int64_t x) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_scaled_modified_bessel_k1(AS_TENSOR(x), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_scaled_modified_bessel_k1_out(int64_t x, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_scaled_modified_bessel_k1_out(AS_TENSOR(x), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_t_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_t_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_u_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_u_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_v_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_v_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w(int64_t x, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w(AS_TENSOR(x), AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w_n_scalar(int64_t x, int64_t n_kind, int64_t n_i, double n_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w_n_scalar(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w_n_scalar_out(int64_t x, int64_t n_kind, int64_t n_i, double n_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w_n_scalar_out(AS_TENSOR(x), (int32_t)n_kind, n_i, n_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w_out(int64_t x, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w_out(AS_TENSOR(x), AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w_x_scalar(int64_t x_kind, int64_t x_i, double x_f, int64_t n) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w_x_scalar((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_shifted_chebyshev_polynomial_w_x_scalar_out(int64_t x_kind, int64_t x_i, double x_f, int64_t n, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_shifted_chebyshev_polynomial_w_x_scalar_out((int32_t)x_kind, x_i, x_f, AS_TENSOR(n), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_sinc(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_sinc(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_sinc_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_sinc_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_softmax(int64_t self_, int64_t dim, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_softmax(AS_TENSOR(self_), dim, dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_spherical_bessel_j0(int64_t x) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_spherical_bessel_j0(AS_TENSOR(x), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_spherical_bessel_j0_out(int64_t x, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_spherical_bessel_j0_out(AS_TENSOR(x), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py_other_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py_other_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py_other_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py_other_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py_self_scalar(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py_self_scalar((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlog1py_self_scalar_out(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlog1py_self_scalar_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy_other_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy_other_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy_other_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy_other_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy_self_scalar(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy_self_scalar((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_xlogy_self_scalar_out(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_xlogy_self_scalar_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta_other_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta_other_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta_other_scalar_out(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta_other_scalar_out(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta_self_scalar(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta_self_scalar((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_special_zeta_self_scalar_out(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_special_zeta_self_scalar_out((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_split_tensor(int64_t self_, int64_t split_size, int64_t dim) {
     char *message = NULL;
     IronMlTensor **t = NULL;
@@ -3919,6 +13872,22 @@ Iron_MlHandlesResult Iron_mlnative_op_split_sizes(int64_t self_, Iron_List_int64
     return r;
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_split_copy_tensor(int64_t self_, int64_t split_size, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_split_copy_tensor(AS_TENSOR(self_), split_size, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_split_copy_tensor_out(int64_t self_, int64_t split_size, int64_t dim, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_split_copy_tensor_out(AS_TENSOR(self_), split_size, dim, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_split_with_sizes(int64_t self_, Iron_List_int64_t split_sizes, int64_t dim) {
     char *message = NULL;
     IronMlTensor **t = NULL;
@@ -3927,6 +13896,22 @@ Iron_MlHandlesResult Iron_mlnative_op_split_with_sizes(int64_t self_, Iron_List_
     Iron_MlHandlesResult r = handles_result(st, t, n, message);
     iron_ml_handles_free(t);
     return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_split_with_sizes_copy(int64_t self_, Iron_List_int64_t split_sizes, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_split_with_sizes_copy(AS_TENSOR(self_), split_sizes.items, split_sizes.count, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_split_with_sizes_copy_out(int64_t self_, Iron_List_int64_t split_sizes, int64_t dim, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_split_with_sizes_copy_out(AS_TENSOR(self_), split_sizes.items, split_sizes.count, dim, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_sqrt(int64_t self_) {
@@ -4013,6 +13998,62 @@ Iron_MlHandleResult Iron_mlnative_op_squeeze_dims_(int64_t self_, Iron_List_int6
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy_dim(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy_dim(AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy_dim_out(int64_t self_, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy_dim_out(AS_TENSOR(self_), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy_dims(int64_t self_, Iron_List_int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy_dims(AS_TENSOR(self_), dim.items, dim.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy_dims_out(int64_t self_, Iron_List_int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy_dims_out(AS_TENSOR(self_), dim.items, dim.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_squeeze_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_squeeze_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sspaddmm(int64_t self_, int64_t mat1, int64_t mat2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sspaddmm(AS_TENSOR(self_), AS_TENSOR(mat1), AS_TENSOR(mat2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sspaddmm_out(int64_t self_, int64_t mat1, int64_t mat2, int64_t beta_kind, int64_t beta_i, double beta_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sspaddmm_out(AS_TENSOR(self_), AS_TENSOR(mat1), AS_TENSOR(mat2), (int32_t)beta_kind, beta_i, beta_f, (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_stack(Iron_List_int64_t tensors, int64_t dim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4062,6 +14103,55 @@ Iron_MlHandleResult Iron_mlnative_op_std_out(int64_t self_, bool dim_has, Iron_L
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_std_mean(int64_t self_, bool unbiased) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_std_mean(AS_TENSOR(self_), unbiased, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_std_mean_correction(int64_t self_, bool dim_has, Iron_List_int64_t dim, int64_t correction_kind, int64_t correction_i, double correction_f, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_std_mean_correction(AS_TENSOR(self_), dim_has, dim.items, dim.count, (int32_t)correction_kind, correction_i, correction_f, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_std_mean_correction_out(int64_t self_, bool dim_has, Iron_List_int64_t dim, int64_t correction_kind, int64_t correction_i, double correction_f, bool keepdim, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_std_mean_correction_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, (int32_t)correction_kind, correction_i, correction_f, keepdim, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_std_mean_dim(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool unbiased, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_std_mean_dim(AS_TENSOR(self_), dim_has, dim.items, dim.count, unbiased, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_stft(int64_t self_, int64_t n_fft, bool hop_length_has, int64_t hop_length, bool win_length_has, int64_t win_length, int64_t window, bool normalized, bool onesided_has, bool onesided, bool return_complex_has, bool return_complex, bool align_to_window_has, bool align_to_window) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_stft(AS_TENSOR(self_), n_fft, hop_length_has, hop_length, win_length_has, win_length, AS_TENSOR(window), normalized, onesided_has, onesided, return_complex_has, return_complex, align_to_window_has, align_to_window, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_stft_center(int64_t self_, int64_t n_fft, bool hop_length_has, int64_t hop_length, bool win_length_has, int64_t win_length, int64_t window, bool center, Iron_String pad_mode, bool normalized, bool onesided_has, bool onesided, bool return_complex_has, bool return_complex, bool align_to_window_has, bool align_to_window) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_stft_center(AS_TENSOR(self_), n_fft, hop_length_has, hop_length, win_length_has, win_length, AS_TENSOR(window), center, iron_string_data_p(&pad_mode), iron_string_len_p(&pad_mode), normalized, onesided_has, onesided, return_complex_has, return_complex, align_to_window_has, align_to_window, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_stride_int(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    int64_t v = 0;
+    IronMlStatus st = iron_ml_op_stride_int(AS_TENSOR(self_), dim, &v, &message);
+    return int_result(st, v, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_sub_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4104,6 +14194,41 @@ Iron_MlHandleResult Iron_mlnative_op_sub_tensor_(int64_t self_, int64_t other, i
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_subtract_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_subtract_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_subtract_tensor(int64_t self_, int64_t other, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_subtract_tensor(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_subtract_out(int64_t self_, int64_t other, int64_t alpha_kind, int64_t alpha_i, double alpha_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_subtract_out(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)alpha_kind, alpha_i, alpha_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_subtract_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_subtract_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_subtract_tensor_(int64_t self_, int64_t other, int64_t alpha_kind, int64_t alpha_i, double alpha_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_subtract_tensor_(AS_TENSOR(self_), AS_TENSOR(other), (int32_t)alpha_kind, alpha_i, alpha_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_sum(int64_t self_, bool dtype_has, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4130,6 +14255,67 @@ Iron_MlHandleResult Iron_mlnative_op_sum_out(int64_t self_, bool dtype_has, int6
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_sum_out(AS_TENSOR(self_), dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_sum_to_size(int64_t self_, Iron_List_int64_t size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_sum_to_size(AS_TENSOR(self_), size.items, size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_svd(int64_t self_, bool some, bool compute_uv) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_svd(AS_TENSOR(self_), some, compute_uv, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_svd_u(int64_t self_, bool some, bool compute_uv, int64_t U, int64_t S, int64_t V) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_svd_u(AS_TENSOR(self_), some, compute_uv, AS_TENSOR(U), AS_TENSOR(S), AS_TENSOR(V), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_swapaxes(int64_t self_, int64_t axis0, int64_t axis1) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_swapaxes(AS_TENSOR(self_), axis0, axis1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_swapaxes_(int64_t self_, int64_t axis0, int64_t axis1) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_swapaxes_(AS_TENSOR(self_), axis0, axis1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_swapdims(int64_t self_, int64_t dim0, int64_t dim1) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_swapdims(AS_TENSOR(self_), dim0, dim1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_swapdims_(int64_t self_, int64_t dim0, int64_t dim1) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_swapdims_(AS_TENSOR(self_), dim0, dim1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_sym_constrain_range(int64_t size_kind, int64_t size_i, double size_f, bool min_has, int64_t min, bool max_has, int64_t max) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_sym_constrain_range((int32_t)size_kind, size_i, size_f, min_has, min, max_has, max, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_op_sym_constrain_range_for_size(int64_t size_kind, int64_t size_i, double size_f, bool min_has, int64_t min, bool max_has, int64_t max) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_sym_constrain_range_for_size((int32_t)size_kind, size_i, size_f, min_has, min, max_has, max, &message);
+    return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_sym_numel(int64_t self_) {
@@ -4171,6 +14357,48 @@ Iron_MlHandleResult Iron_mlnative_op_t_(int64_t self_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_t_(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_t_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_t_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_t_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_t_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_take(int64_t self_, int64_t index) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_take(AS_TENSOR(self_), AS_TENSOR(index), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_take_out(int64_t self_, int64_t index, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_take_out(AS_TENSOR(self_), AS_TENSOR(index), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_take_along_dim(int64_t self_, int64_t indices, bool dim_has, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_take_along_dim(AS_TENSOR(self_), AS_TENSOR(indices), dim_has, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_take_along_dim_out(int64_t self_, int64_t indices, bool dim_has, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_take_along_dim_out(AS_TENSOR(self_), AS_TENSOR(indices), dim_has, dim, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -4216,6 +14444,120 @@ Iron_MlHandleResult Iron_mlnative_op_tanh_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_tanh_backward(int64_t grad_output, int64_t output) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tanh_backward(AS_TENSOR(grad_output), AS_TENSOR(output), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tanh_backward_grad_input(int64_t grad_output, int64_t output, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tanh_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(output), AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_tensor_split_indices(int64_t self_, Iron_List_int64_t indices, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_tensor_split_indices(AS_TENSOR(self_), indices.items, indices.count, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_tensor_split_sections(int64_t self_, int64_t sections, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_tensor_split_sections(AS_TENSOR(self_), sections, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_tensor_split_tensor_indices_or_sections(int64_t self_, int64_t tensor_indices_or_sections, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_tensor_split_tensor_indices_or_sections(AS_TENSOR(self_), AS_TENSOR(tensor_indices_or_sections), dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tensordot(int64_t self_, int64_t other, Iron_List_int64_t dims_self, Iron_List_int64_t dims_other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tensordot(AS_TENSOR(self_), AS_TENSOR(other), dims_self.items, dims_self.count, dims_other.items, dims_other.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tensordot_out(int64_t self_, int64_t other, Iron_List_int64_t dims_self, Iron_List_int64_t dims_other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tensordot_out(AS_TENSOR(self_), AS_TENSOR(other), dims_self.items, dims_self.count, dims_other.items, dims_other.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_thnn_conv2d(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_thnn_conv2d(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_thnn_conv2d_out(int64_t self_, int64_t weight, Iron_List_int64_t kernel_size, int64_t bias, Iron_List_int64_t stride, Iron_List_int64_t padding, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_thnn_conv2d_out(AS_TENSOR(self_), AS_TENSOR(weight), kernel_size.items, kernel_size.count, AS_TENSOR(bias), stride.items, stride.count, padding.items, padding.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_threshold(int64_t self_, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_threshold(AS_TENSOR(self_), (int32_t)threshold_kind, threshold_i, threshold_f, (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_threshold_out(int64_t self_, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t value_kind, int64_t value_i, double value_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_threshold_out(AS_TENSOR(self_), (int32_t)threshold_kind, threshold_i, threshold_f, (int32_t)value_kind, value_i, value_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_threshold_(int64_t self_, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t value_kind, int64_t value_i, double value_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_threshold_(AS_TENSOR(self_), (int32_t)threshold_kind, threshold_i, threshold_f, (int32_t)value_kind, value_i, value_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_threshold_backward(int64_t grad_output, int64_t self_, int64_t threshold_kind, int64_t threshold_i, double threshold_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_threshold_backward(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)threshold_kind, threshold_i, threshold_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_threshold_backward_grad_input(int64_t grad_output, int64_t self_, int64_t threshold_kind, int64_t threshold_i, double threshold_f, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_threshold_backward_grad_input(AS_TENSOR(grad_output), AS_TENSOR(self_), (int32_t)threshold_kind, threshold_i, threshold_f, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tile(int64_t self_, Iron_List_int64_t dims) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tile(AS_TENSOR(self_), dims.items, dims.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_to_device(int64_t self_, int64_t device_type, int64_t device_index, int64_t dtype, bool non_blocking, bool copy_arg, bool memory_format_has, int64_t memory_format) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4244,6 +14586,97 @@ Iron_MlHandleResult Iron_mlnative_op_to_other(int64_t self_, int64_t other, bool
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_to_dense(int64_t self_, bool dtype_has, int64_t dtype, bool masked_grad_has, bool masked_grad) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_dense(AS_TENSOR(self_), dtype_has, (int32_t)dtype, masked_grad_has, masked_grad, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_dense_backward(int64_t grad, int64_t input, bool masked_grad_has, bool masked_grad) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_dense_backward(AS_TENSOR(grad), AS_TENSOR(input), masked_grad_has, masked_grad, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_mkldnn(int64_t self_, bool dtype_has, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_mkldnn(AS_TENSOR(self_), dtype_has, (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_mkldnn_out(int64_t self_, bool dtype_has, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_mkldnn_out(AS_TENSOR(self_), dtype_has, (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_mkldnn_backward(int64_t grad, int64_t input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_mkldnn_backward(AS_TENSOR(grad), AS_TENSOR(input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_padded_tensor(int64_t self_, double padding, bool output_size_has, Iron_List_int64_t output_size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_padded_tensor(AS_TENSOR(self_), padding, output_size_has, output_size.items, output_size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_padded_tensor_out(int64_t self_, double padding, bool output_size_has, Iron_List_int64_t output_size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_padded_tensor_out(AS_TENSOR(self_), padding, output_size_has, output_size.items, output_size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse(int64_t self_, bool layout_has, int64_t layout, bool blocksize_has, Iron_List_int64_t blocksize, bool dense_dim_has, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse(AS_TENSOR(self_), layout_has, (int32_t)layout, blocksize_has, blocksize.items, blocksize.count, dense_dim_has, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse_sparse_dim(int64_t self_, int64_t sparse_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse_sparse_dim(AS_TENSOR(self_), sparse_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse_bsc(int64_t self_, Iron_List_int64_t blocksize, bool dense_dim_has, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse_bsc(AS_TENSOR(self_), blocksize.items, blocksize.count, dense_dim_has, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse_bsr(int64_t self_, Iron_List_int64_t blocksize, bool dense_dim_has, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse_bsr(AS_TENSOR(self_), blocksize.items, blocksize.count, dense_dim_has, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse_csc(int64_t self_, bool dense_dim_has, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse_csc(AS_TENSOR(self_), dense_dim_has, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_to_sparse_csr(int64_t self_, bool dense_dim_has, int64_t dense_dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_to_sparse_csr(AS_TENSOR(self_), dense_dim_has, dense_dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_topk(int64_t self_, int64_t k, int64_t dim, bool largest, bool sorted) {
     char *message = NULL;
     IronMlTensor *t[2] = {0};
@@ -4258,6 +14691,27 @@ Iron_MlHandlesResult Iron_mlnative_op_topk_values(int64_t self_, int64_t k, int6
     return handles_result(st, t, 2, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_trace(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trace(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trace_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trace_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trace_backward(int64_t grad, Iron_List_int64_t sizes) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trace_backward(AS_TENSOR(grad), sizes.items, sizes.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_transpose_int(int64_t self_, int64_t dim0, int64_t dim1) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4269,6 +14723,174 @@ Iron_MlHandleResult Iron_mlnative_op_transpose_(int64_t self_, int64_t dim0, int
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_transpose_(AS_TENSOR(self_), dim0, dim1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_transpose_copy_int(int64_t self_, int64_t dim0, int64_t dim1) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_transpose_copy_int(AS_TENSOR(self_), dim0, dim1, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_transpose_copy_int_out(int64_t self_, int64_t dim0, int64_t dim1, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_transpose_copy_int_out(AS_TENSOR(self_), dim0, dim1, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trapezoid_dx(int64_t y, int64_t dx_kind, int64_t dx_i, double dx_f, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trapezoid_dx(AS_TENSOR(y), (int32_t)dx_kind, dx_i, dx_f, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trapezoid_x(int64_t y, int64_t x, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trapezoid_x(AS_TENSOR(y), AS_TENSOR(x), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trapz_dx(int64_t y, double dx, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trapz_dx(AS_TENSOR(y), dx, dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_trapz_x(int64_t y, int64_t x, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_trapz_x(AS_TENSOR(y), AS_TENSOR(x), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_triangular_solve(int64_t self_, int64_t A, bool upper, bool transpose, bool unitriangular) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_triangular_solve(AS_TENSOR(self_), AS_TENSOR(A), upper, transpose, unitriangular, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_triangular_solve_x(int64_t self_, int64_t A, bool upper, bool transpose, bool unitriangular, int64_t X, int64_t M) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_triangular_solve_x(AS_TENSOR(self_), AS_TENSOR(A), upper, transpose, unitriangular, AS_TENSOR(X), AS_TENSOR(M), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tril(int64_t self_, int64_t diagonal) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tril(AS_TENSOR(self_), diagonal, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tril_out(int64_t self_, int64_t diagonal, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tril_out(AS_TENSOR(self_), diagonal, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tril_(int64_t self_, int64_t diagonal) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tril_(AS_TENSOR(self_), diagonal, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tril_indices(int64_t row, int64_t col, int64_t offset, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tril_indices(row, col, offset, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_tril_indices_out(int64_t row, int64_t col, int64_t offset, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_tril_indices_out(row, col, offset, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triplet_margin_loss(int64_t anchor, int64_t positive, int64_t negative, double margin, double p, double eps, bool swap, int64_t reduction) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triplet_margin_loss(AS_TENSOR(anchor), AS_TENSOR(positive), AS_TENSOR(negative), margin, p, eps, swap, reduction, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triu(int64_t self_, int64_t diagonal) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triu(AS_TENSOR(self_), diagonal, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triu_out(int64_t self_, int64_t diagonal, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triu_out(AS_TENSOR(self_), diagonal, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triu_(int64_t self_, int64_t diagonal) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triu_(AS_TENSOR(self_), diagonal, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triu_indices(int64_t row, int64_t col, int64_t offset, bool dtype_has, int64_t dtype, bool layout_has, int64_t layout, bool device_has, int64_t device_type, int64_t device_index, bool pin_memory_has, bool pin_memory) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triu_indices(row, col, offset, dtype_has, (int32_t)dtype, layout_has, (int32_t)layout, device_has, (int32_t)device_type, device_index, pin_memory_has, pin_memory, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_triu_indices_out(int64_t row, int64_t col, int64_t offset, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_triu_indices_out(row, col, offset, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_true_divide_scalar(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_true_divide_scalar(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_true_divide_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_true_divide_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_true_divide_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_true_divide_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_true_divide_scalar_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_true_divide_scalar_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_true_divide_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_true_divide_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -4293,6 +14915,13 @@ Iron_MlHandleResult Iron_mlnative_op_trunc_(int64_t self_) {
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_type_as(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_type_as(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_unbind_int(int64_t self_, int64_t dim) {
     char *message = NULL;
     IronMlTensor **t = NULL;
@@ -4301,6 +14930,74 @@ Iron_MlHandlesResult Iron_mlnative_op_unbind_int(int64_t self_, int64_t dim) {
     Iron_MlHandlesResult r = handles_result(st, t, n, message);
     iron_ml_handles_free(t);
     return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unbind_copy_int(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_unbind_copy_int(AS_TENSOR(self_), dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_unbind_copy_int_out(int64_t self_, int64_t dim, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_unbind_copy_int_out(AS_TENSOR(self_), dim, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unflatten_int(int64_t self_, int64_t dim, Iron_List_int64_t sizes) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unflatten_int(AS_TENSOR(self_), dim, sizes.items, sizes.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unflatten_dense_tensors(int64_t flat, Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_unflatten_dense_tensors(AS_TENSOR(flat), (IronMlTensor *const *)tensors.items, tensors.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unfold(int64_t self_, int64_t dimension, int64_t size, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unfold(AS_TENSOR(self_), dimension, size, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unfold_backward(int64_t grad_in, Iron_List_int64_t input_sizes, int64_t dim, int64_t size, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unfold_backward(AS_TENSOR(grad_in), input_sizes.items, input_sizes.count, dim, size, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unfold_backward_out(int64_t grad_in, Iron_List_int64_t input_sizes, int64_t dim, int64_t size, int64_t step, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unfold_backward_out(AS_TENSOR(grad_in), input_sizes.items, input_sizes.count, dim, size, step, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unfold_copy(int64_t self_, int64_t dimension, int64_t size, int64_t step) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unfold_copy(AS_TENSOR(self_), dimension, size, step, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unfold_copy_out(int64_t self_, int64_t dimension, int64_t size, int64_t step, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unfold_copy_out(AS_TENSOR(self_), dimension, size, step, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_uniform(int64_t self_, double from, double to, int64_t generator) {
@@ -4324,6 +15021,20 @@ Iron_MlHandleResult Iron_mlnative_op_uniform_(int64_t self_, double from, double
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_unique_consecutive(int64_t self_, bool return_inverse, bool return_counts, bool dim_has, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_unique_consecutive(AS_TENSOR(self_), return_inverse, return_counts, dim_has, dim, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unique_consecutive_out(int64_t self_, bool return_inverse, bool return_counts, bool dim_has, int64_t dim, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_unique_consecutive_out(AS_TENSOR(self_), return_inverse, return_counts, dim_has, dim, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_unique_dim(int64_t self_, int64_t dim, bool sorted, bool return_inverse, bool return_counts) {
     char *message = NULL;
     IronMlTensor *t[3] = {0};
@@ -4338,6 +15049,62 @@ Iron_MlHandlesResult Iron_mlnative_op_unique_dim_out(int64_t self_, int64_t dim,
     return handles_result(st, t, 3, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_unique_dim_consecutive(int64_t self_, int64_t dim, bool return_inverse, bool return_counts) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_unique_dim_consecutive(AS_TENSOR(self_), dim, return_inverse, return_counts, t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unique_dim_consecutive_out(int64_t self_, int64_t dim, bool return_inverse, bool return_counts, int64_t out0, int64_t out1, int64_t out2) {
+    char *message = NULL;
+    IronMlTensor *t[3] = {0};
+    IronMlStatus st = iron_ml_op_unique_dim_consecutive_out(AS_TENSOR(self_), dim, return_inverse, return_counts, AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), t, &message);
+    return handles_result(st, t, 3, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unsafe_chunk(int64_t self_, int64_t chunks, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_unsafe_chunk(AS_TENSOR(self_), chunks, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unsafe_split_tensor(int64_t self_, int64_t split_size, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_unsafe_split_tensor(AS_TENSOR(self_), split_size, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_unsafe_split_tensor_out(int64_t self_, int64_t split_size, int64_t dim, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_unsafe_split_tensor_out(AS_TENSOR(self_), split_size, dim, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_unsafe_split_with_sizes(int64_t self_, Iron_List_int64_t split_sizes, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_unsafe_split_with_sizes(AS_TENSOR(self_), split_sizes.items, split_sizes.count, dim, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_op_unsafe_split_with_sizes_out(int64_t self_, Iron_List_int64_t split_sizes, int64_t dim, Iron_List_int64_t out_) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_op_unsafe_split_with_sizes_out(AS_TENSOR(self_), split_sizes.items, split_sizes.count, dim, (IronMlTensor *const *)out_.items, out_.count, &message);
+    return status_result(st, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_unsqueeze(int64_t self_, int64_t dim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4349,6 +15116,55 @@ Iron_MlHandleResult Iron_mlnative_op_unsqueeze_(int64_t self_, int64_t dim) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_unsqueeze_(AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unsqueeze_copy(int64_t self_, int64_t dim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unsqueeze_copy(AS_TENSOR(self_), dim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_unsqueeze_copy_out(int64_t self_, int64_t dim, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_unsqueeze_copy_out(AS_TENSOR(self_), dim, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bicubic2d(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bicubic2d(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bicubic2d_out(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bicubic2d_out(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bicubic2d_vec(int64_t input, bool output_size_has, Iron_List_int64_t output_size, bool align_corners, bool scale_factors_has, Iron_List_double scale_factors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bicubic2d_vec(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, align_corners, scale_factors_has, scale_factors.items, scale_factors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bicubic2d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bicubic2d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bicubic2d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bicubic2d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(grad_input), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -4380,6 +15196,90 @@ Iron_MlHandleResult Iron_mlnative_op_upsample_bilinear2d_vec_out(int64_t input, 
     return handle_result(st, t, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_op_upsample_bilinear2d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bilinear2d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_bilinear2d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_bilinear2d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_linear1d(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_has, double scales) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_linear1d(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_has, scales, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_linear1d_out(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_has, double scales, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_linear1d_out(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_has, scales, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_linear1d_vec(int64_t input, bool output_size_has, Iron_List_int64_t output_size, bool align_corners, bool scale_factors_has, Iron_List_double scale_factors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_linear1d_vec(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, align_corners, scale_factors_has, scale_factors.items, scale_factors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_linear1d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_has, double scales) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_linear1d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_has, scales, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_linear1d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_has, double scales, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_linear1d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_has, scales, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest1d(int64_t self_, Iron_List_int64_t output_size, bool scales_has, double scales) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest1d(AS_TENSOR(self_), output_size.items, output_size.count, scales_has, scales, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest1d_out(int64_t self_, Iron_List_int64_t output_size, bool scales_has, double scales, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest1d_out(AS_TENSOR(self_), output_size.items, output_size.count, scales_has, scales, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest1d_vec(int64_t input, bool output_size_has, Iron_List_int64_t output_size, bool scale_factors_has, Iron_List_double scale_factors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest1d_vec(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, scale_factors_has, scale_factors.items, scale_factors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest1d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_has, double scales) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest1d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_has, scales, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest1d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_has, double scales, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest1d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_has, scales, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_upsample_nearest2d(int64_t self_, Iron_List_int64_t output_size, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4405,6 +15305,125 @@ Iron_MlHandleResult Iron_mlnative_op_upsample_nearest2d_vec_out(int64_t input, b
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_upsample_nearest2d_vec_out(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, scale_factors_has, scale_factors.items, scale_factors.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest2d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest2d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest2d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest2d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest3d(int64_t self_, Iron_List_int64_t output_size, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest3d(AS_TENSOR(self_), output_size.items, output_size.count, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest3d_out(int64_t self_, Iron_List_int64_t output_size, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest3d_out(AS_TENSOR(self_), output_size.items, output_size.count, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest3d_vec(int64_t input, bool output_size_has, Iron_List_int64_t output_size, bool scale_factors_has, Iron_List_double scale_factors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest3d_vec(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, scale_factors_has, scale_factors.items, scale_factors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest3d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest3d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_nearest3d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_nearest3d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_trilinear3d(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_trilinear3d(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_trilinear3d_out(int64_t self_, Iron_List_int64_t output_size, bool align_corners, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_trilinear3d_out(AS_TENSOR(self_), output_size.items, output_size.count, align_corners, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_trilinear3d_vec(int64_t input, bool output_size_has, Iron_List_int64_t output_size, bool align_corners, bool scale_factors_has, Iron_List_double scale_factors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_trilinear3d_vec(AS_TENSOR(input), output_size_has, output_size.items, output_size.count, align_corners, scale_factors_has, scale_factors.items, scale_factors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_trilinear3d_backward(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_trilinear3d_backward(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_upsample_trilinear3d_backward_grad_input(int64_t grad_output, Iron_List_int64_t output_size, Iron_List_int64_t input_size, bool align_corners, bool scales_d_has, double scales_d, bool scales_h_has, double scales_h, bool scales_w_has, double scales_w, int64_t grad_input) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_upsample_trilinear3d_backward_grad_input(AS_TENSOR(grad_output), output_size.items, output_size.count, input_size.items, input_size.count, align_corners, scales_d_has, scales_d, scales_h_has, scales_h, scales_w_has, scales_w, AS_TENSOR(grad_input), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_value_selecting_reduction_backward(int64_t grad, int64_t dim, int64_t indices, Iron_List_int64_t sizes, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_value_selecting_reduction_backward(AS_TENSOR(grad), dim, AS_TENSOR(indices), sizes.items, sizes.count, keepdim, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_values(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_values(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_values_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_values_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_values_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_values_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_vander(int64_t x, bool N_has, int64_t N, bool increasing) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_vander(AS_TENSOR(x), N_has, N, increasing, &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -4443,6 +15462,48 @@ Iron_MlHandleResult Iron_mlnative_op_var_out(int64_t self_, bool dim_has, Iron_L
     return handle_result(st, t, message);
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_var_mean(int64_t self_, bool unbiased) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_var_mean(AS_TENSOR(self_), unbiased, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_var_mean_correction(int64_t self_, bool dim_has, Iron_List_int64_t dim, int64_t correction_kind, int64_t correction_i, double correction_f, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_var_mean_correction(AS_TENSOR(self_), dim_has, dim.items, dim.count, (int32_t)correction_kind, correction_i, correction_f, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_var_mean_correction_out(int64_t self_, bool dim_has, Iron_List_int64_t dim, int64_t correction_kind, int64_t correction_i, double correction_f, bool keepdim, int64_t out0, int64_t out1) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_var_mean_correction_out(AS_TENSOR(self_), dim_has, dim.items, dim.count, (int32_t)correction_kind, correction_i, correction_f, keepdim, AS_TENSOR(out0), AS_TENSOR(out1), t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_var_mean_dim(int64_t self_, bool dim_has, Iron_List_int64_t dim, bool unbiased, bool keepdim) {
+    char *message = NULL;
+    IronMlTensor *t[2] = {0};
+    IronMlStatus st = iron_ml_op_var_mean_dim(AS_TENSOR(self_), dim_has, dim.items, dim.count, unbiased, keepdim, t, &message);
+    return handles_result(st, t, 2, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_vdot(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_vdot(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_vdot_out(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_vdot_out(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_op_view(int64_t self_, Iron_List_int64_t size) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -4454,6 +15515,117 @@ Iron_MlHandleResult Iron_mlnative_op_view_dtype(int64_t self_, int64_t dtype) {
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_view_dtype(AS_TENSOR(self_), (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_complex(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_complex(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_complex_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_complex_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_complex_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_complex_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_real(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_real(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_real_copy(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_real_copy(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_as_real_copy_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_as_real_copy_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_copy(int64_t self_, Iron_List_int64_t size) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_copy(AS_TENSOR(self_), size.items, size.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_copy_dtype(int64_t self_, int64_t dtype) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_copy_dtype(AS_TENSOR(self_), (int32_t)dtype, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_copy_dtype_out(int64_t self_, int64_t dtype, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_copy_dtype_out(AS_TENSOR(self_), (int32_t)dtype, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_view_copy_out(int64_t self_, Iron_List_int64_t size, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_view_copy_out(AS_TENSOR(self_), size.items, size.count, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_vsplit_array(int64_t self_, Iron_List_int64_t indices) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_vsplit_array(AS_TENSOR(self_), indices.items, indices.count, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_vsplit_int(int64_t self_, int64_t sections) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_vsplit_int(AS_TENSOR(self_), sections, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_op_vstack(Iron_List_int64_t tensors) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_vstack((IronMlTensor *const *)tensors.items, tensors.count, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_vstack_out(Iron_List_int64_t tensors, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_vstack_out((IronMlTensor *const *)tensors.items, tensors.count, AS_TENSOR(out_), &t, &message);
     return handle_result(st, t, message);
 }
 
@@ -4499,6 +15671,83 @@ Iron_MlHandleResult Iron_mlnative_op_where_self_out(int64_t condition, int64_t s
     char *message = NULL;
     IronMlTensor *t = NULL;
     IronMlStatus st = iron_ml_op_where_self_out(AS_TENSOR(condition), AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_outscalar_other(int64_t self_, int64_t other_kind, int64_t other_i, double other_f, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_outscalar_other(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_outscalar_self(int64_t self__kind, int64_t self__i, double self__f, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_outscalar_self((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_outtensor(int64_t self_, int64_t other, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_outtensor(AS_TENSOR(self_), AS_TENSOR(other), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_scalar_other(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_scalar_other(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_scalar_self(int64_t self__kind, int64_t self__i, double self__f, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_scalar_self((int32_t)self__kind, self__i, self__f, AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_tensor(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_tensor(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_scalar_other_(int64_t self_, int64_t other_kind, int64_t other_i, double other_f) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_scalar_other_(AS_TENSOR(self_), (int32_t)other_kind, other_i, other_f, &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_xlogy_tensor_(int64_t self_, int64_t other) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_xlogy_tensor_(AS_TENSOR(self_), AS_TENSOR(other), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_zero(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_zero(AS_TENSOR(self_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_zero_out(int64_t self_, int64_t out_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_zero_out(AS_TENSOR(self_), AS_TENSOR(out_), &t, &message);
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_zero_(int64_t self_) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = iron_ml_op_zero_(AS_TENSOR(self_), &t, &message);
     return handle_result(st, t, message);
 }
 

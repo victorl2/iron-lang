@@ -845,8 +845,7 @@ def classify(row: Dict[str, str], policy: Policy, tagged_families: set = frozens
     return "deferred", DEFERRED_REASON, op
 
 
-DEFERRED_REASON = ("bridge entry generated and compiled; no Iron declaration yet "
-                   "(each declared operator adds to every ml program's build time)")
+DEFERRED_REASON = "bridge entry generated and compiled; policy.txt does not declare it in Iron"
 
 
 # Names the hand-written part of ml.iron declares (methods of Tensor,

@@ -148,3 +148,9 @@ linalg_inv_error | linalg_inv | A=f64[2,3]
 # uninitialized memory (empty*) and seeds read from the device.
 auto
 auto-skip empty* new_empty* empty_like* empty_strided* new_empty_strided*
+# Crash the process on CUDA in LibTorch 2.15 itself (the native side too):
+# range.out_ with the automatic arguments is a segfault, and
+# scaled_dot_product_attention loads cuDNN, whose engine libraries the
+# cu132 archive does not ship (the bridge turns cuDNN off, the native side
+# does not).
+auto-skip range.out_ scaled_dot_product_attention

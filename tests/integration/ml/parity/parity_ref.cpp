@@ -1936,7 +1936,49 @@ static void case_121(const at::Device &dev) {
 }
 
 static void case_122(const at::Device &dev) {
-    begin(122, "auto_acos", "acos");
+    begin(122, "auto_absolute", "absolute");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::absolute::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_123(const at::Device &dev) {
+    begin(123, "auto_absolute_out", "absolute.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::absolute_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_124(const at::Device &dev) {
+    begin(124, "auto_absolute_", "absolute_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::absolute_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_125(const at::Device &dev) {
+    begin(125, "auto_acos", "acos");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1948,8 +1990,8 @@ static void case_122(const at::Device &dev) {
     }
 }
 
-static void case_123(const at::Device &dev) {
-    begin(123, "auto_acos_out", "acos.out");
+static void case_126(const at::Device &dev) {
+    begin(126, "auto_acos_out", "acos.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -1963,8 +2005,8 @@ static void case_123(const at::Device &dev) {
     }
 }
 
-static void case_124(const at::Device &dev) {
-    begin(124, "auto_acos_", "acos_");
+static void case_127(const at::Device &dev) {
+    begin(127, "auto_acos_", "acos_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1977,8 +2019,8 @@ static void case_124(const at::Device &dev) {
     }
 }
 
-static void case_125(const at::Device &dev) {
-    begin(125, "auto_acosh", "acosh");
+static void case_128(const at::Device &dev) {
+    begin(128, "auto_acosh", "acosh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1990,8 +2032,8 @@ static void case_125(const at::Device &dev) {
     }
 }
 
-static void case_126(const at::Device &dev) {
-    begin(126, "auto_acosh_out", "acosh.out");
+static void case_129(const at::Device &dev) {
+    begin(129, "auto_acosh_out", "acosh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2005,8 +2047,8 @@ static void case_126(const at::Device &dev) {
     }
 }
 
-static void case_127(const at::Device &dev) {
-    begin(127, "auto_acosh_", "acosh_");
+static void case_130(const at::Device &dev) {
+    begin(130, "auto_acosh_", "acosh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2019,8 +2061,88 @@ static void case_127(const at::Device &dev) {
     }
 }
 
-static void case_128(const at::Device &dev) {
-    begin(128, "auto_add_Scalar_out", "add.Scalar_out");
+static void case_131(const at::Device &dev) {
+    begin(131, "auto_adaptive_avg_pool3d_backward_grad_input", "adaptive_avg_pool3d_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::adaptive_avg_pool3d_backward_grad_input::call(a_grad_output, a_self, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_132(const at::Device &dev) {
+    begin(132, "auto_adaptive_max_pool2d_backward", "adaptive_max_pool2d_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_indices};
+    std::vector<std::string> names = {"grad_output", "self", "indices"};
+    try {
+        at::Tensor r0 = at::_ops::adaptive_max_pool2d_backward::call(a_grad_output, a_self, a_indices);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_133(const at::Device &dev) {
+    begin(133, "auto_adaptive_max_pool2d_backward_grad_input", "adaptive_max_pool2d_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_indices, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "indices", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::adaptive_max_pool2d_backward_grad_input::call(a_grad_output, a_self, a_indices, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_134(const at::Device &dev) {
+    begin(134, "auto_adaptive_max_pool3d_backward", "adaptive_max_pool3d_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_indices};
+    std::vector<std::string> names = {"grad_output", "self", "indices"};
+    try {
+        at::Tensor r0 = at::_ops::adaptive_max_pool3d_backward::call(a_grad_output, a_self, a_indices);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_135(const at::Device &dev) {
+    begin(135, "auto_adaptive_max_pool3d_backward_grad_input", "adaptive_max_pool3d_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_indices, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "indices", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::adaptive_max_pool3d_backward_grad_input::call(a_grad_output, a_self, a_indices, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_136(const at::Device &dev) {
+    begin(136, "auto_add_Scalar_out", "add.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2034,8 +2156,8 @@ static void case_128(const at::Device &dev) {
     }
 }
 
-static void case_129(const at::Device &dev) {
-    begin(129, "auto_add__Scalar", "add_.Scalar");
+static void case_137(const at::Device &dev) {
+    begin(137, "auto_add__Scalar", "add_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2048,8 +2170,152 @@ static void case_129(const at::Device &dev) {
     }
 }
 
-static void case_130(const at::Device &dev) {
-    begin(130, "auto_addmm", "addmm");
+static void case_138(const at::Device &dev) {
+    begin(138, "auto_addbmm", "addbmm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2};
+    std::vector<std::string> names = {"self", "batch1", "batch2"};
+    try {
+        at::Tensor r0 = at::_ops::addbmm::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_139(const at::Device &dev) {
+    begin(139, "auto_addbmm_out", "addbmm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2, a_out};
+    std::vector<std::string> names = {"self", "batch1", "batch2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::addbmm_out::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_140(const at::Device &dev) {
+    begin(140, "auto_addbmm_", "addbmm_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2};
+    std::vector<std::string> names = {"self", "batch1", "batch2"};
+    try {
+        at::Tensor r0 = at::_ops::addbmm_::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_141(const at::Device &dev) {
+    begin(141, "auto_addcdiv", "addcdiv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2"};
+    try {
+        at::Tensor r0 = at::_ops::addcdiv::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_142(const at::Device &dev) {
+    begin(142, "auto_addcdiv_out", "addcdiv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2, a_out};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::addcdiv_out::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_143(const at::Device &dev) {
+    begin(143, "auto_addcdiv_", "addcdiv_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2"};
+    try {
+        at::Tensor r0 = at::_ops::addcdiv_::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_144(const at::Device &dev) {
+    begin(144, "auto_addcmul", "addcmul");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2"};
+    try {
+        at::Tensor r0 = at::_ops::addcmul::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_145(const at::Device &dev) {
+    begin(145, "auto_addcmul_out", "addcmul.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2, a_out};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::addcmul_out::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_146(const at::Device &dev) {
+    begin(146, "auto_addcmul_", "addcmul_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor1, a_tensor2};
+    std::vector<std::string> names = {"self", "tensor1", "tensor2"};
+    try {
+        at::Tensor r0 = at::_ops::addcmul_::call(a_self, a_tensor1, a_tensor2, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_147(const at::Device &dev) {
+    begin(147, "auto_addmm", "addmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2063,8 +2329,8 @@ static void case_130(const at::Device &dev) {
     }
 }
 
-static void case_131(const at::Device &dev) {
-    begin(131, "auto_addmm_out", "addmm.out");
+static void case_148(const at::Device &dev) {
+    begin(148, "auto_addmm_out", "addmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2080,8 +2346,8 @@ static void case_131(const at::Device &dev) {
     }
 }
 
-static void case_132(const at::Device &dev) {
-    begin(132, "auto_addmm_", "addmm_");
+static void case_149(const at::Device &dev) {
+    begin(149, "auto_addmm_", "addmm_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2096,8 +2362,117 @@ static void case_132(const at::Device &dev) {
     }
 }
 
-static void case_133(const at::Device &dev) {
-    begin(133, "auto_alias", "alias");
+static void case_150(const at::Device &dev) {
+    begin(150, "auto_addmv", "addmv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat, a_vec};
+    std::vector<std::string> names = {"self", "mat", "vec"};
+    try {
+        at::Tensor r0 = at::_ops::addmv::call(a_self, a_mat, a_vec, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_151(const at::Device &dev) {
+    begin(151, "auto_addmv_out", "addmv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat, a_vec, a_out};
+    std::vector<std::string> names = {"self", "mat", "vec", "out"};
+    try {
+        at::Tensor r0 = at::_ops::addmv_out::call(a_self, a_mat, a_vec, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_152(const at::Device &dev) {
+    begin(152, "auto_addmv_", "addmv_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat, a_vec};
+    std::vector<std::string> names = {"self", "mat", "vec"};
+    try {
+        at::Tensor r0 = at::_ops::addmv_::call(a_self, a_mat, a_vec, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_153(const at::Device &dev) {
+    begin(153, "auto_addr", "addr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec1, a_vec2};
+    std::vector<std::string> names = {"self", "vec1", "vec2"};
+    try {
+        at::Tensor r0 = at::_ops::addr::call(a_self, a_vec1, a_vec2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_154(const at::Device &dev) {
+    begin(154, "auto_addr_out", "addr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec1, a_vec2, a_out};
+    std::vector<std::string> names = {"self", "vec1", "vec2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::addr_out::call(a_self, a_vec1, a_vec2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_155(const at::Device &dev) {
+    begin(155, "auto_addr_", "addr_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec1, a_vec2};
+    std::vector<std::string> names = {"self", "vec1", "vec2"};
+    try {
+        at::Tensor r0 = at::_ops::addr_::call(a_self, a_vec1, a_vec2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_156(const at::Device &dev) {
+    begin(156, "auto_adjoint", "adjoint");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::adjoint::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_157(const at::Device &dev) {
+    begin(157, "auto_alias", "alias");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2109,8 +2484,92 @@ static void case_133(const at::Device &dev) {
     }
 }
 
-static void case_134(const at::Device &dev) {
-    begin(134, "auto_amax", "amax");
+static void case_158(const at::Device &dev) {
+    begin(158, "auto_alias_copy", "alias_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::alias_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_159(const at::Device &dev) {
+    begin(159, "auto_alias_copy_out", "alias_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::alias_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_160(const at::Device &dev) {
+    begin(160, "auto_all", "all");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::all::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_161(const at::Device &dev) {
+    begin(161, "auto_all_all_out", "all.all_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::all_all_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_162(const at::Device &dev) {
+    begin(162, "auto_all_dims", "all.dims");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::all_dims::call(a_self, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_163(const at::Device &dev) {
+    begin(163, "auto_all_dims_out", "all.dims_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::all_dims_out::call(a_self, std::nullopt, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_164(const at::Device &dev) {
+    begin(164, "auto_amax", "amax");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     std::vector<at::Tensor> ins = {a_self};
@@ -2123,8 +2582,8 @@ static void case_134(const at::Device &dev) {
     }
 }
 
-static void case_135(const at::Device &dev) {
-    begin(135, "auto_amax_out", "amax.out");
+static void case_165(const at::Device &dev) {
+    begin(165, "auto_amax_out", "amax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -2139,8 +2598,8 @@ static void case_135(const at::Device &dev) {
     }
 }
 
-static void case_136(const at::Device &dev) {
-    begin(136, "auto_amin", "amin");
+static void case_166(const at::Device &dev) {
+    begin(166, "auto_amin", "amin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     std::vector<at::Tensor> ins = {a_self};
@@ -2153,8 +2612,8 @@ static void case_136(const at::Device &dev) {
     }
 }
 
-static void case_137(const at::Device &dev) {
-    begin(137, "auto_amin_out", "amin.out");
+static void case_167(const at::Device &dev) {
+    begin(167, "auto_amin_out", "amin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -2169,8 +2628,72 @@ static void case_137(const at::Device &dev) {
     }
 }
 
-static void case_138(const at::Device &dev) {
-    begin(138, "auto_any", "any");
+static void case_168(const at::Device &dev) {
+    begin(168, "auto_aminmax", "aminmax");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::aminmax::call(a_self, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_169(const at::Device &dev) {
+    begin(169, "auto_aminmax_out", "aminmax.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_min = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_max = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_min, a_max};
+    std::vector<std::string> names = {"self", "min", "max"};
+    try {
+        auto rt = at::_ops::aminmax_out::call(a_self, std::nullopt, false, a_min, a_max);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:min", a_min, ins, names);
+        show_tensor("after:max", a_max, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_170(const at::Device &dev) {
+    begin(170, "auto_angle", "angle");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::angle::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_171(const at::Device &dev) {
+    begin(171, "auto_angle_out", "angle.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::angle_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_172(const at::Device &dev) {
+    begin(172, "auto_any", "any");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2182,8 +2705,8 @@ static void case_138(const at::Device &dev) {
     }
 }
 
-static void case_139(const at::Device &dev) {
-    begin(139, "auto_any_all_out", "any.all_out");
+static void case_173(const at::Device &dev) {
+    begin(173, "auto_any_all_out", "any.all_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2197,8 +2720,8 @@ static void case_139(const at::Device &dev) {
     }
 }
 
-static void case_140(const at::Device &dev) {
-    begin(140, "auto_any_dims", "any.dims");
+static void case_174(const at::Device &dev) {
+    begin(174, "auto_any_dims", "any.dims");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2210,8 +2733,8 @@ static void case_140(const at::Device &dev) {
     }
 }
 
-static void case_141(const at::Device &dev) {
-    begin(141, "auto_any_dims_out", "any.dims_out");
+static void case_175(const at::Device &dev) {
+    begin(175, "auto_any_dims_out", "any.dims_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2225,8 +2748,8 @@ static void case_141(const at::Device &dev) {
     }
 }
 
-static void case_142(const at::Device &dev) {
-    begin(142, "auto_arange", "arange");
+static void case_176(const at::Device &dev) {
+    begin(176, "auto_arange", "arange");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -2237,8 +2760,8 @@ static void case_142(const at::Device &dev) {
     }
 }
 
-static void case_143(const at::Device &dev) {
-    begin(143, "auto_arange_out", "arange.out");
+static void case_177(const at::Device &dev) {
+    begin(177, "auto_arange_out", "arange.out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -2251,8 +2774,8 @@ static void case_143(const at::Device &dev) {
     }
 }
 
-static void case_144(const at::Device &dev) {
-    begin(144, "auto_arange_start", "arange.start");
+static void case_178(const at::Device &dev) {
+    begin(178, "auto_arange_start", "arange.start");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -2263,8 +2786,8 @@ static void case_144(const at::Device &dev) {
     }
 }
 
-static void case_145(const at::Device &dev) {
-    begin(145, "auto_arange_start_out", "arange.start_out");
+static void case_179(const at::Device &dev) {
+    begin(179, "auto_arange_start_out", "arange.start_out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -2277,8 +2800,305 @@ static void case_145(const at::Device &dev) {
     }
 }
 
-static void case_146(const at::Device &dev) {
-    begin(146, "auto_argmax_out", "argmax.out");
+static void case_180(const at::Device &dev) {
+    begin(180, "auto_arccos", "arccos");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arccos::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_181(const at::Device &dev) {
+    begin(181, "auto_arccos_out", "arccos.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arccos_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_182(const at::Device &dev) {
+    begin(182, "auto_arccos_", "arccos_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arccos_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_183(const at::Device &dev) {
+    begin(183, "auto_arccosh", "arccosh");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arccosh::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_184(const at::Device &dev) {
+    begin(184, "auto_arccosh_out", "arccosh.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arccosh_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_185(const at::Device &dev) {
+    begin(185, "auto_arccosh_", "arccosh_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arccosh_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_186(const at::Device &dev) {
+    begin(186, "auto_arcsin", "arcsin");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arcsin::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_187(const at::Device &dev) {
+    begin(187, "auto_arcsin_out", "arcsin.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arcsin_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_188(const at::Device &dev) {
+    begin(188, "auto_arcsin_", "arcsin_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arcsin_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_189(const at::Device &dev) {
+    begin(189, "auto_arcsinh", "arcsinh");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arcsinh::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_190(const at::Device &dev) {
+    begin(190, "auto_arcsinh_out", "arcsinh.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arcsinh_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_191(const at::Device &dev) {
+    begin(191, "auto_arcsinh_", "arcsinh_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arcsinh_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_192(const at::Device &dev) {
+    begin(192, "auto_arctan", "arctan");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arctan::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_193(const at::Device &dev) {
+    begin(193, "auto_arctan_out", "arctan.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arctan_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_194(const at::Device &dev) {
+    begin(194, "auto_arctan2", "arctan2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::arctan2::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_195(const at::Device &dev) {
+    begin(195, "auto_arctan2_out", "arctan2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arctan2_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_196(const at::Device &dev) {
+    begin(196, "auto_arctan2_", "arctan2_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::arctan2_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_197(const at::Device &dev) {
+    begin(197, "auto_arctan_", "arctan_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arctan_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_198(const at::Device &dev) {
+    begin(198, "auto_arctanh", "arctanh");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arctanh::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_199(const at::Device &dev) {
+    begin(199, "auto_arctanh_out", "arctanh.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::arctanh_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_200(const at::Device &dev) {
+    begin(200, "auto_arctanh_", "arctanh_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::arctanh_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_201(const at::Device &dev) {
+    begin(201, "auto_argmax_out", "argmax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2292,8 +3112,8 @@ static void case_146(const at::Device &dev) {
     }
 }
 
-static void case_147(const at::Device &dev) {
-    begin(147, "auto_argmin", "argmin");
+static void case_202(const at::Device &dev) {
+    begin(202, "auto_argmin", "argmin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2305,8 +3125,8 @@ static void case_147(const at::Device &dev) {
     }
 }
 
-static void case_148(const at::Device &dev) {
-    begin(148, "auto_argmin_out", "argmin.out");
+static void case_203(const at::Device &dev) {
+    begin(203, "auto_argmin_out", "argmin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2320,8 +3140,34 @@ static void case_148(const at::Device &dev) {
     }
 }
 
-static void case_149(const at::Device &dev) {
-    begin(149, "auto_asin", "asin");
+static void case_204(const at::Device &dev) {
+    begin(204, "auto_argsort", "argsort");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::argsort::call(a_self, int64_t(-1), false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_205(const at::Device &dev) {
+    begin(205, "auto_argwhere", "argwhere");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::argwhere::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_206(const at::Device &dev) {
+    begin(206, "auto_asin", "asin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2333,8 +3179,8 @@ static void case_149(const at::Device &dev) {
     }
 }
 
-static void case_150(const at::Device &dev) {
-    begin(150, "auto_asin_out", "asin.out");
+static void case_207(const at::Device &dev) {
+    begin(207, "auto_asin_out", "asin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2348,8 +3194,8 @@ static void case_150(const at::Device &dev) {
     }
 }
 
-static void case_151(const at::Device &dev) {
-    begin(151, "auto_asin_", "asin_");
+static void case_208(const at::Device &dev) {
+    begin(208, "auto_asin_", "asin_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2362,8 +3208,8 @@ static void case_151(const at::Device &dev) {
     }
 }
 
-static void case_152(const at::Device &dev) {
-    begin(152, "auto_asinh", "asinh");
+static void case_209(const at::Device &dev) {
+    begin(209, "auto_asinh", "asinh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2375,8 +3221,8 @@ static void case_152(const at::Device &dev) {
     }
 }
 
-static void case_153(const at::Device &dev) {
-    begin(153, "auto_asinh_out", "asinh.out");
+static void case_210(const at::Device &dev) {
+    begin(210, "auto_asinh_out", "asinh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2390,8 +3236,8 @@ static void case_153(const at::Device &dev) {
     }
 }
 
-static void case_154(const at::Device &dev) {
-    begin(154, "auto_asinh_", "asinh_");
+static void case_211(const at::Device &dev) {
+    begin(211, "auto_asinh_", "asinh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2404,8 +3250,8 @@ static void case_154(const at::Device &dev) {
     }
 }
 
-static void case_155(const at::Device &dev) {
-    begin(155, "auto_atan", "atan");
+static void case_212(const at::Device &dev) {
+    begin(212, "auto_atan", "atan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2417,8 +3263,8 @@ static void case_155(const at::Device &dev) {
     }
 }
 
-static void case_156(const at::Device &dev) {
-    begin(156, "auto_atan_out", "atan.out");
+static void case_213(const at::Device &dev) {
+    begin(213, "auto_atan_out", "atan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2432,8 +3278,8 @@ static void case_156(const at::Device &dev) {
     }
 }
 
-static void case_157(const at::Device &dev) {
-    begin(157, "auto_atan2", "atan2");
+static void case_214(const at::Device &dev) {
+    begin(214, "auto_atan2", "atan2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2446,8 +3292,8 @@ static void case_157(const at::Device &dev) {
     }
 }
 
-static void case_158(const at::Device &dev) {
-    begin(158, "auto_atan2_out", "atan2.out");
+static void case_215(const at::Device &dev) {
+    begin(215, "auto_atan2_out", "atan2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2462,8 +3308,8 @@ static void case_158(const at::Device &dev) {
     }
 }
 
-static void case_159(const at::Device &dev) {
-    begin(159, "auto_atan2_", "atan2_");
+static void case_216(const at::Device &dev) {
+    begin(216, "auto_atan2_", "atan2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2477,8 +3323,8 @@ static void case_159(const at::Device &dev) {
     }
 }
 
-static void case_160(const at::Device &dev) {
-    begin(160, "auto_atan_", "atan_");
+static void case_217(const at::Device &dev) {
+    begin(217, "auto_atan_", "atan_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2491,8 +3337,8 @@ static void case_160(const at::Device &dev) {
     }
 }
 
-static void case_161(const at::Device &dev) {
-    begin(161, "auto_atanh", "atanh");
+static void case_218(const at::Device &dev) {
+    begin(218, "auto_atanh", "atanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2504,8 +3350,8 @@ static void case_161(const at::Device &dev) {
     }
 }
 
-static void case_162(const at::Device &dev) {
-    begin(162, "auto_atanh_out", "atanh.out");
+static void case_219(const at::Device &dev) {
+    begin(219, "auto_atanh_out", "atanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2519,8 +3365,8 @@ static void case_162(const at::Device &dev) {
     }
 }
 
-static void case_163(const at::Device &dev) {
-    begin(163, "auto_atanh_", "atanh_");
+static void case_220(const at::Device &dev) {
+    begin(220, "auto_atanh_", "atanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2533,8 +3379,140 @@ static void case_163(const at::Device &dev) {
     }
 }
 
-static void case_164(const at::Device &dev) {
-    begin(164, "auto_bernoulli", "bernoulli");
+static void case_221(const at::Device &dev) {
+    begin(221, "auto_atleast_1d", "atleast_1d");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::atleast_1d::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_222(const at::Device &dev) {
+    begin(222, "auto_atleast_1d_Sequence", "atleast_1d.Sequence");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::atleast_1d_Sequence::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_223(const at::Device &dev) {
+    begin(223, "auto_atleast_2d", "atleast_2d");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::atleast_2d::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_224(const at::Device &dev) {
+    begin(224, "auto_atleast_2d_Sequence", "atleast_2d.Sequence");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::atleast_2d_Sequence::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_225(const at::Device &dev) {
+    begin(225, "auto_atleast_3d", "atleast_3d");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::atleast_3d::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_226(const at::Device &dev) {
+    begin(226, "auto_atleast_3d_Sequence", "atleast_3d.Sequence");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::atleast_3d_Sequence::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_227(const at::Device &dev) {
+    begin(227, "auto_baddbmm", "baddbmm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2};
+    std::vector<std::string> names = {"self", "batch1", "batch2"};
+    try {
+        at::Tensor r0 = at::_ops::baddbmm::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_228(const at::Device &dev) {
+    begin(228, "auto_baddbmm_out", "baddbmm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2, a_out};
+    std::vector<std::string> names = {"self", "batch1", "batch2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::baddbmm_out::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_229(const at::Device &dev) {
+    begin(229, "auto_baddbmm_", "baddbmm_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_batch1, a_batch2};
+    std::vector<std::string> names = {"self", "batch1", "batch2"};
+    try {
+        at::Tensor r0 = at::_ops::baddbmm_::call(a_self, a_batch1, a_batch2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_230(const at::Device &dev) {
+    begin(230, "auto_bernoulli", "bernoulli");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2546,8 +3524,8 @@ static void case_164(const at::Device &dev) {
     }
 }
 
-static void case_165(const at::Device &dev) {
-    begin(165, "auto_bernoulli_Tensor", "bernoulli.Tensor");
+static void case_231(const at::Device &dev) {
+    begin(231, "auto_bernoulli_Tensor", "bernoulli.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_p};
@@ -2560,8 +3538,8 @@ static void case_165(const at::Device &dev) {
     }
 }
 
-static void case_166(const at::Device &dev) {
-    begin(166, "auto_bernoulli_Tensor_out", "bernoulli.Tensor_out");
+static void case_232(const at::Device &dev) {
+    begin(232, "auto_bernoulli_Tensor_out", "bernoulli.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2576,8 +3554,8 @@ static void case_166(const at::Device &dev) {
     }
 }
 
-static void case_167(const at::Device &dev) {
-    begin(167, "auto_bernoulli_float_out", "bernoulli.float_out");
+static void case_233(const at::Device &dev) {
+    begin(233, "auto_bernoulli_float_out", "bernoulli.float_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2591,8 +3569,8 @@ static void case_167(const at::Device &dev) {
     }
 }
 
-static void case_168(const at::Device &dev) {
-    begin(168, "auto_bernoulli_out", "bernoulli.out");
+static void case_234(const at::Device &dev) {
+    begin(234, "auto_bernoulli_out", "bernoulli.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2606,8 +3584,8 @@ static void case_168(const at::Device &dev) {
     }
 }
 
-static void case_169(const at::Device &dev) {
-    begin(169, "auto_bernoulli__Tensor", "bernoulli_.Tensor");
+static void case_235(const at::Device &dev) {
+    begin(235, "auto_bernoulli__Tensor", "bernoulli_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_p};
@@ -2621,8 +3599,8 @@ static void case_169(const at::Device &dev) {
     }
 }
 
-static void case_170(const at::Device &dev) {
-    begin(170, "auto_bernoulli__float", "bernoulli_.float");
+static void case_236(const at::Device &dev) {
+    begin(236, "auto_bernoulli__float", "bernoulli_.float");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2635,8 +3613,23 @@ static void case_170(const at::Device &dev) {
     }
 }
 
-static void case_171(const at::Device &dev) {
-    begin(171, "auto_binary_cross_entropy", "binary_cross_entropy");
+static void case_237(const at::Device &dev) {
+    begin(237, "auto_bilinear", "bilinear");
+    at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input1, a_input2, a_weight};
+    std::vector<std::string> names = {"input1", "input2", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::bilinear::call(a_input1, a_input2, a_weight, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_238(const at::Device &dev) {
+    begin(238, "auto_binary_cross_entropy", "binary_cross_entropy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -2649,8 +3642,8 @@ static void case_171(const at::Device &dev) {
     }
 }
 
-static void case_172(const at::Device &dev) {
-    begin(172, "auto_binary_cross_entropy_out", "binary_cross_entropy.out");
+static void case_239(const at::Device &dev) {
+    begin(239, "auto_binary_cross_entropy_out", "binary_cross_entropy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2665,8 +3658,40 @@ static void case_172(const at::Device &dev) {
     }
 }
 
-static void case_173(const at::Device &dev) {
-    begin(173, "auto_binary_cross_entropy_with_logits_out", "binary_cross_entropy_with_logits.out");
+static void case_240(const at::Device &dev) {
+    begin(240, "auto_binary_cross_entropy_backward", "binary_cross_entropy_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_target};
+    std::vector<std::string> names = {"grad_output", "self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::binary_cross_entropy_backward::call(a_grad_output, a_self, a_target, std::nullopt, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_241(const at::Device &dev) {
+    begin(241, "auto_binary_cross_entropy_backward_grad_input", "binary_cross_entropy_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_target, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "target", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::binary_cross_entropy_backward_grad_input::call(a_grad_output, a_self, a_target, std::nullopt, int64_t(1), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_242(const at::Device &dev) {
+    begin(242, "auto_binary_cross_entropy_with_logits_out", "binary_cross_entropy_with_logits.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2681,8 +3706,66 @@ static void case_173(const at::Device &dev) {
     }
 }
 
-static void case_174(const at::Device &dev) {
-    begin(174, "auto_bitwise_and_Scalar", "bitwise_and.Scalar");
+static void case_243(const at::Device &dev) {
+    begin(243, "auto_bincount", "bincount");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::bincount::call(a_self, std::nullopt, c10::SymInt(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_244(const at::Device &dev) {
+    begin(244, "auto_bincount_out", "bincount.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bincount_out::call(a_self, std::nullopt, c10::SymInt(int64_t(0)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_245(const at::Device &dev) {
+    begin(245, "auto_binomial", "binomial");
+    at::Tensor a_count = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_prob = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_count, a_prob};
+    std::vector<std::string> names = {"count", "prob"};
+    try {
+        at::Tensor r0 = at::_ops::binomial::call(a_count, a_prob, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_246(const at::Device &dev) {
+    begin(246, "auto_binomial_out", "binomial.out");
+    at::Tensor a_count = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_prob = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_count, a_prob, a_out};
+    std::vector<std::string> names = {"count", "prob", "out"};
+    try {
+        at::Tensor r0 = at::_ops::binomial_out::call(a_count, a_prob, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_247(const at::Device &dev) {
+    begin(247, "auto_bitwise_and_Scalar", "bitwise_and.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2694,8 +3777,8 @@ static void case_174(const at::Device &dev) {
     }
 }
 
-static void case_175(const at::Device &dev) {
-    begin(175, "auto_bitwise_and_Scalar_Tensor", "bitwise_and.Scalar_Tensor");
+static void case_248(const at::Device &dev) {
+    begin(248, "auto_bitwise_and_Scalar_Tensor", "bitwise_and.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -2707,8 +3790,8 @@ static void case_175(const at::Device &dev) {
     }
 }
 
-static void case_176(const at::Device &dev) {
-    begin(176, "auto_bitwise_and_Scalar_Tensor_out", "bitwise_and.Scalar_Tensor_out");
+static void case_249(const at::Device &dev) {
+    begin(249, "auto_bitwise_and_Scalar_Tensor_out", "bitwise_and.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -2722,8 +3805,8 @@ static void case_176(const at::Device &dev) {
     }
 }
 
-static void case_177(const at::Device &dev) {
-    begin(177, "auto_bitwise_and_Scalar_out", "bitwise_and.Scalar_out");
+static void case_250(const at::Device &dev) {
+    begin(250, "auto_bitwise_and_Scalar_out", "bitwise_and.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2737,8 +3820,8 @@ static void case_177(const at::Device &dev) {
     }
 }
 
-static void case_178(const at::Device &dev) {
-    begin(178, "auto_bitwise_and_Tensor", "bitwise_and.Tensor");
+static void case_251(const at::Device &dev) {
+    begin(251, "auto_bitwise_and_Tensor", "bitwise_and.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2751,8 +3834,8 @@ static void case_178(const at::Device &dev) {
     }
 }
 
-static void case_179(const at::Device &dev) {
-    begin(179, "auto_bitwise_and_Tensor_out", "bitwise_and.Tensor_out");
+static void case_252(const at::Device &dev) {
+    begin(252, "auto_bitwise_and_Tensor_out", "bitwise_and.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2767,8 +3850,8 @@ static void case_179(const at::Device &dev) {
     }
 }
 
-static void case_180(const at::Device &dev) {
-    begin(180, "auto_bitwise_and__Scalar", "bitwise_and_.Scalar");
+static void case_253(const at::Device &dev) {
+    begin(253, "auto_bitwise_and__Scalar", "bitwise_and_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2781,8 +3864,8 @@ static void case_180(const at::Device &dev) {
     }
 }
 
-static void case_181(const at::Device &dev) {
-    begin(181, "auto_bitwise_and__Tensor", "bitwise_and_.Tensor");
+static void case_254(const at::Device &dev) {
+    begin(254, "auto_bitwise_and__Tensor", "bitwise_and_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2796,8 +3879,123 @@ static void case_181(const at::Device &dev) {
     }
 }
 
-static void case_182(const at::Device &dev) {
-    begin(182, "auto_bitwise_not", "bitwise_not");
+static void case_255(const at::Device &dev) {
+    begin(255, "auto_bitwise_left_shift_Scalar_Tensor", "bitwise_left_shift.Scalar_Tensor");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Scalar_Tensor::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_256(const at::Device &dev) {
+    begin(256, "auto_bitwise_left_shift_Scalar_Tensor_out", "bitwise_left_shift.Scalar_Tensor_out");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Scalar_Tensor_out::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_257(const at::Device &dev) {
+    begin(257, "auto_bitwise_left_shift_Tensor", "bitwise_left_shift.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_258(const at::Device &dev) {
+    begin(258, "auto_bitwise_left_shift_Tensor_Scalar", "bitwise_left_shift.Tensor_Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Tensor_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_259(const at::Device &dev) {
+    begin(259, "auto_bitwise_left_shift_Tensor_Scalar_out", "bitwise_left_shift.Tensor_Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Tensor_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_260(const at::Device &dev) {
+    begin(260, "auto_bitwise_left_shift_Tensor_out", "bitwise_left_shift.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_261(const at::Device &dev) {
+    begin(261, "auto_bitwise_left_shift__Tensor", "bitwise_left_shift_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_262(const at::Device &dev) {
+    begin(262, "auto_bitwise_left_shift__Tensor_Scalar", "bitwise_left_shift_.Tensor_Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_left_shift__Tensor_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_263(const at::Device &dev) {
+    begin(263, "auto_bitwise_not", "bitwise_not");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2809,8 +4007,8 @@ static void case_182(const at::Device &dev) {
     }
 }
 
-static void case_183(const at::Device &dev) {
-    begin(183, "auto_bitwise_not_out", "bitwise_not.out");
+static void case_264(const at::Device &dev) {
+    begin(264, "auto_bitwise_not_out", "bitwise_not.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2824,8 +4022,8 @@ static void case_183(const at::Device &dev) {
     }
 }
 
-static void case_184(const at::Device &dev) {
-    begin(184, "auto_bitwise_not_", "bitwise_not_");
+static void case_265(const at::Device &dev) {
+    begin(265, "auto_bitwise_not_", "bitwise_not_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2838,8 +4036,8 @@ static void case_184(const at::Device &dev) {
     }
 }
 
-static void case_185(const at::Device &dev) {
-    begin(185, "auto_bitwise_or_Scalar", "bitwise_or.Scalar");
+static void case_266(const at::Device &dev) {
+    begin(266, "auto_bitwise_or_Scalar", "bitwise_or.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2851,8 +4049,8 @@ static void case_185(const at::Device &dev) {
     }
 }
 
-static void case_186(const at::Device &dev) {
-    begin(186, "auto_bitwise_or_Scalar_Tensor", "bitwise_or.Scalar_Tensor");
+static void case_267(const at::Device &dev) {
+    begin(267, "auto_bitwise_or_Scalar_Tensor", "bitwise_or.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -2864,8 +4062,8 @@ static void case_186(const at::Device &dev) {
     }
 }
 
-static void case_187(const at::Device &dev) {
-    begin(187, "auto_bitwise_or_Scalar_Tensor_out", "bitwise_or.Scalar_Tensor_out");
+static void case_268(const at::Device &dev) {
+    begin(268, "auto_bitwise_or_Scalar_Tensor_out", "bitwise_or.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -2879,8 +4077,8 @@ static void case_187(const at::Device &dev) {
     }
 }
 
-static void case_188(const at::Device &dev) {
-    begin(188, "auto_bitwise_or_Scalar_out", "bitwise_or.Scalar_out");
+static void case_269(const at::Device &dev) {
+    begin(269, "auto_bitwise_or_Scalar_out", "bitwise_or.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2894,8 +4092,8 @@ static void case_188(const at::Device &dev) {
     }
 }
 
-static void case_189(const at::Device &dev) {
-    begin(189, "auto_bitwise_or_Tensor", "bitwise_or.Tensor");
+static void case_270(const at::Device &dev) {
+    begin(270, "auto_bitwise_or_Tensor", "bitwise_or.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2908,8 +4106,8 @@ static void case_189(const at::Device &dev) {
     }
 }
 
-static void case_190(const at::Device &dev) {
-    begin(190, "auto_bitwise_or_Tensor_out", "bitwise_or.Tensor_out");
+static void case_271(const at::Device &dev) {
+    begin(271, "auto_bitwise_or_Tensor_out", "bitwise_or.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2924,8 +4122,8 @@ static void case_190(const at::Device &dev) {
     }
 }
 
-static void case_191(const at::Device &dev) {
-    begin(191, "auto_bitwise_or__Scalar", "bitwise_or_.Scalar");
+static void case_272(const at::Device &dev) {
+    begin(272, "auto_bitwise_or__Scalar", "bitwise_or_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2938,8 +4136,8 @@ static void case_191(const at::Device &dev) {
     }
 }
 
-static void case_192(const at::Device &dev) {
-    begin(192, "auto_bitwise_or__Tensor", "bitwise_or_.Tensor");
+static void case_273(const at::Device &dev) {
+    begin(273, "auto_bitwise_or__Tensor", "bitwise_or_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -2953,8 +4151,123 @@ static void case_192(const at::Device &dev) {
     }
 }
 
-static void case_193(const at::Device &dev) {
-    begin(193, "auto_bitwise_xor_Scalar", "bitwise_xor.Scalar");
+static void case_274(const at::Device &dev) {
+    begin(274, "auto_bitwise_right_shift_Scalar_Tensor", "bitwise_right_shift.Scalar_Tensor");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Scalar_Tensor::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_275(const at::Device &dev) {
+    begin(275, "auto_bitwise_right_shift_Scalar_Tensor_out", "bitwise_right_shift.Scalar_Tensor_out");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Scalar_Tensor_out::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_276(const at::Device &dev) {
+    begin(276, "auto_bitwise_right_shift_Tensor", "bitwise_right_shift.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_277(const at::Device &dev) {
+    begin(277, "auto_bitwise_right_shift_Tensor_Scalar", "bitwise_right_shift.Tensor_Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Tensor_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_278(const at::Device &dev) {
+    begin(278, "auto_bitwise_right_shift_Tensor_Scalar_out", "bitwise_right_shift.Tensor_Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Tensor_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_279(const at::Device &dev) {
+    begin(279, "auto_bitwise_right_shift_Tensor_out", "bitwise_right_shift.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_280(const at::Device &dev) {
+    begin(280, "auto_bitwise_right_shift__Tensor", "bitwise_right_shift_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_281(const at::Device &dev) {
+    begin(281, "auto_bitwise_right_shift__Tensor_Scalar", "bitwise_right_shift_.Tensor_Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::bitwise_right_shift__Tensor_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_282(const at::Device &dev) {
+    begin(282, "auto_bitwise_xor_Scalar", "bitwise_xor.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2966,8 +4279,8 @@ static void case_193(const at::Device &dev) {
     }
 }
 
-static void case_194(const at::Device &dev) {
-    begin(194, "auto_bitwise_xor_Scalar_Tensor", "bitwise_xor.Scalar_Tensor");
+static void case_283(const at::Device &dev) {
+    begin(283, "auto_bitwise_xor_Scalar_Tensor", "bitwise_xor.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -2979,8 +4292,8 @@ static void case_194(const at::Device &dev) {
     }
 }
 
-static void case_195(const at::Device &dev) {
-    begin(195, "auto_bitwise_xor_Scalar_Tensor_out", "bitwise_xor.Scalar_Tensor_out");
+static void case_284(const at::Device &dev) {
+    begin(284, "auto_bitwise_xor_Scalar_Tensor_out", "bitwise_xor.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -2994,8 +4307,8 @@ static void case_195(const at::Device &dev) {
     }
 }
 
-static void case_196(const at::Device &dev) {
-    begin(196, "auto_bitwise_xor_Scalar_out", "bitwise_xor.Scalar_out");
+static void case_285(const at::Device &dev) {
+    begin(285, "auto_bitwise_xor_Scalar_out", "bitwise_xor.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3009,8 +4322,8 @@ static void case_196(const at::Device &dev) {
     }
 }
 
-static void case_197(const at::Device &dev) {
-    begin(197, "auto_bitwise_xor_Tensor", "bitwise_xor.Tensor");
+static void case_286(const at::Device &dev) {
+    begin(286, "auto_bitwise_xor_Tensor", "bitwise_xor.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3023,8 +4336,8 @@ static void case_197(const at::Device &dev) {
     }
 }
 
-static void case_198(const at::Device &dev) {
-    begin(198, "auto_bitwise_xor_Tensor_out", "bitwise_xor.Tensor_out");
+static void case_287(const at::Device &dev) {
+    begin(287, "auto_bitwise_xor_Tensor_out", "bitwise_xor.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3039,8 +4352,8 @@ static void case_198(const at::Device &dev) {
     }
 }
 
-static void case_199(const at::Device &dev) {
-    begin(199, "auto_bitwise_xor__Scalar", "bitwise_xor_.Scalar");
+static void case_288(const at::Device &dev) {
+    begin(288, "auto_bitwise_xor__Scalar", "bitwise_xor_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3053,8 +4366,8 @@ static void case_199(const at::Device &dev) {
     }
 }
 
-static void case_200(const at::Device &dev) {
-    begin(200, "auto_bitwise_xor__Tensor", "bitwise_xor_.Tensor");
+static void case_289(const at::Device &dev) {
+    begin(289, "auto_bitwise_xor__Tensor", "bitwise_xor_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3068,8 +4381,40 @@ static void case_200(const at::Device &dev) {
     }
 }
 
-static void case_201(const at::Device &dev) {
-    begin(201, "auto_bmm_out", "bmm.out");
+static void case_290(const at::Device &dev) {
+    begin(290, "auto_block_diag", "block_diag");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::block_diag::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_291(const at::Device &dev) {
+    begin(291, "auto_block_diag_out", "block_diag.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::block_diag_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_292(const at::Device &dev) {
+    begin(292, "auto_bmm_out", "bmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3084,8 +4429,96 @@ static void case_201(const at::Device &dev) {
     }
 }
 
-static void case_202(const at::Device &dev) {
-    begin(202, "auto_cat_out", "cat.out");
+static void case_293(const at::Device &dev) {
+    begin(293, "auto_broadcast_tensors", "broadcast_tensors");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::broadcast_tensors::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_294(const at::Device &dev) {
+    begin(294, "auto_bucketize_Scalar", "bucketize.Scalar");
+    at::Tensor a_boundaries = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_boundaries};
+    std::vector<std::string> names = {"boundaries"};
+    try {
+        at::Tensor r0 = at::_ops::bucketize_Scalar::call(at::Scalar(double(0.5)), a_boundaries, false, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_295(const at::Device &dev) {
+    begin(295, "auto_bucketize_Scalar_out", "bucketize.Scalar_out");
+    at::Tensor a_boundaries = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_boundaries, a_out};
+    std::vector<std::string> names = {"boundaries", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bucketize_Scalar_out::call(at::Scalar(double(0.5)), a_boundaries, false, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_296(const at::Device &dev) {
+    begin(296, "auto_bucketize_Tensor", "bucketize.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_boundaries = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_boundaries};
+    std::vector<std::string> names = {"self", "boundaries"};
+    try {
+        at::Tensor r0 = at::_ops::bucketize_Tensor::call(a_self, a_boundaries, false, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_297(const at::Device &dev) {
+    begin(297, "auto_bucketize_Tensor_out", "bucketize.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_boundaries = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_boundaries, a_out};
+    std::vector<std::string> names = {"self", "boundaries", "out"};
+    try {
+        at::Tensor r0 = at::_ops::bucketize_Tensor_out::call(a_self, a_boundaries, false, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_298(const at::Device &dev) {
+    begin(298, "auto_cartesian_prod", "cartesian_prod");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::cartesian_prod::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_299(const at::Device &dev) {
+    begin(299, "auto_cat_out", "cat.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -3101,8 +4534,105 @@ static void case_202(const at::Device &dev) {
     }
 }
 
-static void case_203(const at::Device &dev) {
-    begin(203, "auto_ceil", "ceil");
+static void case_300(const at::Device &dev) {
+    begin(300, "auto_cauchy", "cauchy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::cauchy::call(a_self, 0.0, 1.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_301(const at::Device &dev) {
+    begin(301, "auto_cauchy_out", "cauchy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::cauchy_out::call(a_self, 0.0, 1.0, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_302(const at::Device &dev) {
+    begin(302, "auto_cauchy_", "cauchy_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::cauchy_::call(a_self, 0.0, 1.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_303(const at::Device &dev) {
+    begin(303, "auto_ccol_indices", "ccol_indices");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::ccol_indices::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_304(const at::Device &dev) {
+    begin(304, "auto_ccol_indices_copy", "ccol_indices_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::ccol_indices_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_305(const at::Device &dev) {
+    begin(305, "auto_ccol_indices_copy_out", "ccol_indices_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::ccol_indices_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_306(const at::Device &dev) {
+    begin(306, "auto_cdist", "cdist");
+    at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x1, a_x2};
+    std::vector<std::string> names = {"x1", "x2"};
+    try {
+        at::Tensor r0 = at::_ops::cdist::call(a_x1, a_x2, 2.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_307(const at::Device &dev) {
+    begin(307, "auto_ceil", "ceil");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3114,8 +4644,8 @@ static void case_203(const at::Device &dev) {
     }
 }
 
-static void case_204(const at::Device &dev) {
-    begin(204, "auto_ceil_out", "ceil.out");
+static void case_308(const at::Device &dev) {
+    begin(308, "auto_ceil_out", "ceil.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3129,8 +4659,8 @@ static void case_204(const at::Device &dev) {
     }
 }
 
-static void case_205(const at::Device &dev) {
-    begin(205, "auto_ceil_", "ceil_");
+static void case_309(const at::Device &dev) {
+    begin(309, "auto_ceil_", "ceil_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3143,8 +4673,153 @@ static void case_205(const at::Device &dev) {
     }
 }
 
-static void case_206(const at::Device &dev) {
-    begin(206, "auto_clamp_Tensor_out", "clamp.Tensor_out");
+static void case_310(const at::Device &dev) {
+    begin(310, "auto_celu", "celu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::celu::call(a_self, at::Scalar(double(1.0)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_311(const at::Device &dev) {
+    begin(311, "auto_celu_out", "celu.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::celu_out::call(a_self, at::Scalar(double(1.0)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_312(const at::Device &dev) {
+    begin(312, "auto_celu_", "celu_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::celu_::call(a_self, at::Scalar(double(1.0)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_313(const at::Device &dev) {
+    begin(313, "auto_chain_matmul", "chain_matmul");
+    at::Tensor a_matrices_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_matrices_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_matrices = {a_matrices_0, a_matrices_1};
+    std::vector<at::Tensor> ins = {a_matrices_0, a_matrices_1};
+    std::vector<std::string> names = {"matrices.0", "matrices.1"};
+    try {
+        at::Tensor r0 = at::_ops::chain_matmul::call(a_matrices);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_314(const at::Device &dev) {
+    begin(314, "auto_chain_matmul_out", "chain_matmul.out");
+    at::Tensor a_matrices_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_matrices_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_matrices = {a_matrices_0, a_matrices_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_matrices_0, a_matrices_1, a_out};
+    std::vector<std::string> names = {"matrices.0", "matrices.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::chain_matmul_out::call(a_matrices, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_315(const at::Device &dev) {
+    begin(315, "auto_chalf", "chalf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::chalf::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_316(const at::Device &dev) {
+    begin(316, "auto_cholesky_inverse", "cholesky_inverse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::cholesky_inverse::call(a_self, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_317(const at::Device &dev) {
+    begin(317, "auto_cholesky_inverse_out", "cholesky_inverse.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::cholesky_inverse_out::call(a_self, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_318(const at::Device &dev) {
+    begin(318, "auto_cholesky_solve", "cholesky_solve");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2};
+    std::vector<std::string> names = {"self", "input2"};
+    try {
+        at::Tensor r0 = at::_ops::cholesky_solve::call(a_self, a_input2, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_319(const at::Device &dev) {
+    begin(319, "auto_cholesky_solve_out", "cholesky_solve.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2, a_out};
+    std::vector<std::string> names = {"self", "input2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::cholesky_solve_out::call(a_self, a_input2, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_320(const at::Device &dev) {
+    begin(320, "auto_clamp_Tensor_out", "clamp.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3158,8 +4833,8 @@ static void case_206(const at::Device &dev) {
     }
 }
 
-static void case_207(const at::Device &dev) {
-    begin(207, "auto_clamp_out", "clamp.out");
+static void case_321(const at::Device &dev) {
+    begin(321, "auto_clamp_out", "clamp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3173,8 +4848,8 @@ static void case_207(const at::Device &dev) {
     }
 }
 
-static void case_208(const at::Device &dev) {
-    begin(208, "auto_clamp_", "clamp_");
+static void case_322(const at::Device &dev) {
+    begin(322, "auto_clamp_", "clamp_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3187,8 +4862,8 @@ static void case_208(const at::Device &dev) {
     }
 }
 
-static void case_209(const at::Device &dev) {
-    begin(209, "auto_clamp__Tensor", "clamp_.Tensor");
+static void case_323(const at::Device &dev) {
+    begin(323, "auto_clamp__Tensor", "clamp_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3201,8 +4876,266 @@ static void case_209(const at::Device &dev) {
     }
 }
 
-static void case_210(const at::Device &dev) {
-    begin(210, "auto_clone_out", "clone.out");
+static void case_324(const at::Device &dev) {
+    begin(324, "auto_clamp_max", "clamp_max");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_325(const at::Device &dev) {
+    begin(325, "auto_clamp_max_Tensor", "clamp_max.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_max};
+    std::vector<std::string> names = {"self", "max"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max_Tensor::call(a_self, a_max);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_326(const at::Device &dev) {
+    begin(326, "auto_clamp_max_Tensor_out", "clamp_max.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_max, a_out};
+    std::vector<std::string> names = {"self", "max", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max_Tensor_out::call(a_self, a_max, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_327(const at::Device &dev) {
+    begin(327, "auto_clamp_max_out", "clamp_max.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_328(const at::Device &dev) {
+    begin(328, "auto_clamp_max_", "clamp_max_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max_::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_329(const at::Device &dev) {
+    begin(329, "auto_clamp_max__Tensor", "clamp_max_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_max};
+    std::vector<std::string> names = {"self", "max"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_max__Tensor::call(a_self, a_max);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_330(const at::Device &dev) {
+    begin(330, "auto_clamp_min", "clamp_min");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_331(const at::Device &dev) {
+    begin(331, "auto_clamp_min_Tensor", "clamp_min.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_min};
+    std::vector<std::string> names = {"self", "min"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min_Tensor::call(a_self, a_min);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_332(const at::Device &dev) {
+    begin(332, "auto_clamp_min_Tensor_out", "clamp_min.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_min, a_out};
+    std::vector<std::string> names = {"self", "min", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min_Tensor_out::call(a_self, a_min, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_333(const at::Device &dev) {
+    begin(333, "auto_clamp_min_out", "clamp_min.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_334(const at::Device &dev) {
+    begin(334, "auto_clamp_min_", "clamp_min_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min_::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_335(const at::Device &dev) {
+    begin(335, "auto_clamp_min__Tensor", "clamp_min_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_min};
+    std::vector<std::string> names = {"self", "min"};
+    try {
+        at::Tensor r0 = at::_ops::clamp_min__Tensor::call(a_self, a_min);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_336(const at::Device &dev) {
+    begin(336, "auto_clip", "clip");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clip::call(a_self, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_337(const at::Device &dev) {
+    begin(337, "auto_clip_Tensor", "clip.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clip_Tensor::call(a_self, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_338(const at::Device &dev) {
+    begin(338, "auto_clip_Tensor_out", "clip.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clip_Tensor_out::call(a_self, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_339(const at::Device &dev) {
+    begin(339, "auto_clip_out", "clip.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::clip_out::call(a_self, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_340(const at::Device &dev) {
+    begin(340, "auto_clip_", "clip_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clip_::call(a_self, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_341(const at::Device &dev) {
+    begin(341, "auto_clip__Tensor", "clip_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::clip__Tensor::call(a_self, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_342(const at::Device &dev) {
+    begin(342, "auto_clone_out", "clone.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3216,8 +5149,290 @@ static void case_210(const at::Device &dev) {
     }
 }
 
-static void case_211(const at::Device &dev) {
-    begin(211, "auto_conv2d_padding", "conv2d.padding");
+static void case_343(const at::Device &dev) {
+    begin(343, "auto_coalesce", "coalesce");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::coalesce::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_344(const at::Device &dev) {
+    begin(344, "auto_col_indices", "col_indices");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::col_indices::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_345(const at::Device &dev) {
+    begin(345, "auto_col_indices_copy", "col_indices_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::col_indices_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_346(const at::Device &dev) {
+    begin(346, "auto_col_indices_copy_out", "col_indices_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::col_indices_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_347(const at::Device &dev) {
+    begin(347, "auto_column_stack", "column_stack");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::column_stack::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_348(const at::Device &dev) {
+    begin(348, "auto_column_stack_out", "column_stack.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::column_stack_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_349(const at::Device &dev) {
+    begin(349, "auto_combinations", "combinations");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::combinations::call(a_self, int64_t(2), false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_350(const at::Device &dev) {
+    begin(350, "auto_complex", "complex");
+    at::Tensor a_real = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_imag = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_real, a_imag};
+    std::vector<std::string> names = {"real", "imag"};
+    try {
+        at::Tensor r0 = at::_ops::complex::call(a_real, a_imag);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_351(const at::Device &dev) {
+    begin(351, "auto_complex_out", "complex.out");
+    at::Tensor a_real = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_imag = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_real, a_imag, a_out};
+    std::vector<std::string> names = {"real", "imag", "out"};
+    try {
+        at::Tensor r0 = at::_ops::complex_out::call(a_real, a_imag, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_352(const at::Device &dev) {
+    begin(352, "auto_concat", "concat");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::concat::call(a_tensors, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_353(const at::Device &dev) {
+    begin(353, "auto_concat_out", "concat.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::concat_out::call(a_tensors, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_354(const at::Device &dev) {
+    begin(354, "auto_concatenate", "concatenate");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::concatenate::call(a_tensors, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_355(const at::Device &dev) {
+    begin(355, "auto_concatenate_out", "concatenate.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::concatenate_out::call(a_tensors, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_356(const at::Device &dev) {
+    begin(356, "auto_conj", "conj");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::conj::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_357(const at::Device &dev) {
+    begin(357, "auto_conj_physical", "conj_physical");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::conj_physical::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_358(const at::Device &dev) {
+    begin(358, "auto_conj_physical_out", "conj_physical.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::conj_physical_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_359(const at::Device &dev) {
+    begin(359, "auto_conj_physical_", "conj_physical_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::conj_physical_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_360(const at::Device &dev) {
+    begin(360, "auto_conv1d", "conv1d");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv1d::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_361(const at::Device &dev) {
+    begin(361, "auto_conv1d_padding", "conv1d.padding");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
+    std::string a_padding = "valid";
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv1d_padding::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::string_view(a_padding), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_362(const at::Device &dev) {
+    begin(362, "auto_conv2d_padding", "conv2d.padding");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
@@ -3233,8 +5448,128 @@ static void case_211(const at::Device &dev) {
     }
 }
 
-static void case_212(const at::Device &dev) {
-    begin(212, "auto_copy", "copy");
+static void case_363(const at::Device &dev) {
+    begin(363, "auto_conv3d", "conv3d");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv3d::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_364(const at::Device &dev) {
+    begin(364, "auto_conv3d_padding", "conv3d.padding");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::string a_padding = "valid";
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv3d_padding::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::string_view(a_padding), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_365(const at::Device &dev) {
+    begin(365, "auto_conv_tbc", "conv_tbc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight, a_bias};
+    std::vector<std::string> names = {"self", "weight", "bias"};
+    try {
+        at::Tensor r0 = at::_ops::conv_tbc::call(a_self, a_weight, a_bias, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_366(const at::Device &dev) {
+    begin(366, "auto_conv_tbc_out", "conv_tbc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight, a_bias, a_out};
+    std::vector<std::string> names = {"self", "weight", "bias", "out"};
+    try {
+        at::Tensor r0 = at::_ops::conv_tbc_out::call(a_self, a_weight, a_bias, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_367(const at::Device &dev) {
+    begin(367, "auto_conv_transpose1d", "conv_transpose1d");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0)};
+    std::vector<c10::SymInt> a_output_padding = {c10::SymInt(0)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv_transpose1d::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_output_padding), c10::SymInt(int64_t(1)), c10::SymIntArrayRef(a_dilation));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_368(const at::Device &dev) {
+    begin(368, "auto_conv_transpose2d_input", "conv_transpose2d.input");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_output_padding = {c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv_transpose2d_input::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_output_padding), c10::SymInt(int64_t(1)), c10::SymIntArrayRef(a_dilation));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_369(const at::Device &dev) {
+    begin(369, "auto_conv_transpose3d_input", "conv_transpose3d.input");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_output_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_input, a_weight};
+    std::vector<std::string> names = {"input", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::conv_transpose3d_input::call(a_input, a_weight, std::nullopt, c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_output_padding), c10::SymInt(int64_t(1)), c10::SymIntArrayRef(a_dilation));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_370(const at::Device &dev) {
+    begin(370, "auto_copy", "copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -3247,8 +5582,8 @@ static void case_212(const at::Device &dev) {
     }
 }
 
-static void case_213(const at::Device &dev) {
-    begin(213, "auto_copy_out", "copy.out");
+static void case_371(const at::Device &dev) {
+    begin(371, "auto_copy_out", "copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3263,8 +5598,8 @@ static void case_213(const at::Device &dev) {
     }
 }
 
-static void case_214(const at::Device &dev) {
-    begin(214, "auto_copy_", "copy_");
+static void case_372(const at::Device &dev) {
+    begin(372, "auto_copy_", "copy_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -3278,8 +5613,153 @@ static void case_214(const at::Device &dev) {
     }
 }
 
-static void case_215(const at::Device &dev) {
-    begin(215, "auto_cos", "cos");
+static void case_373(const at::Device &dev) {
+    begin(373, "auto_copy_sparse_to_sparse", "copy_sparse_to_sparse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src};
+    std::vector<std::string> names = {"self", "src"};
+    try {
+        at::Tensor r0 = at::_ops::copy_sparse_to_sparse::call(a_self, a_src, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_374(const at::Device &dev) {
+    begin(374, "auto_copy_sparse_to_sparse_out", "copy_sparse_to_sparse.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src, a_out};
+    std::vector<std::string> names = {"self", "src", "out"};
+    try {
+        at::Tensor r0 = at::_ops::copy_sparse_to_sparse_out::call(a_self, a_src, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_375(const at::Device &dev) {
+    begin(375, "auto_copy_sparse_to_sparse_", "copy_sparse_to_sparse_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src};
+    std::vector<std::string> names = {"self", "src"};
+    try {
+        at::Tensor r0 = at::_ops::copy_sparse_to_sparse_::call(a_self, a_src, false);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_376(const at::Device &dev) {
+    begin(376, "auto_copysign_Scalar", "copysign.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::copysign_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_377(const at::Device &dev) {
+    begin(377, "auto_copysign_Scalar_out", "copysign.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::copysign_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_378(const at::Device &dev) {
+    begin(378, "auto_copysign_Tensor", "copysign.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::copysign_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_379(const at::Device &dev) {
+    begin(379, "auto_copysign_out", "copysign.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::copysign_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_380(const at::Device &dev) {
+    begin(380, "auto_copysign__Scalar", "copysign_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::copysign__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_381(const at::Device &dev) {
+    begin(381, "auto_copysign__Tensor", "copysign_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::copysign__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_382(const at::Device &dev) {
+    begin(382, "auto_corrcoef", "corrcoef");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::corrcoef::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_383(const at::Device &dev) {
+    begin(383, "auto_cos", "cos");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3291,8 +5771,8 @@ static void case_215(const at::Device &dev) {
     }
 }
 
-static void case_216(const at::Device &dev) {
-    begin(216, "auto_cos_out", "cos.out");
+static void case_384(const at::Device &dev) {
+    begin(384, "auto_cos_out", "cos.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3306,8 +5786,8 @@ static void case_216(const at::Device &dev) {
     }
 }
 
-static void case_217(const at::Device &dev) {
-    begin(217, "auto_cos_", "cos_");
+static void case_385(const at::Device &dev) {
+    begin(385, "auto_cos_", "cos_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3320,8 +5800,8 @@ static void case_217(const at::Device &dev) {
     }
 }
 
-static void case_218(const at::Device &dev) {
-    begin(218, "auto_cosh", "cosh");
+static void case_386(const at::Device &dev) {
+    begin(386, "auto_cosh", "cosh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3333,8 +5813,8 @@ static void case_218(const at::Device &dev) {
     }
 }
 
-static void case_219(const at::Device &dev) {
-    begin(219, "auto_cosh_out", "cosh.out");
+static void case_387(const at::Device &dev) {
+    begin(387, "auto_cosh_out", "cosh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3348,8 +5828,8 @@ static void case_219(const at::Device &dev) {
     }
 }
 
-static void case_220(const at::Device &dev) {
-    begin(220, "auto_cosh_", "cosh_");
+static void case_388(const at::Device &dev) {
+    begin(388, "auto_cosh_", "cosh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3362,8 +5842,417 @@ static void case_220(const at::Device &dev) {
     }
 }
 
-static void case_221(const at::Device &dev) {
-    begin(221, "auto_detach_", "detach_");
+static void case_389(const at::Device &dev) {
+    begin(389, "auto_cosine_embedding_loss", "cosine_embedding_loss");
+    at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input1, a_input2, a_target};
+    std::vector<std::string> names = {"input1", "input2", "target"};
+    try {
+        at::Tensor r0 = at::_ops::cosine_embedding_loss::call(a_input1, a_input2, a_target, 0.0, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_390(const at::Device &dev) {
+    begin(390, "auto_cosine_similarity", "cosine_similarity");
+    at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x1, a_x2};
+    std::vector<std::string> names = {"x1", "x2"};
+    try {
+        at::Tensor r0 = at::_ops::cosine_similarity::call(a_x1, a_x2, int64_t(1), 0.00000001);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_391(const at::Device &dev) {
+    begin(391, "auto_count_nonzero", "count_nonzero");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::count_nonzero::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_392(const at::Device &dev) {
+    begin(392, "auto_count_nonzero_out", "count_nonzero.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::count_nonzero_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_393(const at::Device &dev) {
+    begin(393, "auto_cov", "cov");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::cov::call(a_self, int64_t(1), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_394(const at::Device &dev) {
+    begin(394, "auto_cross", "cross");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::cross::call(a_self, a_other, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_395(const at::Device &dev) {
+    begin(395, "auto_cross_out", "cross.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::cross_out::call(a_self, a_other, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_396(const at::Device &dev) {
+    begin(396, "auto_crow_indices", "crow_indices");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::crow_indices::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_397(const at::Device &dev) {
+    begin(397, "auto_crow_indices_copy", "crow_indices_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::crow_indices_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_398(const at::Device &dev) {
+    begin(398, "auto_crow_indices_copy_out", "crow_indices_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::crow_indices_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_399(const at::Device &dev) {
+    begin(399, "auto_ctc_loss_Tensor", "ctc_loss.Tensor");
+    at::Tensor a_log_probs = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_targets = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_input_lengths = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_target_lengths = mk("u64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_log_probs, a_targets, a_input_lengths, a_target_lengths};
+    std::vector<std::string> names = {"log_probs", "targets", "input_lengths", "target_lengths"};
+    try {
+        at::Tensor r0 = at::_ops::ctc_loss_Tensor::call(a_log_probs, a_targets, a_input_lengths, a_target_lengths, int64_t(0), int64_t(1), false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_400(const at::Device &dev) {
+    begin(400, "auto_cudnn_grid_sampler", "cudnn_grid_sampler");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_grid};
+    std::vector<std::string> names = {"self", "grid"};
+    try {
+        at::Tensor r0 = at::_ops::cudnn_grid_sampler::call(a_self, a_grid);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_401(const at::Device &dev) {
+    begin(401, "auto_cudnn_grid_sampler_out", "cudnn_grid_sampler.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_grid, a_out};
+    std::vector<std::string> names = {"self", "grid", "out"};
+    try {
+        at::Tensor r0 = at::_ops::cudnn_grid_sampler_out::call(a_self, a_grid, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_402(const at::Device &dev) {
+    begin(402, "auto_cudnn_grid_sampler_backward", "cudnn_grid_sampler_backward");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_grid, a_grad_output};
+    std::vector<std::string> names = {"self", "grid", "grad_output"};
+    try {
+        auto rt = at::_ops::cudnn_grid_sampler_backward::call(a_self, a_grid, a_grad_output);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_403(const at::Device &dev) {
+    begin(403, "auto_cudnn_grid_sampler_backward_out", "cudnn_grid_sampler_backward.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out0 = mk("f64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_out1 = mk("f64", {3, 3}, 5, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_grid, a_grad_output, a_out0, a_out1};
+    std::vector<std::string> names = {"self", "grid", "grad_output", "out0", "out1"};
+    try {
+        auto rt = at::_ops::cudnn_grid_sampler_backward_out::call(a_self, a_grid, a_grad_output, a_out0, a_out1);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:out0", a_out0, ins, names);
+        show_tensor("after:out1", a_out1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_404(const at::Device &dev) {
+    begin(404, "auto_cudnn_is_acceptable", "cudnn_is_acceptable");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::cudnn_is_acceptable::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_405(const at::Device &dev) {
+    begin(405, "auto_cumulative_trapezoid_dx", "cumulative_trapezoid.dx");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y};
+    std::vector<std::string> names = {"y"};
+    try {
+        at::Tensor r0 = at::_ops::cumulative_trapezoid_dx::call(a_y, at::Scalar(int64_t(1)), int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_406(const at::Device &dev) {
+    begin(406, "auto_cumulative_trapezoid_x", "cumulative_trapezoid.x");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y, a_x};
+    std::vector<std::string> names = {"y", "x"};
+    try {
+        at::Tensor r0 = at::_ops::cumulative_trapezoid_x::call(a_y, a_x, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_407(const at::Device &dev) {
+    begin(407, "auto_data", "data");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::data::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_408(const at::Device &dev) {
+    begin(408, "auto_deg2rad", "deg2rad");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::deg2rad::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_409(const at::Device &dev) {
+    begin(409, "auto_deg2rad_out", "deg2rad.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::deg2rad_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_410(const at::Device &dev) {
+    begin(410, "auto_deg2rad_", "deg2rad_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::deg2rad_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_411(const at::Device &dev) {
+    begin(411, "auto_dense_dim", "dense_dim");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::dense_dim::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_412(const at::Device &dev) {
+    begin(412, "auto_dequantize_self", "dequantize.self");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::dequantize_self::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_413(const at::Device &dev) {
+    begin(413, "auto_dequantize_self_out", "dequantize.self_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::dequantize_self_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_414(const at::Device &dev) {
+    begin(414, "auto_dequantize_tensors", "dequantize.tensors");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::dequantize_tensors::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_415(const at::Device &dev) {
+    begin(415, "auto_dequantize_tensors_out", "dequantize.tensors_out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out_0 = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out_1 = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> a_out = {a_out_0, a_out_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out_0, a_out_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out.0", "out.1"};
+    try {
+        at::_ops::dequantize_tensors_out::call(a_tensors, a_out);
+        std::printf("  ok\n");
+        show_tensor("after:out.0", a_out_0, ins, names);
+        show_tensor("after:out.1", a_out_1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_416(const at::Device &dev) {
+    begin(416, "auto_det", "det");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::det::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_417(const at::Device &dev) {
+    begin(417, "auto_detach_", "detach_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3376,8 +6265,105 @@ static void case_221(const at::Device &dev) {
     }
 }
 
-static void case_222(const at::Device &dev) {
-    begin(222, "auto_diagonal", "diagonal");
+static void case_418(const at::Device &dev) {
+    begin(418, "auto_detach_copy", "detach_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::detach_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_419(const at::Device &dev) {
+    begin(419, "auto_detach_copy_out", "detach_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::detach_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_420(const at::Device &dev) {
+    begin(420, "auto_diag", "diag");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::diag::call(a_self, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_421(const at::Device &dev) {
+    begin(421, "auto_diag_out", "diag.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::diag_out::call(a_self, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_422(const at::Device &dev) {
+    begin(422, "auto_diag_embed", "diag_embed");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::diag_embed::call(a_self, int64_t(0), int64_t(-2), int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_423(const at::Device &dev) {
+    begin(423, "auto_diag_embed_out", "diag_embed.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::diag_embed_out::call(a_self, int64_t(0), int64_t(-2), int64_t(-1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_424(const at::Device &dev) {
+    begin(424, "auto_diagflat", "diagflat");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::diagflat::call(a_self, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_425(const at::Device &dev) {
+    begin(425, "auto_diagonal", "diagonal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3389,8 +6375,166 @@ static void case_222(const at::Device &dev) {
     }
 }
 
-static void case_223(const at::Device &dev) {
-    begin(223, "auto_div_Scalar", "div.Scalar");
+static void case_426(const at::Device &dev) {
+    begin(426, "auto_diagonal_copy", "diagonal_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::diagonal_copy::call(a_self, int64_t(0), int64_t(0), int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_427(const at::Device &dev) {
+    begin(427, "auto_diagonal_copy_out", "diagonal_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::diagonal_copy_out::call(a_self, int64_t(0), int64_t(0), int64_t(1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_428(const at::Device &dev) {
+    begin(428, "auto_diagonal_scatter", "diagonal_scatter");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src};
+    std::vector<std::string> names = {"self", "src"};
+    try {
+        at::Tensor r0 = at::_ops::diagonal_scatter::call(a_self, a_src, int64_t(0), int64_t(0), int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_429(const at::Device &dev) {
+    begin(429, "auto_diagonal_scatter_out", "diagonal_scatter.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src, a_out};
+    std::vector<std::string> names = {"self", "src", "out"};
+    try {
+        at::Tensor r0 = at::_ops::diagonal_scatter_out::call(a_self, a_src, int64_t(0), int64_t(0), int64_t(1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_430(const at::Device &dev) {
+    begin(430, "auto_diff", "diff");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::diff::call(a_self, int64_t(1), int64_t(-1), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_431(const at::Device &dev) {
+    begin(431, "auto_diff_out", "diff.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::diff_out::call(a_self, int64_t(1), int64_t(-1), std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_432(const at::Device &dev) {
+    begin(432, "auto_digamma", "digamma");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::digamma::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_433(const at::Device &dev) {
+    begin(433, "auto_digamma_out", "digamma.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::digamma_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_434(const at::Device &dev) {
+    begin(434, "auto_digamma_", "digamma_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::digamma_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_435(const at::Device &dev) {
+    begin(435, "auto_dist", "dist");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::dist::call(a_self, a_other, at::Scalar(int64_t(2)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_436(const at::Device &dev) {
+    begin(436, "auto_dist_out", "dist.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::dist_out::call(a_self, a_other, at::Scalar(int64_t(2)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_437(const at::Device &dev) {
+    begin(437, "auto_div_Scalar", "div.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3402,8 +6546,8 @@ static void case_223(const at::Device &dev) {
     }
 }
 
-static void case_224(const at::Device &dev) {
-    begin(224, "auto_div_Scalar_out", "div.Scalar_out");
+static void case_438(const at::Device &dev) {
+    begin(438, "auto_div_Scalar_out", "div.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3417,8 +6561,8 @@ static void case_224(const at::Device &dev) {
     }
 }
 
-static void case_225(const at::Device &dev) {
-    begin(225, "auto_div_Tensor", "div.Tensor");
+static void case_439(const at::Device &dev) {
+    begin(439, "auto_div_Tensor", "div.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3431,8 +6575,8 @@ static void case_225(const at::Device &dev) {
     }
 }
 
-static void case_226(const at::Device &dev) {
-    begin(226, "auto_div_out", "div.out");
+static void case_440(const at::Device &dev) {
+    begin(440, "auto_div_out", "div.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3447,8 +6591,8 @@ static void case_226(const at::Device &dev) {
     }
 }
 
-static void case_227(const at::Device &dev) {
-    begin(227, "auto_div__Scalar", "div_.Scalar");
+static void case_441(const at::Device &dev) {
+    begin(441, "auto_div__Scalar", "div_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3461,8 +6605,8 @@ static void case_227(const at::Device &dev) {
     }
 }
 
-static void case_228(const at::Device &dev) {
-    begin(228, "auto_div__Tensor", "div_.Tensor");
+static void case_442(const at::Device &dev) {
+    begin(442, "auto_div__Tensor", "div_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3476,8 +6620,80 @@ static void case_228(const at::Device &dev) {
     }
 }
 
-static void case_229(const at::Device &dev) {
-    begin(229, "auto_dot_out", "dot.out");
+static void case_443(const at::Device &dev) {
+    begin(443, "auto_divide_Scalar", "divide.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::divide_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_444(const at::Device &dev) {
+    begin(444, "auto_divide_Tensor", "divide.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::divide_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_445(const at::Device &dev) {
+    begin(445, "auto_divide_out", "divide.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::divide_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_446(const at::Device &dev) {
+    begin(446, "auto_divide__Scalar", "divide_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::divide__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_447(const at::Device &dev) {
+    begin(447, "auto_divide__Tensor", "divide_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::divide__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_448(const at::Device &dev) {
+    begin(448, "auto_dot_out", "dot.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3492,8 +6708,40 @@ static void case_229(const at::Device &dev) {
     }
 }
 
-static void case_230(const at::Device &dev) {
-    begin(230, "auto_elu", "elu");
+static void case_449(const at::Device &dev) {
+    begin(449, "auto_dstack", "dstack");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::dstack::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_450(const at::Device &dev) {
+    begin(450, "auto_dstack_out", "dstack.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::dstack_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_451(const at::Device &dev) {
+    begin(451, "auto_elu", "elu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3505,8 +6753,8 @@ static void case_230(const at::Device &dev) {
     }
 }
 
-static void case_231(const at::Device &dev) {
-    begin(231, "auto_elu_out", "elu.out");
+static void case_452(const at::Device &dev) {
+    begin(452, "auto_elu_out", "elu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3520,8 +6768,8 @@ static void case_231(const at::Device &dev) {
     }
 }
 
-static void case_232(const at::Device &dev) {
-    begin(232, "auto_elu_", "elu_");
+static void case_453(const at::Device &dev) {
+    begin(453, "auto_elu_", "elu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3534,8 +6782,8 @@ static void case_232(const at::Device &dev) {
     }
 }
 
-static void case_233(const at::Device &dev) {
-    begin(233, "auto_embedding_out", "embedding.out");
+static void case_454(const at::Device &dev) {
+    begin(454, "auto_embedding_out", "embedding.out");
     at::Tensor a_weight = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3550,8 +6798,30 @@ static void case_233(const at::Device &dev) {
     }
 }
 
-static void case_234(const at::Device &dev) {
-    begin(234, "auto_eq_Scalar_out", "eq.Scalar_out");
+static void case_455(const at::Device &dev) {
+    begin(455, "auto_embedding_bag", "embedding_bag");
+    at::Tensor a_weight = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_offsets = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_weight, a_indices, a_offsets};
+    std::vector<std::string> names = {"weight", "indices", "offsets"};
+    try {
+        auto rt = at::_ops::embedding_bag::call(a_weight, a_indices, a_offsets, false, int64_t(0), false, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        at::Tensor r3 = std::get<3>(rt);
+        show_tensor("r3", r3, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_456(const at::Device &dev) {
+    begin(456, "auto_eq_Scalar_out", "eq.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3565,8 +6835,8 @@ static void case_234(const at::Device &dev) {
     }
 }
 
-static void case_235(const at::Device &dev) {
-    begin(235, "auto_eq_Tensor", "eq.Tensor");
+static void case_457(const at::Device &dev) {
+    begin(457, "auto_eq_Tensor", "eq.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3579,8 +6849,8 @@ static void case_235(const at::Device &dev) {
     }
 }
 
-static void case_236(const at::Device &dev) {
-    begin(236, "auto_eq_Tensor_out", "eq.Tensor_out");
+static void case_458(const at::Device &dev) {
+    begin(458, "auto_eq_Tensor_out", "eq.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3595,8 +6865,8 @@ static void case_236(const at::Device &dev) {
     }
 }
 
-static void case_237(const at::Device &dev) {
-    begin(237, "auto_eq__Scalar", "eq_.Scalar");
+static void case_459(const at::Device &dev) {
+    begin(459, "auto_eq__Scalar", "eq_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3609,8 +6879,8 @@ static void case_237(const at::Device &dev) {
     }
 }
 
-static void case_238(const at::Device &dev) {
-    begin(238, "auto_eq__Tensor", "eq_.Tensor");
+static void case_460(const at::Device &dev) {
+    begin(460, "auto_eq__Tensor", "eq_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3624,8 +6894,8 @@ static void case_238(const at::Device &dev) {
     }
 }
 
-static void case_239(const at::Device &dev) {
-    begin(239, "auto_erf", "erf");
+static void case_461(const at::Device &dev) {
+    begin(461, "auto_erf", "erf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3637,8 +6907,8 @@ static void case_239(const at::Device &dev) {
     }
 }
 
-static void case_240(const at::Device &dev) {
-    begin(240, "auto_erf_out", "erf.out");
+static void case_462(const at::Device &dev) {
+    begin(462, "auto_erf_out", "erf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3652,8 +6922,8 @@ static void case_240(const at::Device &dev) {
     }
 }
 
-static void case_241(const at::Device &dev) {
-    begin(241, "auto_erf_", "erf_");
+static void case_463(const at::Device &dev) {
+    begin(463, "auto_erf_", "erf_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3666,8 +6936,92 @@ static void case_241(const at::Device &dev) {
     }
 }
 
-static void case_242(const at::Device &dev) {
-    begin(242, "auto_exp", "exp");
+static void case_464(const at::Device &dev) {
+    begin(464, "auto_erfc", "erfc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::erfc::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_465(const at::Device &dev) {
+    begin(465, "auto_erfc_out", "erfc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::erfc_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_466(const at::Device &dev) {
+    begin(466, "auto_erfc_", "erfc_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::erfc_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_467(const at::Device &dev) {
+    begin(467, "auto_erfinv", "erfinv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::erfinv::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_468(const at::Device &dev) {
+    begin(468, "auto_erfinv_out", "erfinv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::erfinv_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_469(const at::Device &dev) {
+    begin(469, "auto_erfinv_", "erfinv_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::erfinv_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_470(const at::Device &dev) {
+    begin(470, "auto_exp", "exp");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3679,8 +7033,8 @@ static void case_242(const at::Device &dev) {
     }
 }
 
-static void case_243(const at::Device &dev) {
-    begin(243, "auto_exp_out", "exp.out");
+static void case_471(const at::Device &dev) {
+    begin(471, "auto_exp_out", "exp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3694,8 +7048,50 @@ static void case_243(const at::Device &dev) {
     }
 }
 
-static void case_244(const at::Device &dev) {
-    begin(244, "auto_exp_", "exp_");
+static void case_472(const at::Device &dev) {
+    begin(472, "auto_exp2", "exp2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::exp2::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_473(const at::Device &dev) {
+    begin(473, "auto_exp2_out", "exp2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::exp2_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_474(const at::Device &dev) {
+    begin(474, "auto_exp2_", "exp2_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::exp2_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_475(const at::Device &dev) {
+    begin(475, "auto_exp_", "exp_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3708,8 +7104,22 @@ static void case_244(const at::Device &dev) {
     }
 }
 
-static void case_245(const at::Device &dev) {
-    begin(245, "auto_expm1", "expm1");
+static void case_476(const at::Device &dev) {
+    begin(476, "auto_expand_as", "expand_as");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::expand_as::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_477(const at::Device &dev) {
+    begin(477, "auto_expm1", "expm1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3721,8 +7131,8 @@ static void case_245(const at::Device &dev) {
     }
 }
 
-static void case_246(const at::Device &dev) {
-    begin(246, "auto_expm1_out", "expm1.out");
+static void case_478(const at::Device &dev) {
+    begin(478, "auto_expm1_out", "expm1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3736,8 +7146,8 @@ static void case_246(const at::Device &dev) {
     }
 }
 
-static void case_247(const at::Device &dev) {
-    begin(247, "auto_expm1_", "expm1_");
+static void case_479(const at::Device &dev) {
+    begin(479, "auto_expm1_", "expm1_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3750,8 +7160,712 @@ static void case_247(const at::Device &dev) {
     }
 }
 
-static void case_248(const at::Device &dev) {
-    begin(248, "auto_fill_Scalar", "fill.Scalar");
+static void case_480(const at::Device &dev) {
+    begin(480, "auto_exponential", "exponential");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::exponential::call(a_self, 1.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_481(const at::Device &dev) {
+    begin(481, "auto_exponential_out", "exponential.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::exponential_out::call(a_self, 1.0, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_482(const at::Device &dev) {
+    begin(482, "auto_exponential_", "exponential_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::exponential_::call(a_self, 1.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_483(const at::Device &dev) {
+    begin(483, "auto_fake_quantize_per_channel_affine_cachemask_backward", "fake_quantize_per_channel_affine_cachemask_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_mask};
+    std::vector<std::string> names = {"grad", "mask"};
+    try {
+        at::Tensor r0 = at::_ops::fake_quantize_per_channel_affine_cachemask_backward::call(a_grad, a_mask);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_484(const at::Device &dev) {
+    begin(484, "auto_fake_quantize_per_tensor_affine_cachemask_backward", "fake_quantize_per_tensor_affine_cachemask_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_mask};
+    std::vector<std::string> names = {"grad", "mask"};
+    try {
+        at::Tensor r0 = at::_ops::fake_quantize_per_tensor_affine_cachemask_backward::call(a_grad, a_mask);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_485(const at::Device &dev) {
+    begin(485, "auto_fbgemm_linear_fp16_weight", "fbgemm_linear_fp16_weight");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_packed_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_packed_weight, a_bias};
+    std::vector<std::string> names = {"input", "packed_weight", "bias"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_linear_fp16_weight::call(a_input, a_packed_weight, a_bias);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_486(const at::Device &dev) {
+    begin(486, "auto_fbgemm_linear_fp16_weight_out", "fbgemm_linear_fp16_weight.out");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_packed_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_output = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_packed_weight, a_bias, a_output};
+    std::vector<std::string> names = {"input", "packed_weight", "bias", "output"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_linear_fp16_weight_out::call(a_input, a_packed_weight, a_bias, a_output);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:output", a_output, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_487(const at::Device &dev) {
+    begin(487, "auto_fbgemm_linear_int8_weight", "fbgemm_linear_int8_weight");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_packed = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_col_offsets = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 5, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_weight, a_packed, a_col_offsets, a_bias};
+    std::vector<std::string> names = {"input", "weight", "packed", "col_offsets", "bias"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_linear_int8_weight::call(a_input, a_weight, a_packed, a_col_offsets, at::Scalar(double(0.5)), at::Scalar(double(0.5)), a_bias);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_488(const at::Device &dev) {
+    begin(488, "auto_fbgemm_linear_int8_weight_fp32_activation", "fbgemm_linear_int8_weight_fp32_activation");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_packed = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_col_offsets = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_bias = mk("u64", {3, 3}, 5, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_weight, a_packed, a_col_offsets, a_bias};
+    std::vector<std::string> names = {"input", "weight", "packed", "col_offsets", "bias"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_linear_int8_weight_fp32_activation::call(a_input, a_weight, a_packed, a_col_offsets, at::Scalar(double(0.5)), at::Scalar(double(0.5)), a_bias);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_489(const at::Device &dev) {
+    begin(489, "auto_fbgemm_pack_gemm_matrix_fp16", "fbgemm_pack_gemm_matrix_fp16");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input};
+    std::vector<std::string> names = {"input"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_pack_gemm_matrix_fp16::call(a_input);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_490(const at::Device &dev) {
+    begin(490, "auto_fbgemm_pack_quantized_matrix", "fbgemm_pack_quantized_matrix");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input};
+    std::vector<std::string> names = {"input"};
+    try {
+        at::Tensor r0 = at::_ops::fbgemm_pack_quantized_matrix::call(a_input);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_491(const at::Device &dev) {
+    begin(491, "auto_fft_fft", "fft_fft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_492(const at::Device &dev) {
+    begin(492, "auto_fft_fft_out", "fft_fft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_493(const at::Device &dev) {
+    begin(493, "auto_fft_fft2", "fft_fft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_494(const at::Device &dev) {
+    begin(494, "auto_fft_fft2_out", "fft_fft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_495(const at::Device &dev) {
+    begin(495, "auto_fft_fftn", "fft_fftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_496(const at::Device &dev) {
+    begin(496, "auto_fft_fftn_out", "fft_fftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_497(const at::Device &dev) {
+    begin(497, "auto_fft_fftshift", "fft_fftshift");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_fftshift::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_498(const at::Device &dev) {
+    begin(498, "auto_fft_hfft", "fft_hfft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_499(const at::Device &dev) {
+    begin(499, "auto_fft_hfft_out", "fft_hfft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_500(const at::Device &dev) {
+    begin(500, "auto_fft_hfft2", "fft_hfft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_501(const at::Device &dev) {
+    begin(501, "auto_fft_hfft2_out", "fft_hfft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_502(const at::Device &dev) {
+    begin(502, "auto_fft_hfftn", "fft_hfftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_503(const at::Device &dev) {
+    begin(503, "auto_fft_hfftn_out", "fft_hfftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_hfftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_504(const at::Device &dev) {
+    begin(504, "auto_fft_ifft", "fft_ifft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_505(const at::Device &dev) {
+    begin(505, "auto_fft_ifft_out", "fft_ifft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_506(const at::Device &dev) {
+    begin(506, "auto_fft_ifft2", "fft_ifft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_507(const at::Device &dev) {
+    begin(507, "auto_fft_ifft2_out", "fft_ifft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_508(const at::Device &dev) {
+    begin(508, "auto_fft_ifftn", "fft_ifftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_509(const at::Device &dev) {
+    begin(509, "auto_fft_ifftn_out", "fft_ifftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_510(const at::Device &dev) {
+    begin(510, "auto_fft_ifftshift", "fft_ifftshift");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ifftshift::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_511(const at::Device &dev) {
+    begin(511, "auto_fft_ihfft", "fft_ihfft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_512(const at::Device &dev) {
+    begin(512, "auto_fft_ihfft_out", "fft_ihfft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_513(const at::Device &dev) {
+    begin(513, "auto_fft_ihfft2", "fft_ihfft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_514(const at::Device &dev) {
+    begin(514, "auto_fft_ihfft2_out", "fft_ihfft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_515(const at::Device &dev) {
+    begin(515, "auto_fft_ihfftn", "fft_ihfftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_516(const at::Device &dev) {
+    begin(516, "auto_fft_ihfftn_out", "fft_ihfftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_ihfftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_517(const at::Device &dev) {
+    begin(517, "auto_fft_irfft", "fft_irfft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_518(const at::Device &dev) {
+    begin(518, "auto_fft_irfft_out", "fft_irfft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_519(const at::Device &dev) {
+    begin(519, "auto_fft_irfft2", "fft_irfft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_520(const at::Device &dev) {
+    begin(520, "auto_fft_irfft2_out", "fft_irfft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_521(const at::Device &dev) {
+    begin(521, "auto_fft_irfftn", "fft_irfftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_522(const at::Device &dev) {
+    begin(522, "auto_fft_irfftn_out", "fft_irfftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_irfftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_523(const at::Device &dev) {
+    begin(523, "auto_fft_rfft", "fft_rfft");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfft::call(a_self, std::nullopt, int64_t(-1), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_524(const at::Device &dev) {
+    begin(524, "auto_fft_rfft_out", "fft_rfft.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfft_out::call(a_self, std::nullopt, int64_t(-1), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_525(const at::Device &dev) {
+    begin(525, "auto_fft_rfft2", "fft_rfft2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfft2::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_526(const at::Device &dev) {
+    begin(526, "auto_fft_rfft2_out", "fft_rfft2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {-2, -1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfft2_out::call(a_self, std::nullopt, at::IntArrayRef(a_dim), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_527(const at::Device &dev) {
+    begin(527, "auto_fft_rfftn", "fft_rfftn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfftn::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_528(const at::Device &dev) {
+    begin(528, "auto_fft_rfftn_out", "fft_rfftn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfftn_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_529(const at::Device &dev) {
+    begin(529, "auto_fill_Scalar", "fill.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3763,8 +7877,8 @@ static void case_248(const at::Device &dev) {
     }
 }
 
-static void case_249(const at::Device &dev) {
-    begin(249, "auto_fill_Scalar_out", "fill.Scalar_out");
+static void case_530(const at::Device &dev) {
+    begin(530, "auto_fill_Scalar_out", "fill.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3778,8 +7892,8 @@ static void case_249(const at::Device &dev) {
     }
 }
 
-static void case_250(const at::Device &dev) {
-    begin(250, "auto_fill_Tensor", "fill.Tensor");
+static void case_531(const at::Device &dev) {
+    begin(531, "auto_fill_Tensor", "fill.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_value};
@@ -3792,8 +7906,8 @@ static void case_250(const at::Device &dev) {
     }
 }
 
-static void case_251(const at::Device &dev) {
-    begin(251, "auto_fill_Tensor_out", "fill.Tensor_out");
+static void case_532(const at::Device &dev) {
+    begin(532, "auto_fill_Tensor_out", "fill.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3808,8 +7922,8 @@ static void case_251(const at::Device &dev) {
     }
 }
 
-static void case_252(const at::Device &dev) {
-    begin(252, "auto_fill__Scalar", "fill_.Scalar");
+static void case_533(const at::Device &dev) {
+    begin(533, "auto_fill__Scalar", "fill_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3822,8 +7936,8 @@ static void case_252(const at::Device &dev) {
     }
 }
 
-static void case_253(const at::Device &dev) {
-    begin(253, "auto_fill__Tensor", "fill_.Tensor");
+static void case_534(const at::Device &dev) {
+    begin(534, "auto_fill__Tensor", "fill_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_value};
@@ -3837,8 +7951,220 @@ static void case_253(const at::Device &dev) {
     }
 }
 
-static void case_254(const at::Device &dev) {
-    begin(254, "auto_floor", "floor");
+static void case_535(const at::Device &dev) {
+    begin(535, "auto_fill_diagonal_", "fill_diagonal_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fill_diagonal_::call(a_self, at::Scalar(double(0.5)), false);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_536(const at::Device &dev) {
+    begin(536, "auto_fix", "fix");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fix::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_537(const at::Device &dev) {
+    begin(537, "auto_fix_out", "fix.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fix_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_538(const at::Device &dev) {
+    begin(538, "auto_fix_", "fix_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fix_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_539(const at::Device &dev) {
+    begin(539, "auto_flatten_dense_tensors", "flatten_dense_tensors");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::flatten_dense_tensors::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_540(const at::Device &dev) {
+    begin(540, "auto_fliplr", "fliplr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::fliplr::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_541(const at::Device &dev) {
+    begin(541, "auto_flipud", "flipud");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::flipud::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_542(const at::Device &dev) {
+    begin(542, "auto_float_power_Scalar", "float_power.Scalar");
+    at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_exponent};
+    std::vector<std::string> names = {"exponent"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Scalar::call(at::Scalar(double(0.5)), a_exponent);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_543(const at::Device &dev) {
+    begin(543, "auto_float_power_Scalar_out", "float_power.Scalar_out");
+    at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_exponent, a_out};
+    std::vector<std::string> names = {"exponent", "out"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Scalar_out::call(at::Scalar(double(0.5)), a_exponent, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_544(const at::Device &dev) {
+    begin(544, "auto_float_power_Tensor_Scalar", "float_power.Tensor_Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Tensor_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_545(const at::Device &dev) {
+    begin(545, "auto_float_power_Tensor_Scalar_out", "float_power.Tensor_Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Tensor_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_546(const at::Device &dev) {
+    begin(546, "auto_float_power_Tensor_Tensor", "float_power.Tensor_Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_exponent};
+    std::vector<std::string> names = {"self", "exponent"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Tensor_Tensor::call(a_self, a_exponent);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_547(const at::Device &dev) {
+    begin(547, "auto_float_power_Tensor_Tensor_out", "float_power.Tensor_Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_exponent, a_out};
+    std::vector<std::string> names = {"self", "exponent", "out"};
+    try {
+        at::Tensor r0 = at::_ops::float_power_Tensor_Tensor_out::call(a_self, a_exponent, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_548(const at::Device &dev) {
+    begin(548, "auto_float_power__Scalar", "float_power_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::float_power__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_549(const at::Device &dev) {
+    begin(549, "auto_float_power__Tensor", "float_power_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_exponent};
+    std::vector<std::string> names = {"self", "exponent"};
+    try {
+        at::Tensor r0 = at::_ops::float_power__Tensor::call(a_self, a_exponent);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_550(const at::Device &dev) {
+    begin(550, "auto_floor", "floor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3850,8 +8176,8 @@ static void case_254(const at::Device &dev) {
     }
 }
 
-static void case_255(const at::Device &dev) {
-    begin(255, "auto_floor_out", "floor.out");
+static void case_551(const at::Device &dev) {
+    begin(551, "auto_floor_out", "floor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3865,8 +8191,8 @@ static void case_255(const at::Device &dev) {
     }
 }
 
-static void case_256(const at::Device &dev) {
-    begin(256, "auto_floor_", "floor_");
+static void case_552(const at::Device &dev) {
+    begin(552, "auto_floor_", "floor_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3879,8 +8205,155 @@ static void case_256(const at::Device &dev) {
     }
 }
 
-static void case_257(const at::Device &dev) {
-    begin(257, "auto_fmod_Scalar", "fmod.Scalar");
+static void case_553(const at::Device &dev) {
+    begin(553, "auto_floor_divide", "floor_divide");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_554(const at::Device &dev) {
+    begin(554, "auto_floor_divide_Scalar", "floor_divide.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_555(const at::Device &dev) {
+    begin(555, "auto_floor_divide_Scalar_out", "floor_divide.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_556(const at::Device &dev) {
+    begin(556, "auto_floor_divide_out", "floor_divide.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_557(const at::Device &dev) {
+    begin(557, "auto_floor_divide__Scalar", "floor_divide_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_558(const at::Device &dev) {
+    begin(558, "auto_floor_divide__Tensor", "floor_divide_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::floor_divide__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_559(const at::Device &dev) {
+    begin(559, "auto_fmax", "fmax");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::fmax::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_560(const at::Device &dev) {
+    begin(560, "auto_fmax_out", "fmax.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fmax_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_561(const at::Device &dev) {
+    begin(561, "auto_fmin", "fmin");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::fmin::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_562(const at::Device &dev) {
+    begin(562, "auto_fmin_out", "fmin.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::fmin_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_563(const at::Device &dev) {
+    begin(563, "auto_fmod_Scalar", "fmod.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3892,8 +8365,8 @@ static void case_257(const at::Device &dev) {
     }
 }
 
-static void case_258(const at::Device &dev) {
-    begin(258, "auto_fmod_Scalar_out", "fmod.Scalar_out");
+static void case_564(const at::Device &dev) {
+    begin(564, "auto_fmod_Scalar_out", "fmod.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3907,8 +8380,8 @@ static void case_258(const at::Device &dev) {
     }
 }
 
-static void case_259(const at::Device &dev) {
-    begin(259, "auto_fmod_Tensor", "fmod.Tensor");
+static void case_565(const at::Device &dev) {
+    begin(565, "auto_fmod_Tensor", "fmod.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3921,8 +8394,8 @@ static void case_259(const at::Device &dev) {
     }
 }
 
-static void case_260(const at::Device &dev) {
-    begin(260, "auto_fmod_Tensor_out", "fmod.Tensor_out");
+static void case_566(const at::Device &dev) {
+    begin(566, "auto_fmod_Tensor_out", "fmod.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3937,8 +8410,8 @@ static void case_260(const at::Device &dev) {
     }
 }
 
-static void case_261(const at::Device &dev) {
-    begin(261, "auto_fmod__Scalar", "fmod_.Scalar");
+static void case_567(const at::Device &dev) {
+    begin(567, "auto_fmod__Scalar", "fmod_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3951,8 +8424,8 @@ static void case_261(const at::Device &dev) {
     }
 }
 
-static void case_262(const at::Device &dev) {
-    begin(262, "auto_fmod__Tensor", "fmod_.Tensor");
+static void case_568(const at::Device &dev) {
+    begin(568, "auto_fmod__Tensor", "fmod_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3966,8 +8439,86 @@ static void case_262(const at::Device &dev) {
     }
 }
 
-static void case_263(const at::Device &dev) {
-    begin(263, "auto_full_like", "full_like");
+static void case_569(const at::Device &dev) {
+    begin(569, "auto_frac", "frac");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::frac::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_570(const at::Device &dev) {
+    begin(570, "auto_frac_out", "frac.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::frac_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_571(const at::Device &dev) {
+    begin(571, "auto_frac_", "frac_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::frac_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_572(const at::Device &dev) {
+    begin(572, "auto_frexp_Tensor", "frexp.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::frexp_Tensor::call(a_self);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_573(const at::Device &dev) {
+    begin(573, "auto_frexp_Tensor_out", "frexp.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mantissa = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_exponent = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mantissa, a_exponent};
+    std::vector<std::string> names = {"self", "mantissa", "exponent"};
+    try {
+        auto rt = at::_ops::frexp_Tensor_out::call(a_self, a_mantissa, a_exponent);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:mantissa", a_mantissa, ins, names);
+        show_tensor("after:exponent", a_exponent, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_574(const at::Device &dev) {
+    begin(574, "auto_full_like", "full_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3979,8 +8530,8 @@ static void case_263(const at::Device &dev) {
     }
 }
 
-static void case_264(const at::Device &dev) {
-    begin(264, "auto_full_like_out", "full_like.out");
+static void case_575(const at::Device &dev) {
+    begin(575, "auto_full_like_out", "full_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3994,8 +8545,53 @@ static void case_264(const at::Device &dev) {
     }
 }
 
-static void case_265(const at::Device &dev) {
-    begin(265, "auto_ge_Scalar", "ge.Scalar");
+static void case_576(const at::Device &dev) {
+    begin(576, "auto_gcd", "gcd");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::gcd::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_577(const at::Device &dev) {
+    begin(577, "auto_gcd_out", "gcd.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::gcd_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_578(const at::Device &dev) {
+    begin(578, "auto_gcd_", "gcd_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::gcd_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_579(const at::Device &dev) {
+    begin(579, "auto_ge_Scalar", "ge.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4007,8 +8603,8 @@ static void case_265(const at::Device &dev) {
     }
 }
 
-static void case_266(const at::Device &dev) {
-    begin(266, "auto_ge_Scalar_out", "ge.Scalar_out");
+static void case_580(const at::Device &dev) {
+    begin(580, "auto_ge_Scalar_out", "ge.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4022,8 +8618,8 @@ static void case_266(const at::Device &dev) {
     }
 }
 
-static void case_267(const at::Device &dev) {
-    begin(267, "auto_ge_Tensor", "ge.Tensor");
+static void case_581(const at::Device &dev) {
+    begin(581, "auto_ge_Tensor", "ge.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4036,8 +8632,8 @@ static void case_267(const at::Device &dev) {
     }
 }
 
-static void case_268(const at::Device &dev) {
-    begin(268, "auto_ge_Tensor_out", "ge.Tensor_out");
+static void case_582(const at::Device &dev) {
+    begin(582, "auto_ge_Tensor_out", "ge.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4052,8 +8648,8 @@ static void case_268(const at::Device &dev) {
     }
 }
 
-static void case_269(const at::Device &dev) {
-    begin(269, "auto_ge__Scalar", "ge_.Scalar");
+static void case_583(const at::Device &dev) {
+    begin(583, "auto_ge__Scalar", "ge_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4066,8 +8662,8 @@ static void case_269(const at::Device &dev) {
     }
 }
 
-static void case_270(const at::Device &dev) {
-    begin(270, "auto_ge__Tensor", "ge_.Tensor");
+static void case_584(const at::Device &dev) {
+    begin(584, "auto_ge__Tensor", "ge_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4081,8 +8677,8 @@ static void case_270(const at::Device &dev) {
     }
 }
 
-static void case_271(const at::Device &dev) {
-    begin(271, "auto_gelu_out", "gelu.out");
+static void case_585(const at::Device &dev) {
+    begin(585, "auto_gelu_out", "gelu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_approximate = "none";
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -4097,8 +8693,8 @@ static void case_271(const at::Device &dev) {
     }
 }
 
-static void case_272(const at::Device &dev) {
-    begin(272, "auto_gelu_", "gelu_");
+static void case_586(const at::Device &dev) {
+    begin(586, "auto_gelu_", "gelu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::string a_approximate = "none";
     std::vector<at::Tensor> ins = {a_self};
@@ -4112,8 +8708,365 @@ static void case_272(const at::Device &dev) {
     }
 }
 
-static void case_273(const at::Device &dev) {
-    begin(273, "auto_gt_Scalar", "gt.Scalar");
+static void case_587(const at::Device &dev) {
+    begin(587, "auto_gelu_backward", "gelu_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_approximate = "none";
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::gelu_backward::call(a_grad_output, a_self, c10::string_view(a_approximate));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_588(const at::Device &dev) {
+    begin(588, "auto_gelu_backward_grad_input", "gelu_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_approximate = "none";
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::gelu_backward_grad_input::call(a_grad_output, a_self, c10::string_view(a_approximate), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_589(const at::Device &dev) {
+    begin(589, "auto_geqrf", "geqrf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::geqrf::call(a_self);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_590(const at::Device &dev) {
+    begin(590, "auto_geqrf_a", "geqrf.a");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_a = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tau = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_a, a_tau};
+    std::vector<std::string> names = {"self", "a", "tau"};
+    try {
+        auto rt = at::_ops::geqrf_a::call(a_self, a_a, a_tau);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:a", a_a, ins, names);
+        show_tensor("after:tau", a_tau, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_591(const at::Device &dev) {
+    begin(591, "auto_ger", "ger");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec2};
+    std::vector<std::string> names = {"self", "vec2"};
+    try {
+        at::Tensor r0 = at::_ops::ger::call(a_self, a_vec2);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_592(const at::Device &dev) {
+    begin(592, "auto_ger_out", "ger.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec2, a_out};
+    std::vector<std::string> names = {"self", "vec2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::ger_out::call(a_self, a_vec2, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_593(const at::Device &dev) {
+    begin(593, "auto_get_device", "get_device");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::get_device::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_594(const at::Device &dev) {
+    begin(594, "auto_glu", "glu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::glu::call(a_self, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_595(const at::Device &dev) {
+    begin(595, "auto_glu_out", "glu.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::glu_out::call(a_self, int64_t(-1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_596(const at::Device &dev) {
+    begin(596, "auto_gradient_scalarint", "gradient.scalarint");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::gradient_scalarint::call(a_self, std::nullopt, std::nullopt, int64_t(1));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_597(const at::Device &dev) {
+    begin(597, "auto_gradient_tensorarrayint", "gradient.tensorarrayint");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_spacing_0 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_spacing_1 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> a_spacing = {a_spacing_0, a_spacing_1};
+    std::vector<at::Tensor> ins = {a_self, a_spacing_0, a_spacing_1};
+    std::vector<std::string> names = {"self", "spacing.0", "spacing.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::gradient_tensorarrayint::call(a_self, a_spacing, std::nullopt, int64_t(1));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_598(const at::Device &dev) {
+    begin(598, "auto_greater_Scalar", "greater.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::greater_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_599(const at::Device &dev) {
+    begin(599, "auto_greater_Scalar_out", "greater.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::greater_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_600(const at::Device &dev) {
+    begin(600, "auto_greater_Tensor", "greater.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::greater_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_601(const at::Device &dev) {
+    begin(601, "auto_greater_Tensor_out", "greater.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::greater_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_602(const at::Device &dev) {
+    begin(602, "auto_greater__Scalar", "greater_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::greater__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_603(const at::Device &dev) {
+    begin(603, "auto_greater__Tensor", "greater_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::greater__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_604(const at::Device &dev) {
+    begin(604, "auto_greater_equal_Scalar", "greater_equal.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_605(const at::Device &dev) {
+    begin(605, "auto_greater_equal_Scalar_out", "greater_equal.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_606(const at::Device &dev) {
+    begin(606, "auto_greater_equal_Tensor", "greater_equal.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_607(const at::Device &dev) {
+    begin(607, "auto_greater_equal_Tensor_out", "greater_equal.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_608(const at::Device &dev) {
+    begin(608, "auto_greater_equal__Scalar", "greater_equal_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_609(const at::Device &dev) {
+    begin(609, "auto_greater_equal__Tensor", "greater_equal_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::greater_equal__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_610(const at::Device &dev) {
+    begin(610, "auto_gru_cell", "gru_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh"};
+    try {
+        at::Tensor r0 = at::_ops::gru_cell::call(a_input, a_hx, a_w_ih, a_w_hh, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_611(const at::Device &dev) {
+    begin(611, "auto_gt_Scalar", "gt.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4125,8 +9078,8 @@ static void case_273(const at::Device &dev) {
     }
 }
 
-static void case_274(const at::Device &dev) {
-    begin(274, "auto_gt_Scalar_out", "gt.Scalar_out");
+static void case_612(const at::Device &dev) {
+    begin(612, "auto_gt_Scalar_out", "gt.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4140,8 +9093,8 @@ static void case_274(const at::Device &dev) {
     }
 }
 
-static void case_275(const at::Device &dev) {
-    begin(275, "auto_gt_Tensor", "gt.Tensor");
+static void case_613(const at::Device &dev) {
+    begin(613, "auto_gt_Tensor", "gt.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4154,8 +9107,8 @@ static void case_275(const at::Device &dev) {
     }
 }
 
-static void case_276(const at::Device &dev) {
-    begin(276, "auto_gt_Tensor_out", "gt.Tensor_out");
+static void case_614(const at::Device &dev) {
+    begin(614, "auto_gt_Tensor_out", "gt.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4170,8 +9123,8 @@ static void case_276(const at::Device &dev) {
     }
 }
 
-static void case_277(const at::Device &dev) {
-    begin(277, "auto_gt__Scalar", "gt_.Scalar");
+static void case_615(const at::Device &dev) {
+    begin(615, "auto_gt__Scalar", "gt_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4184,8 +9137,8 @@ static void case_277(const at::Device &dev) {
     }
 }
 
-static void case_278(const at::Device &dev) {
-    begin(278, "auto_gt__Tensor", "gt_.Tensor");
+static void case_616(const at::Device &dev) {
+    begin(616, "auto_gt__Tensor", "gt_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4199,8 +9152,210 @@ static void case_278(const at::Device &dev) {
     }
 }
 
-static void case_279(const at::Device &dev) {
-    begin(279, "auto_hardtanh", "hardtanh");
+static void case_617(const at::Device &dev) {
+    begin(617, "auto_hardshrink", "hardshrink");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hardshrink::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_618(const at::Device &dev) {
+    begin(618, "auto_hardshrink_out", "hardshrink.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hardshrink_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_619(const at::Device &dev) {
+    begin(619, "auto_hardshrink_backward", "hardshrink_backward");
+    at::Tensor a_grad_out = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_out, a_self};
+    std::vector<std::string> names = {"grad_out", "self"};
+    try {
+        at::Tensor r0 = at::_ops::hardshrink_backward::call(a_grad_out, a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_620(const at::Device &dev) {
+    begin(620, "auto_hardshrink_backward_grad_input", "hardshrink_backward.grad_input");
+    at::Tensor a_grad_out = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_out, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_out", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::hardshrink_backward_grad_input::call(a_grad_out, a_self, at::Scalar(double(0.5)), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_621(const at::Device &dev) {
+    begin(621, "auto_hardsigmoid", "hardsigmoid");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hardsigmoid::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_622(const at::Device &dev) {
+    begin(622, "auto_hardsigmoid_out", "hardsigmoid.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hardsigmoid_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_623(const at::Device &dev) {
+    begin(623, "auto_hardsigmoid_", "hardsigmoid_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hardsigmoid_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_624(const at::Device &dev) {
+    begin(624, "auto_hardsigmoid_backward", "hardsigmoid_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::hardsigmoid_backward::call(a_grad_output, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_625(const at::Device &dev) {
+    begin(625, "auto_hardsigmoid_backward_grad_input", "hardsigmoid_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::hardsigmoid_backward_grad_input::call(a_grad_output, a_self, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_626(const at::Device &dev) {
+    begin(626, "auto_hardswish", "hardswish");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hardswish::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_627(const at::Device &dev) {
+    begin(627, "auto_hardswish_out", "hardswish.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hardswish_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_628(const at::Device &dev) {
+    begin(628, "auto_hardswish_", "hardswish_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hardswish_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_629(const at::Device &dev) {
+    begin(629, "auto_hardswish_backward", "hardswish_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::hardswish_backward::call(a_grad_output, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_630(const at::Device &dev) {
+    begin(630, "auto_hardswish_backward_out", "hardswish_backward.out");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_out};
+    std::vector<std::string> names = {"grad_output", "self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hardswish_backward_out::call(a_grad_output, a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_631(const at::Device &dev) {
+    begin(631, "auto_hardtanh", "hardtanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4212,8 +9367,8 @@ static void case_279(const at::Device &dev) {
     }
 }
 
-static void case_280(const at::Device &dev) {
-    begin(280, "auto_hardtanh_out", "hardtanh.out");
+static void case_632(const at::Device &dev) {
+    begin(632, "auto_hardtanh_out", "hardtanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4227,8 +9382,8 @@ static void case_280(const at::Device &dev) {
     }
 }
 
-static void case_281(const at::Device &dev) {
-    begin(281, "auto_hardtanh_", "hardtanh_");
+static void case_633(const at::Device &dev) {
+    begin(633, "auto_hardtanh_", "hardtanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4241,8 +9396,934 @@ static void case_281(const at::Device &dev) {
     }
 }
 
-static void case_282(const at::Device &dev) {
-    begin(282, "auto_isinf", "isinf");
+static void case_634(const at::Device &dev) {
+    begin(634, "auto_hardtanh_backward", "hardtanh_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::hardtanh_backward::call(a_grad_output, a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_635(const at::Device &dev) {
+    begin(635, "auto_hardtanh_backward_grad_input", "hardtanh_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::hardtanh_backward_grad_input::call(a_grad_output, a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_636(const at::Device &dev) {
+    begin(636, "auto_hash_tensor", "hash_tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::hash_tensor::call(a_self, at::IntArrayRef(a_dim), false, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_637(const at::Device &dev) {
+    begin(637, "auto_hash_tensor_out", "hash_tensor.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dim = {};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hash_tensor_out::call(a_self, at::IntArrayRef(a_dim), false, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_638(const at::Device &dev) {
+    begin(638, "auto_heaviside", "heaviside");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_values};
+    std::vector<std::string> names = {"self", "values"};
+    try {
+        at::Tensor r0 = at::_ops::heaviside::call(a_self, a_values);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_639(const at::Device &dev) {
+    begin(639, "auto_heaviside_out", "heaviside.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_values, a_out};
+    std::vector<std::string> names = {"self", "values", "out"};
+    try {
+        at::Tensor r0 = at::_ops::heaviside_out::call(a_self, a_values, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_640(const at::Device &dev) {
+    begin(640, "auto_heaviside_", "heaviside_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_values};
+    std::vector<std::string> names = {"self", "values"};
+    try {
+        at::Tensor r0 = at::_ops::heaviside_::call(a_self, a_values);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_641(const at::Device &dev) {
+    begin(641, "auto_hinge_embedding_loss", "hinge_embedding_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::hinge_embedding_loss::call(a_self, a_target, 1.0, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_642(const at::Device &dev) {
+    begin(642, "auto_histc", "histc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::histc::call(a_self, int64_t(100), at::Scalar(int64_t(0)), at::Scalar(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_643(const at::Device &dev) {
+    begin(643, "auto_histc_out", "histc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::histc_out::call(a_self, int64_t(100), at::Scalar(int64_t(0)), at::Scalar(int64_t(0)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_644(const at::Device &dev) {
+    begin(644, "auto_histogram_bin_ct", "histogram.bin_ct");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::histogram_bin_ct::call(a_self, int64_t(100), std::nullopt, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_645(const at::Device &dev) {
+    begin(645, "auto_histogram_bin_ct_out", "histogram.bin_ct_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hist = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_bin_edges = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_hist, a_bin_edges};
+    std::vector<std::string> names = {"self", "hist", "bin_edges"};
+    try {
+        auto rt = at::_ops::histogram_bin_ct_out::call(a_self, int64_t(100), std::nullopt, std::nullopt, false, a_hist, a_bin_edges);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:hist", a_hist, ins, names);
+        show_tensor("after:bin_edges", a_bin_edges, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_646(const at::Device &dev) {
+    begin(646, "auto_histogram_bins_tensor", "histogram.bins_tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_bins = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_bins};
+    std::vector<std::string> names = {"self", "bins"};
+    try {
+        auto rt = at::_ops::histogram_bins_tensor::call(a_self, a_bins, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_647(const at::Device &dev) {
+    begin(647, "auto_histogram_bins_tensor_out", "histogram.bins_tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_bins = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_hist = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_bin_edges = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_bins, a_hist, a_bin_edges};
+    std::vector<std::string> names = {"self", "bins", "hist", "bin_edges"};
+    try {
+        auto rt = at::_ops::histogram_bins_tensor_out::call(a_self, a_bins, std::nullopt, false, a_hist, a_bin_edges);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:hist", a_hist, ins, names);
+        show_tensor("after:bin_edges", a_bin_edges, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_648(const at::Device &dev) {
+    begin(648, "auto_hspmm", "hspmm");
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_mat1, a_mat2};
+    std::vector<std::string> names = {"mat1", "mat2"};
+    try {
+        at::Tensor r0 = at::_ops::hspmm::call(a_mat1, a_mat2);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_649(const at::Device &dev) {
+    begin(649, "auto_hspmm_out", "hspmm.out");
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_mat1, a_mat2, a_out};
+    std::vector<std::string> names = {"mat1", "mat2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hspmm_out::call(a_mat1, a_mat2, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_650(const at::Device &dev) {
+    begin(650, "auto_hstack", "hstack");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::hstack::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_651(const at::Device &dev) {
+    begin(651, "auto_hstack_out", "hstack.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hstack_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_652(const at::Device &dev) {
+    begin(652, "auto_huber_loss", "huber_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::huber_loss::call(a_self, a_target, int64_t(1), 1.0);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_653(const at::Device &dev) {
+    begin(653, "auto_huber_loss_out", "huber_loss.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target, a_out};
+    std::vector<std::string> names = {"self", "target", "out"};
+    try {
+        at::Tensor r0 = at::_ops::huber_loss_out::call(a_self, a_target, int64_t(1), 1.0, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_654(const at::Device &dev) {
+    begin(654, "auto_hypot", "hypot");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::hypot::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_655(const at::Device &dev) {
+    begin(655, "auto_hypot_out", "hypot.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::hypot_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_656(const at::Device &dev) {
+    begin(656, "auto_hypot_", "hypot_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::hypot_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_657(const at::Device &dev) {
+    begin(657, "auto_i0", "i0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::i0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_658(const at::Device &dev) {
+    begin(658, "auto_i0_out", "i0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::i0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_659(const at::Device &dev) {
+    begin(659, "auto_i0_", "i0_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::i0_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_660(const at::Device &dev) {
+    begin(660, "auto_igamma", "igamma");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::igamma::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_661(const at::Device &dev) {
+    begin(661, "auto_igamma_out", "igamma.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::igamma_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_662(const at::Device &dev) {
+    begin(662, "auto_igamma_", "igamma_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::igamma_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_663(const at::Device &dev) {
+    begin(663, "auto_igammac", "igammac");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::igammac::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_664(const at::Device &dev) {
+    begin(664, "auto_igammac_out", "igammac.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::igammac_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_665(const at::Device &dev) {
+    begin(665, "auto_igammac_", "igammac_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::igammac_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_666(const at::Device &dev) {
+    begin(666, "auto_imag", "imag");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::imag::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_667(const at::Device &dev) {
+    begin(667, "auto_indices", "indices");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::indices::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_668(const at::Device &dev) {
+    begin(668, "auto_indices_copy", "indices_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::indices_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_669(const at::Device &dev) {
+    begin(669, "auto_indices_copy_out", "indices_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::indices_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_670(const at::Device &dev) {
+    begin(670, "auto_infinitely_differentiable_gelu_backward", "infinitely_differentiable_gelu_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_self};
+    std::vector<std::string> names = {"grad", "self"};
+    try {
+        at::Tensor r0 = at::_ops::infinitely_differentiable_gelu_backward::call(a_grad, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_671(const at::Device &dev) {
+    begin(671, "auto_inner", "inner");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::inner::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_672(const at::Device &dev) {
+    begin(672, "auto_inner_out", "inner.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::inner_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_673(const at::Device &dev) {
+    begin(673, "auto_int_repr", "int_repr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::int_repr::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_674(const at::Device &dev) {
+    begin(674, "auto_int_repr_out", "int_repr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::int_repr_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_675(const at::Device &dev) {
+    begin(675, "auto_inverse", "inverse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::inverse::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_676(const at::Device &dev) {
+    begin(676, "auto_inverse_out", "inverse.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::inverse_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_677(const at::Device &dev) {
+    begin(677, "auto_is_coalesced", "is_coalesced");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_coalesced::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_678(const at::Device &dev) {
+    begin(678, "auto_is_complex", "is_complex");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_complex::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_679(const at::Device &dev) {
+    begin(679, "auto_is_conj", "is_conj");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_conj::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_680(const at::Device &dev) {
+    begin(680, "auto_is_distributed", "is_distributed");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_distributed::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_681(const at::Device &dev) {
+    begin(681, "auto_is_floating_point", "is_floating_point");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_floating_point::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_682(const at::Device &dev) {
+    begin(682, "auto_is_inference", "is_inference");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_inference::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_683(const at::Device &dev) {
+    begin(683, "auto_is_leaf", "is_leaf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_leaf::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_684(const at::Device &dev) {
+    begin(684, "auto_is_neg", "is_neg");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_neg::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_685(const at::Device &dev) {
+    begin(685, "auto_is_nonzero", "is_nonzero");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_nonzero::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_686(const at::Device &dev) {
+    begin(686, "auto_is_pinned", "is_pinned");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_pinned::call(a_self, std::nullopt)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_687(const at::Device &dev) {
+    begin(687, "auto_is_same_size", "is_same_size");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_same_size::call(a_self, a_other)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_688(const at::Device &dev) {
+    begin(688, "auto_is_set_to", "is_set_to");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor};
+    std::vector<std::string> names = {"self", "tensor"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_set_to::call(a_self, a_tensor)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_689(const at::Device &dev) {
+    begin(689, "auto_is_signed", "is_signed");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_signed::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_690(const at::Device &dev) {
+    begin(690, "auto_is_vulkan_available", "is_vulkan_available");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        std::printf("  bool %s\n", (at::_ops::is_vulkan_available::call()) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_691(const at::Device &dev) {
+    begin(691, "auto_isclose", "isclose");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::isclose::call(a_self, a_other, 0.00001, 0.00000001, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_692(const at::Device &dev) {
+    begin(692, "auto_isfinite", "isfinite");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::isfinite::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_693(const at::Device &dev) {
+    begin(693, "auto_isin_Scalar_Tensor", "isin.Scalar_Tensor");
+    at::Tensor a_test_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_test_elements};
+    std::vector<std::string> names = {"test_elements"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Scalar_Tensor::call(at::Scalar(double(0.5)), a_test_elements, false, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_694(const at::Device &dev) {
+    begin(694, "auto_isin_Scalar_Tensor_out", "isin.Scalar_Tensor_out");
+    at::Tensor a_test_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_test_elements, a_out};
+    std::vector<std::string> names = {"test_elements", "out"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Scalar_Tensor_out::call(at::Scalar(double(0.5)), a_test_elements, false, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_695(const at::Device &dev) {
+    begin(695, "auto_isin_Tensor_Scalar", "isin.Tensor_Scalar");
+    at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_elements};
+    std::vector<std::string> names = {"elements"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Tensor_Scalar::call(a_elements, at::Scalar(double(0.5)), false, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_696(const at::Device &dev) {
+    begin(696, "auto_isin_Tensor_Scalar_out", "isin.Tensor_Scalar_out");
+    at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_elements, a_out};
+    std::vector<std::string> names = {"elements", "out"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Tensor_Scalar_out::call(a_elements, at::Scalar(double(0.5)), false, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_697(const at::Device &dev) {
+    begin(697, "auto_isin_Tensor_Tensor", "isin.Tensor_Tensor");
+    at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_test_elements = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_elements, a_test_elements};
+    std::vector<std::string> names = {"elements", "test_elements"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Tensor_Tensor::call(a_elements, a_test_elements, false, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_698(const at::Device &dev) {
+    begin(698, "auto_isin_Tensor_Tensor_out", "isin.Tensor_Tensor_out");
+    at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_test_elements = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_elements, a_test_elements, a_out};
+    std::vector<std::string> names = {"elements", "test_elements", "out"};
+    try {
+        at::Tensor r0 = at::_ops::isin_Tensor_Tensor_out::call(a_elements, a_test_elements, false, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_699(const at::Device &dev) {
+    begin(699, "auto_isinf", "isinf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4254,8 +10335,8 @@ static void case_282(const at::Device &dev) {
     }
 }
 
-static void case_283(const at::Device &dev) {
-    begin(283, "auto_isinf_out", "isinf.out");
+static void case_700(const at::Device &dev) {
+    begin(700, "auto_isinf_out", "isinf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4269,8 +10350,8 @@ static void case_283(const at::Device &dev) {
     }
 }
 
-static void case_284(const at::Device &dev) {
-    begin(284, "auto_isnan", "isnan");
+static void case_701(const at::Device &dev) {
+    begin(701, "auto_isnan", "isnan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4282,8 +10363,8 @@ static void case_284(const at::Device &dev) {
     }
 }
 
-static void case_285(const at::Device &dev) {
-    begin(285, "auto_isnan_out", "isnan.out");
+static void case_702(const at::Device &dev) {
+    begin(702, "auto_isnan_out", "isnan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4297,8 +10378,225 @@ static void case_285(const at::Device &dev) {
     }
 }
 
-static void case_286(const at::Device &dev) {
-    begin(286, "auto_le_Scalar", "le.Scalar");
+static void case_703(const at::Device &dev) {
+    begin(703, "auto_isneginf", "isneginf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::isneginf::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_704(const at::Device &dev) {
+    begin(704, "auto_isneginf_out", "isneginf.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::isneginf_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_705(const at::Device &dev) {
+    begin(705, "auto_isposinf", "isposinf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::isposinf::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_706(const at::Device &dev) {
+    begin(706, "auto_isposinf_out", "isposinf.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::isposinf_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_707(const at::Device &dev) {
+    begin(707, "auto_isreal", "isreal");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::isreal::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_708(const at::Device &dev) {
+    begin(708, "auto_kl_div", "kl_div");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::kl_div::call(a_self, a_target, int64_t(1), false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_709(const at::Device &dev) {
+    begin(709, "auto_kron", "kron");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::kron::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_710(const at::Device &dev) {
+    begin(710, "auto_kron_out", "kron.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::kron_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_711(const at::Device &dev) {
+    begin(711, "auto_l1_loss", "l1_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::l1_loss::call(a_self, a_target, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_712(const at::Device &dev) {
+    begin(712, "auto_lcm", "lcm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::lcm::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_713(const at::Device &dev) {
+    begin(713, "auto_lcm_out", "lcm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lcm_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_714(const at::Device &dev) {
+    begin(714, "auto_lcm_", "lcm_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::lcm_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_715(const at::Device &dev) {
+    begin(715, "auto_ldexp_Tensor", "ldexp.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::ldexp_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_716(const at::Device &dev) {
+    begin(716, "auto_ldexp_out", "ldexp.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::ldexp_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_717(const at::Device &dev) {
+    begin(717, "auto_ldexp_", "ldexp_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::ldexp_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_718(const at::Device &dev) {
+    begin(718, "auto_le_Scalar", "le.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4310,8 +10608,8 @@ static void case_286(const at::Device &dev) {
     }
 }
 
-static void case_287(const at::Device &dev) {
-    begin(287, "auto_le_Scalar_out", "le.Scalar_out");
+static void case_719(const at::Device &dev) {
+    begin(719, "auto_le_Scalar_out", "le.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4325,8 +10623,8 @@ static void case_287(const at::Device &dev) {
     }
 }
 
-static void case_288(const at::Device &dev) {
-    begin(288, "auto_le_Tensor", "le.Tensor");
+static void case_720(const at::Device &dev) {
+    begin(720, "auto_le_Tensor", "le.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4339,8 +10637,8 @@ static void case_288(const at::Device &dev) {
     }
 }
 
-static void case_289(const at::Device &dev) {
-    begin(289, "auto_le_Tensor_out", "le.Tensor_out");
+static void case_721(const at::Device &dev) {
+    begin(721, "auto_le_Tensor_out", "le.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4355,8 +10653,8 @@ static void case_289(const at::Device &dev) {
     }
 }
 
-static void case_290(const at::Device &dev) {
-    begin(290, "auto_le__Scalar", "le_.Scalar");
+static void case_722(const at::Device &dev) {
+    begin(722, "auto_le__Scalar", "le_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4369,8 +10667,8 @@ static void case_290(const at::Device &dev) {
     }
 }
 
-static void case_291(const at::Device &dev) {
-    begin(291, "auto_le__Tensor", "le_.Tensor");
+static void case_723(const at::Device &dev) {
+    begin(723, "auto_le__Tensor", "le_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4384,8 +10682,8 @@ static void case_291(const at::Device &dev) {
     }
 }
 
-static void case_292(const at::Device &dev) {
-    begin(292, "auto_leaky_relu", "leaky_relu");
+static void case_724(const at::Device &dev) {
+    begin(724, "auto_leaky_relu", "leaky_relu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4397,8 +10695,8 @@ static void case_292(const at::Device &dev) {
     }
 }
 
-static void case_293(const at::Device &dev) {
-    begin(293, "auto_leaky_relu_out", "leaky_relu.out");
+static void case_725(const at::Device &dev) {
+    begin(725, "auto_leaky_relu_out", "leaky_relu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4412,8 +10710,8 @@ static void case_293(const at::Device &dev) {
     }
 }
 
-static void case_294(const at::Device &dev) {
-    begin(294, "auto_leaky_relu_", "leaky_relu_");
+static void case_726(const at::Device &dev) {
+    begin(726, "auto_leaky_relu_", "leaky_relu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4426,8 +10724,399 @@ static void case_294(const at::Device &dev) {
     }
 }
 
-static void case_295(const at::Device &dev) {
-    begin(295, "auto_linalg_cholesky", "linalg_cholesky");
+static void case_727(const at::Device &dev) {
+    begin(727, "auto_lerp_Scalar", "lerp.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end};
+    std::vector<std::string> names = {"self", "end"};
+    try {
+        at::Tensor r0 = at::_ops::lerp_Scalar::call(a_self, a_end, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_728(const at::Device &dev) {
+    begin(728, "auto_lerp_Scalar_out", "lerp.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end, a_out};
+    std::vector<std::string> names = {"self", "end", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lerp_Scalar_out::call(a_self, a_end, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_729(const at::Device &dev) {
+    begin(729, "auto_lerp_Tensor", "lerp.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end, a_weight};
+    std::vector<std::string> names = {"self", "end", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::lerp_Tensor::call(a_self, a_end, a_weight);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_730(const at::Device &dev) {
+    begin(730, "auto_lerp_Tensor_out", "lerp.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end, a_weight, a_out};
+    std::vector<std::string> names = {"self", "end", "weight", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lerp_Tensor_out::call(a_self, a_end, a_weight, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_731(const at::Device &dev) {
+    begin(731, "auto_lerp__Scalar", "lerp_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end};
+    std::vector<std::string> names = {"self", "end"};
+    try {
+        at::Tensor r0 = at::_ops::lerp__Scalar::call(a_self, a_end, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_732(const at::Device &dev) {
+    begin(732, "auto_lerp__Tensor", "lerp_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_end, a_weight};
+    std::vector<std::string> names = {"self", "end", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::lerp__Tensor::call(a_self, a_end, a_weight);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_733(const at::Device &dev) {
+    begin(733, "auto_less_Scalar", "less.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::less_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_734(const at::Device &dev) {
+    begin(734, "auto_less_Scalar_out", "less.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::less_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_735(const at::Device &dev) {
+    begin(735, "auto_less_Tensor", "less.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::less_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_736(const at::Device &dev) {
+    begin(736, "auto_less_Tensor_out", "less.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::less_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_737(const at::Device &dev) {
+    begin(737, "auto_less__Scalar", "less_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::less__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_738(const at::Device &dev) {
+    begin(738, "auto_less__Tensor", "less_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::less__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_739(const at::Device &dev) {
+    begin(739, "auto_less_equal_Scalar", "less_equal.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_740(const at::Device &dev) {
+    begin(740, "auto_less_equal_Scalar_out", "less_equal.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_741(const at::Device &dev) {
+    begin(741, "auto_less_equal_Tensor", "less_equal.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_742(const at::Device &dev) {
+    begin(742, "auto_less_equal_Tensor_out", "less_equal.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_743(const at::Device &dev) {
+    begin(743, "auto_less_equal__Scalar", "less_equal_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_744(const at::Device &dev) {
+    begin(744, "auto_less_equal__Tensor", "less_equal_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::less_equal__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_745(const at::Device &dev) {
+    begin(745, "auto_lgamma", "lgamma");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::lgamma::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_746(const at::Device &dev) {
+    begin(746, "auto_lgamma_out", "lgamma.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lgamma_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_747(const at::Device &dev) {
+    begin(747, "auto_lgamma_", "lgamma_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::lgamma_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_748(const at::Device &dev) {
+    begin(748, "auto_lift", "lift");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::lift::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_749(const at::Device &dev) {
+    begin(749, "auto_lift_out", "lift.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lift_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_750(const at::Device &dev) {
+    begin(750, "auto_lift_fresh", "lift_fresh");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::lift_fresh::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_751(const at::Device &dev) {
+    begin(751, "auto_lift_fresh_copy", "lift_fresh_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::lift_fresh_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_752(const at::Device &dev) {
+    begin(752, "auto_lift_fresh_copy_out", "lift_fresh_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lift_fresh_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_753(const at::Device &dev) {
+    begin(753, "auto_linalg__powsum", "linalg__powsum");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg__powsum::call(a_self, at::Scalar(int64_t(2)), std::nullopt, false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_754(const at::Device &dev) {
+    begin(754, "auto_linalg_cholesky", "linalg_cholesky");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4439,8 +11128,8 @@ static void case_295(const at::Device &dev) {
     }
 }
 
-static void case_296(const at::Device &dev) {
-    begin(296, "auto_linalg_cholesky_out", "linalg_cholesky.out");
+static void case_755(const at::Device &dev) {
+    begin(755, "auto_linalg_cholesky_out", "linalg_cholesky.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4454,8 +11143,102 @@ static void case_296(const at::Device &dev) {
     }
 }
 
-static void case_297(const at::Device &dev) {
-    begin(297, "auto_linalg_det_out", "linalg_det.out");
+static void case_756(const at::Device &dev) {
+    begin(756, "auto_linalg_cholesky_ex", "linalg_cholesky_ex");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::linalg_cholesky_ex::call(a_self, false, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_757(const at::Device &dev) {
+    begin(757, "auto_linalg_cholesky_ex_L", "linalg_cholesky_ex.L");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_L = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_info = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_L, a_info};
+    std::vector<std::string> names = {"self", "L", "info"};
+    try {
+        auto rt = at::_ops::linalg_cholesky_ex_L::call(a_self, false, false, a_L, a_info);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:L", a_L, ins, names);
+        show_tensor("after:info", a_info, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_758(const at::Device &dev) {
+    begin(758, "auto_linalg_cond", "linalg_cond");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_cond::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_759(const at::Device &dev) {
+    begin(759, "auto_linalg_cond_out", "linalg_cond.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_cond_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_760(const at::Device &dev) {
+    begin(760, "auto_linalg_cross", "linalg_cross");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_cross::call(a_self, a_other, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_761(const at::Device &dev) {
+    begin(761, "auto_linalg_cross_out", "linalg_cross.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_cross_out::call(a_self, a_other, int64_t(-1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_762(const at::Device &dev) {
+    begin(762, "auto_linalg_det_out", "linalg_det.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_out};
@@ -4469,8 +11252,57 @@ static void case_297(const at::Device &dev) {
     }
 }
 
-static void case_298(const at::Device &dev) {
-    begin(298, "auto_linalg_eigh", "linalg_eigh");
+static void case_763(const at::Device &dev) {
+    begin(763, "auto_linalg_diagonal", "linalg_diagonal");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_diagonal::call(a_A, int64_t(0), int64_t(-2), int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_764(const at::Device &dev) {
+    begin(764, "auto_linalg_eig", "linalg_eig");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::linalg_eig::call(a_self);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_765(const at::Device &dev) {
+    begin(765, "auto_linalg_eig_out", "linalg_eig.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_eigenvalues = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_eigenvectors = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_eigenvalues, a_eigenvectors};
+    std::vector<std::string> names = {"self", "eigenvalues", "eigenvectors"};
+    try {
+        auto rt = at::_ops::linalg_eig_out::call(a_self, a_eigenvalues, a_eigenvectors);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:eigenvalues", a_eigenvalues, ins, names);
+        show_tensor("after:eigenvectors", a_eigenvectors, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_766(const at::Device &dev) {
+    begin(766, "auto_linalg_eigh", "linalg_eigh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     std::vector<at::Tensor> ins = {a_self};
@@ -4486,8 +11318,8 @@ static void case_298(const at::Device &dev) {
     }
 }
 
-static void case_299(const at::Device &dev) {
-    begin(299, "auto_linalg_eigh_eigvals", "linalg_eigh.eigvals");
+static void case_767(const at::Device &dev) {
+    begin(767, "auto_linalg_eigh_eigvals", "linalg_eigh.eigvals");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     at::Tensor a_eigvals = mk("f64", {3, 3}, 2, false, false, dev);
@@ -4507,8 +11339,96 @@ static void case_299(const at::Device &dev) {
     }
 }
 
-static void case_300(const at::Device &dev) {
-    begin(300, "auto_linalg_inv_out", "linalg_inv.out");
+static void case_768(const at::Device &dev) {
+    begin(768, "auto_linalg_eigvals", "linalg_eigvals");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_eigvals::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_769(const at::Device &dev) {
+    begin(769, "auto_linalg_eigvals_out", "linalg_eigvals.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_eigvals_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_770(const at::Device &dev) {
+    begin(770, "auto_linalg_eigvalsh", "linalg_eigvalsh");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::string a_UPLO = "L";
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_eigvalsh::call(a_self, c10::string_view(a_UPLO));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_771(const at::Device &dev) {
+    begin(771, "auto_linalg_eigvalsh_out", "linalg_eigvalsh.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::string a_UPLO = "L";
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_eigvalsh_out::call(a_self, c10::string_view(a_UPLO), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_772(const at::Device &dev) {
+    begin(772, "auto_linalg_householder_product", "linalg_householder_product");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tau = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_tau};
+    std::vector<std::string> names = {"input", "tau"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_householder_product::call(a_input, a_tau);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_773(const at::Device &dev) {
+    begin(773, "auto_linalg_householder_product_out", "linalg_householder_product.out");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tau = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_tau, a_out};
+    std::vector<std::string> names = {"input", "tau", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_householder_product_out::call(a_input, a_tau, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_774(const at::Device &dev) {
+    begin(774, "auto_linalg_inv_out", "linalg_inv.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_out};
@@ -4522,8 +11442,414 @@ static void case_300(const at::Device &dev) {
     }
 }
 
-static void case_301(const at::Device &dev) {
-    begin(301, "auto_linalg_matrix_norm", "linalg_matrix_norm");
+static void case_775(const at::Device &dev) {
+    begin(775, "auto_linalg_inv_ex", "linalg_inv_ex");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_inv_ex::call(a_A, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_776(const at::Device &dev) {
+    begin(776, "auto_linalg_inv_ex_inverse", "linalg_inv_ex.inverse");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_inverse = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_info = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_inverse, a_info};
+    std::vector<std::string> names = {"A", "inverse", "info"};
+    try {
+        auto rt = at::_ops::linalg_inv_ex_inverse::call(a_A, false, a_inverse, a_info);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:inverse", a_inverse, ins, names);
+        show_tensor("after:info", a_info, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_777(const at::Device &dev) {
+    begin(777, "auto_linalg_ldl_factor", "linalg_ldl_factor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::linalg_ldl_factor::call(a_self, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_778(const at::Device &dev) {
+    begin(778, "auto_linalg_ldl_factor_out", "linalg_ldl_factor.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LD = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_LD, a_pivots};
+    std::vector<std::string> names = {"self", "LD", "pivots"};
+    try {
+        auto rt = at::_ops::linalg_ldl_factor_out::call(a_self, false, a_LD, a_pivots);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:LD", a_LD, ins, names);
+        show_tensor("after:pivots", a_pivots, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_779(const at::Device &dev) {
+    begin(779, "auto_linalg_ldl_factor_ex", "linalg_ldl_factor_ex");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::linalg_ldl_factor_ex::call(a_self, false, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_780(const at::Device &dev) {
+    begin(780, "auto_linalg_ldl_factor_ex_out", "linalg_ldl_factor_ex.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LD = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_info = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_LD, a_pivots, a_info};
+    std::vector<std::string> names = {"self", "LD", "pivots", "info"};
+    try {
+        auto rt = at::_ops::linalg_ldl_factor_ex_out::call(a_self, false, false, a_LD, a_pivots, a_info);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:LD", a_LD, ins, names);
+        show_tensor("after:pivots", a_pivots, ins, names);
+        show_tensor("after:info", a_info, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_781(const at::Device &dev) {
+    begin(781, "auto_linalg_ldl_solve", "linalg_ldl_solve");
+    at::Tensor a_LD = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LD, a_pivots, a_B};
+    std::vector<std::string> names = {"LD", "pivots", "B"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_ldl_solve::call(a_LD, a_pivots, a_B, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_782(const at::Device &dev) {
+    begin(782, "auto_linalg_ldl_solve_out", "linalg_ldl_solve.out");
+    at::Tensor a_LD = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LD, a_pivots, a_B, a_out};
+    std::vector<std::string> names = {"LD", "pivots", "B", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_ldl_solve_out::call(a_LD, a_pivots, a_B, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_783(const at::Device &dev) {
+    begin(783, "auto_linalg_lstsq", "linalg_lstsq");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_b = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_b};
+    std::vector<std::string> names = {"self", "b"};
+    try {
+        auto rt = at::_ops::linalg_lstsq::call(a_self, a_b, std::nullopt, std::nullopt);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        at::Tensor r3 = std::get<3>(rt);
+        show_tensor("r3", r3, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_784(const at::Device &dev) {
+    begin(784, "auto_linalg_lstsq_out", "linalg_lstsq.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_b = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_solution = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_residuals = mk("f64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_rank = mk("f64", {3, 3}, 5, false, false, dev);
+    at::Tensor a_singular_values = mk("f64", {3, 3}, 6, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_b, a_solution, a_residuals, a_rank, a_singular_values};
+    std::vector<std::string> names = {"self", "b", "solution", "residuals", "rank", "singular_values"};
+    try {
+        auto rt = at::_ops::linalg_lstsq_out::call(a_self, a_b, std::nullopt, std::nullopt, a_solution, a_residuals, a_rank, a_singular_values);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        at::Tensor r3 = std::get<3>(rt);
+        show_tensor("r3", r3, ins, names);
+        show_tensor("after:solution", a_solution, ins, names);
+        show_tensor("after:residuals", a_residuals, ins, names);
+        show_tensor("after:rank", a_rank, ins, names);
+        show_tensor("after:singular_values", a_singular_values, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_785(const at::Device &dev) {
+    begin(785, "auto_linalg_lu", "linalg_lu");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_lu::call(a_A, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_786(const at::Device &dev) {
+    begin(786, "auto_linalg_lu_out", "linalg_lu.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_P = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_L = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_U = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_P, a_L, a_U};
+    std::vector<std::string> names = {"A", "P", "L", "U"};
+    try {
+        auto rt = at::_ops::linalg_lu_out::call(a_A, true, a_P, a_L, a_U);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:P", a_P, ins, names);
+        show_tensor("after:L", a_L, ins, names);
+        show_tensor("after:U", a_U, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_787(const at::Device &dev) {
+    begin(787, "auto_linalg_lu_factor", "linalg_lu_factor");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_lu_factor::call(a_A, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_788(const at::Device &dev) {
+    begin(788, "auto_linalg_lu_factor_out", "linalg_lu_factor.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_LU, a_pivots};
+    std::vector<std::string> names = {"A", "LU", "pivots"};
+    try {
+        auto rt = at::_ops::linalg_lu_factor_out::call(a_A, true, a_LU, a_pivots);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:LU", a_LU, ins, names);
+        show_tensor("after:pivots", a_pivots, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_789(const at::Device &dev) {
+    begin(789, "auto_linalg_lu_factor_ex", "linalg_lu_factor_ex");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_lu_factor_ex::call(a_A, true, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_790(const at::Device &dev) {
+    begin(790, "auto_linalg_lu_factor_ex_out", "linalg_lu_factor_ex.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_info = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_LU, a_pivots, a_info};
+    std::vector<std::string> names = {"A", "LU", "pivots", "info"};
+    try {
+        auto rt = at::_ops::linalg_lu_factor_ex_out::call(a_A, true, false, a_LU, a_pivots, a_info);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:LU", a_LU, ins, names);
+        show_tensor("after:pivots", a_pivots, ins, names);
+        show_tensor("after:info", a_info, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_791(const at::Device &dev) {
+    begin(791, "auto_linalg_lu_solve", "linalg_lu_solve");
+    at::Tensor a_LU = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LU, a_pivots, a_B};
+    std::vector<std::string> names = {"LU", "pivots", "B"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_lu_solve::call(a_LU, a_pivots, a_B, true, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_792(const at::Device &dev) {
+    begin(792, "auto_linalg_lu_solve_out", "linalg_lu_solve.out");
+    at::Tensor a_LU = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LU, a_pivots, a_B, a_out};
+    std::vector<std::string> names = {"LU", "pivots", "B", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_lu_solve_out::call(a_LU, a_pivots, a_B, true, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_793(const at::Device &dev) {
+    begin(793, "auto_linalg_matmul", "linalg_matmul");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matmul::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_794(const at::Device &dev) {
+    begin(794, "auto_linalg_matmul_out", "linalg_matmul.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matmul_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_795(const at::Device &dev) {
+    begin(795, "auto_linalg_matrix_exp", "linalg_matrix_exp");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_exp::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_796(const at::Device &dev) {
+    begin(796, "auto_linalg_matrix_exp_out", "linalg_matrix_exp.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_exp_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_797(const at::Device &dev) {
+    begin(797, "auto_linalg_matrix_norm", "linalg_matrix_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -4536,8 +11862,8 @@ static void case_301(const at::Device &dev) {
     }
 }
 
-static void case_302(const at::Device &dev) {
-    begin(302, "auto_linalg_matrix_norm_out", "linalg_matrix_norm.out");
+static void case_798(const at::Device &dev) {
+    begin(798, "auto_linalg_matrix_norm_out", "linalg_matrix_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -4552,8 +11878,8 @@ static void case_302(const at::Device &dev) {
     }
 }
 
-static void case_303(const at::Device &dev) {
-    begin(303, "auto_linalg_matrix_norm_str_ord", "linalg_matrix_norm.str_ord");
+static void case_799(const at::Device &dev) {
+    begin(799, "auto_linalg_matrix_norm_str_ord", "linalg_matrix_norm.str_ord");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_ord = "fro";
     std::vector<int64_t> a_dim = {-2, -1};
@@ -4567,8 +11893,8 @@ static void case_303(const at::Device &dev) {
     }
 }
 
-static void case_304(const at::Device &dev) {
-    begin(304, "auto_linalg_matrix_norm_str_ord_out", "linalg_matrix_norm.str_ord_out");
+static void case_800(const at::Device &dev) {
+    begin(800, "auto_linalg_matrix_norm_str_ord_out", "linalg_matrix_norm.str_ord_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_ord = "fro";
     std::vector<int64_t> a_dim = {-2, -1};
@@ -4584,8 +11910,154 @@ static void case_304(const at::Device &dev) {
     }
 }
 
-static void case_305(const at::Device &dev) {
-    begin(305, "auto_linalg_norm", "linalg_norm");
+static void case_801(const at::Device &dev) {
+    begin(801, "auto_linalg_matrix_rank_atol_rtol_float", "linalg_matrix_rank.atol_rtol_float");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_atol_rtol_float::call(a_self, std::nullopt, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_802(const at::Device &dev) {
+    begin(802, "auto_linalg_matrix_rank_atol_rtol_float_out", "linalg_matrix_rank.atol_rtol_float_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_atol_rtol_float_out::call(a_self, std::nullopt, std::nullopt, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_803(const at::Device &dev) {
+    begin(803, "auto_linalg_matrix_rank_atol_rtol_tensor", "linalg_matrix_rank.atol_rtol_tensor");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input};
+    std::vector<std::string> names = {"input"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_atol_rtol_tensor::call(a_input, std::nullopt, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_804(const at::Device &dev) {
+    begin(804, "auto_linalg_matrix_rank_atol_rtol_tensor_out", "linalg_matrix_rank.atol_rtol_tensor_out");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_out};
+    std::vector<std::string> names = {"input", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_atol_rtol_tensor_out::call(a_input, std::nullopt, std::nullopt, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_805(const at::Device &dev) {
+    begin(805, "auto_linalg_matrix_rank_out_tol_tensor", "linalg_matrix_rank.out_tol_tensor");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tol = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_tol, a_out};
+    std::vector<std::string> names = {"input", "tol", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_out_tol_tensor::call(a_input, a_tol, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_806(const at::Device &dev) {
+    begin(806, "auto_linalg_matrix_rank_tol_tensor", "linalg_matrix_rank.tol_tensor");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tol = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_tol};
+    std::vector<std::string> names = {"input", "tol"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_rank_tol_tensor::call(a_input, a_tol, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_807(const at::Device &dev) {
+    begin(807, "auto_linalg_matrix_sqrth", "linalg_matrix_sqrth");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_sqrth::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_808(const at::Device &dev) {
+    begin(808, "auto_linalg_matrix_sqrth_out", "linalg_matrix_sqrth.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_matrix_sqrth_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_809(const at::Device &dev) {
+    begin(809, "auto_linalg_multi_dot", "linalg_multi_dot");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_multi_dot::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_810(const at::Device &dev) {
+    begin(810, "auto_linalg_multi_dot_out", "linalg_multi_dot.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_multi_dot_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_811(const at::Device &dev) {
+    begin(811, "auto_linalg_norm", "linalg_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4597,8 +12069,8 @@ static void case_305(const at::Device &dev) {
     }
 }
 
-static void case_306(const at::Device &dev) {
-    begin(306, "auto_linalg_norm_out", "linalg_norm.out");
+static void case_812(const at::Device &dev) {
+    begin(812, "auto_linalg_norm_out", "linalg_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4612,8 +12084,130 @@ static void case_306(const at::Device &dev) {
     }
 }
 
-static void case_307(const at::Device &dev) {
-    begin(307, "auto_linalg_qr_out", "linalg_qr.out");
+static void case_813(const at::Device &dev) {
+    begin(813, "auto_linalg_pinv_atol_rtol_float", "linalg_pinv.atol_rtol_float");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_atol_rtol_float::call(a_self, std::nullopt, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_814(const at::Device &dev) {
+    begin(814, "auto_linalg_pinv_atol_rtol_float_out", "linalg_pinv.atol_rtol_float_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_atol_rtol_float_out::call(a_self, std::nullopt, std::nullopt, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_815(const at::Device &dev) {
+    begin(815, "auto_linalg_pinv_atol_rtol_tensor", "linalg_pinv.atol_rtol_tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_atol_rtol_tensor::call(a_self, std::nullopt, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_816(const at::Device &dev) {
+    begin(816, "auto_linalg_pinv_atol_rtol_tensor_out", "linalg_pinv.atol_rtol_tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_atol_rtol_tensor_out::call(a_self, std::nullopt, std::nullopt, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_817(const at::Device &dev) {
+    begin(817, "auto_linalg_pinv_out_rcond_tensor", "linalg_pinv.out_rcond_tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_rcond = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_rcond, a_out};
+    std::vector<std::string> names = {"self", "rcond", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_out_rcond_tensor::call(a_self, a_rcond, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_818(const at::Device &dev) {
+    begin(818, "auto_linalg_pinv_rcond_tensor", "linalg_pinv.rcond_tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_rcond = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_rcond};
+    std::vector<std::string> names = {"self", "rcond"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_pinv_rcond_tensor::call(a_self, a_rcond, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_819(const at::Device &dev) {
+    begin(819, "auto_linalg_polar", "linalg_polar");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_polar::call(a_A);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_820(const at::Device &dev) {
+    begin(820, "auto_linalg_polar_out", "linalg_polar.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_H = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_U, a_H};
+    std::vector<std::string> names = {"A", "U", "H"};
+    try {
+        auto rt = at::_ops::linalg_polar_out::call(a_A, a_U, a_H);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:U", a_U, ins, names);
+        show_tensor("after:H", a_H, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_821(const at::Device &dev) {
+    begin(821, "auto_linalg_qr_out", "linalg_qr.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_mode = "reduced";
     at::Tensor a_Q = mk("f64", {3, 3}, 2, false, false, dev);
@@ -4633,8 +12227,44 @@ static void case_307(const at::Device &dev) {
     }
 }
 
-static void case_308(const at::Device &dev) {
-    begin(308, "auto_linalg_solve_out", "linalg_solve.out");
+static void case_822(const at::Device &dev) {
+    begin(822, "auto_linalg_slogdet", "linalg_slogdet");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        auto rt = at::_ops::linalg_slogdet::call(a_A);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_823(const at::Device &dev) {
+    begin(823, "auto_linalg_slogdet_out", "linalg_slogdet.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_sign = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_logabsdet = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_sign, a_logabsdet};
+    std::vector<std::string> names = {"A", "sign", "logabsdet"};
+    try {
+        auto rt = at::_ops::linalg_slogdet_out::call(a_A, a_sign, a_logabsdet);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:sign", a_sign, ins, names);
+        show_tensor("after:logabsdet", a_logabsdet, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_824(const at::Device &dev) {
+    begin(824, "auto_linalg_solve_out", "linalg_solve.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4649,8 +12279,46 @@ static void case_308(const at::Device &dev) {
     }
 }
 
-static void case_309(const at::Device &dev) {
-    begin(309, "auto_linalg_svd_U", "linalg_svd.U");
+static void case_825(const at::Device &dev) {
+    begin(825, "auto_linalg_solve_ex", "linalg_solve_ex");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_B};
+    std::vector<std::string> names = {"A", "B"};
+    try {
+        auto rt = at::_ops::linalg_solve_ex::call(a_A, a_B, true, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_826(const at::Device &dev) {
+    begin(826, "auto_linalg_solve_ex_out", "linalg_solve_ex.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_result = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_info = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_B, a_result, a_info};
+    std::vector<std::string> names = {"A", "B", "result", "info"};
+    try {
+        auto rt = at::_ops::linalg_solve_ex_out::call(a_A, a_B, true, false, a_result, a_info);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:result", a_result, ins, names);
+        show_tensor("after:info", a_info, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_827(const at::Device &dev) {
+    begin(827, "auto_linalg_svd_U", "linalg_svd.U");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_S = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4673,8 +12341,137 @@ static void case_309(const at::Device &dev) {
     }
 }
 
-static void case_310(const at::Device &dev) {
-    begin(310, "auto_linalg_vector_norm_out", "linalg_vector_norm.out");
+static void case_828(const at::Device &dev) {
+    begin(828, "auto_linalg_svdvals", "linalg_svdvals");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A};
+    std::vector<std::string> names = {"A"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_svdvals::call(a_A, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_829(const at::Device &dev) {
+    begin(829, "auto_linalg_svdvals_out", "linalg_svdvals.out");
+    at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_A, a_out};
+    std::vector<std::string> names = {"A", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_svdvals_out::call(a_A, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_830(const at::Device &dev) {
+    begin(830, "auto_linalg_tensorinv", "linalg_tensorinv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_tensorinv::call(a_self, int64_t(2));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_831(const at::Device &dev) {
+    begin(831, "auto_linalg_tensorinv_out", "linalg_tensorinv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_tensorinv_out::call(a_self, int64_t(2), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_832(const at::Device &dev) {
+    begin(832, "auto_linalg_tensorsolve", "linalg_tensorsolve");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_tensorsolve::call(a_self, a_other, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_833(const at::Device &dev) {
+    begin(833, "auto_linalg_tensorsolve_out", "linalg_tensorsolve.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_tensorsolve_out::call(a_self, a_other, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_834(const at::Device &dev) {
+    begin(834, "auto_linalg_vander", "linalg_vander");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_vander::call(a_x, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_835(const at::Device &dev) {
+    begin(835, "auto_linalg_vecdot", "linalg_vecdot");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_y = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_y};
+    std::vector<std::string> names = {"x", "y"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_vecdot::call(a_x, a_y, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_836(const at::Device &dev) {
+    begin(836, "auto_linalg_vecdot_out", "linalg_vecdot.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_y = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_y, a_out};
+    std::vector<std::string> names = {"x", "y", "out"};
+    try {
+        at::Tensor r0 = at::_ops::linalg_vecdot_out::call(a_x, a_y, int64_t(-1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_837(const at::Device &dev) {
+    begin(837, "auto_linalg_vector_norm_out", "linalg_vector_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4688,8 +12485,8 @@ static void case_310(const at::Device &dev) {
     }
 }
 
-static void case_311(const at::Device &dev) {
-    begin(311, "auto_linear_out", "linear.out");
+static void case_838(const at::Device &dev) {
+    begin(838, "auto_linear_out", "linear.out");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4704,8 +12501,8 @@ static void case_311(const at::Device &dev) {
     }
 }
 
-static void case_312(const at::Device &dev) {
-    begin(312, "auto_log", "log");
+static void case_839(const at::Device &dev) {
+    begin(839, "auto_log", "log");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4717,8 +12514,8 @@ static void case_312(const at::Device &dev) {
     }
 }
 
-static void case_313(const at::Device &dev) {
-    begin(313, "auto_log_out", "log.out");
+static void case_840(const at::Device &dev) {
+    begin(840, "auto_log_out", "log.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4732,8 +12529,8 @@ static void case_313(const at::Device &dev) {
     }
 }
 
-static void case_314(const at::Device &dev) {
-    begin(314, "auto_log10", "log10");
+static void case_841(const at::Device &dev) {
+    begin(841, "auto_log10", "log10");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4745,8 +12542,8 @@ static void case_314(const at::Device &dev) {
     }
 }
 
-static void case_315(const at::Device &dev) {
-    begin(315, "auto_log10_out", "log10.out");
+static void case_842(const at::Device &dev) {
+    begin(842, "auto_log10_out", "log10.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4760,8 +12557,8 @@ static void case_315(const at::Device &dev) {
     }
 }
 
-static void case_316(const at::Device &dev) {
-    begin(316, "auto_log10_", "log10_");
+static void case_843(const at::Device &dev) {
+    begin(843, "auto_log10_", "log10_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4774,8 +12571,8 @@ static void case_316(const at::Device &dev) {
     }
 }
 
-static void case_317(const at::Device &dev) {
-    begin(317, "auto_log1p", "log1p");
+static void case_844(const at::Device &dev) {
+    begin(844, "auto_log1p", "log1p");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4787,8 +12584,8 @@ static void case_317(const at::Device &dev) {
     }
 }
 
-static void case_318(const at::Device &dev) {
-    begin(318, "auto_log1p_out", "log1p.out");
+static void case_845(const at::Device &dev) {
+    begin(845, "auto_log1p_out", "log1p.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4802,8 +12599,8 @@ static void case_318(const at::Device &dev) {
     }
 }
 
-static void case_319(const at::Device &dev) {
-    begin(319, "auto_log1p_", "log1p_");
+static void case_846(const at::Device &dev) {
+    begin(846, "auto_log1p_", "log1p_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4816,8 +12613,8 @@ static void case_319(const at::Device &dev) {
     }
 }
 
-static void case_320(const at::Device &dev) {
-    begin(320, "auto_log2", "log2");
+static void case_847(const at::Device &dev) {
+    begin(847, "auto_log2", "log2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4829,8 +12626,8 @@ static void case_320(const at::Device &dev) {
     }
 }
 
-static void case_321(const at::Device &dev) {
-    begin(321, "auto_log2_out", "log2.out");
+static void case_848(const at::Device &dev) {
+    begin(848, "auto_log2_out", "log2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4844,8 +12641,8 @@ static void case_321(const at::Device &dev) {
     }
 }
 
-static void case_322(const at::Device &dev) {
-    begin(322, "auto_log2_", "log2_");
+static void case_849(const at::Device &dev) {
+    begin(849, "auto_log2_", "log2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4858,8 +12655,8 @@ static void case_322(const at::Device &dev) {
     }
 }
 
-static void case_323(const at::Device &dev) {
-    begin(323, "auto_log_", "log_");
+static void case_850(const at::Device &dev) {
+    begin(850, "auto_log_", "log_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4872,8 +12669,219 @@ static void case_323(const at::Device &dev) {
     }
 }
 
-static void case_324(const at::Device &dev) {
-    begin(324, "auto_logical_and_out", "logical_and.out");
+static void case_851(const at::Device &dev) {
+    begin(851, "auto_log_normal", "log_normal");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::log_normal::call(a_self, 1.0, 2.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_852(const at::Device &dev) {
+    begin(852, "auto_log_normal_out", "log_normal.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::log_normal_out::call(a_self, 1.0, 2.0, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_853(const at::Device &dev) {
+    begin(853, "auto_log_normal_", "log_normal_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::log_normal_::call(a_self, 1.0, 2.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_854(const at::Device &dev) {
+    begin(854, "auto_log_sigmoid", "log_sigmoid");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::log_sigmoid::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_855(const at::Device &dev) {
+    begin(855, "auto_log_sigmoid_out", "log_sigmoid.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::log_sigmoid_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_856(const at::Device &dev) {
+    begin(856, "auto_log_sigmoid_backward", "log_sigmoid_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_buffer = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_buffer};
+    std::vector<std::string> names = {"grad_output", "self", "buffer"};
+    try {
+        at::Tensor r0 = at::_ops::log_sigmoid_backward::call(a_grad_output, a_self, a_buffer);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_857(const at::Device &dev) {
+    begin(857, "auto_log_sigmoid_backward_grad_input", "log_sigmoid_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_buffer = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_buffer, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "buffer", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::log_sigmoid_backward_grad_input::call(a_grad_output, a_self, a_buffer, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_858(const at::Device &dev) {
+    begin(858, "auto_log_sigmoid_forward", "log_sigmoid_forward");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::log_sigmoid_forward::call(a_self);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_859(const at::Device &dev) {
+    begin(859, "auto_log_sigmoid_forward_output", "log_sigmoid_forward.output");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_output = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_buffer = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_output, a_buffer};
+    std::vector<std::string> names = {"self", "output", "buffer"};
+    try {
+        auto rt = at::_ops::log_sigmoid_forward_output::call(a_self, a_output, a_buffer);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:output", a_output, ins, names);
+        show_tensor("after:buffer", a_buffer, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_860(const at::Device &dev) {
+    begin(860, "auto_logaddexp", "logaddexp");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::logaddexp::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_861(const at::Device &dev) {
+    begin(861, "auto_logaddexp_out", "logaddexp.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::logaddexp_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_862(const at::Device &dev) {
+    begin(862, "auto_logaddexp2", "logaddexp2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::logaddexp2::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_863(const at::Device &dev) {
+    begin(863, "auto_logaddexp2_out", "logaddexp2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::logaddexp2_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_864(const at::Device &dev) {
+    begin(864, "auto_logdet", "logdet");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::logdet::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_865(const at::Device &dev) {
+    begin(865, "auto_logical_and_out", "logical_and.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4888,8 +12896,8 @@ static void case_324(const at::Device &dev) {
     }
 }
 
-static void case_325(const at::Device &dev) {
-    begin(325, "auto_logical_and_", "logical_and_");
+static void case_866(const at::Device &dev) {
+    begin(866, "auto_logical_and_", "logical_and_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4903,8 +12911,8 @@ static void case_325(const at::Device &dev) {
     }
 }
 
-static void case_326(const at::Device &dev) {
-    begin(326, "auto_logical_not", "logical_not");
+static void case_867(const at::Device &dev) {
+    begin(867, "auto_logical_not", "logical_not");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4916,8 +12924,8 @@ static void case_326(const at::Device &dev) {
     }
 }
 
-static void case_327(const at::Device &dev) {
-    begin(327, "auto_logical_not_out", "logical_not.out");
+static void case_868(const at::Device &dev) {
+    begin(868, "auto_logical_not_out", "logical_not.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4931,8 +12939,8 @@ static void case_327(const at::Device &dev) {
     }
 }
 
-static void case_328(const at::Device &dev) {
-    begin(328, "auto_logical_not_", "logical_not_");
+static void case_869(const at::Device &dev) {
+    begin(869, "auto_logical_not_", "logical_not_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4945,8 +12953,8 @@ static void case_328(const at::Device &dev) {
     }
 }
 
-static void case_329(const at::Device &dev) {
-    begin(329, "auto_logical_or", "logical_or");
+static void case_870(const at::Device &dev) {
+    begin(870, "auto_logical_or", "logical_or");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4959,8 +12967,8 @@ static void case_329(const at::Device &dev) {
     }
 }
 
-static void case_330(const at::Device &dev) {
-    begin(330, "auto_logical_or_out", "logical_or.out");
+static void case_871(const at::Device &dev) {
+    begin(871, "auto_logical_or_out", "logical_or.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4975,8 +12983,8 @@ static void case_330(const at::Device &dev) {
     }
 }
 
-static void case_331(const at::Device &dev) {
-    begin(331, "auto_logical_or_", "logical_or_");
+static void case_872(const at::Device &dev) {
+    begin(872, "auto_logical_or_", "logical_or_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4990,8 +12998,8 @@ static void case_331(const at::Device &dev) {
     }
 }
 
-static void case_332(const at::Device &dev) {
-    begin(332, "auto_logical_xor", "logical_xor");
+static void case_873(const at::Device &dev) {
+    begin(873, "auto_logical_xor", "logical_xor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5004,8 +13012,8 @@ static void case_332(const at::Device &dev) {
     }
 }
 
-static void case_333(const at::Device &dev) {
-    begin(333, "auto_logical_xor_out", "logical_xor.out");
+static void case_874(const at::Device &dev) {
+    begin(874, "auto_logical_xor_out", "logical_xor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5020,8 +13028,8 @@ static void case_333(const at::Device &dev) {
     }
 }
 
-static void case_334(const at::Device &dev) {
-    begin(334, "auto_logical_xor_", "logical_xor_");
+static void case_875(const at::Device &dev) {
+    begin(875, "auto_logical_xor_", "logical_xor_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5035,8 +13043,101 @@ static void case_334(const at::Device &dev) {
     }
 }
 
-static void case_335(const at::Device &dev) {
-    begin(335, "auto_lt_Scalar", "lt.Scalar");
+static void case_876(const at::Device &dev) {
+    begin(876, "auto_logit", "logit");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::logit::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_877(const at::Device &dev) {
+    begin(877, "auto_logit_out", "logit.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::logit_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_878(const at::Device &dev) {
+    begin(878, "auto_logit_", "logit_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::logit_::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_879(const at::Device &dev) {
+    begin(879, "auto_logit_backward", "logit_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::logit_backward::call(a_grad_output, a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_880(const at::Device &dev) {
+    begin(880, "auto_logit_backward_grad_input", "logit_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::logit_backward_grad_input::call(a_grad_output, a_self, std::nullopt, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_881(const at::Device &dev) {
+    begin(881, "auto_lstm_cell", "lstm_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx_0 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_hx_1 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> a_hx = {a_hx_0, a_hx_1};
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 5, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx_0, a_hx_1, a_w_ih, a_w_hh};
+    std::vector<std::string> names = {"input", "hx.0", "hx.1", "w_ih", "w_hh"};
+    try {
+        auto rt = at::_ops::lstm_cell::call(a_input, a_hx, a_w_ih, a_w_hh, std::nullopt, std::nullopt);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_882(const at::Device &dev) {
+    begin(882, "auto_lt_Scalar", "lt.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5048,8 +13149,8 @@ static void case_335(const at::Device &dev) {
     }
 }
 
-static void case_336(const at::Device &dev) {
-    begin(336, "auto_lt_Scalar_out", "lt.Scalar_out");
+static void case_883(const at::Device &dev) {
+    begin(883, "auto_lt_Scalar_out", "lt.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5063,8 +13164,8 @@ static void case_336(const at::Device &dev) {
     }
 }
 
-static void case_337(const at::Device &dev) {
-    begin(337, "auto_lt_Tensor", "lt.Tensor");
+static void case_884(const at::Device &dev) {
+    begin(884, "auto_lt_Tensor", "lt.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5077,8 +13178,8 @@ static void case_337(const at::Device &dev) {
     }
 }
 
-static void case_338(const at::Device &dev) {
-    begin(338, "auto_lt_Tensor_out", "lt.Tensor_out");
+static void case_885(const at::Device &dev) {
+    begin(885, "auto_lt_Tensor_out", "lt.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5093,8 +13194,8 @@ static void case_338(const at::Device &dev) {
     }
 }
 
-static void case_339(const at::Device &dev) {
-    begin(339, "auto_lt__Scalar", "lt_.Scalar");
+static void case_886(const at::Device &dev) {
+    begin(886, "auto_lt__Scalar", "lt_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5107,8 +13208,8 @@ static void case_339(const at::Device &dev) {
     }
 }
 
-static void case_340(const at::Device &dev) {
-    begin(340, "auto_lt__Tensor", "lt_.Tensor");
+static void case_887(const at::Device &dev) {
+    begin(887, "auto_lt__Tensor", "lt_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5122,8 +13223,125 @@ static void case_340(const at::Device &dev) {
     }
 }
 
-static void case_341(const at::Device &dev) {
-    begin(341, "auto_masked_fill_Scalar_out", "masked_fill.Scalar_out");
+static void case_888(const at::Device &dev) {
+    begin(888, "auto_lu_solve", "lu_solve");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU_data = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_LU_pivots = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_LU_data, a_LU_pivots};
+    std::vector<std::string> names = {"self", "LU_data", "LU_pivots"};
+    try {
+        at::Tensor r0 = at::_ops::lu_solve::call(a_self, a_LU_data, a_LU_pivots);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_889(const at::Device &dev) {
+    begin(889, "auto_lu_solve_out", "lu_solve.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU_data = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_LU_pivots = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_LU_data, a_LU_pivots, a_out};
+    std::vector<std::string> names = {"self", "LU_data", "LU_pivots", "out"};
+    try {
+        at::Tensor r0 = at::_ops::lu_solve_out::call(a_self, a_LU_data, a_LU_pivots, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_890(const at::Device &dev) {
+    begin(890, "auto_lu_unpack", "lu_unpack");
+    at::Tensor a_LU_data = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LU_data, a_LU_pivots};
+    std::vector<std::string> names = {"LU_data", "LU_pivots"};
+    try {
+        auto rt = at::_ops::lu_unpack::call(a_LU_data, a_LU_pivots, true, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_891(const at::Device &dev) {
+    begin(891, "auto_lu_unpack_out", "lu_unpack.out");
+    at::Tensor a_LU_data = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_LU_pivots = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_P = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_L = mk("f64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_U = mk("f64", {3, 3}, 5, false, false, dev);
+    std::vector<at::Tensor> ins = {a_LU_data, a_LU_pivots, a_P, a_L, a_U};
+    std::vector<std::string> names = {"LU_data", "LU_pivots", "P", "L", "U"};
+    try {
+        auto rt = at::_ops::lu_unpack_out::call(a_LU_data, a_LU_pivots, true, true, a_P, a_L, a_U);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:P", a_P, ins, names);
+        show_tensor("after:L", a_L, ins, names);
+        show_tensor("after:U", a_U, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_892(const at::Device &dev) {
+    begin(892, "auto_mH", "mH");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mH::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_893(const at::Device &dev) {
+    begin(893, "auto_mT", "mT");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mT::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_894(const at::Device &dev) {
+    begin(894, "auto_margin_ranking_loss", "margin_ranking_loss");
+    at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input1, a_input2, a_target};
+    std::vector<std::string> names = {"input1", "input2", "target"};
+    try {
+        at::Tensor r0 = at::_ops::margin_ranking_loss::call(a_input1, a_input2, a_target, 0.0, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_895(const at::Device &dev) {
+    begin(895, "auto_masked_fill_Scalar_out", "masked_fill.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5138,8 +13356,8 @@ static void case_341(const at::Device &dev) {
     }
 }
 
-static void case_342(const at::Device &dev) {
-    begin(342, "auto_masked_fill_Tensor", "masked_fill.Tensor");
+static void case_896(const at::Device &dev) {
+    begin(896, "auto_masked_fill_Tensor", "masked_fill.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5153,8 +13371,8 @@ static void case_342(const at::Device &dev) {
     }
 }
 
-static void case_343(const at::Device &dev) {
-    begin(343, "auto_masked_fill_Tensor_out", "masked_fill.Tensor_out");
+static void case_897(const at::Device &dev) {
+    begin(897, "auto_masked_fill_Tensor_out", "masked_fill.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5170,8 +13388,8 @@ static void case_343(const at::Device &dev) {
     }
 }
 
-static void case_344(const at::Device &dev) {
-    begin(344, "auto_masked_fill__Scalar", "masked_fill_.Scalar");
+static void case_898(const at::Device &dev) {
+    begin(898, "auto_masked_fill__Scalar", "masked_fill_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mask};
@@ -5185,8 +13403,8 @@ static void case_344(const at::Device &dev) {
     }
 }
 
-static void case_345(const at::Device &dev) {
-    begin(345, "auto_masked_fill__Tensor", "masked_fill_.Tensor");
+static void case_899(const at::Device &dev) {
+    begin(899, "auto_masked_fill__Tensor", "masked_fill_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5201,8 +13419,8 @@ static void case_345(const at::Device &dev) {
     }
 }
 
-static void case_346(const at::Device &dev) {
-    begin(346, "auto_masked_scatter", "masked_scatter");
+static void case_900(const at::Device &dev) {
+    begin(900, "auto_masked_scatter", "masked_scatter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5216,8 +13434,8 @@ static void case_346(const at::Device &dev) {
     }
 }
 
-static void case_347(const at::Device &dev) {
-    begin(347, "auto_masked_scatter_out", "masked_scatter.out");
+static void case_901(const at::Device &dev) {
+    begin(901, "auto_masked_scatter_out", "masked_scatter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5233,8 +13451,8 @@ static void case_347(const at::Device &dev) {
     }
 }
 
-static void case_348(const at::Device &dev) {
-    begin(348, "auto_masked_scatter_", "masked_scatter_");
+static void case_902(const at::Device &dev) {
+    begin(902, "auto_masked_scatter_", "masked_scatter_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5249,8 +13467,53 @@ static void case_348(const at::Device &dev) {
     }
 }
 
-static void case_349(const at::Device &dev) {
-    begin(349, "auto_matmul_out", "matmul.out");
+static void case_903(const at::Device &dev) {
+    begin(903, "auto_masked_select", "masked_select");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mask};
+    std::vector<std::string> names = {"self", "mask"};
+    try {
+        at::Tensor r0 = at::_ops::masked_select::call(a_self, a_mask);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_904(const at::Device &dev) {
+    begin(904, "auto_masked_select_out", "masked_select.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mask, a_out};
+    std::vector<std::string> names = {"self", "mask", "out"};
+    try {
+        at::Tensor r0 = at::_ops::masked_select_out::call(a_self, a_mask, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_905(const at::Device &dev) {
+    begin(905, "auto_masked_select_backward", "masked_select_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_input, a_mask};
+    std::vector<std::string> names = {"grad", "input", "mask"};
+    try {
+        at::Tensor r0 = at::_ops::masked_select_backward::call(a_grad, a_input, a_mask);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_906(const at::Device &dev) {
+    begin(906, "auto_matmul_out", "matmul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5265,8 +13528,48 @@ static void case_349(const at::Device &dev) {
     }
 }
 
-static void case_350(const at::Device &dev) {
-    begin(350, "auto_max_other", "max.other");
+static void case_907(const at::Device &dev) {
+    begin(907, "auto_matrix_H", "matrix_H");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::matrix_H::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_908(const at::Device &dev) {
+    begin(908, "auto_matrix_exp", "matrix_exp");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::matrix_exp::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_909(const at::Device &dev) {
+    begin(909, "auto_matrix_exp_backward", "matrix_exp_backward");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_grad = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_grad};
+    std::vector<std::string> names = {"self", "grad"};
+    try {
+        at::Tensor r0 = at::_ops::matrix_exp_backward::call(a_self, a_grad);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_910(const at::Device &dev) {
+    begin(910, "auto_max_other", "max.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5279,8 +13582,8 @@ static void case_350(const at::Device &dev) {
     }
 }
 
-static void case_351(const at::Device &dev) {
-    begin(351, "auto_max_out", "max.out");
+static void case_911(const at::Device &dev) {
+    begin(911, "auto_max_out", "max.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5295,8 +13598,8 @@ static void case_351(const at::Device &dev) {
     }
 }
 
-static void case_352(const at::Device &dev) {
-    begin(352, "auto_max_unary_out", "max.unary_out");
+static void case_912(const at::Device &dev) {
+    begin(912, "auto_max_unary_out", "max.unary_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5310,8 +13613,8 @@ static void case_352(const at::Device &dev) {
     }
 }
 
-static void case_353(const at::Device &dev) {
-    begin(353, "auto_maximum", "maximum");
+static void case_913(const at::Device &dev) {
+    begin(913, "auto_maximum", "maximum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5324,8 +13627,8 @@ static void case_353(const at::Device &dev) {
     }
 }
 
-static void case_354(const at::Device &dev) {
-    begin(354, "auto_maximum_out", "maximum.out");
+static void case_914(const at::Device &dev) {
+    begin(914, "auto_maximum_out", "maximum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5340,8 +13643,8 @@ static void case_354(const at::Device &dev) {
     }
 }
 
-static void case_355(const at::Device &dev) {
-    begin(355, "auto_mean_dtype_out", "mean.dtype_out");
+static void case_915(const at::Device &dev) {
+    begin(915, "auto_mean_dtype_out", "mean.dtype_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5355,8 +13658,51 @@ static void case_355(const at::Device &dev) {
     }
 }
 
-static void case_356(const at::Device &dev) {
-    begin(356, "auto_min", "min");
+static void case_916(const at::Device &dev) {
+    begin(916, "auto_median", "median");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::median::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_917(const at::Device &dev) {
+    begin(917, "auto_median_out", "median.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::median_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_918(const at::Device &dev) {
+    begin(918, "auto_meshgrid", "meshgrid");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::meshgrid::call(a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_919(const at::Device &dev) {
+    begin(919, "auto_min", "min");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5368,8 +13714,8 @@ static void case_356(const at::Device &dev) {
     }
 }
 
-static void case_357(const at::Device &dev) {
-    begin(357, "auto_min_other", "min.other");
+static void case_920(const at::Device &dev) {
+    begin(920, "auto_min_other", "min.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5382,8 +13728,8 @@ static void case_357(const at::Device &dev) {
     }
 }
 
-static void case_358(const at::Device &dev) {
-    begin(358, "auto_min_out", "min.out");
+static void case_921(const at::Device &dev) {
+    begin(921, "auto_min_out", "min.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5398,8 +13744,8 @@ static void case_358(const at::Device &dev) {
     }
 }
 
-static void case_359(const at::Device &dev) {
-    begin(359, "auto_min_unary_out", "min.unary_out");
+static void case_922(const at::Device &dev) {
+    begin(922, "auto_min_unary_out", "min.unary_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5413,8 +13759,8 @@ static void case_359(const at::Device &dev) {
     }
 }
 
-static void case_360(const at::Device &dev) {
-    begin(360, "auto_minimum", "minimum");
+static void case_923(const at::Device &dev) {
+    begin(923, "auto_minimum", "minimum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5427,8 +13773,8 @@ static void case_360(const at::Device &dev) {
     }
 }
 
-static void case_361(const at::Device &dev) {
-    begin(361, "auto_minimum_out", "minimum.out");
+static void case_924(const at::Device &dev) {
+    begin(924, "auto_minimum_out", "minimum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5443,8 +13789,192 @@ static void case_361(const at::Device &dev) {
     }
 }
 
-static void case_362(const at::Device &dev) {
-    begin(362, "auto_mm", "mm");
+static void case_925(const at::Device &dev) {
+    begin(925, "auto_mish", "mish");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mish::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_926(const at::Device &dev) {
+    begin(926, "auto_mish_out", "mish.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mish_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_927(const at::Device &dev) {
+    begin(927, "auto_mish_", "mish_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mish_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_928(const at::Device &dev) {
+    begin(928, "auto_mish_backward", "mish_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::mish_backward::call(a_grad_output, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_929(const at::Device &dev) {
+    begin(929, "auto_mkldnn_adaptive_avg_pool2d_backward", "mkldnn_adaptive_avg_pool2d_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_adaptive_avg_pool2d_backward::call(a_grad_output, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_930(const at::Device &dev) {
+    begin(930, "auto_mkldnn_adaptive_avg_pool2d_backward_out", "mkldnn_adaptive_avg_pool2d_backward.out");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_out};
+    std::vector<std::string> names = {"grad_output", "self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_adaptive_avg_pool2d_backward_out::call(a_grad_output, a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_931(const at::Device &dev) {
+    begin(931, "auto_mkldnn_linear", "mkldnn_linear");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight};
+    std::vector<std::string> names = {"self", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_linear::call(a_self, a_weight, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_932(const at::Device &dev) {
+    begin(932, "auto_mkldnn_linear_out", "mkldnn_linear.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight, a_out};
+    std::vector<std::string> names = {"self", "weight", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_linear_out::call(a_self, a_weight, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_933(const at::Device &dev) {
+    begin(933, "auto_mkldnn_reorder_conv2d_weight", "mkldnn_reorder_conv2d_weight");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_reorder_conv2d_weight::call(a_self, c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_934(const at::Device &dev) {
+    begin(934, "auto_mkldnn_reorder_conv2d_weight_out", "mkldnn_reorder_conv2d_weight.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1)};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_reorder_conv2d_weight_out::call(a_self, c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_935(const at::Device &dev) {
+    begin(935, "auto_mkldnn_reorder_conv3d_weight", "mkldnn_reorder_conv3d_weight");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_reorder_conv3d_weight::call(a_self, c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_936(const at::Device &dev) {
+    begin(936, "auto_mkldnn_reorder_conv3d_weight_out", "mkldnn_reorder_conv3d_weight.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
+    std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    std::vector<c10::SymInt> a_dilation = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mkldnn_reorder_conv3d_weight_out::call(a_self, c10::SymIntArrayRef(a_padding), c10::SymIntArrayRef(a_stride), c10::SymIntArrayRef(a_dilation), c10::SymInt(int64_t(1)), std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_937(const at::Device &dev) {
+    begin(937, "auto_mm", "mm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mat2};
@@ -5457,8 +13987,8 @@ static void case_362(const at::Device &dev) {
     }
 }
 
-static void case_363(const at::Device &dev) {
-    begin(363, "auto_mm_out", "mm.out");
+static void case_938(const at::Device &dev) {
+    begin(938, "auto_mm_out", "mm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5473,8 +14003,44 @@ static void case_363(const at::Device &dev) {
     }
 }
 
-static void case_364(const at::Device &dev) {
-    begin(364, "auto_mse_loss_out", "mse_loss.out");
+static void case_939(const at::Device &dev) {
+    begin(939, "auto_mode", "mode");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::mode::call(a_self, int64_t(-1), false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_940(const at::Device &dev) {
+    begin(940, "auto_mode_values", "mode.values");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_values = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_indices = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_values, a_indices};
+    std::vector<std::string> names = {"self", "values", "indices"};
+    try {
+        auto rt = at::_ops::mode_values::call(a_self, int64_t(-1), false, a_values, a_indices);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:values", a_values, ins, names);
+        show_tensor("after:indices", a_indices, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_941(const at::Device &dev) {
+    begin(941, "auto_mse_loss_out", "mse_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5489,8 +14055,36 @@ static void case_364(const at::Device &dev) {
     }
 }
 
-static void case_365(const at::Device &dev) {
-    begin(365, "auto_mul_Scalar", "mul.Scalar");
+static void case_942(const at::Device &dev) {
+    begin(942, "auto_msort", "msort");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::msort::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_943(const at::Device &dev) {
+    begin(943, "auto_msort_out", "msort.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::msort_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_944(const at::Device &dev) {
+    begin(944, "auto_mul_Scalar", "mul.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5502,8 +14096,8 @@ static void case_365(const at::Device &dev) {
     }
 }
 
-static void case_366(const at::Device &dev) {
-    begin(366, "auto_mul_Scalar_out", "mul.Scalar_out");
+static void case_945(const at::Device &dev) {
+    begin(945, "auto_mul_Scalar_out", "mul.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5517,8 +14111,8 @@ static void case_366(const at::Device &dev) {
     }
 }
 
-static void case_367(const at::Device &dev) {
-    begin(367, "auto_mul_out", "mul.out");
+static void case_946(const at::Device &dev) {
+    begin(946, "auto_mul_out", "mul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5533,8 +14127,8 @@ static void case_367(const at::Device &dev) {
     }
 }
 
-static void case_368(const at::Device &dev) {
-    begin(368, "auto_mul__Scalar", "mul_.Scalar");
+static void case_947(const at::Device &dev) {
+    begin(947, "auto_mul__Scalar", "mul_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5547,8 +14141,388 @@ static void case_368(const at::Device &dev) {
     }
 }
 
-static void case_369(const at::Device &dev) {
-    begin(369, "auto_ne_Scalar", "ne.Scalar");
+static void case_948(const at::Device &dev) {
+    begin(948, "auto_multi_margin_loss", "multi_margin_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::multi_margin_loss::call(a_self, a_target, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), std::nullopt, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_949(const at::Device &dev) {
+    begin(949, "auto_multi_margin_loss_out", "multi_margin_loss.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target, a_out};
+    std::vector<std::string> names = {"self", "target", "out"};
+    try {
+        at::Tensor r0 = at::_ops::multi_margin_loss_out::call(a_self, a_target, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), std::nullopt, int64_t(1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_950(const at::Device &dev) {
+    begin(950, "auto_multi_margin_loss_backward", "multi_margin_loss_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_target};
+    std::vector<std::string> names = {"grad_output", "self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::multi_margin_loss_backward::call(a_grad_output, a_self, a_target, at::Scalar(double(0.5)), at::Scalar(double(0.5)), std::nullopt, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_951(const at::Device &dev) {
+    begin(951, "auto_multi_margin_loss_backward_grad_input", "multi_margin_loss_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_target, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "target", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::multi_margin_loss_backward_grad_input::call(a_grad_output, a_self, a_target, at::Scalar(double(0.5)), at::Scalar(double(0.5)), std::nullopt, int64_t(1), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_952(const at::Device &dev) {
+    begin(952, "auto_multilabel_margin_loss", "multilabel_margin_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::multilabel_margin_loss::call(a_self, a_target, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_953(const at::Device &dev) {
+    begin(953, "auto_multilabel_margin_loss_out", "multilabel_margin_loss.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target, a_out};
+    std::vector<std::string> names = {"self", "target", "out"};
+    try {
+        at::Tensor r0 = at::_ops::multilabel_margin_loss_out::call(a_self, a_target, int64_t(1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_954(const at::Device &dev) {
+    begin(954, "auto_multiply_Scalar", "multiply.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::multiply_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_955(const at::Device &dev) {
+    begin(955, "auto_multiply_Tensor", "multiply.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::multiply_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_956(const at::Device &dev) {
+    begin(956, "auto_multiply_out", "multiply.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::multiply_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_957(const at::Device &dev) {
+    begin(957, "auto_multiply__Scalar", "multiply_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::multiply__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_958(const at::Device &dev) {
+    begin(958, "auto_multiply__Tensor", "multiply_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::multiply__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_959(const at::Device &dev) {
+    begin(959, "auto_mv", "mv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec};
+    std::vector<std::string> names = {"self", "vec"};
+    try {
+        at::Tensor r0 = at::_ops::mv::call(a_self, a_vec);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_960(const at::Device &dev) {
+    begin(960, "auto_mv_out", "mv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_vec = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_vec, a_out};
+    std::vector<std::string> names = {"self", "vec", "out"};
+    try {
+        at::Tensor r0 = at::_ops::mv_out::call(a_self, a_vec, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_961(const at::Device &dev) {
+    begin(961, "auto_nan_to_num", "nan_to_num");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nan_to_num::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_962(const at::Device &dev) {
+    begin(962, "auto_nan_to_num_out", "nan_to_num.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nan_to_num_out::call(a_self, std::nullopt, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_963(const at::Device &dev) {
+    begin(963, "auto_nan_to_num_", "nan_to_num_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nan_to_num_::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_964(const at::Device &dev) {
+    begin(964, "auto_nanmean", "nanmean");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nanmean::call(a_self, std::nullopt, false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_965(const at::Device &dev) {
+    begin(965, "auto_nanmean_out", "nanmean.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nanmean_out::call(a_self, std::nullopt, false, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_966(const at::Device &dev) {
+    begin(966, "auto_nanmedian", "nanmedian");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nanmedian::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_967(const at::Device &dev) {
+    begin(967, "auto_nanmedian_out", "nanmedian.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nanmedian_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_968(const at::Device &dev) {
+    begin(968, "auto_nanquantile", "nanquantile");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_interpolation = "linear";
+    std::vector<at::Tensor> ins = {a_self, a_q};
+    std::vector<std::string> names = {"self", "q"};
+    try {
+        at::Tensor r0 = at::_ops::nanquantile::call(a_self, a_q, std::nullopt, false, c10::string_view(a_interpolation));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_969(const at::Device &dev) {
+    begin(969, "auto_nanquantile_out", "nanquantile.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_interpolation = "linear";
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_q, a_out};
+    std::vector<std::string> names = {"self", "q", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nanquantile_out::call(a_self, a_q, std::nullopt, false, c10::string_view(a_interpolation), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_970(const at::Device &dev) {
+    begin(970, "auto_nansum", "nansum");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nansum::call(a_self, std::nullopt, false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_971(const at::Device &dev) {
+    begin(971, "auto_nansum_out", "nansum.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nansum_out::call(a_self, std::nullopt, false, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_972(const at::Device &dev) {
+    begin(972, "auto_native_norm", "native_norm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::native_norm::call(a_self, at::Scalar(int64_t(2)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_973(const at::Device &dev) {
+    begin(973, "auto_native_norm_out", "native_norm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::native_norm_out::call(a_self, at::Scalar(int64_t(2)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_974(const at::Device &dev) {
+    begin(974, "auto_ne_Scalar", "ne.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5560,8 +14534,8 @@ static void case_369(const at::Device &dev) {
     }
 }
 
-static void case_370(const at::Device &dev) {
-    begin(370, "auto_ne_Scalar_out", "ne.Scalar_out");
+static void case_975(const at::Device &dev) {
+    begin(975, "auto_ne_Scalar_out", "ne.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5575,8 +14549,8 @@ static void case_370(const at::Device &dev) {
     }
 }
 
-static void case_371(const at::Device &dev) {
-    begin(371, "auto_ne_Tensor", "ne.Tensor");
+static void case_976(const at::Device &dev) {
+    begin(976, "auto_ne_Tensor", "ne.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5589,8 +14563,8 @@ static void case_371(const at::Device &dev) {
     }
 }
 
-static void case_372(const at::Device &dev) {
-    begin(372, "auto_ne_Tensor_out", "ne.Tensor_out");
+static void case_977(const at::Device &dev) {
+    begin(977, "auto_ne_Tensor_out", "ne.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5605,8 +14579,8 @@ static void case_372(const at::Device &dev) {
     }
 }
 
-static void case_373(const at::Device &dev) {
-    begin(373, "auto_ne__Scalar", "ne_.Scalar");
+static void case_978(const at::Device &dev) {
+    begin(978, "auto_ne__Scalar", "ne_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5619,8 +14593,8 @@ static void case_373(const at::Device &dev) {
     }
 }
 
-static void case_374(const at::Device &dev) {
-    begin(374, "auto_ne__Tensor", "ne_.Tensor");
+static void case_979(const at::Device &dev) {
+    begin(979, "auto_ne__Tensor", "ne_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5634,8 +14608,8 @@ static void case_374(const at::Device &dev) {
     }
 }
 
-static void case_375(const at::Device &dev) {
-    begin(375, "auto_neg", "neg");
+static void case_980(const at::Device &dev) {
+    begin(980, "auto_neg", "neg");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5647,8 +14621,8 @@ static void case_375(const at::Device &dev) {
     }
 }
 
-static void case_376(const at::Device &dev) {
-    begin(376, "auto_neg_out", "neg.out");
+static void case_981(const at::Device &dev) {
+    begin(981, "auto_neg_out", "neg.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5662,8 +14636,8 @@ static void case_376(const at::Device &dev) {
     }
 }
 
-static void case_377(const at::Device &dev) {
-    begin(377, "auto_neg_", "neg_");
+static void case_982(const at::Device &dev) {
+    begin(982, "auto_neg_", "neg_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5676,8 +14650,95 @@ static void case_377(const at::Device &dev) {
     }
 }
 
-static void case_378(const at::Device &dev) {
-    begin(378, "auto_nll_loss_out", "nll_loss.out");
+static void case_983(const at::Device &dev) {
+    begin(983, "auto_negative", "negative");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::negative::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_984(const at::Device &dev) {
+    begin(984, "auto_negative_out", "negative.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::negative_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_985(const at::Device &dev) {
+    begin(985, "auto_negative_", "negative_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::negative_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_986(const at::Device &dev) {
+    begin(986, "auto_nextafter", "nextafter");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::nextafter::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_987(const at::Device &dev) {
+    begin(987, "auto_nextafter_out", "nextafter.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nextafter_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_988(const at::Device &dev) {
+    begin(988, "auto_nextafter_", "nextafter_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::nextafter_::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_989(const at::Device &dev) {
+    begin(989, "auto_nll_loss_out", "nll_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5692,8 +14753,52 @@ static void case_378(const at::Device &dev) {
     }
 }
 
-static void case_379(const at::Device &dev) {
-    begin(379, "auto_nonzero_out", "nonzero.out");
+static void case_990(const at::Device &dev) {
+    begin(990, "auto_nll_loss2d", "nll_loss2d");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::nll_loss2d::call(a_self, a_target, std::nullopt, int64_t(1), c10::SymInt(int64_t(-100)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_991(const at::Device &dev) {
+    begin(991, "auto_nll_loss2d_out", "nll_loss2d.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target, a_out};
+    std::vector<std::string> names = {"self", "target", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nll_loss2d_out::call(a_self, a_target, std::nullopt, int64_t(1), c10::SymInt(int64_t(-100)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_992(const at::Device &dev) {
+    begin(992, "auto_nll_loss_nd", "nll_loss_nd");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::nll_loss_nd::call(a_self, a_target, std::nullopt, int64_t(1), c10::SymInt(int64_t(-100)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_993(const at::Device &dev) {
+    begin(993, "auto_nonzero_out", "nonzero.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5707,8 +14812,21 @@ static void case_379(const at::Device &dev) {
     }
 }
 
-static void case_380(const at::Device &dev) {
-    begin(380, "auto_norm_Scalar", "norm.Scalar");
+static void case_994(const at::Device &dev) {
+    begin(994, "auto_nonzero_numpy", "nonzero_numpy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::nonzero_numpy::call(a_self);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_995(const at::Device &dev) {
+    begin(995, "auto_norm_Scalar", "norm.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5720,8 +14838,8 @@ static void case_380(const at::Device &dev) {
     }
 }
 
-static void case_381(const at::Device &dev) {
-    begin(381, "auto_norm_Scalar_out", "norm.Scalar_out");
+static void case_996(const at::Device &dev) {
+    begin(996, "auto_norm_Scalar_out", "norm.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5735,8 +14853,21 @@ static void case_381(const at::Device &dev) {
     }
 }
 
-static void case_382(const at::Device &dev) {
-    begin(382, "auto_normal_Tensor_Tensor", "normal.Tensor_Tensor");
+static void case_997(const at::Device &dev) {
+    begin(997, "auto_norm_except_dim", "norm_except_dim");
+    at::Tensor a_v = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_v};
+    std::vector<std::string> names = {"v"};
+    try {
+        at::Tensor r0 = at::_ops::norm_except_dim::call(a_v, int64_t(2), int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_998(const at::Device &dev) {
+    begin(998, "auto_normal_Tensor_Tensor", "normal.Tensor_Tensor");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_std = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean, a_std};
@@ -5749,8 +14880,8 @@ static void case_382(const at::Device &dev) {
     }
 }
 
-static void case_383(const at::Device &dev) {
-    begin(383, "auto_normal_Tensor_Tensor_out", "normal.Tensor_Tensor_out");
+static void case_999(const at::Device &dev) {
+    begin(999, "auto_normal_Tensor_Tensor_out", "normal.Tensor_Tensor_out");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_std = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5765,8 +14896,8 @@ static void case_383(const at::Device &dev) {
     }
 }
 
-static void case_384(const at::Device &dev) {
-    begin(384, "auto_normal_Tensor_float", "normal.Tensor_float");
+static void case_1000(const at::Device &dev) {
+    begin(1000, "auto_normal_Tensor_float", "normal.Tensor_float");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean};
     std::vector<std::string> names = {"mean"};
@@ -5778,8 +14909,8 @@ static void case_384(const at::Device &dev) {
     }
 }
 
-static void case_385(const at::Device &dev) {
-    begin(385, "auto_normal_Tensor_float_out", "normal.Tensor_float_out");
+static void case_1001(const at::Device &dev) {
+    begin(1001, "auto_normal_Tensor_float_out", "normal.Tensor_float_out");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean, a_out};
@@ -5793,8 +14924,8 @@ static void case_385(const at::Device &dev) {
     }
 }
 
-static void case_386(const at::Device &dev) {
-    begin(386, "auto_normal_out", "normal.out");
+static void case_1002(const at::Device &dev) {
+    begin(1002, "auto_normal_out", "normal.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5808,8 +14939,162 @@ static void case_386(const at::Device &dev) {
     }
 }
 
-static void case_387(const at::Device &dev) {
-    begin(387, "auto_ones_like", "ones_like");
+static void case_1003(const at::Device &dev) {
+    begin(1003, "auto_normal_functional", "normal_functional");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::normal_functional::call(a_self, 0.0, 1.0, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1004(const at::Device &dev) {
+    begin(1004, "auto_not_equal_Scalar", "not_equal.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1005(const at::Device &dev) {
+    begin(1005, "auto_not_equal_Scalar_out", "not_equal.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal_Scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1006(const at::Device &dev) {
+    begin(1006, "auto_not_equal_Tensor", "not_equal.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1007(const at::Device &dev) {
+    begin(1007, "auto_not_equal_Tensor_out", "not_equal.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal_Tensor_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1008(const at::Device &dev) {
+    begin(1008, "auto_not_equal__Scalar", "not_equal_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1009(const at::Device &dev) {
+    begin(1009, "auto_not_equal__Tensor", "not_equal_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::not_equal__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1010(const at::Device &dev) {
+    begin(1010, "auto_nuclear_norm", "nuclear_norm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::nuclear_norm::call(a_self, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1011(const at::Device &dev) {
+    begin(1011, "auto_nuclear_norm_out", "nuclear_norm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::nuclear_norm_out::call(a_self, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1012(const at::Device &dev) {
+    begin(1012, "auto_numpy_T", "numpy_T");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::numpy_T::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1013(const at::Device &dev) {
+    begin(1013, "auto_one_hot", "one_hot");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::one_hot::call(a_self, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1014(const at::Device &dev) {
+    begin(1014, "auto_ones_like", "ones_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5821,8 +15106,8 @@ static void case_387(const at::Device &dev) {
     }
 }
 
-static void case_388(const at::Device &dev) {
-    begin(388, "auto_ones_like_out", "ones_like.out");
+static void case_1015(const at::Device &dev) {
+    begin(1015, "auto_ones_like_out", "ones_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5836,8 +15121,70 @@ static void case_388(const at::Device &dev) {
     }
 }
 
-static void case_389(const at::Device &dev) {
-    begin(389, "auto_outer", "outer");
+static void case_1016(const at::Device &dev) {
+    begin(1016, "auto_orgqr", "orgqr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2};
+    std::vector<std::string> names = {"self", "input2"};
+    try {
+        at::Tensor r0 = at::_ops::orgqr::call(a_self, a_input2);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1017(const at::Device &dev) {
+    begin(1017, "auto_orgqr_out", "orgqr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2, a_out};
+    std::vector<std::string> names = {"self", "input2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::orgqr_out::call(a_self, a_input2, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1018(const at::Device &dev) {
+    begin(1018, "auto_ormqr", "ormqr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_input3 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2, a_input3};
+    std::vector<std::string> names = {"self", "input2", "input3"};
+    try {
+        at::Tensor r0 = at::_ops::ormqr::call(a_self, a_input2, a_input3, true, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1019(const at::Device &dev) {
+    begin(1019, "auto_ormqr_out", "ormqr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_input3 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_input2, a_input3, a_out};
+    std::vector<std::string> names = {"self", "input2", "input3", "out"};
+    try {
+        at::Tensor r0 = at::_ops::ormqr_out::call(a_self, a_input2, a_input3, true, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1020(const at::Device &dev) {
+    begin(1020, "auto_outer", "outer");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_vec2};
@@ -5850,8 +15197,8 @@ static void case_389(const at::Device &dev) {
     }
 }
 
-static void case_390(const at::Device &dev) {
-    begin(390, "auto_outer_out", "outer.out");
+static void case_1021(const at::Device &dev) {
+    begin(1021, "auto_outer_out", "outer.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5866,8 +15213,160 @@ static void case_390(const at::Device &dev) {
     }
 }
 
-static void case_391(const at::Device &dev) {
-    begin(391, "auto_pow_Scalar_out", "pow.Scalar_out");
+static void case_1022(const at::Device &dev) {
+    begin(1022, "auto_output_nr", "output_nr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::output_nr::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1023(const at::Device &dev) {
+    begin(1023, "auto_pad_sequence", "pad_sequence");
+    at::Tensor a_sequences_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_sequences_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_sequences = {a_sequences_0, a_sequences_1};
+    std::string a_padding_side = "right";
+    std::vector<at::Tensor> ins = {a_sequences_0, a_sequences_1};
+    std::vector<std::string> names = {"sequences.0", "sequences.1"};
+    try {
+        at::Tensor r0 = at::_ops::pad_sequence::call(a_sequences, false, 0.0, c10::string_view(a_padding_side));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1024(const at::Device &dev) {
+    begin(1024, "auto_pairwise_distance", "pairwise_distance");
+    at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x1, a_x2};
+    std::vector<std::string> names = {"x1", "x2"};
+    try {
+        at::Tensor r0 = at::_ops::pairwise_distance::call(a_x1, a_x2, 2.0, 0.000001, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1025(const at::Device &dev) {
+    begin(1025, "auto_pdist", "pdist");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::pdist::call(a_self, 2.0);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1026(const at::Device &dev) {
+    begin(1026, "auto_pin_memory", "pin_memory");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::pin_memory::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1027(const at::Device &dev) {
+    begin(1027, "auto_pinverse", "pinverse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::pinverse::call(a_self, 0.000000000000001);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1028(const at::Device &dev) {
+    begin(1028, "auto_poisson", "poisson");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::poisson::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1029(const at::Device &dev) {
+    begin(1029, "auto_poisson_out", "poisson.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::poisson_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1030(const at::Device &dev) {
+    begin(1030, "auto_polar", "polar");
+    at::Tensor a_abs = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_angle = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_abs, a_angle};
+    std::vector<std::string> names = {"abs", "angle"};
+    try {
+        at::Tensor r0 = at::_ops::polar::call(a_abs, a_angle);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1031(const at::Device &dev) {
+    begin(1031, "auto_polar_out", "polar.out");
+    at::Tensor a_abs = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_angle = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_abs, a_angle, a_out};
+    std::vector<std::string> names = {"abs", "angle", "out"};
+    try {
+        at::Tensor r0 = at::_ops::polar_out::call(a_abs, a_angle, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1032(const at::Device &dev) {
+    begin(1032, "auto_positive", "positive");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::positive::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1033(const at::Device &dev) {
+    begin(1033, "auto_pow_Scalar_out", "pow.Scalar_out");
     at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_exponent, a_out};
@@ -5881,8 +15380,8 @@ static void case_391(const at::Device &dev) {
     }
 }
 
-static void case_392(const at::Device &dev) {
-    begin(392, "auto_pow_Tensor_Scalar_out", "pow.Tensor_Scalar_out");
+static void case_1034(const at::Device &dev) {
+    begin(1034, "auto_pow_Tensor_Scalar_out", "pow.Tensor_Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5896,8 +15395,8 @@ static void case_392(const at::Device &dev) {
     }
 }
 
-static void case_393(const at::Device &dev) {
-    begin(393, "auto_pow_Tensor_Tensor", "pow.Tensor_Tensor");
+static void case_1035(const at::Device &dev) {
+    begin(1035, "auto_pow_Tensor_Tensor", "pow.Tensor_Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -5910,8 +15409,8 @@ static void case_393(const at::Device &dev) {
     }
 }
 
-static void case_394(const at::Device &dev) {
-    begin(394, "auto_pow_Tensor_Tensor_out", "pow.Tensor_Tensor_out");
+static void case_1036(const at::Device &dev) {
+    begin(1036, "auto_pow_Tensor_Tensor_out", "pow.Tensor_Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5926,8 +15425,8 @@ static void case_394(const at::Device &dev) {
     }
 }
 
-static void case_395(const at::Device &dev) {
-    begin(395, "auto_pow__Scalar", "pow_.Scalar");
+static void case_1037(const at::Device &dev) {
+    begin(1037, "auto_pow__Scalar", "pow_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5940,8 +15439,8 @@ static void case_395(const at::Device &dev) {
     }
 }
 
-static void case_396(const at::Device &dev) {
-    begin(396, "auto_pow__Tensor", "pow_.Tensor");
+static void case_1038(const at::Device &dev) {
+    begin(1038, "auto_pow__Tensor", "pow_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -5955,8 +15454,22 @@ static void case_396(const at::Device &dev) {
     }
 }
 
-static void case_397(const at::Device &dev) {
-    begin(397, "auto_prod", "prod");
+static void case_1039(const at::Device &dev) {
+    begin(1039, "auto_prelu", "prelu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight};
+    std::vector<std::string> names = {"self", "weight"};
+    try {
+        at::Tensor r0 = at::_ops::prelu::call(a_self, a_weight);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1040(const at::Device &dev) {
+    begin(1040, "auto_prod", "prod");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5968,8 +15481,8 @@ static void case_397(const at::Device &dev) {
     }
 }
 
-static void case_398(const at::Device &dev) {
-    begin(398, "auto_prod_out", "prod.out");
+static void case_1041(const at::Device &dev) {
+    begin(1041, "auto_prod_out", "prod.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5983,8 +15496,315 @@ static void case_398(const at::Device &dev) {
     }
 }
 
-static void case_399(const at::Device &dev) {
-    begin(399, "auto_rand_like", "rand_like");
+static void case_1042(const at::Device &dev) {
+    begin(1042, "auto_put", "put");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_index, a_source};
+    std::vector<std::string> names = {"self", "index", "source"};
+    try {
+        at::Tensor r0 = at::_ops::put::call(a_self, a_index, a_source, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1043(const at::Device &dev) {
+    begin(1043, "auto_put_out", "put.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_index, a_source, a_out};
+    std::vector<std::string> names = {"self", "index", "source", "out"};
+    try {
+        at::Tensor r0 = at::_ops::put_out::call(a_self, a_index, a_source, false, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1044(const at::Device &dev) {
+    begin(1044, "auto_put_", "put_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_index, a_source};
+    std::vector<std::string> names = {"self", "index", "source"};
+    try {
+        at::Tensor r0 = at::_ops::put_::call(a_self, a_index, a_source, false);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1045(const at::Device &dev) {
+    begin(1045, "auto_q_per_channel_axis", "q_per_channel_axis");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::q_per_channel_axis::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1046(const at::Device &dev) {
+    begin(1046, "auto_q_per_channel_scales", "q_per_channel_scales");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::q_per_channel_scales::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1047(const at::Device &dev) {
+    begin(1047, "auto_q_per_channel_scales_out", "q_per_channel_scales.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::q_per_channel_scales_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1048(const at::Device &dev) {
+    begin(1048, "auto_q_per_channel_zero_points", "q_per_channel_zero_points");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::q_per_channel_zero_points::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1049(const at::Device &dev) {
+    begin(1049, "auto_q_per_channel_zero_points_out", "q_per_channel_zero_points.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::q_per_channel_zero_points_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1050(const at::Device &dev) {
+    begin(1050, "auto_q_scale", "q_scale");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  float %llu\n", (unsigned long long)bits(at::_ops::q_scale::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1051(const at::Device &dev) {
+    begin(1051, "auto_q_zero_point", "q_zero_point");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::q_zero_point::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1052(const at::Device &dev) {
+    begin(1052, "auto_quantile", "quantile");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_interpolation = "linear";
+    std::vector<at::Tensor> ins = {a_self, a_q};
+    std::vector<std::string> names = {"self", "q"};
+    try {
+        at::Tensor r0 = at::_ops::quantile::call(a_self, a_q, std::nullopt, false, c10::string_view(a_interpolation));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1053(const at::Device &dev) {
+    begin(1053, "auto_quantile_out", "quantile.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
+    std::string a_interpolation = "linear";
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_q, a_out};
+    std::vector<std::string> names = {"self", "q", "out"};
+    try {
+        at::Tensor r0 = at::_ops::quantile_out::call(a_self, a_q, std::nullopt, false, c10::string_view(a_interpolation), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1054(const at::Device &dev) {
+    begin(1054, "auto_quantized_gru_cell", "quantized_gru_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_b_ih = mk("u64", {3, 3}, 5, false, false, dev);
+    at::Tensor a_b_hh = mk("u64", {3, 3}, 6, false, false, dev);
+    at::Tensor a_packed_ih = mk("u64", {3, 3}, 7, false, false, dev);
+    at::Tensor a_packed_hh = mk("u64", {3, 3}, 8, false, false, dev);
+    at::Tensor a_col_offsets_ih = mk("u64", {3, 3}, 9, false, false, dev);
+    at::Tensor a_col_offsets_hh = mk("u64", {3, 3}, 10, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh", "b_ih", "b_hh", "packed_ih", "packed_hh", "col_offsets_ih", "col_offsets_hh"};
+    try {
+        at::Tensor r0 = at::_ops::quantized_gru_cell::call(a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh, at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1055(const at::Device &dev) {
+    begin(1055, "auto_quantized_lstm_cell", "quantized_lstm_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx_0 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_hx_1 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> a_hx = {a_hx_0, a_hx_1};
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 5, false, false, dev);
+    at::Tensor a_b_ih = mk("u64", {3, 3}, 6, false, false, dev);
+    at::Tensor a_b_hh = mk("u64", {3, 3}, 7, false, false, dev);
+    at::Tensor a_packed_ih = mk("u64", {3, 3}, 8, false, false, dev);
+    at::Tensor a_packed_hh = mk("u64", {3, 3}, 9, false, false, dev);
+    at::Tensor a_col_offsets_ih = mk("u64", {3, 3}, 10, false, false, dev);
+    at::Tensor a_col_offsets_hh = mk("u64", {3, 3}, 11, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx_0, a_hx_1, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh};
+    std::vector<std::string> names = {"input", "hx.0", "hx.1", "w_ih", "w_hh", "b_ih", "b_hh", "packed_ih", "packed_hh", "col_offsets_ih", "col_offsets_hh"};
+    try {
+        auto rt = at::_ops::quantized_lstm_cell::call(a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh, at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1056(const at::Device &dev) {
+    begin(1056, "auto_quantized_rnn_relu_cell", "quantized_rnn_relu_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_b_ih = mk("u64", {3, 3}, 5, false, false, dev);
+    at::Tensor a_b_hh = mk("u64", {3, 3}, 6, false, false, dev);
+    at::Tensor a_packed_ih = mk("u64", {3, 3}, 7, false, false, dev);
+    at::Tensor a_packed_hh = mk("u64", {3, 3}, 8, false, false, dev);
+    at::Tensor a_col_offsets_ih = mk("u64", {3, 3}, 9, false, false, dev);
+    at::Tensor a_col_offsets_hh = mk("u64", {3, 3}, 10, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh", "b_ih", "b_hh", "packed_ih", "packed_hh", "col_offsets_ih", "col_offsets_hh"};
+    try {
+        at::Tensor r0 = at::_ops::quantized_rnn_relu_cell::call(a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh, at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1057(const at::Device &dev) {
+    begin(1057, "auto_quantized_rnn_tanh_cell", "quantized_rnn_tanh_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    at::Tensor a_b_ih = mk("u64", {3, 3}, 5, false, false, dev);
+    at::Tensor a_b_hh = mk("u64", {3, 3}, 6, false, false, dev);
+    at::Tensor a_packed_ih = mk("u64", {3, 3}, 7, false, false, dev);
+    at::Tensor a_packed_hh = mk("u64", {3, 3}, 8, false, false, dev);
+    at::Tensor a_col_offsets_ih = mk("u64", {3, 3}, 9, false, false, dev);
+    at::Tensor a_col_offsets_hh = mk("u64", {3, 3}, 10, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh", "b_ih", "b_hh", "packed_ih", "packed_hh", "col_offsets_ih", "col_offsets_hh"};
+    try {
+        at::Tensor r0 = at::_ops::quantized_rnn_tanh_cell::call(a_input, a_hx, a_w_ih, a_w_hh, a_b_ih, a_b_hh, a_packed_ih, a_packed_hh, a_col_offsets_ih, a_col_offsets_hh, at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1058(const at::Device &dev) {
+    begin(1058, "auto_rad2deg", "rad2deg");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rad2deg::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1059(const at::Device &dev) {
+    begin(1059, "auto_rad2deg_out", "rad2deg.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::rad2deg_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1060(const at::Device &dev) {
+    begin(1060, "auto_rad2deg_", "rad2deg_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rad2deg_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1061(const at::Device &dev) {
+    begin(1061, "auto_rand_like", "rand_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5996,8 +15816,8 @@ static void case_399(const at::Device &dev) {
     }
 }
 
-static void case_400(const at::Device &dev) {
-    begin(400, "auto_rand_like_out", "rand_like.out");
+static void case_1062(const at::Device &dev) {
+    begin(1062, "auto_rand_like_out", "rand_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6011,8 +15831,38 @@ static void case_400(const at::Device &dev) {
     }
 }
 
-static void case_401(const at::Device &dev) {
-    begin(401, "auto_randn_like", "randn_like");
+static void case_1063(const at::Device &dev) {
+    begin(1063, "auto_randint_like_Tensor", "randint_like.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_high};
+    std::vector<std::string> names = {"self", "high"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_Tensor::call(a_self, a_high, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1064(const at::Device &dev) {
+    begin(1064, "auto_randint_like_Tensor_out", "randint_like.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_high, a_out};
+    std::vector<std::string> names = {"self", "high", "out"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_Tensor_out::call(a_self, a_high, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1065(const at::Device &dev) {
+    begin(1065, "auto_randn_like", "randn_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6024,8 +15874,8 @@ static void case_401(const at::Device &dev) {
     }
 }
 
-static void case_402(const at::Device &dev) {
-    begin(402, "auto_randn_like_out", "randn_like.out");
+static void case_1066(const at::Device &dev) {
+    begin(1066, "auto_randn_like_out", "randn_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6039,8 +15889,114 @@ static void case_402(const at::Device &dev) {
     }
 }
 
-static void case_403(const at::Device &dev) {
-    begin(403, "auto_reciprocal", "reciprocal");
+static void case_1067(const at::Device &dev) {
+    begin(1067, "auto_random", "random");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::random::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1068(const at::Device &dev) {
+    begin(1068, "auto_random_out", "random.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::random_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1069(const at::Device &dev) {
+    begin(1069, "auto_random_", "random_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::random_::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1070(const at::Device &dev) {
+    begin(1070, "auto_range", "range");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::range::call(at::Scalar(double(0.5)), at::Scalar(double(0.5)), std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1071(const at::Device &dev) {
+    begin(1071, "auto_range_out", "range.out");
+    at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_out};
+    std::vector<std::string> names = {"out"};
+    try {
+        at::Tensor r0 = at::_ops::range_out::call(at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1072(const at::Device &dev) {
+    begin(1072, "auto_range_step", "range.step");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::range_step::call(at::Scalar(double(0.5)), at::Scalar(double(0.5)), at::Scalar(int64_t(1)), std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1073(const at::Device &dev) {
+    begin(1073, "auto_ravel", "ravel");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::ravel::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1074(const at::Device &dev) {
+    begin(1074, "auto_real", "real");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::real::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1075(const at::Device &dev) {
+    begin(1075, "auto_reciprocal", "reciprocal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6052,8 +16008,8 @@ static void case_403(const at::Device &dev) {
     }
 }
 
-static void case_404(const at::Device &dev) {
-    begin(404, "auto_reciprocal_out", "reciprocal.out");
+static void case_1076(const at::Device &dev) {
+    begin(1076, "auto_reciprocal_out", "reciprocal.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6067,8 +16023,8 @@ static void case_404(const at::Device &dev) {
     }
 }
 
-static void case_405(const at::Device &dev) {
-    begin(405, "auto_reciprocal_", "reciprocal_");
+static void case_1077(const at::Device &dev) {
+    begin(1077, "auto_reciprocal_", "reciprocal_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6081,8 +16037,8 @@ static void case_405(const at::Device &dev) {
     }
 }
 
-static void case_406(const at::Device &dev) {
-    begin(406, "auto_relu_out", "relu.out");
+static void case_1078(const at::Device &dev) {
+    begin(1078, "auto_relu_out", "relu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6096,8 +16052,35 @@ static void case_406(const at::Device &dev) {
     }
 }
 
-static void case_407(const at::Device &dev) {
-    begin(407, "auto_remainder_Scalar", "remainder.Scalar");
+static void case_1079(const at::Device &dev) {
+    begin(1079, "auto_relu6", "relu6");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::relu6::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1080(const at::Device &dev) {
+    begin(1080, "auto_relu6_", "relu6_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::relu6_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1081(const at::Device &dev) {
+    begin(1081, "auto_remainder_Scalar", "remainder.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6109,8 +16092,8 @@ static void case_407(const at::Device &dev) {
     }
 }
 
-static void case_408(const at::Device &dev) {
-    begin(408, "auto_remainder_Scalar_Tensor", "remainder.Scalar_Tensor");
+static void case_1082(const at::Device &dev) {
+    begin(1082, "auto_remainder_Scalar_Tensor", "remainder.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -6122,8 +16105,8 @@ static void case_408(const at::Device &dev) {
     }
 }
 
-static void case_409(const at::Device &dev) {
-    begin(409, "auto_remainder_Scalar_Tensor_out", "remainder.Scalar_Tensor_out");
+static void case_1083(const at::Device &dev) {
+    begin(1083, "auto_remainder_Scalar_Tensor_out", "remainder.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -6137,8 +16120,8 @@ static void case_409(const at::Device &dev) {
     }
 }
 
-static void case_410(const at::Device &dev) {
-    begin(410, "auto_remainder_Scalar_out", "remainder.Scalar_out");
+static void case_1084(const at::Device &dev) {
+    begin(1084, "auto_remainder_Scalar_out", "remainder.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6152,8 +16135,8 @@ static void case_410(const at::Device &dev) {
     }
 }
 
-static void case_411(const at::Device &dev) {
-    begin(411, "auto_remainder_Tensor", "remainder.Tensor");
+static void case_1085(const at::Device &dev) {
+    begin(1085, "auto_remainder_Tensor", "remainder.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6166,8 +16149,8 @@ static void case_411(const at::Device &dev) {
     }
 }
 
-static void case_412(const at::Device &dev) {
-    begin(412, "auto_remainder_Tensor_out", "remainder.Tensor_out");
+static void case_1086(const at::Device &dev) {
+    begin(1086, "auto_remainder_Tensor_out", "remainder.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6182,8 +16165,8 @@ static void case_412(const at::Device &dev) {
     }
 }
 
-static void case_413(const at::Device &dev) {
-    begin(413, "auto_remainder__Scalar", "remainder_.Scalar");
+static void case_1087(const at::Device &dev) {
+    begin(1087, "auto_remainder__Scalar", "remainder_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6196,8 +16179,8 @@ static void case_413(const at::Device &dev) {
     }
 }
 
-static void case_414(const at::Device &dev) {
-    begin(414, "auto_remainder__Tensor", "remainder_.Tensor");
+static void case_1088(const at::Device &dev) {
+    begin(1088, "auto_remainder__Tensor", "remainder_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6211,8 +16194,50 @@ static void case_414(const at::Device &dev) {
     }
 }
 
-static void case_415(const at::Device &dev) {
-    begin(415, "auto_requires_grad_", "requires_grad_");
+static void case_1089(const at::Device &dev) {
+    begin(1089, "auto_repeat_interleave_Tensor", "repeat_interleave.Tensor");
+    at::Tensor a_repeats = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_repeats};
+    std::vector<std::string> names = {"repeats"};
+    try {
+        at::Tensor r0 = at::_ops::repeat_interleave_Tensor::call(a_repeats, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1090(const at::Device &dev) {
+    begin(1090, "auto_repeat_interleave_Tensor_out", "repeat_interleave.Tensor_out");
+    at::Tensor a_repeats = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_repeats, a_out};
+    std::vector<std::string> names = {"repeats", "out"};
+    try {
+        at::Tensor r0 = at::_ops::repeat_interleave_Tensor_out::call(a_repeats, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1091(const at::Device &dev) {
+    begin(1091, "auto_repeat_interleave_self_Tensor", "repeat_interleave.self_Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_repeats = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_repeats};
+    std::vector<std::string> names = {"self", "repeats"};
+    try {
+        at::Tensor r0 = at::_ops::repeat_interleave_self_Tensor::call(a_self, a_repeats, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1092(const at::Device &dev) {
+    begin(1092, "auto_requires_grad_", "requires_grad_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6225,8 +16250,274 @@ static void case_415(const at::Device &dev) {
     }
 }
 
-static void case_416(const at::Device &dev) {
-    begin(416, "auto_round", "round");
+static void case_1093(const at::Device &dev) {
+    begin(1093, "auto_reshape_as", "reshape_as");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::reshape_as::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1094(const at::Device &dev) {
+    begin(1094, "auto_resize_as", "resize_as");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template};
+    std::vector<std::string> names = {"self", "the_template"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as::call(a_self, a_the_template, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1095(const at::Device &dev) {
+    begin(1095, "auto_resize_as_out", "resize_as.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template, a_out};
+    std::vector<std::string> names = {"self", "the_template", "out"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as_out::call(a_self, a_the_template, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1096(const at::Device &dev) {
+    begin(1096, "auto_resize_as_", "resize_as_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template};
+    std::vector<std::string> names = {"self", "the_template"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as_::call(a_self, a_the_template, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1097(const at::Device &dev) {
+    begin(1097, "auto_resize_as_sparse", "resize_as_sparse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template};
+    std::vector<std::string> names = {"self", "the_template"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as_sparse::call(a_self, a_the_template);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1098(const at::Device &dev) {
+    begin(1098, "auto_resize_as_sparse_out", "resize_as_sparse.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template, a_out};
+    std::vector<std::string> names = {"self", "the_template", "out"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as_sparse_out::call(a_self, a_the_template, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1099(const at::Device &dev) {
+    begin(1099, "auto_resize_as_sparse_", "resize_as_sparse_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_the_template};
+    std::vector<std::string> names = {"self", "the_template"};
+    try {
+        at::Tensor r0 = at::_ops::resize_as_sparse_::call(a_self, a_the_template);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1100(const at::Device &dev) {
+    begin(1100, "auto_resolve_conj", "resolve_conj");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::resolve_conj::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1101(const at::Device &dev) {
+    begin(1101, "auto_resolve_neg", "resolve_neg");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::resolve_neg::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1102(const at::Device &dev) {
+    begin(1102, "auto_result_type_Scalar", "result_type.Scalar");
+    at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensor};
+    std::vector<std::string> names = {"tensor"};
+    try {
+        std::printf("  dtype %s\n", c10::toString(at::_ops::result_type_Scalar::call(a_tensor, at::Scalar(double(0.5)))));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1103(const at::Device &dev) {
+    begin(1103, "auto_result_type_Scalar_Scalar", "result_type.Scalar_Scalar");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        std::printf("  dtype %s\n", c10::toString(at::_ops::result_type_Scalar_Scalar::call(at::Scalar(double(0.5)), at::Scalar(double(0.5)))));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1104(const at::Device &dev) {
+    begin(1104, "auto_result_type_Scalar_Tensor", "result_type.Scalar_Tensor");
+    at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensor};
+    std::vector<std::string> names = {"tensor"};
+    try {
+        std::printf("  dtype %s\n", c10::toString(at::_ops::result_type_Scalar_Tensor::call(at::Scalar(double(0.5)), a_tensor)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1105(const at::Device &dev) {
+    begin(1105, "auto_result_type_Tensor", "result_type.Tensor");
+    at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensor, a_other};
+    std::vector<std::string> names = {"tensor", "other"};
+    try {
+        std::printf("  dtype %s\n", c10::toString(at::_ops::result_type_Tensor::call(a_tensor, a_other)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1106(const at::Device &dev) {
+    begin(1106, "auto_retain_grad", "retain_grad");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::_ops::retain_grad::call(a_self);
+        std::printf("  ok\n");
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1107(const at::Device &dev) {
+    begin(1107, "auto_retains_grad", "retains_grad");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", (at::_ops::retains_grad::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1108(const at::Device &dev) {
+    begin(1108, "auto_rnn_relu_cell", "rnn_relu_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh"};
+    try {
+        at::Tensor r0 = at::_ops::rnn_relu_cell::call(a_input, a_hx, a_w_ih, a_w_hh, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1109(const at::Device &dev) {
+    begin(1109, "auto_rnn_tanh_cell", "rnn_tanh_cell");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_w_hh = mk("u64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input, a_hx, a_w_ih, a_w_hh};
+    std::vector<std::string> names = {"input", "hx", "w_ih", "w_hh"};
+    try {
+        at::Tensor r0 = at::_ops::rnn_tanh_cell::call(a_input, a_hx, a_w_ih, a_w_hh, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1110(const at::Device &dev) {
+    begin(1110, "auto_rot90", "rot90");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dims = {0, 1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rot90::call(a_self, int64_t(1), at::IntArrayRef(a_dims));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1111(const at::Device &dev) {
+    begin(1111, "auto_rot90_out", "rot90.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_dims = {0, 1};
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::rot90_out::call(a_self, int64_t(1), at::IntArrayRef(a_dims), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1112(const at::Device &dev) {
+    begin(1112, "auto_round", "round");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6238,8 +16529,8 @@ static void case_416(const at::Device &dev) {
     }
 }
 
-static void case_417(const at::Device &dev) {
-    begin(417, "auto_round_out", "round.out");
+static void case_1113(const at::Device &dev) {
+    begin(1113, "auto_round_out", "round.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6253,8 +16544,8 @@ static void case_417(const at::Device &dev) {
     }
 }
 
-static void case_418(const at::Device &dev) {
-    begin(418, "auto_round_", "round_");
+static void case_1114(const at::Device &dev) {
+    begin(1114, "auto_round_", "round_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6267,8 +16558,173 @@ static void case_418(const at::Device &dev) {
     }
 }
 
-static void case_419(const at::Device &dev) {
-    begin(419, "auto_rsqrt", "rsqrt");
+static void case_1115(const at::Device &dev) {
+    begin(1115, "auto_row_indices", "row_indices");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::row_indices::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1116(const at::Device &dev) {
+    begin(1116, "auto_row_indices_copy", "row_indices_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::row_indices_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1117(const at::Device &dev) {
+    begin(1117, "auto_row_indices_copy_out", "row_indices_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::row_indices_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1118(const at::Device &dev) {
+    begin(1118, "auto_row_stack", "row_stack");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::row_stack::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1119(const at::Device &dev) {
+    begin(1119, "auto_row_stack_out", "row_stack.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::row_stack_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1120(const at::Device &dev) {
+    begin(1120, "auto_rrelu", "rrelu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rrelu::call(a_self, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1121(const at::Device &dev) {
+    begin(1121, "auto_rrelu_", "rrelu_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rrelu_::call(a_self, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1122(const at::Device &dev) {
+    begin(1122, "auto_rrelu_with_noise", "rrelu_with_noise");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_noise};
+    std::vector<std::string> names = {"self", "noise"};
+    try {
+        at::Tensor r0 = at::_ops::rrelu_with_noise::call(a_self, a_noise, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:noise", a_noise, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1123(const at::Device &dev) {
+    begin(1123, "auto_rrelu_with_noise_out", "rrelu_with_noise.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_noise, a_out};
+    std::vector<std::string> names = {"self", "noise", "out"};
+    try {
+        at::Tensor r0 = at::_ops::rrelu_with_noise_out::call(a_self, a_noise, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:noise", a_noise, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1124(const at::Device &dev) {
+    begin(1124, "auto_rrelu_with_noise_", "rrelu_with_noise_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_noise};
+    std::vector<std::string> names = {"self", "noise"};
+    try {
+        at::Tensor r0 = at::_ops::rrelu_with_noise_::call(a_self, a_noise, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+        show_tensor("after:noise", a_noise, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1125(const at::Device &dev) {
+    begin(1125, "auto_rrelu_with_noise_functional", "rrelu_with_noise_functional");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_noise = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_noise};
+    std::vector<std::string> names = {"self", "noise"};
+    try {
+        auto rt = at::_ops::rrelu_with_noise_functional::call(a_self, a_noise, at::Scalar(double(0.125)), at::Scalar(double(0.3333333333333333)), false, std::nullopt);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1126(const at::Device &dev) {
+    begin(1126, "auto_rsqrt", "rsqrt");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6280,8 +16736,8 @@ static void case_419(const at::Device &dev) {
     }
 }
 
-static void case_420(const at::Device &dev) {
-    begin(420, "auto_rsqrt_out", "rsqrt.out");
+static void case_1127(const at::Device &dev) {
+    begin(1127, "auto_rsqrt_out", "rsqrt.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6295,8 +16751,8 @@ static void case_420(const at::Device &dev) {
     }
 }
 
-static void case_421(const at::Device &dev) {
-    begin(421, "auto_rsqrt_", "rsqrt_");
+static void case_1128(const at::Device &dev) {
+    begin(1128, "auto_rsqrt_", "rsqrt_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6309,8 +16765,66 @@ static void case_421(const at::Device &dev) {
     }
 }
 
-static void case_422(const at::Device &dev) {
-    begin(422, "auto_scalar_tensor", "scalar_tensor");
+static void case_1129(const at::Device &dev) {
+    begin(1129, "auto_rsub_Scalar", "rsub.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rsub_Scalar::call(a_self, at::Scalar(double(0.5)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1130(const at::Device &dev) {
+    begin(1130, "auto_rsub_Scalar_out", "rsub.Scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::rsub_Scalar_out::call(a_self, at::Scalar(double(0.5)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1131(const at::Device &dev) {
+    begin(1131, "auto_rsub_Tensor", "rsub.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::rsub_Tensor::call(a_self, a_other, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1132(const at::Device &dev) {
+    begin(1132, "auto_rsub_Tensor_out", "rsub.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::rsub_Tensor_out::call(a_self, a_other, at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1133(const at::Device &dev) {
+    begin(1133, "auto_scalar_tensor", "scalar_tensor");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -6321,8 +16835,8 @@ static void case_422(const at::Device &dev) {
     }
 }
 
-static void case_423(const at::Device &dev) {
-    begin(423, "auto_scalar_tensor_out", "scalar_tensor.out");
+static void case_1134(const at::Device &dev) {
+    begin(1134, "auto_scalar_tensor_out", "scalar_tensor.out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -6335,8 +16849,237 @@ static void case_423(const at::Device &dev) {
     }
 }
 
-static void case_424(const at::Device &dev) {
-    begin(424, "auto_sigmoid", "sigmoid");
+static void case_1135(const at::Device &dev) {
+    begin(1135, "auto_searchsorted_Scalar", "searchsorted.Scalar");
+    at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_sorted_sequence};
+    std::vector<std::string> names = {"sorted_sequence"};
+    try {
+        at::Tensor r0 = at::_ops::searchsorted_Scalar::call(a_sorted_sequence, at::Scalar(double(0.5)), false, false, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1136(const at::Device &dev) {
+    begin(1136, "auto_searchsorted_Scalar_out", "searchsorted.Scalar_out");
+    at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_sorted_sequence, a_out};
+    std::vector<std::string> names = {"sorted_sequence", "out"};
+    try {
+        at::Tensor r0 = at::_ops::searchsorted_Scalar_out::call(a_sorted_sequence, at::Scalar(double(0.5)), false, false, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1137(const at::Device &dev) {
+    begin(1137, "auto_searchsorted_Tensor", "searchsorted.Tensor");
+    at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_sorted_sequence, a_self};
+    std::vector<std::string> names = {"sorted_sequence", "self"};
+    try {
+        at::Tensor r0 = at::_ops::searchsorted_Tensor::call(a_sorted_sequence, a_self, false, false, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1138(const at::Device &dev) {
+    begin(1138, "auto_searchsorted_Tensor_out", "searchsorted.Tensor_out");
+    at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_sorted_sequence, a_self, a_out};
+    std::vector<std::string> names = {"sorted_sequence", "self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::searchsorted_Tensor_out::call(a_sorted_sequence, a_self, false, false, std::nullopt, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1139(const at::Device &dev) {
+    begin(1139, "auto_selu", "selu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::selu::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1140(const at::Device &dev) {
+    begin(1140, "auto_selu_", "selu_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::selu_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1141(const at::Device &dev) {
+    begin(1141, "auto_set", "set");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::set::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1142(const at::Device &dev) {
+    begin(1142, "auto_set_out", "set.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::set_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1143(const at::Device &dev) {
+    begin(1143, "auto_set_source_Tensor", "set.source_Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_source};
+    std::vector<std::string> names = {"self", "source"};
+    try {
+        at::Tensor r0 = at::_ops::set_source_Tensor::call(a_self, a_source);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1144(const at::Device &dev) {
+    begin(1144, "auto_set_source_Tensor_out", "set.source_Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_source, a_out};
+    std::vector<std::string> names = {"self", "source", "out"};
+    try {
+        at::Tensor r0 = at::_ops::set_source_Tensor_out::call(a_self, a_source, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1145(const at::Device &dev) {
+    begin(1145, "auto_set_", "set_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::set_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1146(const at::Device &dev) {
+    begin(1146, "auto_set__source_Tensor", "set_.source_Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_source};
+    std::vector<std::string> names = {"self", "source"};
+    try {
+        at::Tensor r0 = at::_ops::set__source_Tensor::call(a_self, a_source);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1147(const at::Device &dev) {
+    begin(1147, "auto_set_data", "set_data");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_new_data = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_new_data};
+    std::vector<std::string> names = {"self", "new_data"};
+    try {
+        at::_ops::set_data::call(a_self, a_new_data);
+        std::printf("  ok\n");
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1148(const at::Device &dev) {
+    begin(1148, "auto_sgn", "sgn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::sgn::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1149(const at::Device &dev) {
+    begin(1149, "auto_sgn_out", "sgn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::sgn_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1150(const at::Device &dev) {
+    begin(1150, "auto_sgn_", "sgn_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::sgn_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1151(const at::Device &dev) {
+    begin(1151, "auto_sigmoid", "sigmoid");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6348,8 +17091,8 @@ static void case_424(const at::Device &dev) {
     }
 }
 
-static void case_425(const at::Device &dev) {
-    begin(425, "auto_sigmoid_out", "sigmoid.out");
+static void case_1152(const at::Device &dev) {
+    begin(1152, "auto_sigmoid_out", "sigmoid.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6363,8 +17106,8 @@ static void case_425(const at::Device &dev) {
     }
 }
 
-static void case_426(const at::Device &dev) {
-    begin(426, "auto_sigmoid_", "sigmoid_");
+static void case_1153(const at::Device &dev) {
+    begin(1153, "auto_sigmoid_", "sigmoid_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6377,8 +17120,38 @@ static void case_426(const at::Device &dev) {
     }
 }
 
-static void case_427(const at::Device &dev) {
-    begin(427, "auto_sign", "sign");
+static void case_1154(const at::Device &dev) {
+    begin(1154, "auto_sigmoid_backward", "sigmoid_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_output};
+    std::vector<std::string> names = {"grad_output", "output"};
+    try {
+        at::Tensor r0 = at::_ops::sigmoid_backward::call(a_grad_output, a_output);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1155(const at::Device &dev) {
+    begin(1155, "auto_sigmoid_backward_grad_input", "sigmoid_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_output, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "output", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::sigmoid_backward_grad_input::call(a_grad_output, a_output, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1156(const at::Device &dev) {
+    begin(1156, "auto_sign", "sign");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6390,8 +17163,8 @@ static void case_427(const at::Device &dev) {
     }
 }
 
-static void case_428(const at::Device &dev) {
-    begin(428, "auto_sign_out", "sign.out");
+static void case_1157(const at::Device &dev) {
+    begin(1157, "auto_sign_out", "sign.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6405,8 +17178,8 @@ static void case_428(const at::Device &dev) {
     }
 }
 
-static void case_429(const at::Device &dev) {
-    begin(429, "auto_sign_", "sign_");
+static void case_1158(const at::Device &dev) {
+    begin(1158, "auto_sign_", "sign_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6419,8 +17192,36 @@ static void case_429(const at::Device &dev) {
     }
 }
 
-static void case_430(const at::Device &dev) {
-    begin(430, "auto_silu", "silu");
+static void case_1159(const at::Device &dev) {
+    begin(1159, "auto_signbit", "signbit");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::signbit::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1160(const at::Device &dev) {
+    begin(1160, "auto_signbit_out", "signbit.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::signbit_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1161(const at::Device &dev) {
+    begin(1161, "auto_silu", "silu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6432,8 +17233,8 @@ static void case_430(const at::Device &dev) {
     }
 }
 
-static void case_431(const at::Device &dev) {
-    begin(431, "auto_silu_out", "silu.out");
+static void case_1162(const at::Device &dev) {
+    begin(1162, "auto_silu_out", "silu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6447,8 +17248,8 @@ static void case_431(const at::Device &dev) {
     }
 }
 
-static void case_432(const at::Device &dev) {
-    begin(432, "auto_silu_", "silu_");
+static void case_1163(const at::Device &dev) {
+    begin(1163, "auto_silu_", "silu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6461,8 +17262,38 @@ static void case_432(const at::Device &dev) {
     }
 }
 
-static void case_433(const at::Device &dev) {
-    begin(433, "auto_sin", "sin");
+static void case_1164(const at::Device &dev) {
+    begin(1164, "auto_silu_backward", "silu_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::silu_backward::call(a_grad_output, a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1165(const at::Device &dev) {
+    begin(1165, "auto_silu_backward_grad_input", "silu_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::silu_backward_grad_input::call(a_grad_output, a_self, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1166(const at::Device &dev) {
+    begin(1166, "auto_sin", "sin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6474,8 +17305,8 @@ static void case_433(const at::Device &dev) {
     }
 }
 
-static void case_434(const at::Device &dev) {
-    begin(434, "auto_sin_out", "sin.out");
+static void case_1167(const at::Device &dev) {
+    begin(1167, "auto_sin_out", "sin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6489,8 +17320,8 @@ static void case_434(const at::Device &dev) {
     }
 }
 
-static void case_435(const at::Device &dev) {
-    begin(435, "auto_sin_", "sin_");
+static void case_1168(const at::Device &dev) {
+    begin(1168, "auto_sin_", "sin_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6503,8 +17334,50 @@ static void case_435(const at::Device &dev) {
     }
 }
 
-static void case_436(const at::Device &dev) {
-    begin(436, "auto_sinh", "sinh");
+static void case_1169(const at::Device &dev) {
+    begin(1169, "auto_sinc", "sinc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::sinc::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1170(const at::Device &dev) {
+    begin(1170, "auto_sinc_out", "sinc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::sinc_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1171(const at::Device &dev) {
+    begin(1171, "auto_sinc_", "sinc_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::sinc_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1172(const at::Device &dev) {
+    begin(1172, "auto_sinh", "sinh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6516,8 +17389,8 @@ static void case_436(const at::Device &dev) {
     }
 }
 
-static void case_437(const at::Device &dev) {
-    begin(437, "auto_sinh_out", "sinh.out");
+static void case_1173(const at::Device &dev) {
+    begin(1173, "auto_sinh_out", "sinh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6531,8 +17404,8 @@ static void case_437(const at::Device &dev) {
     }
 }
 
-static void case_438(const at::Device &dev) {
-    begin(438, "auto_sinh_", "sinh_");
+static void case_1174(const at::Device &dev) {
+    begin(1174, "auto_sinh_", "sinh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6545,8 +17418,8 @@ static void case_438(const at::Device &dev) {
     }
 }
 
-static void case_439(const at::Device &dev) {
-    begin(439, "auto_slice_Tensor", "slice.Tensor");
+static void case_1175(const at::Device &dev) {
+    begin(1175, "auto_slice_Tensor", "slice.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6558,8 +17431,50 @@ static void case_439(const at::Device &dev) {
     }
 }
 
-static void case_440(const at::Device &dev) {
-    begin(440, "auto_slice_scatter", "slice_scatter");
+static void case_1176(const at::Device &dev) {
+    begin(1176, "auto_slice_copy_Tensor", "slice_copy.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::slice_copy_Tensor::call(a_self, int64_t(0), std::nullopt, std::nullopt, c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1177(const at::Device &dev) {
+    begin(1177, "auto_slice_copy_Tensor_out", "slice_copy.Tensor_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::slice_copy_Tensor_out::call(a_self, int64_t(0), std::nullopt, std::nullopt, c10::SymInt(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1178(const at::Device &dev) {
+    begin(1178, "auto_slice_inverse", "slice_inverse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_src};
+    std::vector<std::string> names = {"self", "src"};
+    try {
+        at::Tensor r0 = at::_ops::slice_inverse::call(a_self, a_src, int64_t(0), std::nullopt, std::nullopt, c10::SymInt(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1179(const at::Device &dev) {
+    begin(1179, "auto_slice_scatter", "slice_scatter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -6572,8 +17487,8 @@ static void case_440(const at::Device &dev) {
     }
 }
 
-static void case_441(const at::Device &dev) {
-    begin(441, "auto_slice_scatter_out", "slice_scatter.out");
+static void case_1180(const at::Device &dev) {
+    begin(1180, "auto_slice_scatter_out", "slice_scatter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6588,8 +17503,58 @@ static void case_441(const at::Device &dev) {
     }
 }
 
-static void case_442(const at::Device &dev) {
-    begin(442, "auto_smooth_l1_loss", "smooth_l1_loss");
+static void case_1181(const at::Device &dev) {
+    begin(1181, "auto_slogdet", "slogdet");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::slogdet::call(a_self);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1182(const at::Device &dev) {
+    begin(1182, "auto_slogdet_out", "slogdet.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_sign = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_logabsdet = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_sign, a_logabsdet};
+    std::vector<std::string> names = {"self", "sign", "logabsdet"};
+    try {
+        auto rt = at::_ops::slogdet_out::call(a_self, a_sign, a_logabsdet);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:sign", a_sign, ins, names);
+        show_tensor("after:logabsdet", a_logabsdet, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1183(const at::Device &dev) {
+    begin(1183, "auto_smm", "smm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat2};
+    std::vector<std::string> names = {"self", "mat2"};
+    try {
+        at::Tensor r0 = at::_ops::smm::call(a_self, a_mat2);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1184(const at::Device &dev) {
+    begin(1184, "auto_smooth_l1_loss", "smooth_l1_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -6602,8 +17567,8 @@ static void case_442(const at::Device &dev) {
     }
 }
 
-static void case_443(const at::Device &dev) {
-    begin(443, "auto_smooth_l1_loss_out", "smooth_l1_loss.out");
+static void case_1185(const at::Device &dev) {
+    begin(1185, "auto_smooth_l1_loss_out", "smooth_l1_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6618,8 +17583,154 @@ static void case_443(const at::Device &dev) {
     }
 }
 
-static void case_444(const at::Device &dev) {
-    begin(444, "auto_sort", "sort");
+static void case_1186(const at::Device &dev) {
+    begin(1186, "auto_soft_margin_loss", "soft_margin_loss");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target};
+    std::vector<std::string> names = {"self", "target"};
+    try {
+        at::Tensor r0 = at::_ops::soft_margin_loss::call(a_self, a_target, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1187(const at::Device &dev) {
+    begin(1187, "auto_soft_margin_loss_out", "soft_margin_loss.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_target, a_out};
+    std::vector<std::string> names = {"self", "target", "out"};
+    try {
+        at::Tensor r0 = at::_ops::soft_margin_loss_out::call(a_self, a_target, int64_t(1), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1188(const at::Device &dev) {
+    begin(1188, "auto_softplus", "softplus");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::softplus::call(a_self, at::Scalar(int64_t(1)), at::Scalar(int64_t(20)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1189(const at::Device &dev) {
+    begin(1189, "auto_softplus_out", "softplus.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::softplus_out::call(a_self, at::Scalar(int64_t(1)), at::Scalar(int64_t(20)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1190(const at::Device &dev) {
+    begin(1190, "auto_softplus_backward", "softplus_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::softplus_backward::call(a_grad_output, a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1191(const at::Device &dev) {
+    begin(1191, "auto_softplus_backward_grad_input", "softplus_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::softplus_backward_grad_input::call(a_grad_output, a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1192(const at::Device &dev) {
+    begin(1192, "auto_softshrink", "softshrink");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::softshrink::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1193(const at::Device &dev) {
+    begin(1193, "auto_softshrink_out", "softshrink.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::softshrink_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1194(const at::Device &dev) {
+    begin(1194, "auto_softshrink_backward", "softshrink_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::softshrink_backward::call(a_grad_output, a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1195(const at::Device &dev) {
+    begin(1195, "auto_softshrink_backward_grad_input", "softshrink_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::softshrink_backward_grad_input::call(a_grad_output, a_self, at::Scalar(double(0.5)), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1196(const at::Device &dev) {
+    begin(1196, "auto_sort", "sort");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6634,8 +17745,8 @@ static void case_444(const at::Device &dev) {
     }
 }
 
-static void case_445(const at::Device &dev) {
-    begin(445, "auto_sort_values", "sort.values");
+static void case_1197(const at::Device &dev) {
+    begin(1197, "auto_sort_values", "sort.values");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6654,8 +17765,2473 @@ static void case_445(const at::Device &dev) {
     }
 }
 
-static void case_446(const at::Device &dev) {
-    begin(446, "auto_sqrt", "sqrt");
+static void case_1198(const at::Device &dev) {
+    begin(1198, "auto_sparse_bsc_tensor_ccol_row_value", "sparse_bsc_tensor.ccol_row_value");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsc_tensor_ccol_row_value::call(a_ccol_indices, a_row_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1199(const at::Device &dev) {
+    begin(1199, "auto_sparse_bsr_tensor_crow_col_value", "sparse_bsr_tensor.crow_col_value");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsr_tensor_crow_col_value::call(a_crow_indices, a_col_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1200(const at::Device &dev) {
+    begin(1200, "auto_sparse_compressed_tensor_comp_plain_value", "sparse_compressed_tensor.comp_plain_value");
+    at::Tensor a_compressed_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_plain_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_compressed_indices, a_plain_indices, a_values};
+    std::vector<std::string> names = {"compressed_indices", "plain_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_compressed_tensor_comp_plain_value::call(a_compressed_indices, a_plain_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1201(const at::Device &dev) {
+    begin(1201, "auto_sparse_coo_tensor_indices", "sparse_coo_tensor.indices");
+    at::Tensor a_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_indices, a_values};
+    std::vector<std::string> names = {"indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_coo_tensor_indices::call(a_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1202(const at::Device &dev) {
+    begin(1202, "auto_sparse_csc_tensor_ccol_row_value", "sparse_csc_tensor.ccol_row_value");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csc_tensor_ccol_row_value::call(a_ccol_indices, a_row_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1203(const at::Device &dev) {
+    begin(1203, "auto_sparse_csr_tensor_crow_col_value", "sparse_csr_tensor.crow_col_value");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csr_tensor_crow_col_value::call(a_crow_indices, a_col_indices, a_values, std::nullopt, std::nullopt, std::nullopt, std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1204(const at::Device &dev) {
+    begin(1204, "auto_sparse_dim", "sparse_dim");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  int %lld\n", (long long)int_value(at::_ops::sparse_dim::call(a_self)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1205(const at::Device &dev) {
+    begin(1205, "auto_sparse_mask", "sparse_mask");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mask};
+    std::vector<std::string> names = {"self", "mask"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_mask::call(a_self, a_mask);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1206(const at::Device &dev) {
+    begin(1206, "auto_sparse_mask_out", "sparse_mask.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mask, a_out};
+    std::vector<std::string> names = {"self", "mask", "out"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_mask_out::call(a_self, a_mask, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1207(const at::Device &dev) {
+    begin(1207, "auto_sparse_sampled_addmm", "sparse_sampled_addmm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat1, a_mat2};
+    std::vector<std::string> names = {"self", "mat1", "mat2"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_sampled_addmm::call(a_self, a_mat1, a_mat2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1208(const at::Device &dev) {
+    begin(1208, "auto_sparse_sampled_addmm_out", "sparse_sampled_addmm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat1, a_mat2, a_out};
+    std::vector<std::string> names = {"self", "mat1", "mat2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_sampled_addmm_out::call(a_self, a_mat1, a_mat2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1209(const at::Device &dev) {
+    begin(1209, "auto_special_airy_ai", "special_airy_ai");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_airy_ai::call(a_x);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1210(const at::Device &dev) {
+    begin(1210, "auto_special_airy_ai_out", "special_airy_ai.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_airy_ai_out::call(a_x, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1211(const at::Device &dev) {
+    begin(1211, "auto_special_bessel_j0", "special_bessel_j0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_j0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1212(const at::Device &dev) {
+    begin(1212, "auto_special_bessel_j0_out", "special_bessel_j0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_j0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1213(const at::Device &dev) {
+    begin(1213, "auto_special_bessel_j1", "special_bessel_j1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_j1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1214(const at::Device &dev) {
+    begin(1214, "auto_special_bessel_j1_out", "special_bessel_j1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_j1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1215(const at::Device &dev) {
+    begin(1215, "auto_special_bessel_y0", "special_bessel_y0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_y0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1216(const at::Device &dev) {
+    begin(1216, "auto_special_bessel_y0_out", "special_bessel_y0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_y0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1217(const at::Device &dev) {
+    begin(1217, "auto_special_bessel_y1", "special_bessel_y1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_y1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1218(const at::Device &dev) {
+    begin(1218, "auto_special_bessel_y1_out", "special_bessel_y1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_bessel_y1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1219(const at::Device &dev) {
+    begin(1219, "auto_special_chebyshev_polynomial_t", "special_chebyshev_polynomial_t");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1220(const at::Device &dev) {
+    begin(1220, "auto_special_chebyshev_polynomial_t_n_scalar", "special_chebyshev_polynomial_t.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1221(const at::Device &dev) {
+    begin(1221, "auto_special_chebyshev_polynomial_t_n_scalar_out", "special_chebyshev_polynomial_t.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1222(const at::Device &dev) {
+    begin(1222, "auto_special_chebyshev_polynomial_t_out", "special_chebyshev_polynomial_t.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1223(const at::Device &dev) {
+    begin(1223, "auto_special_chebyshev_polynomial_t_x_scalar", "special_chebyshev_polynomial_t.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1224(const at::Device &dev) {
+    begin(1224, "auto_special_chebyshev_polynomial_t_x_scalar_out", "special_chebyshev_polynomial_t.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_t_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1225(const at::Device &dev) {
+    begin(1225, "auto_special_chebyshev_polynomial_u", "special_chebyshev_polynomial_u");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1226(const at::Device &dev) {
+    begin(1226, "auto_special_chebyshev_polynomial_u_n_scalar", "special_chebyshev_polynomial_u.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1227(const at::Device &dev) {
+    begin(1227, "auto_special_chebyshev_polynomial_u_n_scalar_out", "special_chebyshev_polynomial_u.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1228(const at::Device &dev) {
+    begin(1228, "auto_special_chebyshev_polynomial_u_out", "special_chebyshev_polynomial_u.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1229(const at::Device &dev) {
+    begin(1229, "auto_special_chebyshev_polynomial_u_x_scalar", "special_chebyshev_polynomial_u.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1230(const at::Device &dev) {
+    begin(1230, "auto_special_chebyshev_polynomial_u_x_scalar_out", "special_chebyshev_polynomial_u.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_u_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1231(const at::Device &dev) {
+    begin(1231, "auto_special_chebyshev_polynomial_v", "special_chebyshev_polynomial_v");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1232(const at::Device &dev) {
+    begin(1232, "auto_special_chebyshev_polynomial_v_n_scalar", "special_chebyshev_polynomial_v.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1233(const at::Device &dev) {
+    begin(1233, "auto_special_chebyshev_polynomial_v_n_scalar_out", "special_chebyshev_polynomial_v.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1234(const at::Device &dev) {
+    begin(1234, "auto_special_chebyshev_polynomial_v_out", "special_chebyshev_polynomial_v.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1235(const at::Device &dev) {
+    begin(1235, "auto_special_chebyshev_polynomial_v_x_scalar", "special_chebyshev_polynomial_v.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1236(const at::Device &dev) {
+    begin(1236, "auto_special_chebyshev_polynomial_v_x_scalar_out", "special_chebyshev_polynomial_v.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_v_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1237(const at::Device &dev) {
+    begin(1237, "auto_special_chebyshev_polynomial_w", "special_chebyshev_polynomial_w");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1238(const at::Device &dev) {
+    begin(1238, "auto_special_chebyshev_polynomial_w_n_scalar", "special_chebyshev_polynomial_w.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1239(const at::Device &dev) {
+    begin(1239, "auto_special_chebyshev_polynomial_w_n_scalar_out", "special_chebyshev_polynomial_w.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1240(const at::Device &dev) {
+    begin(1240, "auto_special_chebyshev_polynomial_w_out", "special_chebyshev_polynomial_w.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1241(const at::Device &dev) {
+    begin(1241, "auto_special_chebyshev_polynomial_w_x_scalar", "special_chebyshev_polynomial_w.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1242(const at::Device &dev) {
+    begin(1242, "auto_special_chebyshev_polynomial_w_x_scalar_out", "special_chebyshev_polynomial_w.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_chebyshev_polynomial_w_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1243(const at::Device &dev) {
+    begin(1243, "auto_special_digamma", "special_digamma");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_digamma::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1244(const at::Device &dev) {
+    begin(1244, "auto_special_digamma_out", "special_digamma.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_digamma_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1245(const at::Device &dev) {
+    begin(1245, "auto_special_entr", "special_entr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_entr::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1246(const at::Device &dev) {
+    begin(1246, "auto_special_entr_out", "special_entr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_entr_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1247(const at::Device &dev) {
+    begin(1247, "auto_special_erf", "special_erf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_erf::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1248(const at::Device &dev) {
+    begin(1248, "auto_special_erf_out", "special_erf.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_erf_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1249(const at::Device &dev) {
+    begin(1249, "auto_special_erfc", "special_erfc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfc::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1250(const at::Device &dev) {
+    begin(1250, "auto_special_erfc_out", "special_erfc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfc_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1251(const at::Device &dev) {
+    begin(1251, "auto_special_erfcx", "special_erfcx");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfcx::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1252(const at::Device &dev) {
+    begin(1252, "auto_special_erfcx_out", "special_erfcx.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfcx_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1253(const at::Device &dev) {
+    begin(1253, "auto_special_erfinv", "special_erfinv");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfinv::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1254(const at::Device &dev) {
+    begin(1254, "auto_special_erfinv_out", "special_erfinv.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_erfinv_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1255(const at::Device &dev) {
+    begin(1255, "auto_special_exp2", "special_exp2");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_exp2::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1256(const at::Device &dev) {
+    begin(1256, "auto_special_exp2_out", "special_exp2.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_exp2_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1257(const at::Device &dev) {
+    begin(1257, "auto_special_expit", "special_expit");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_expit::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1258(const at::Device &dev) {
+    begin(1258, "auto_special_expit_out", "special_expit.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_expit_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1259(const at::Device &dev) {
+    begin(1259, "auto_special_expm1", "special_expm1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_expm1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1260(const at::Device &dev) {
+    begin(1260, "auto_special_expm1_out", "special_expm1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_expm1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1261(const at::Device &dev) {
+    begin(1261, "auto_special_gammainc", "special_gammainc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammainc::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1262(const at::Device &dev) {
+    begin(1262, "auto_special_gammainc_out", "special_gammainc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammainc_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1263(const at::Device &dev) {
+    begin(1263, "auto_special_gammaincc", "special_gammaincc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammaincc::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1264(const at::Device &dev) {
+    begin(1264, "auto_special_gammaincc_out", "special_gammaincc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammaincc_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1265(const at::Device &dev) {
+    begin(1265, "auto_special_gammaln", "special_gammaln");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammaln::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1266(const at::Device &dev) {
+    begin(1266, "auto_special_gammaln_out", "special_gammaln.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_gammaln_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1267(const at::Device &dev) {
+    begin(1267, "auto_special_hermite_polynomial_h", "special_hermite_polynomial_h");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1268(const at::Device &dev) {
+    begin(1268, "auto_special_hermite_polynomial_h_n_scalar", "special_hermite_polynomial_h.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1269(const at::Device &dev) {
+    begin(1269, "auto_special_hermite_polynomial_h_n_scalar_out", "special_hermite_polynomial_h.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1270(const at::Device &dev) {
+    begin(1270, "auto_special_hermite_polynomial_h_out", "special_hermite_polynomial_h.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1271(const at::Device &dev) {
+    begin(1271, "auto_special_hermite_polynomial_h_x_scalar", "special_hermite_polynomial_h.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1272(const at::Device &dev) {
+    begin(1272, "auto_special_hermite_polynomial_h_x_scalar_out", "special_hermite_polynomial_h.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_h_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1273(const at::Device &dev) {
+    begin(1273, "auto_special_hermite_polynomial_he", "special_hermite_polynomial_he");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1274(const at::Device &dev) {
+    begin(1274, "auto_special_hermite_polynomial_he_n_scalar", "special_hermite_polynomial_he.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1275(const at::Device &dev) {
+    begin(1275, "auto_special_hermite_polynomial_he_n_scalar_out", "special_hermite_polynomial_he.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1276(const at::Device &dev) {
+    begin(1276, "auto_special_hermite_polynomial_he_out", "special_hermite_polynomial_he.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1277(const at::Device &dev) {
+    begin(1277, "auto_special_hermite_polynomial_he_x_scalar", "special_hermite_polynomial_he.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1278(const at::Device &dev) {
+    begin(1278, "auto_special_hermite_polynomial_he_x_scalar_out", "special_hermite_polynomial_he.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_hermite_polynomial_he_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1279(const at::Device &dev) {
+    begin(1279, "auto_special_i0", "special_i0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_i0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1280(const at::Device &dev) {
+    begin(1280, "auto_special_i0_out", "special_i0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_i0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1281(const at::Device &dev) {
+    begin(1281, "auto_special_i0e", "special_i0e");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_i0e::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1282(const at::Device &dev) {
+    begin(1282, "auto_special_i0e_out", "special_i0e.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_i0e_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1283(const at::Device &dev) {
+    begin(1283, "auto_special_i1", "special_i1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_i1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1284(const at::Device &dev) {
+    begin(1284, "auto_special_i1_out", "special_i1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_i1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1285(const at::Device &dev) {
+    begin(1285, "auto_special_i1e", "special_i1e");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_i1e::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1286(const at::Device &dev) {
+    begin(1286, "auto_special_i1e_out", "special_i1e.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_i1e_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1287(const at::Device &dev) {
+    begin(1287, "auto_special_laguerre_polynomial_l", "special_laguerre_polynomial_l");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1288(const at::Device &dev) {
+    begin(1288, "auto_special_laguerre_polynomial_l_n_scalar", "special_laguerre_polynomial_l.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1289(const at::Device &dev) {
+    begin(1289, "auto_special_laguerre_polynomial_l_n_scalar_out", "special_laguerre_polynomial_l.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1290(const at::Device &dev) {
+    begin(1290, "auto_special_laguerre_polynomial_l_out", "special_laguerre_polynomial_l.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1291(const at::Device &dev) {
+    begin(1291, "auto_special_laguerre_polynomial_l_x_scalar", "special_laguerre_polynomial_l.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1292(const at::Device &dev) {
+    begin(1292, "auto_special_laguerre_polynomial_l_x_scalar_out", "special_laguerre_polynomial_l.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_laguerre_polynomial_l_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1293(const at::Device &dev) {
+    begin(1293, "auto_special_legendre_polynomial_p", "special_legendre_polynomial_p");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1294(const at::Device &dev) {
+    begin(1294, "auto_special_legendre_polynomial_p_n_scalar", "special_legendre_polynomial_p.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1295(const at::Device &dev) {
+    begin(1295, "auto_special_legendre_polynomial_p_n_scalar_out", "special_legendre_polynomial_p.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1296(const at::Device &dev) {
+    begin(1296, "auto_special_legendre_polynomial_p_out", "special_legendre_polynomial_p.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1297(const at::Device &dev) {
+    begin(1297, "auto_special_legendre_polynomial_p_x_scalar", "special_legendre_polynomial_p.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1298(const at::Device &dev) {
+    begin(1298, "auto_special_legendre_polynomial_p_x_scalar_out", "special_legendre_polynomial_p.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_legendre_polynomial_p_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1299(const at::Device &dev) {
+    begin(1299, "auto_special_log1p", "special_log1p");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_log1p::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1300(const at::Device &dev) {
+    begin(1300, "auto_special_log1p_out", "special_log1p.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_log1p_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1301(const at::Device &dev) {
+    begin(1301, "auto_special_log_ndtr", "special_log_ndtr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_log_ndtr::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1302(const at::Device &dev) {
+    begin(1302, "auto_special_log_ndtr_out", "special_log_ndtr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_log_ndtr_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1303(const at::Device &dev) {
+    begin(1303, "auto_special_logit", "special_logit");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_logit::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1304(const at::Device &dev) {
+    begin(1304, "auto_special_logit_out", "special_logit.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_logit_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1305(const at::Device &dev) {
+    begin(1305, "auto_special_modified_bessel_i0", "special_modified_bessel_i0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_i0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1306(const at::Device &dev) {
+    begin(1306, "auto_special_modified_bessel_i0_out", "special_modified_bessel_i0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_i0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1307(const at::Device &dev) {
+    begin(1307, "auto_special_modified_bessel_i1", "special_modified_bessel_i1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_i1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1308(const at::Device &dev) {
+    begin(1308, "auto_special_modified_bessel_i1_out", "special_modified_bessel_i1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_i1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1309(const at::Device &dev) {
+    begin(1309, "auto_special_modified_bessel_k0", "special_modified_bessel_k0");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_k0::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1310(const at::Device &dev) {
+    begin(1310, "auto_special_modified_bessel_k0_out", "special_modified_bessel_k0.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_k0_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1311(const at::Device &dev) {
+    begin(1311, "auto_special_modified_bessel_k1", "special_modified_bessel_k1");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_k1::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1312(const at::Device &dev) {
+    begin(1312, "auto_special_modified_bessel_k1_out", "special_modified_bessel_k1.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_modified_bessel_k1_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1313(const at::Device &dev) {
+    begin(1313, "auto_special_ndtr", "special_ndtr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_ndtr::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1314(const at::Device &dev) {
+    begin(1314, "auto_special_ndtr_out", "special_ndtr.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_ndtr_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1315(const at::Device &dev) {
+    begin(1315, "auto_special_ndtri", "special_ndtri");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_ndtri::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1316(const at::Device &dev) {
+    begin(1316, "auto_special_ndtri_out", "special_ndtri.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_ndtri_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1317(const at::Device &dev) {
+    begin(1317, "auto_special_psi", "special_psi");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_psi::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1318(const at::Device &dev) {
+    begin(1318, "auto_special_psi_out", "special_psi.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_psi_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1319(const at::Device &dev) {
+    begin(1319, "auto_special_round", "special_round");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_round::call(a_self, int64_t(0));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1320(const at::Device &dev) {
+    begin(1320, "auto_special_round_out", "special_round.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_round_out::call(a_self, int64_t(0), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1321(const at::Device &dev) {
+    begin(1321, "auto_special_scaled_modified_bessel_k0", "special_scaled_modified_bessel_k0");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_scaled_modified_bessel_k0::call(a_x);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1322(const at::Device &dev) {
+    begin(1322, "auto_special_scaled_modified_bessel_k0_out", "special_scaled_modified_bessel_k0.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_scaled_modified_bessel_k0_out::call(a_x, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1323(const at::Device &dev) {
+    begin(1323, "auto_special_scaled_modified_bessel_k1", "special_scaled_modified_bessel_k1");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_scaled_modified_bessel_k1::call(a_x);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1324(const at::Device &dev) {
+    begin(1324, "auto_special_scaled_modified_bessel_k1_out", "special_scaled_modified_bessel_k1.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_scaled_modified_bessel_k1_out::call(a_x, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1325(const at::Device &dev) {
+    begin(1325, "auto_special_shifted_chebyshev_polynomial_t", "special_shifted_chebyshev_polynomial_t");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1326(const at::Device &dev) {
+    begin(1326, "auto_special_shifted_chebyshev_polynomial_t_n_scalar", "special_shifted_chebyshev_polynomial_t.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1327(const at::Device &dev) {
+    begin(1327, "auto_special_shifted_chebyshev_polynomial_t_n_scalar_out", "special_shifted_chebyshev_polynomial_t.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1328(const at::Device &dev) {
+    begin(1328, "auto_special_shifted_chebyshev_polynomial_t_out", "special_shifted_chebyshev_polynomial_t.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1329(const at::Device &dev) {
+    begin(1329, "auto_special_shifted_chebyshev_polynomial_t_x_scalar", "special_shifted_chebyshev_polynomial_t.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1330(const at::Device &dev) {
+    begin(1330, "auto_special_shifted_chebyshev_polynomial_t_x_scalar_out", "special_shifted_chebyshev_polynomial_t.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_t_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1331(const at::Device &dev) {
+    begin(1331, "auto_special_shifted_chebyshev_polynomial_u", "special_shifted_chebyshev_polynomial_u");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1332(const at::Device &dev) {
+    begin(1332, "auto_special_shifted_chebyshev_polynomial_u_n_scalar", "special_shifted_chebyshev_polynomial_u.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1333(const at::Device &dev) {
+    begin(1333, "auto_special_shifted_chebyshev_polynomial_u_n_scalar_out", "special_shifted_chebyshev_polynomial_u.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1334(const at::Device &dev) {
+    begin(1334, "auto_special_shifted_chebyshev_polynomial_u_out", "special_shifted_chebyshev_polynomial_u.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1335(const at::Device &dev) {
+    begin(1335, "auto_special_shifted_chebyshev_polynomial_u_x_scalar", "special_shifted_chebyshev_polynomial_u.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1336(const at::Device &dev) {
+    begin(1336, "auto_special_shifted_chebyshev_polynomial_u_x_scalar_out", "special_shifted_chebyshev_polynomial_u.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_u_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1337(const at::Device &dev) {
+    begin(1337, "auto_special_shifted_chebyshev_polynomial_v", "special_shifted_chebyshev_polynomial_v");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1338(const at::Device &dev) {
+    begin(1338, "auto_special_shifted_chebyshev_polynomial_v_n_scalar", "special_shifted_chebyshev_polynomial_v.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1339(const at::Device &dev) {
+    begin(1339, "auto_special_shifted_chebyshev_polynomial_v_n_scalar_out", "special_shifted_chebyshev_polynomial_v.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1340(const at::Device &dev) {
+    begin(1340, "auto_special_shifted_chebyshev_polynomial_v_out", "special_shifted_chebyshev_polynomial_v.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1341(const at::Device &dev) {
+    begin(1341, "auto_special_shifted_chebyshev_polynomial_v_x_scalar", "special_shifted_chebyshev_polynomial_v.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1342(const at::Device &dev) {
+    begin(1342, "auto_special_shifted_chebyshev_polynomial_v_x_scalar_out", "special_shifted_chebyshev_polynomial_v.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_v_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1343(const at::Device &dev) {
+    begin(1343, "auto_special_shifted_chebyshev_polynomial_w", "special_shifted_chebyshev_polynomial_w");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n};
+    std::vector<std::string> names = {"x", "n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w::call(a_x, a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1344(const at::Device &dev) {
+    begin(1344, "auto_special_shifted_chebyshev_polynomial_w_n_scalar", "special_shifted_chebyshev_polynomial_w.n_scalar");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w_n_scalar::call(a_x, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1345(const at::Device &dev) {
+    begin(1345, "auto_special_shifted_chebyshev_polynomial_w_n_scalar_out", "special_shifted_chebyshev_polynomial_w.n_scalar_out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w_n_scalar_out::call(a_x, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1346(const at::Device &dev) {
+    begin(1346, "auto_special_shifted_chebyshev_polynomial_w_out", "special_shifted_chebyshev_polynomial_w.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_n, a_out};
+    std::vector<std::string> names = {"x", "n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w_out::call(a_x, a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1347(const at::Device &dev) {
+    begin(1347, "auto_special_shifted_chebyshev_polynomial_w_x_scalar", "special_shifted_chebyshev_polynomial_w.x_scalar");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n};
+    std::vector<std::string> names = {"n"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w_x_scalar::call(at::Scalar(double(0.5)), a_n);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1348(const at::Device &dev) {
+    begin(1348, "auto_special_shifted_chebyshev_polynomial_w_x_scalar_out", "special_shifted_chebyshev_polynomial_w.x_scalar_out");
+    at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_n, a_out};
+    std::vector<std::string> names = {"n", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_shifted_chebyshev_polynomial_w_x_scalar_out::call(at::Scalar(double(0.5)), a_n, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1349(const at::Device &dev) {
+    begin(1349, "auto_special_sinc", "special_sinc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_sinc::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1350(const at::Device &dev) {
+    begin(1350, "auto_special_sinc_out", "special_sinc.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_sinc_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1351(const at::Device &dev) {
+    begin(1351, "auto_special_spherical_bessel_j0", "special_spherical_bessel_j0");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::special_spherical_bessel_j0::call(a_x);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1352(const at::Device &dev) {
+    begin(1352, "auto_special_spherical_bessel_j0_out", "special_spherical_bessel_j0.out");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x, a_out};
+    std::vector<std::string> names = {"x", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_spherical_bessel_j0_out::call(a_x, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1353(const at::Device &dev) {
+    begin(1353, "auto_special_xlog1py", "special_xlog1py");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1354(const at::Device &dev) {
+    begin(1354, "auto_special_xlog1py_other_scalar", "special_xlog1py.other_scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py_other_scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1355(const at::Device &dev) {
+    begin(1355, "auto_special_xlog1py_other_scalar_out", "special_xlog1py.other_scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py_other_scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1356(const at::Device &dev) {
+    begin(1356, "auto_special_xlog1py_out", "special_xlog1py.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1357(const at::Device &dev) {
+    begin(1357, "auto_special_xlog1py_self_scalar", "special_xlog1py.self_scalar");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py_self_scalar::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1358(const at::Device &dev) {
+    begin(1358, "auto_special_xlog1py_self_scalar_out", "special_xlog1py.self_scalar_out");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlog1py_self_scalar_out::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1359(const at::Device &dev) {
+    begin(1359, "auto_special_xlogy", "special_xlogy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1360(const at::Device &dev) {
+    begin(1360, "auto_special_xlogy_other_scalar", "special_xlogy.other_scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy_other_scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1361(const at::Device &dev) {
+    begin(1361, "auto_special_xlogy_other_scalar_out", "special_xlogy.other_scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy_other_scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1362(const at::Device &dev) {
+    begin(1362, "auto_special_xlogy_out", "special_xlogy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1363(const at::Device &dev) {
+    begin(1363, "auto_special_xlogy_self_scalar", "special_xlogy.self_scalar");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy_self_scalar::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1364(const at::Device &dev) {
+    begin(1364, "auto_special_xlogy_self_scalar_out", "special_xlogy.self_scalar_out");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_xlogy_self_scalar_out::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1365(const at::Device &dev) {
+    begin(1365, "auto_special_zeta", "special_zeta");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1366(const at::Device &dev) {
+    begin(1366, "auto_special_zeta_other_scalar", "special_zeta.other_scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta_other_scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1367(const at::Device &dev) {
+    begin(1367, "auto_special_zeta_other_scalar_out", "special_zeta.other_scalar_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta_other_scalar_out::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1368(const at::Device &dev) {
+    begin(1368, "auto_special_zeta_out", "special_zeta.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1369(const at::Device &dev) {
+    begin(1369, "auto_special_zeta_self_scalar", "special_zeta.self_scalar");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta_self_scalar::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1370(const at::Device &dev) {
+    begin(1370, "auto_special_zeta_self_scalar_out", "special_zeta.self_scalar_out");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::special_zeta_self_scalar_out::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1371(const at::Device &dev) {
+    begin(1371, "auto_sqrt", "sqrt");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6667,8 +20243,8 @@ static void case_446(const at::Device &dev) {
     }
 }
 
-static void case_447(const at::Device &dev) {
-    begin(447, "auto_sqrt_out", "sqrt.out");
+static void case_1372(const at::Device &dev) {
+    begin(1372, "auto_sqrt_out", "sqrt.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6682,8 +20258,8 @@ static void case_447(const at::Device &dev) {
     }
 }
 
-static void case_448(const at::Device &dev) {
-    begin(448, "auto_sqrt_", "sqrt_");
+static void case_1373(const at::Device &dev) {
+    begin(1373, "auto_sqrt_", "sqrt_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6696,8 +20272,8 @@ static void case_448(const at::Device &dev) {
     }
 }
 
-static void case_449(const at::Device &dev) {
-    begin(449, "auto_square_out", "square.out");
+static void case_1374(const at::Device &dev) {
+    begin(1374, "auto_square_out", "square.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6711,8 +20287,8 @@ static void case_449(const at::Device &dev) {
     }
 }
 
-static void case_450(const at::Device &dev) {
-    begin(450, "auto_square_", "square_");
+static void case_1375(const at::Device &dev) {
+    begin(1375, "auto_square_", "square_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6725,8 +20301,8 @@ static void case_450(const at::Device &dev) {
     }
 }
 
-static void case_451(const at::Device &dev) {
-    begin(451, "auto_squeeze", "squeeze");
+static void case_1376(const at::Device &dev) {
+    begin(1376, "auto_squeeze", "squeeze");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6738,8 +20314,8 @@ static void case_451(const at::Device &dev) {
     }
 }
 
-static void case_452(const at::Device &dev) {
-    begin(452, "auto_squeeze_", "squeeze_");
+static void case_1377(const at::Device &dev) {
+    begin(1377, "auto_squeeze_", "squeeze_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6752,8 +20328,68 @@ static void case_452(const at::Device &dev) {
     }
 }
 
-static void case_453(const at::Device &dev) {
-    begin(453, "auto_stack_out", "stack.out");
+static void case_1378(const at::Device &dev) {
+    begin(1378, "auto_squeeze_copy", "squeeze_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::squeeze_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1379(const at::Device &dev) {
+    begin(1379, "auto_squeeze_copy_out", "squeeze_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::squeeze_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1380(const at::Device &dev) {
+    begin(1380, "auto_sspaddmm", "sspaddmm");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat1, a_mat2};
+    std::vector<std::string> names = {"self", "mat1", "mat2"};
+    try {
+        at::Tensor r0 = at::_ops::sspaddmm::call(a_self, a_mat1, a_mat2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1381(const at::Device &dev) {
+    begin(1381, "auto_sspaddmm_out", "sspaddmm.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_mat1, a_mat2, a_out};
+    std::vector<std::string> names = {"self", "mat1", "mat2", "out"};
+    try {
+        at::Tensor r0 = at::_ops::sspaddmm_out::call(a_self, a_mat1, a_mat2, at::Scalar(int64_t(1)), at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1382(const at::Device &dev) {
+    begin(1382, "auto_stack_out", "stack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -6769,8 +20405,8 @@ static void case_453(const at::Device &dev) {
     }
 }
 
-static void case_454(const at::Device &dev) {
-    begin(454, "auto_std_correction", "std.correction");
+static void case_1383(const at::Device &dev) {
+    begin(1383, "auto_std_correction", "std.correction");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6782,8 +20418,8 @@ static void case_454(const at::Device &dev) {
     }
 }
 
-static void case_455(const at::Device &dev) {
-    begin(455, "auto_std_correction_out", "std.correction_out");
+static void case_1384(const at::Device &dev) {
+    begin(1384, "auto_std_correction_out", "std.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6797,8 +20433,60 @@ static void case_455(const at::Device &dev) {
     }
 }
 
-static void case_456(const at::Device &dev) {
-    begin(456, "auto_sub_Scalar", "sub.Scalar");
+static void case_1385(const at::Device &dev) {
+    begin(1385, "auto_std_mean", "std_mean");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::std_mean::call(a_self, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1386(const at::Device &dev) {
+    begin(1386, "auto_std_mean_correction", "std_mean.correction");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::std_mean_correction::call(a_self, std::nullopt, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1387(const at::Device &dev) {
+    begin(1387, "auto_std_mean_correction_out", "std_mean.correction_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out0, a_out1};
+    std::vector<std::string> names = {"self", "out0", "out1"};
+    try {
+        auto rt = at::_ops::std_mean_correction_out::call(a_self, std::nullopt, std::nullopt, false, a_out0, a_out1);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:out0", a_out0, ins, names);
+        show_tensor("after:out1", a_out1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1388(const at::Device &dev) {
+    begin(1388, "auto_sub_Scalar", "sub.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6810,8 +20498,8 @@ static void case_456(const at::Device &dev) {
     }
 }
 
-static void case_457(const at::Device &dev) {
-    begin(457, "auto_sub_Scalar_out", "sub.Scalar_out");
+static void case_1389(const at::Device &dev) {
+    begin(1389, "auto_sub_Scalar_out", "sub.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6825,8 +20513,8 @@ static void case_457(const at::Device &dev) {
     }
 }
 
-static void case_458(const at::Device &dev) {
-    begin(458, "auto_sub_Tensor", "sub.Tensor");
+static void case_1390(const at::Device &dev) {
+    begin(1390, "auto_sub_Tensor", "sub.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6839,8 +20527,8 @@ static void case_458(const at::Device &dev) {
     }
 }
 
-static void case_459(const at::Device &dev) {
-    begin(459, "auto_sub_out", "sub.out");
+static void case_1391(const at::Device &dev) {
+    begin(1391, "auto_sub_out", "sub.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6855,8 +20543,8 @@ static void case_459(const at::Device &dev) {
     }
 }
 
-static void case_460(const at::Device &dev) {
-    begin(460, "auto_sub__Scalar", "sub_.Scalar");
+static void case_1392(const at::Device &dev) {
+    begin(1392, "auto_sub__Scalar", "sub_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6869,8 +20557,8 @@ static void case_460(const at::Device &dev) {
     }
 }
 
-static void case_461(const at::Device &dev) {
-    begin(461, "auto_sub__Tensor", "sub_.Tensor");
+static void case_1393(const at::Device &dev) {
+    begin(1393, "auto_sub__Tensor", "sub_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6884,8 +20572,80 @@ static void case_461(const at::Device &dev) {
     }
 }
 
-static void case_462(const at::Device &dev) {
-    begin(462, "auto_sum_out", "sum.out");
+static void case_1394(const at::Device &dev) {
+    begin(1394, "auto_subtract_Scalar", "subtract.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::subtract_Scalar::call(a_self, at::Scalar(double(0.5)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1395(const at::Device &dev) {
+    begin(1395, "auto_subtract_Tensor", "subtract.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::subtract_Tensor::call(a_self, a_other, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1396(const at::Device &dev) {
+    begin(1396, "auto_subtract_out", "subtract.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::subtract_out::call(a_self, a_other, at::Scalar(int64_t(1)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1397(const at::Device &dev) {
+    begin(1397, "auto_subtract__Scalar", "subtract_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::subtract__Scalar::call(a_self, at::Scalar(double(0.5)), at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1398(const at::Device &dev) {
+    begin(1398, "auto_subtract__Tensor", "subtract_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::subtract__Tensor::call(a_self, a_other, at::Scalar(int64_t(1)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1399(const at::Device &dev) {
+    begin(1399, "auto_sum_out", "sum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6899,8 +20659,74 @@ static void case_462(const at::Device &dev) {
     }
 }
 
-static void case_463(const at::Device &dev) {
-    begin(463, "auto_sym_numel", "sym_numel");
+static void case_1400(const at::Device &dev) {
+    begin(1400, "auto_svd", "svd");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::svd::call(a_self, true, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1401(const at::Device &dev) {
+    begin(1401, "auto_svd_U", "svd.U");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_S = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_V = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_U, a_S, a_V};
+    std::vector<std::string> names = {"self", "U", "S", "V"};
+    try {
+        auto rt = at::_ops::svd_U::call(a_self, true, true, a_U, a_S, a_V);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:U", a_U, ins, names);
+        show_tensor("after:S", a_S, ins, names);
+        show_tensor("after:V", a_V, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1402(const at::Device &dev) {
+    begin(1402, "auto_sym_constrain_range", "sym_constrain_range");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::_ops::sym_constrain_range::call(at::Scalar(double(0.5)), std::nullopt, std::nullopt);
+        std::printf("  ok\n");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1403(const at::Device &dev) {
+    begin(1403, "auto_sym_constrain_range_for_size", "sym_constrain_range_for_size");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::_ops::sym_constrain_range_for_size::call(at::Scalar(double(0.5)), std::nullopt, std::nullopt);
+        std::printf("  ok\n");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1404(const at::Device &dev) {
+    begin(1404, "auto_sym_numel", "sym_numel");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6911,8 +20737,8 @@ static void case_463(const at::Device &dev) {
     }
 }
 
-static void case_464(const at::Device &dev) {
-    begin(464, "auto_sym_storage_offset", "sym_storage_offset");
+static void case_1405(const at::Device &dev) {
+    begin(1405, "auto_sym_storage_offset", "sym_storage_offset");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6923,8 +20749,8 @@ static void case_464(const at::Device &dev) {
     }
 }
 
-static void case_465(const at::Device &dev) {
-    begin(465, "auto_t_", "t_");
+static void case_1406(const at::Device &dev) {
+    begin(1406, "auto_t_", "t_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6937,8 +20763,96 @@ static void case_465(const at::Device &dev) {
     }
 }
 
-static void case_466(const at::Device &dev) {
-    begin(466, "auto_tan", "tan");
+static void case_1407(const at::Device &dev) {
+    begin(1407, "auto_t_copy", "t_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::t_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1408(const at::Device &dev) {
+    begin(1408, "auto_t_copy_out", "t_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::t_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1409(const at::Device &dev) {
+    begin(1409, "auto_take", "take");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_index};
+    std::vector<std::string> names = {"self", "index"};
+    try {
+        at::Tensor r0 = at::_ops::take::call(a_self, a_index);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1410(const at::Device &dev) {
+    begin(1410, "auto_take_out", "take.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_index, a_out};
+    std::vector<std::string> names = {"self", "index", "out"};
+    try {
+        at::Tensor r0 = at::_ops::take_out::call(a_self, a_index, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1411(const at::Device &dev) {
+    begin(1411, "auto_take_along_dim", "take_along_dim");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_indices};
+    std::vector<std::string> names = {"self", "indices"};
+    try {
+        at::Tensor r0 = at::_ops::take_along_dim::call(a_self, a_indices, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1412(const at::Device &dev) {
+    begin(1412, "auto_take_along_dim_out", "take_along_dim.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_indices, a_out};
+    std::vector<std::string> names = {"self", "indices", "out"};
+    try {
+        at::Tensor r0 = at::_ops::take_along_dim_out::call(a_self, a_indices, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1413(const at::Device &dev) {
+    begin(1413, "auto_tan", "tan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6950,8 +20864,8 @@ static void case_466(const at::Device &dev) {
     }
 }
 
-static void case_467(const at::Device &dev) {
-    begin(467, "auto_tan_out", "tan.out");
+static void case_1414(const at::Device &dev) {
+    begin(1414, "auto_tan_out", "tan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6965,8 +20879,8 @@ static void case_467(const at::Device &dev) {
     }
 }
 
-static void case_468(const at::Device &dev) {
-    begin(468, "auto_tan_", "tan_");
+static void case_1415(const at::Device &dev) {
+    begin(1415, "auto_tan_", "tan_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6979,8 +20893,8 @@ static void case_468(const at::Device &dev) {
     }
 }
 
-static void case_469(const at::Device &dev) {
-    begin(469, "auto_tanh", "tanh");
+static void case_1416(const at::Device &dev) {
+    begin(1416, "auto_tanh", "tanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6992,8 +20906,8 @@ static void case_469(const at::Device &dev) {
     }
 }
 
-static void case_470(const at::Device &dev) {
-    begin(470, "auto_tanh_out", "tanh.out");
+static void case_1417(const at::Device &dev) {
+    begin(1417, "auto_tanh_out", "tanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7007,8 +20921,8 @@ static void case_470(const at::Device &dev) {
     }
 }
 
-static void case_471(const at::Device &dev) {
-    begin(471, "auto_tanh_", "tanh_");
+static void case_1418(const at::Device &dev) {
+    begin(1418, "auto_tanh_", "tanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7021,8 +20935,124 @@ static void case_471(const at::Device &dev) {
     }
 }
 
-static void case_472(const at::Device &dev) {
-    begin(472, "auto_to_dtype_layout", "to.dtype_layout");
+static void case_1419(const at::Device &dev) {
+    begin(1419, "auto_tanh_backward", "tanh_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_output};
+    std::vector<std::string> names = {"grad_output", "output"};
+    try {
+        at::Tensor r0 = at::_ops::tanh_backward::call(a_grad_output, a_output);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1420(const at::Device &dev) {
+    begin(1420, "auto_tanh_backward_grad_input", "tanh_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_output, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "output", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::tanh_backward_grad_input::call(a_grad_output, a_output, a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1421(const at::Device &dev) {
+    begin(1421, "auto_tensor_split_tensor_indices_or_sections", "tensor_split.tensor_indices_or_sections");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor_indices_or_sections = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor_indices_or_sections};
+    std::vector<std::string> names = {"self", "tensor_indices_or_sections"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::tensor_split_tensor_indices_or_sections::call(a_self, a_tensor_indices_or_sections, int64_t(0));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1422(const at::Device &dev) {
+    begin(1422, "auto_threshold", "threshold");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::threshold::call(a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1423(const at::Device &dev) {
+    begin(1423, "auto_threshold_out", "threshold.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::threshold_out::call(a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1424(const at::Device &dev) {
+    begin(1424, "auto_threshold_", "threshold_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::threshold_::call(a_self, at::Scalar(double(0.5)), at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1425(const at::Device &dev) {
+    begin(1425, "auto_threshold_backward", "threshold_backward");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self};
+    std::vector<std::string> names = {"grad_output", "self"};
+    try {
+        at::Tensor r0 = at::_ops::threshold_backward::call(a_grad_output, a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1426(const at::Device &dev) {
+    begin(1426, "auto_threshold_backward_grad_input", "threshold_backward.grad_input");
+    at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad_output, a_self, a_grad_input};
+    std::vector<std::string> names = {"grad_output", "self", "grad_input"};
+    try {
+        at::Tensor r0 = at::_ops::threshold_backward_grad_input::call(a_grad_output, a_self, at::Scalar(double(0.5)), a_grad_input);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:grad_input", a_grad_input, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1427(const at::Device &dev) {
+    begin(1427, "auto_to_dtype_layout", "to.dtype_layout");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7034,8 +21064,8 @@ static void case_472(const at::Device &dev) {
     }
 }
 
-static void case_473(const at::Device &dev) {
-    begin(473, "auto_to_other", "to.other");
+static void case_1428(const at::Device &dev) {
+    begin(1428, "auto_to_other", "to.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -7048,8 +21078,407 @@ static void case_473(const at::Device &dev) {
     }
 }
 
-static void case_474(const at::Device &dev) {
-    begin(474, "auto_trunc", "trunc");
+static void case_1429(const at::Device &dev) {
+    begin(1429, "auto_to_dense", "to_dense");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_dense::call(a_self, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1430(const at::Device &dev) {
+    begin(1430, "auto_to_dense_backward", "to_dense_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_input};
+    std::vector<std::string> names = {"grad", "input"};
+    try {
+        at::Tensor r0 = at::_ops::to_dense_backward::call(a_grad, a_input, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1431(const at::Device &dev) {
+    begin(1431, "auto_to_mkldnn", "to_mkldnn");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_mkldnn::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1432(const at::Device &dev) {
+    begin(1432, "auto_to_mkldnn_out", "to_mkldnn.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::to_mkldnn_out::call(a_self, std::nullopt, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1433(const at::Device &dev) {
+    begin(1433, "auto_to_mkldnn_backward", "to_mkldnn_backward");
+    at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_grad, a_input};
+    std::vector<std::string> names = {"grad", "input"};
+    try {
+        at::Tensor r0 = at::_ops::to_mkldnn_backward::call(a_grad, a_input);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1434(const at::Device &dev) {
+    begin(1434, "auto_to_sparse", "to_sparse");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_sparse::call(a_self, std::nullopt, std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1435(const at::Device &dev) {
+    begin(1435, "auto_to_sparse_csc", "to_sparse_csc");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_sparse_csc::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1436(const at::Device &dev) {
+    begin(1436, "auto_to_sparse_csr", "to_sparse_csr");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_sparse_csr::call(a_self, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1437(const at::Device &dev) {
+    begin(1437, "auto_trace", "trace");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::trace::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1438(const at::Device &dev) {
+    begin(1438, "auto_trace_out", "trace.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::trace_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1439(const at::Device &dev) {
+    begin(1439, "auto_trapezoid_dx", "trapezoid.dx");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y};
+    std::vector<std::string> names = {"y"};
+    try {
+        at::Tensor r0 = at::_ops::trapezoid_dx::call(a_y, at::Scalar(int64_t(1)), int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1440(const at::Device &dev) {
+    begin(1440, "auto_trapezoid_x", "trapezoid.x");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y, a_x};
+    std::vector<std::string> names = {"y", "x"};
+    try {
+        at::Tensor r0 = at::_ops::trapezoid_x::call(a_y, a_x, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1441(const at::Device &dev) {
+    begin(1441, "auto_trapz_dx", "trapz.dx");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y};
+    std::vector<std::string> names = {"y"};
+    try {
+        at::Tensor r0 = at::_ops::trapz_dx::call(a_y, 1.0, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1442(const at::Device &dev) {
+    begin(1442, "auto_trapz_x", "trapz.x");
+    at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_y, a_x};
+    std::vector<std::string> names = {"y", "x"};
+    try {
+        at::Tensor r0 = at::_ops::trapz_x::call(a_y, a_x, int64_t(-1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1443(const at::Device &dev) {
+    begin(1443, "auto_triangular_solve", "triangular_solve");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_A = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_A};
+    std::vector<std::string> names = {"self", "A"};
+    try {
+        auto rt = at::_ops::triangular_solve::call(a_self, a_A, true, false, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1444(const at::Device &dev) {
+    begin(1444, "auto_triangular_solve_X", "triangular_solve.X");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_A = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_X = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_M = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_A, a_X, a_M};
+    std::vector<std::string> names = {"self", "A", "X", "M"};
+    try {
+        auto rt = at::_ops::triangular_solve_X::call(a_self, a_A, true, false, false, a_X, a_M);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:X", a_X, ins, names);
+        show_tensor("after:M", a_M, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1445(const at::Device &dev) {
+    begin(1445, "auto_tril", "tril");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::tril::call(a_self, c10::SymInt(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1446(const at::Device &dev) {
+    begin(1446, "auto_tril_out", "tril.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::tril_out::call(a_self, c10::SymInt(int64_t(0)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1447(const at::Device &dev) {
+    begin(1447, "auto_tril_", "tril_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::tril_::call(a_self, c10::SymInt(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1448(const at::Device &dev) {
+    begin(1448, "auto_triplet_margin_loss", "triplet_margin_loss");
+    at::Tensor a_anchor = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_positive = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_negative = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_anchor, a_positive, a_negative};
+    std::vector<std::string> names = {"anchor", "positive", "negative"};
+    try {
+        at::Tensor r0 = at::_ops::triplet_margin_loss::call(a_anchor, a_positive, a_negative, 1.0, 2.0, 0.000001, false, int64_t(1));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1449(const at::Device &dev) {
+    begin(1449, "auto_triu", "triu");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::triu::call(a_self, c10::SymInt(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1450(const at::Device &dev) {
+    begin(1450, "auto_triu_out", "triu.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::triu_out::call(a_self, c10::SymInt(int64_t(0)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1451(const at::Device &dev) {
+    begin(1451, "auto_triu_", "triu_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::triu_::call(a_self, c10::SymInt(int64_t(0)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1452(const at::Device &dev) {
+    begin(1452, "auto_true_divide_Scalar", "true_divide.Scalar");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::true_divide_Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1453(const at::Device &dev) {
+    begin(1453, "auto_true_divide_Tensor", "true_divide.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::true_divide_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1454(const at::Device &dev) {
+    begin(1454, "auto_true_divide_out", "true_divide.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::true_divide_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1455(const at::Device &dev) {
+    begin(1455, "auto_true_divide__Scalar", "true_divide_.Scalar");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::true_divide__Scalar::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1456(const at::Device &dev) {
+    begin(1456, "auto_true_divide__Tensor", "true_divide_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::true_divide__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1457(const at::Device &dev) {
+    begin(1457, "auto_trunc", "trunc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7061,8 +21490,8 @@ static void case_474(const at::Device &dev) {
     }
 }
 
-static void case_475(const at::Device &dev) {
-    begin(475, "auto_trunc_out", "trunc.out");
+static void case_1458(const at::Device &dev) {
+    begin(1458, "auto_trunc_out", "trunc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7076,8 +21505,8 @@ static void case_475(const at::Device &dev) {
     }
 }
 
-static void case_476(const at::Device &dev) {
-    begin(476, "auto_trunc_", "trunc_");
+static void case_1459(const at::Device &dev) {
+    begin(1459, "auto_trunc_", "trunc_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7090,8 +21519,69 @@ static void case_476(const at::Device &dev) {
     }
 }
 
-static void case_477(const at::Device &dev) {
-    begin(477, "auto_uniform", "uniform");
+static void case_1460(const at::Device &dev) {
+    begin(1460, "auto_type_as", "type_as");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::type_as::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1461(const at::Device &dev) {
+    begin(1461, "auto_unbind_copy_int", "unbind_copy.int");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::unbind_copy_int::call(a_self, int64_t(0));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1462(const at::Device &dev) {
+    begin(1462, "auto_unbind_copy_int_out", "unbind_copy.int_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out_0 = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out_1 = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> a_out = {a_out_0, a_out_1};
+    std::vector<at::Tensor> ins = {a_self, a_out_0, a_out_1};
+    std::vector<std::string> names = {"self", "out.0", "out.1"};
+    try {
+        at::_ops::unbind_copy_int_out::call(a_self, int64_t(0), a_out);
+        std::printf("  ok\n");
+        show_tensor("after:out.0", a_out_0, ins, names);
+        show_tensor("after:out.1", a_out_1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1463(const at::Device &dev) {
+    begin(1463, "auto_unflatten_dense_tensors", "unflatten_dense_tensors");
+    at::Tensor a_flat = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_flat, a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"flat", "tensors.0", "tensors.1"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::unflatten_dense_tensors::call(a_flat, a_tensors);
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1464(const at::Device &dev) {
+    begin(1464, "auto_uniform", "uniform");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7103,8 +21593,8 @@ static void case_477(const at::Device &dev) {
     }
 }
 
-static void case_478(const at::Device &dev) {
-    begin(478, "auto_uniform_out", "uniform.out");
+static void case_1465(const at::Device &dev) {
+    begin(1465, "auto_uniform_out", "uniform.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7118,8 +21608,104 @@ static void case_478(const at::Device &dev) {
     }
 }
 
-static void case_479(const at::Device &dev) {
-    begin(479, "auto_var", "var");
+static void case_1466(const at::Device &dev) {
+    begin(1466, "auto_unique_consecutive", "unique_consecutive");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::unique_consecutive::call(a_self, false, false, std::nullopt);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1467(const at::Device &dev) {
+    begin(1467, "auto_unique_consecutive_out", "unique_consecutive.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
+    at::Tensor a_out2 = mk("f64", {3, 3}, 4, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out0, a_out1, a_out2};
+    std::vector<std::string> names = {"self", "out0", "out1", "out2"};
+    try {
+        auto rt = at::_ops::unique_consecutive_out::call(a_self, false, false, std::nullopt, a_out0, a_out1, a_out2);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        show_tensor("after:out0", a_out0, ins, names);
+        show_tensor("after:out1", a_out1, ins, names);
+        show_tensor("after:out2", a_out2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1468(const at::Device &dev) {
+    begin(1468, "auto_values", "values");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::values::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1469(const at::Device &dev) {
+    begin(1469, "auto_values_copy", "values_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::values_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1470(const at::Device &dev) {
+    begin(1470, "auto_values_copy_out", "values_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::values_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1471(const at::Device &dev) {
+    begin(1471, "auto_vander", "vander");
+    at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_x};
+    std::vector<std::string> names = {"x"};
+    try {
+        at::Tensor r0 = at::_ops::vander::call(a_x, std::nullopt, false);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1472(const at::Device &dev) {
+    begin(1472, "auto_var", "var");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7131,8 +21717,8 @@ static void case_479(const at::Device &dev) {
     }
 }
 
-static void case_480(const at::Device &dev) {
-    begin(480, "auto_var_correction_out", "var.correction_out");
+static void case_1473(const at::Device &dev) {
+    begin(1473, "auto_var_correction_out", "var.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7146,8 +21732,218 @@ static void case_480(const at::Device &dev) {
     }
 }
 
-static void case_481(const at::Device &dev) {
-    begin(481, "auto_where", "where");
+static void case_1474(const at::Device &dev) {
+    begin(1474, "auto_var_mean", "var_mean");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::var_mean::call(a_self, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1475(const at::Device &dev) {
+    begin(1475, "auto_var_mean_correction", "var_mean.correction");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::var_mean_correction::call(a_self, std::nullopt, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1476(const at::Device &dev) {
+    begin(1476, "auto_var_mean_correction_out", "var_mean.correction_out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out0, a_out1};
+    std::vector<std::string> names = {"self", "out0", "out1"};
+    try {
+        auto rt = at::_ops::var_mean_correction_out::call(a_self, std::nullopt, std::nullopt, false, a_out0, a_out1);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        show_tensor("after:out0", a_out0, ins, names);
+        show_tensor("after:out1", a_out1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1477(const at::Device &dev) {
+    begin(1477, "auto_vdot", "vdot");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::vdot::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1478(const at::Device &dev) {
+    begin(1478, "auto_vdot_out", "vdot.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::vdot_out::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1479(const at::Device &dev) {
+    begin(1479, "auto_view_as", "view_as");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::view_as::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1480(const at::Device &dev) {
+    begin(1480, "auto_view_as_complex", "view_as_complex");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_complex::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1481(const at::Device &dev) {
+    begin(1481, "auto_view_as_complex_copy", "view_as_complex_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_complex_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1482(const at::Device &dev) {
+    begin(1482, "auto_view_as_complex_copy_out", "view_as_complex_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_complex_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1483(const at::Device &dev) {
+    begin(1483, "auto_view_as_real", "view_as_real");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_real::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1484(const at::Device &dev) {
+    begin(1484, "auto_view_as_real_copy", "view_as_real_copy");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_real_copy::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1485(const at::Device &dev) {
+    begin(1485, "auto_view_as_real_copy_out", "view_as_real_copy.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::view_as_real_copy_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1486(const at::Device &dev) {
+    begin(1486, "auto_vstack", "vstack");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1};
+    std::vector<std::string> names = {"tensors.0", "tensors.1"};
+    try {
+        at::Tensor r0 = at::_ops::vstack::call(a_tensors);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1487(const at::Device &dev) {
+    begin(1487, "auto_vstack_out", "vstack.out");
+    at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_tensors_0, a_tensors_1, a_out};
+    std::vector<std::string> names = {"tensors.0", "tensors.1", "out"};
+    try {
+        at::Tensor r0 = at::_ops::vstack_out::call(a_tensors, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1488(const at::Device &dev) {
+    begin(1488, "auto_where", "where");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition};
     std::vector<std::string> names = {"condition"};
@@ -7159,8 +21955,8 @@ static void case_481(const at::Device &dev) {
     }
 }
 
-static void case_482(const at::Device &dev) {
-    begin(482, "auto_where_Scalar", "where.Scalar");
+static void case_1489(const at::Device &dev) {
+    begin(1489, "auto_where_Scalar", "where.Scalar");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition};
     std::vector<std::string> names = {"condition"};
@@ -7172,8 +21968,8 @@ static void case_482(const at::Device &dev) {
     }
 }
 
-static void case_483(const at::Device &dev) {
-    begin(483, "auto_where_ScalarOther", "where.ScalarOther");
+static void case_1490(const at::Device &dev) {
+    begin(1490, "auto_where_ScalarOther", "where.ScalarOther");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition, a_self};
@@ -7186,8 +21982,8 @@ static void case_483(const at::Device &dev) {
     }
 }
 
-static void case_484(const at::Device &dev) {
-    begin(484, "auto_where_ScalarSelf", "where.ScalarSelf");
+static void case_1491(const at::Device &dev) {
+    begin(1491, "auto_where_ScalarSelf", "where.ScalarSelf");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition, a_other};
@@ -7200,8 +21996,8 @@ static void case_484(const at::Device &dev) {
     }
 }
 
-static void case_485(const at::Device &dev) {
-    begin(485, "auto_where_self_out", "where.self_out");
+static void case_1492(const at::Device &dev) {
+    begin(1492, "auto_where_self_out", "where.self_out");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 3, false, false, dev);
@@ -7217,8 +22013,165 @@ static void case_485(const at::Device &dev) {
     }
 }
 
-static void case_486(const at::Device &dev) {
-    begin(486, "auto_zeros_like_out", "zeros_like.out");
+static void case_1493(const at::Device &dev) {
+    begin(1493, "auto_xlogy_OutScalar_Other", "xlogy.OutScalar_Other");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_OutScalar_Other::call(a_self, at::Scalar(double(0.5)), a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1494(const at::Device &dev) {
+    begin(1494, "auto_xlogy_OutScalar_Self", "xlogy.OutScalar_Self");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other, a_out};
+    std::vector<std::string> names = {"other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_OutScalar_Self::call(at::Scalar(double(0.5)), a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1495(const at::Device &dev) {
+    begin(1495, "auto_xlogy_OutTensor", "xlogy.OutTensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other, a_out};
+    std::vector<std::string> names = {"self", "other", "out"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_OutTensor::call(a_self, a_other, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1496(const at::Device &dev) {
+    begin(1496, "auto_xlogy_Scalar_Other", "xlogy.Scalar_Other");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_Scalar_Other::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1497(const at::Device &dev) {
+    begin(1497, "auto_xlogy_Scalar_Self", "xlogy.Scalar_Self");
+    at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_other};
+    std::vector<std::string> names = {"other"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_Scalar_Self::call(at::Scalar(double(0.5)), a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1498(const at::Device &dev) {
+    begin(1498, "auto_xlogy_Tensor", "xlogy.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy_Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1499(const at::Device &dev) {
+    begin(1499, "auto_xlogy__Scalar_Other", "xlogy_.Scalar_Other");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy__Scalar_Other::call(a_self, at::Scalar(double(0.5)));
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1500(const at::Device &dev) {
+    begin(1500, "auto_xlogy__Tensor", "xlogy_.Tensor");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        at::Tensor r0 = at::_ops::xlogy__Tensor::call(a_self, a_other);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1501(const at::Device &dev) {
+    begin(1501, "auto_zero", "zero");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::zero::call(a_self);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1502(const at::Device &dev) {
+    begin(1502, "auto_zero_out", "zero.out");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_out};
+    std::vector<std::string> names = {"self", "out"};
+    try {
+        at::Tensor r0 = at::_ops::zero_out::call(a_self, a_out);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:out", a_out, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1503(const at::Device &dev) {
+    begin(1503, "auto_zero_", "zero_");
+    at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::zero_::call(a_self);
+        show_tensor("r0", r0, ins, names);
+        show_tensor("after:self", a_self, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1504(const at::Device &dev) {
+    begin(1504, "auto_zeros_like_out", "zeros_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7721,6 +22674,1024 @@ int main() {
     case_484(dev);
     case_485(dev);
     case_486(dev);
+    case_487(dev);
+    case_488(dev);
+    case_489(dev);
+    case_490(dev);
+    case_491(dev);
+    case_492(dev);
+    case_493(dev);
+    case_494(dev);
+    case_495(dev);
+    case_496(dev);
+    case_497(dev);
+    case_498(dev);
+    case_499(dev);
+    case_500(dev);
+    case_501(dev);
+    case_502(dev);
+    case_503(dev);
+    case_504(dev);
+    case_505(dev);
+    case_506(dev);
+    case_507(dev);
+    case_508(dev);
+    case_509(dev);
+    case_510(dev);
+    case_511(dev);
+    case_512(dev);
+    case_513(dev);
+    case_514(dev);
+    case_515(dev);
+    case_516(dev);
+    case_517(dev);
+    case_518(dev);
+    case_519(dev);
+    case_520(dev);
+    case_521(dev);
+    case_522(dev);
+    case_523(dev);
+    case_524(dev);
+    case_525(dev);
+    case_526(dev);
+    case_527(dev);
+    case_528(dev);
+    case_529(dev);
+    case_530(dev);
+    case_531(dev);
+    case_532(dev);
+    case_533(dev);
+    case_534(dev);
+    case_535(dev);
+    case_536(dev);
+    case_537(dev);
+    case_538(dev);
+    case_539(dev);
+    case_540(dev);
+    case_541(dev);
+    case_542(dev);
+    case_543(dev);
+    case_544(dev);
+    case_545(dev);
+    case_546(dev);
+    case_547(dev);
+    case_548(dev);
+    case_549(dev);
+    case_550(dev);
+    case_551(dev);
+    case_552(dev);
+    case_553(dev);
+    case_554(dev);
+    case_555(dev);
+    case_556(dev);
+    case_557(dev);
+    case_558(dev);
+    case_559(dev);
+    case_560(dev);
+    case_561(dev);
+    case_562(dev);
+    case_563(dev);
+    case_564(dev);
+    case_565(dev);
+    case_566(dev);
+    case_567(dev);
+    case_568(dev);
+    case_569(dev);
+    case_570(dev);
+    case_571(dev);
+    case_572(dev);
+    case_573(dev);
+    case_574(dev);
+    case_575(dev);
+    case_576(dev);
+    case_577(dev);
+    case_578(dev);
+    case_579(dev);
+    case_580(dev);
+    case_581(dev);
+    case_582(dev);
+    case_583(dev);
+    case_584(dev);
+    case_585(dev);
+    case_586(dev);
+    case_587(dev);
+    case_588(dev);
+    case_589(dev);
+    case_590(dev);
+    case_591(dev);
+    case_592(dev);
+    case_593(dev);
+    case_594(dev);
+    case_595(dev);
+    case_596(dev);
+    case_597(dev);
+    case_598(dev);
+    case_599(dev);
+    case_600(dev);
+    case_601(dev);
+    case_602(dev);
+    case_603(dev);
+    case_604(dev);
+    case_605(dev);
+    case_606(dev);
+    case_607(dev);
+    case_608(dev);
+    case_609(dev);
+    case_610(dev);
+    case_611(dev);
+    case_612(dev);
+    case_613(dev);
+    case_614(dev);
+    case_615(dev);
+    case_616(dev);
+    case_617(dev);
+    case_618(dev);
+    case_619(dev);
+    case_620(dev);
+    case_621(dev);
+    case_622(dev);
+    case_623(dev);
+    case_624(dev);
+    case_625(dev);
+    case_626(dev);
+    case_627(dev);
+    case_628(dev);
+    case_629(dev);
+    case_630(dev);
+    case_631(dev);
+    case_632(dev);
+    case_633(dev);
+    case_634(dev);
+    case_635(dev);
+    case_636(dev);
+    case_637(dev);
+    case_638(dev);
+    case_639(dev);
+    case_640(dev);
+    case_641(dev);
+    case_642(dev);
+    case_643(dev);
+    case_644(dev);
+    case_645(dev);
+    case_646(dev);
+    case_647(dev);
+    case_648(dev);
+    case_649(dev);
+    case_650(dev);
+    case_651(dev);
+    case_652(dev);
+    case_653(dev);
+    case_654(dev);
+    case_655(dev);
+    case_656(dev);
+    case_657(dev);
+    case_658(dev);
+    case_659(dev);
+    case_660(dev);
+    case_661(dev);
+    case_662(dev);
+    case_663(dev);
+    case_664(dev);
+    case_665(dev);
+    case_666(dev);
+    case_667(dev);
+    case_668(dev);
+    case_669(dev);
+    case_670(dev);
+    case_671(dev);
+    case_672(dev);
+    case_673(dev);
+    case_674(dev);
+    case_675(dev);
+    case_676(dev);
+    case_677(dev);
+    case_678(dev);
+    case_679(dev);
+    case_680(dev);
+    case_681(dev);
+    case_682(dev);
+    case_683(dev);
+    case_684(dev);
+    case_685(dev);
+    case_686(dev);
+    case_687(dev);
+    case_688(dev);
+    case_689(dev);
+    case_690(dev);
+    case_691(dev);
+    case_692(dev);
+    case_693(dev);
+    case_694(dev);
+    case_695(dev);
+    case_696(dev);
+    case_697(dev);
+    case_698(dev);
+    case_699(dev);
+    case_700(dev);
+    case_701(dev);
+    case_702(dev);
+    case_703(dev);
+    case_704(dev);
+    case_705(dev);
+    case_706(dev);
+    case_707(dev);
+    case_708(dev);
+    case_709(dev);
+    case_710(dev);
+    case_711(dev);
+    case_712(dev);
+    case_713(dev);
+    case_714(dev);
+    case_715(dev);
+    case_716(dev);
+    case_717(dev);
+    case_718(dev);
+    case_719(dev);
+    case_720(dev);
+    case_721(dev);
+    case_722(dev);
+    case_723(dev);
+    case_724(dev);
+    case_725(dev);
+    case_726(dev);
+    case_727(dev);
+    case_728(dev);
+    case_729(dev);
+    case_730(dev);
+    case_731(dev);
+    case_732(dev);
+    case_733(dev);
+    case_734(dev);
+    case_735(dev);
+    case_736(dev);
+    case_737(dev);
+    case_738(dev);
+    case_739(dev);
+    case_740(dev);
+    case_741(dev);
+    case_742(dev);
+    case_743(dev);
+    case_744(dev);
+    case_745(dev);
+    case_746(dev);
+    case_747(dev);
+    case_748(dev);
+    case_749(dev);
+    case_750(dev);
+    case_751(dev);
+    case_752(dev);
+    case_753(dev);
+    case_754(dev);
+    case_755(dev);
+    case_756(dev);
+    case_757(dev);
+    case_758(dev);
+    case_759(dev);
+    case_760(dev);
+    case_761(dev);
+    case_762(dev);
+    case_763(dev);
+    case_764(dev);
+    case_765(dev);
+    case_766(dev);
+    case_767(dev);
+    case_768(dev);
+    case_769(dev);
+    case_770(dev);
+    case_771(dev);
+    case_772(dev);
+    case_773(dev);
+    case_774(dev);
+    case_775(dev);
+    case_776(dev);
+    case_777(dev);
+    case_778(dev);
+    case_779(dev);
+    case_780(dev);
+    case_781(dev);
+    case_782(dev);
+    case_783(dev);
+    case_784(dev);
+    case_785(dev);
+    case_786(dev);
+    case_787(dev);
+    case_788(dev);
+    case_789(dev);
+    case_790(dev);
+    case_791(dev);
+    case_792(dev);
+    case_793(dev);
+    case_794(dev);
+    case_795(dev);
+    case_796(dev);
+    case_797(dev);
+    case_798(dev);
+    case_799(dev);
+    case_800(dev);
+    case_801(dev);
+    case_802(dev);
+    case_803(dev);
+    case_804(dev);
+    case_805(dev);
+    case_806(dev);
+    case_807(dev);
+    case_808(dev);
+    case_809(dev);
+    case_810(dev);
+    case_811(dev);
+    case_812(dev);
+    case_813(dev);
+    case_814(dev);
+    case_815(dev);
+    case_816(dev);
+    case_817(dev);
+    case_818(dev);
+    case_819(dev);
+    case_820(dev);
+    case_821(dev);
+    case_822(dev);
+    case_823(dev);
+    case_824(dev);
+    case_825(dev);
+    case_826(dev);
+    case_827(dev);
+    case_828(dev);
+    case_829(dev);
+    case_830(dev);
+    case_831(dev);
+    case_832(dev);
+    case_833(dev);
+    case_834(dev);
+    case_835(dev);
+    case_836(dev);
+    case_837(dev);
+    case_838(dev);
+    case_839(dev);
+    case_840(dev);
+    case_841(dev);
+    case_842(dev);
+    case_843(dev);
+    case_844(dev);
+    case_845(dev);
+    case_846(dev);
+    case_847(dev);
+    case_848(dev);
+    case_849(dev);
+    case_850(dev);
+    case_851(dev);
+    case_852(dev);
+    case_853(dev);
+    case_854(dev);
+    case_855(dev);
+    case_856(dev);
+    case_857(dev);
+    case_858(dev);
+    case_859(dev);
+    case_860(dev);
+    case_861(dev);
+    case_862(dev);
+    case_863(dev);
+    case_864(dev);
+    case_865(dev);
+    case_866(dev);
+    case_867(dev);
+    case_868(dev);
+    case_869(dev);
+    case_870(dev);
+    case_871(dev);
+    case_872(dev);
+    case_873(dev);
+    case_874(dev);
+    case_875(dev);
+    case_876(dev);
+    case_877(dev);
+    case_878(dev);
+    case_879(dev);
+    case_880(dev);
+    case_881(dev);
+    case_882(dev);
+    case_883(dev);
+    case_884(dev);
+    case_885(dev);
+    case_886(dev);
+    case_887(dev);
+    case_888(dev);
+    case_889(dev);
+    case_890(dev);
+    case_891(dev);
+    case_892(dev);
+    case_893(dev);
+    case_894(dev);
+    case_895(dev);
+    case_896(dev);
+    case_897(dev);
+    case_898(dev);
+    case_899(dev);
+    case_900(dev);
+    case_901(dev);
+    case_902(dev);
+    case_903(dev);
+    case_904(dev);
+    case_905(dev);
+    case_906(dev);
+    case_907(dev);
+    case_908(dev);
+    case_909(dev);
+    case_910(dev);
+    case_911(dev);
+    case_912(dev);
+    case_913(dev);
+    case_914(dev);
+    case_915(dev);
+    case_916(dev);
+    case_917(dev);
+    case_918(dev);
+    case_919(dev);
+    case_920(dev);
+    case_921(dev);
+    case_922(dev);
+    case_923(dev);
+    case_924(dev);
+    case_925(dev);
+    case_926(dev);
+    case_927(dev);
+    case_928(dev);
+    case_929(dev);
+    case_930(dev);
+    case_931(dev);
+    case_932(dev);
+    case_933(dev);
+    case_934(dev);
+    case_935(dev);
+    case_936(dev);
+    case_937(dev);
+    case_938(dev);
+    case_939(dev);
+    case_940(dev);
+    case_941(dev);
+    case_942(dev);
+    case_943(dev);
+    case_944(dev);
+    case_945(dev);
+    case_946(dev);
+    case_947(dev);
+    case_948(dev);
+    case_949(dev);
+    case_950(dev);
+    case_951(dev);
+    case_952(dev);
+    case_953(dev);
+    case_954(dev);
+    case_955(dev);
+    case_956(dev);
+    case_957(dev);
+    case_958(dev);
+    case_959(dev);
+    case_960(dev);
+    case_961(dev);
+    case_962(dev);
+    case_963(dev);
+    case_964(dev);
+    case_965(dev);
+    case_966(dev);
+    case_967(dev);
+    case_968(dev);
+    case_969(dev);
+    case_970(dev);
+    case_971(dev);
+    case_972(dev);
+    case_973(dev);
+    case_974(dev);
+    case_975(dev);
+    case_976(dev);
+    case_977(dev);
+    case_978(dev);
+    case_979(dev);
+    case_980(dev);
+    case_981(dev);
+    case_982(dev);
+    case_983(dev);
+    case_984(dev);
+    case_985(dev);
+    case_986(dev);
+    case_987(dev);
+    case_988(dev);
+    case_989(dev);
+    case_990(dev);
+    case_991(dev);
+    case_992(dev);
+    case_993(dev);
+    case_994(dev);
+    case_995(dev);
+    case_996(dev);
+    case_997(dev);
+    case_998(dev);
+    case_999(dev);
+    case_1000(dev);
+    case_1001(dev);
+    case_1002(dev);
+    case_1003(dev);
+    case_1004(dev);
+    case_1005(dev);
+    case_1006(dev);
+    case_1007(dev);
+    case_1008(dev);
+    case_1009(dev);
+    case_1010(dev);
+    case_1011(dev);
+    case_1012(dev);
+    case_1013(dev);
+    case_1014(dev);
+    case_1015(dev);
+    case_1016(dev);
+    case_1017(dev);
+    case_1018(dev);
+    case_1019(dev);
+    case_1020(dev);
+    case_1021(dev);
+    case_1022(dev);
+    case_1023(dev);
+    case_1024(dev);
+    case_1025(dev);
+    case_1026(dev);
+    case_1027(dev);
+    case_1028(dev);
+    case_1029(dev);
+    case_1030(dev);
+    case_1031(dev);
+    case_1032(dev);
+    case_1033(dev);
+    case_1034(dev);
+    case_1035(dev);
+    case_1036(dev);
+    case_1037(dev);
+    case_1038(dev);
+    case_1039(dev);
+    case_1040(dev);
+    case_1041(dev);
+    case_1042(dev);
+    case_1043(dev);
+    case_1044(dev);
+    case_1045(dev);
+    case_1046(dev);
+    case_1047(dev);
+    case_1048(dev);
+    case_1049(dev);
+    case_1050(dev);
+    case_1051(dev);
+    case_1052(dev);
+    case_1053(dev);
+    case_1054(dev);
+    case_1055(dev);
+    case_1056(dev);
+    case_1057(dev);
+    case_1058(dev);
+    case_1059(dev);
+    case_1060(dev);
+    case_1061(dev);
+    case_1062(dev);
+    case_1063(dev);
+    case_1064(dev);
+    case_1065(dev);
+    case_1066(dev);
+    case_1067(dev);
+    case_1068(dev);
+    case_1069(dev);
+    case_1070(dev);
+    case_1071(dev);
+    case_1072(dev);
+    case_1073(dev);
+    case_1074(dev);
+    case_1075(dev);
+    case_1076(dev);
+    case_1077(dev);
+    case_1078(dev);
+    case_1079(dev);
+    case_1080(dev);
+    case_1081(dev);
+    case_1082(dev);
+    case_1083(dev);
+    case_1084(dev);
+    case_1085(dev);
+    case_1086(dev);
+    case_1087(dev);
+    case_1088(dev);
+    case_1089(dev);
+    case_1090(dev);
+    case_1091(dev);
+    case_1092(dev);
+    case_1093(dev);
+    case_1094(dev);
+    case_1095(dev);
+    case_1096(dev);
+    case_1097(dev);
+    case_1098(dev);
+    case_1099(dev);
+    case_1100(dev);
+    case_1101(dev);
+    case_1102(dev);
+    case_1103(dev);
+    case_1104(dev);
+    case_1105(dev);
+    case_1106(dev);
+    case_1107(dev);
+    case_1108(dev);
+    case_1109(dev);
+    case_1110(dev);
+    case_1111(dev);
+    case_1112(dev);
+    case_1113(dev);
+    case_1114(dev);
+    case_1115(dev);
+    case_1116(dev);
+    case_1117(dev);
+    case_1118(dev);
+    case_1119(dev);
+    case_1120(dev);
+    case_1121(dev);
+    case_1122(dev);
+    case_1123(dev);
+    case_1124(dev);
+    case_1125(dev);
+    case_1126(dev);
+    case_1127(dev);
+    case_1128(dev);
+    case_1129(dev);
+    case_1130(dev);
+    case_1131(dev);
+    case_1132(dev);
+    case_1133(dev);
+    case_1134(dev);
+    case_1135(dev);
+    case_1136(dev);
+    case_1137(dev);
+    case_1138(dev);
+    case_1139(dev);
+    case_1140(dev);
+    case_1141(dev);
+    case_1142(dev);
+    case_1143(dev);
+    case_1144(dev);
+    case_1145(dev);
+    case_1146(dev);
+    case_1147(dev);
+    case_1148(dev);
+    case_1149(dev);
+    case_1150(dev);
+    case_1151(dev);
+    case_1152(dev);
+    case_1153(dev);
+    case_1154(dev);
+    case_1155(dev);
+    case_1156(dev);
+    case_1157(dev);
+    case_1158(dev);
+    case_1159(dev);
+    case_1160(dev);
+    case_1161(dev);
+    case_1162(dev);
+    case_1163(dev);
+    case_1164(dev);
+    case_1165(dev);
+    case_1166(dev);
+    case_1167(dev);
+    case_1168(dev);
+    case_1169(dev);
+    case_1170(dev);
+    case_1171(dev);
+    case_1172(dev);
+    case_1173(dev);
+    case_1174(dev);
+    case_1175(dev);
+    case_1176(dev);
+    case_1177(dev);
+    case_1178(dev);
+    case_1179(dev);
+    case_1180(dev);
+    case_1181(dev);
+    case_1182(dev);
+    case_1183(dev);
+    case_1184(dev);
+    case_1185(dev);
+    case_1186(dev);
+    case_1187(dev);
+    case_1188(dev);
+    case_1189(dev);
+    case_1190(dev);
+    case_1191(dev);
+    case_1192(dev);
+    case_1193(dev);
+    case_1194(dev);
+    case_1195(dev);
+    case_1196(dev);
+    case_1197(dev);
+    case_1198(dev);
+    case_1199(dev);
+    case_1200(dev);
+    case_1201(dev);
+    case_1202(dev);
+    case_1203(dev);
+    case_1204(dev);
+    case_1205(dev);
+    case_1206(dev);
+    case_1207(dev);
+    case_1208(dev);
+    case_1209(dev);
+    case_1210(dev);
+    case_1211(dev);
+    case_1212(dev);
+    case_1213(dev);
+    case_1214(dev);
+    case_1215(dev);
+    case_1216(dev);
+    case_1217(dev);
+    case_1218(dev);
+    case_1219(dev);
+    case_1220(dev);
+    case_1221(dev);
+    case_1222(dev);
+    case_1223(dev);
+    case_1224(dev);
+    case_1225(dev);
+    case_1226(dev);
+    case_1227(dev);
+    case_1228(dev);
+    case_1229(dev);
+    case_1230(dev);
+    case_1231(dev);
+    case_1232(dev);
+    case_1233(dev);
+    case_1234(dev);
+    case_1235(dev);
+    case_1236(dev);
+    case_1237(dev);
+    case_1238(dev);
+    case_1239(dev);
+    case_1240(dev);
+    case_1241(dev);
+    case_1242(dev);
+    case_1243(dev);
+    case_1244(dev);
+    case_1245(dev);
+    case_1246(dev);
+    case_1247(dev);
+    case_1248(dev);
+    case_1249(dev);
+    case_1250(dev);
+    case_1251(dev);
+    case_1252(dev);
+    case_1253(dev);
+    case_1254(dev);
+    case_1255(dev);
+    case_1256(dev);
+    case_1257(dev);
+    case_1258(dev);
+    case_1259(dev);
+    case_1260(dev);
+    case_1261(dev);
+    case_1262(dev);
+    case_1263(dev);
+    case_1264(dev);
+    case_1265(dev);
+    case_1266(dev);
+    case_1267(dev);
+    case_1268(dev);
+    case_1269(dev);
+    case_1270(dev);
+    case_1271(dev);
+    case_1272(dev);
+    case_1273(dev);
+    case_1274(dev);
+    case_1275(dev);
+    case_1276(dev);
+    case_1277(dev);
+    case_1278(dev);
+    case_1279(dev);
+    case_1280(dev);
+    case_1281(dev);
+    case_1282(dev);
+    case_1283(dev);
+    case_1284(dev);
+    case_1285(dev);
+    case_1286(dev);
+    case_1287(dev);
+    case_1288(dev);
+    case_1289(dev);
+    case_1290(dev);
+    case_1291(dev);
+    case_1292(dev);
+    case_1293(dev);
+    case_1294(dev);
+    case_1295(dev);
+    case_1296(dev);
+    case_1297(dev);
+    case_1298(dev);
+    case_1299(dev);
+    case_1300(dev);
+    case_1301(dev);
+    case_1302(dev);
+    case_1303(dev);
+    case_1304(dev);
+    case_1305(dev);
+    case_1306(dev);
+    case_1307(dev);
+    case_1308(dev);
+    case_1309(dev);
+    case_1310(dev);
+    case_1311(dev);
+    case_1312(dev);
+    case_1313(dev);
+    case_1314(dev);
+    case_1315(dev);
+    case_1316(dev);
+    case_1317(dev);
+    case_1318(dev);
+    case_1319(dev);
+    case_1320(dev);
+    case_1321(dev);
+    case_1322(dev);
+    case_1323(dev);
+    case_1324(dev);
+    case_1325(dev);
+    case_1326(dev);
+    case_1327(dev);
+    case_1328(dev);
+    case_1329(dev);
+    case_1330(dev);
+    case_1331(dev);
+    case_1332(dev);
+    case_1333(dev);
+    case_1334(dev);
+    case_1335(dev);
+    case_1336(dev);
+    case_1337(dev);
+    case_1338(dev);
+    case_1339(dev);
+    case_1340(dev);
+    case_1341(dev);
+    case_1342(dev);
+    case_1343(dev);
+    case_1344(dev);
+    case_1345(dev);
+    case_1346(dev);
+    case_1347(dev);
+    case_1348(dev);
+    case_1349(dev);
+    case_1350(dev);
+    case_1351(dev);
+    case_1352(dev);
+    case_1353(dev);
+    case_1354(dev);
+    case_1355(dev);
+    case_1356(dev);
+    case_1357(dev);
+    case_1358(dev);
+    case_1359(dev);
+    case_1360(dev);
+    case_1361(dev);
+    case_1362(dev);
+    case_1363(dev);
+    case_1364(dev);
+    case_1365(dev);
+    case_1366(dev);
+    case_1367(dev);
+    case_1368(dev);
+    case_1369(dev);
+    case_1370(dev);
+    case_1371(dev);
+    case_1372(dev);
+    case_1373(dev);
+    case_1374(dev);
+    case_1375(dev);
+    case_1376(dev);
+    case_1377(dev);
+    case_1378(dev);
+    case_1379(dev);
+    case_1380(dev);
+    case_1381(dev);
+    case_1382(dev);
+    case_1383(dev);
+    case_1384(dev);
+    case_1385(dev);
+    case_1386(dev);
+    case_1387(dev);
+    case_1388(dev);
+    case_1389(dev);
+    case_1390(dev);
+    case_1391(dev);
+    case_1392(dev);
+    case_1393(dev);
+    case_1394(dev);
+    case_1395(dev);
+    case_1396(dev);
+    case_1397(dev);
+    case_1398(dev);
+    case_1399(dev);
+    case_1400(dev);
+    case_1401(dev);
+    case_1402(dev);
+    case_1403(dev);
+    case_1404(dev);
+    case_1405(dev);
+    case_1406(dev);
+    case_1407(dev);
+    case_1408(dev);
+    case_1409(dev);
+    case_1410(dev);
+    case_1411(dev);
+    case_1412(dev);
+    case_1413(dev);
+    case_1414(dev);
+    case_1415(dev);
+    case_1416(dev);
+    case_1417(dev);
+    case_1418(dev);
+    case_1419(dev);
+    case_1420(dev);
+    case_1421(dev);
+    case_1422(dev);
+    case_1423(dev);
+    case_1424(dev);
+    case_1425(dev);
+    case_1426(dev);
+    case_1427(dev);
+    case_1428(dev);
+    case_1429(dev);
+    case_1430(dev);
+    case_1431(dev);
+    case_1432(dev);
+    case_1433(dev);
+    case_1434(dev);
+    case_1435(dev);
+    case_1436(dev);
+    case_1437(dev);
+    case_1438(dev);
+    case_1439(dev);
+    case_1440(dev);
+    case_1441(dev);
+    case_1442(dev);
+    case_1443(dev);
+    case_1444(dev);
+    case_1445(dev);
+    case_1446(dev);
+    case_1447(dev);
+    case_1448(dev);
+    case_1449(dev);
+    case_1450(dev);
+    case_1451(dev);
+    case_1452(dev);
+    case_1453(dev);
+    case_1454(dev);
+    case_1455(dev);
+    case_1456(dev);
+    case_1457(dev);
+    case_1458(dev);
+    case_1459(dev);
+    case_1460(dev);
+    case_1461(dev);
+    case_1462(dev);
+    case_1463(dev);
+    case_1464(dev);
+    case_1465(dev);
+    case_1466(dev);
+    case_1467(dev);
+    case_1468(dev);
+    case_1469(dev);
+    case_1470(dev);
+    case_1471(dev);
+    case_1472(dev);
+    case_1473(dev);
+    case_1474(dev);
+    case_1475(dev);
+    case_1476(dev);
+    case_1477(dev);
+    case_1478(dev);
+    case_1479(dev);
+    case_1480(dev);
+    case_1481(dev);
+    case_1482(dev);
+    case_1483(dev);
+    case_1484(dev);
+    case_1485(dev);
+    case_1486(dev);
+    case_1487(dev);
+    case_1488(dev);
+    case_1489(dev);
+    case_1490(dev);
+    case_1491(dev);
+    case_1492(dev);
+    case_1493(dev);
+    case_1494(dev);
+    case_1495(dev);
+    case_1496(dev);
+    case_1497(dev);
+    case_1498(dev);
+    case_1499(dev);
+    case_1500(dev);
+    case_1501(dev);
+    case_1502(dev);
+    case_1503(dev);
+    case_1504(dev);
     std::printf("live tensors at exit: 0\n");
     return 0;
 }
