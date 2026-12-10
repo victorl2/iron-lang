@@ -14723,12 +14723,56 @@ static void check_method_name_collisions(TypeCtx *ctx, Iron_Program *program) {
     shfree(seen);
 }
 
+/* A lambda that leaves out its types, alone or inside a tuple literal, an
+ * enum payload or an `rc`: the argument shapes that wait for the parameter
+ * type (arg_waits_for_param). */
+static bool holds_waiting_lambda(const Iron_Node *n) {
+    if (!n) return false;
+    if (lambda_omits_types(n)) return true;
+    if (n->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *al = (const Iron_ArrayLit *)n;
+        for (int i = 0; i < al->element_count; i++)
+            if (holds_waiting_lambda(al->elements[i])) return true;
+        return false;
+    }
+    if (n->kind == IRON_NODE_ENUM_CONSTRUCT) {
+        const Iron_EnumConstruct *ec = (const Iron_EnumConstruct *)n;
+        for (int i = 0; ec->args && i < ec->arg_count; i++)
+            if (holds_waiting_lambda(ec->args[i])) return true;
+        return false;
+    }
+    if (n->kind == IRON_NODE_RC) return holds_waiting_lambda(((const Iron_RcExpr *)n)->inner);
+    return false;
+}
+
+static bool forget_waiting_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    if (n && holds_waiting_lambda(n)) ((Iron_ExprNode *)n)->resolved_type = NULL;
+    return true;
+}
+
+/* Each round of generic instantiation checks the same AST again. A
+ * lambda that leaves out its types is typed against the parameter it is
+ * passed to, and a method call types it only while it has no type yet:
+ * kept from the previous round, its body was not checked again, so a
+ * generic call in it (`xs[1].visit(func() { change(xs) })`) never named
+ * the instance cloned after that round and the C called the template
+ * (#1200). Forget those types so every round checks the lambda as the
+ * first one did. */
+static void forget_waiting_lambda_types(Iron_Program *program) {
+    Iron_Visitor vis = { .ctx = NULL, .visit_node = forget_waiting_lambda_visit,
+                         .post_visit = NULL };
+    iron_ast_walk((Iron_Node *)program, &vis);
+}
+
 void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_Arena *arena, Iron_DiagList *diags,
                     const _Atomic bool *cancel_flag) {
     if (!program || !global_scope) return;
     /* HARD-05: pre-entry cancel check. */
     if (iron_cancel_requested(cancel_flag)) return;
+
+    forget_waiting_lambda_types(program);
 
     /* Zero-initialize the whole context FIRST, then set fields explicitly.
      * The field-by-field initialization below historically missed
