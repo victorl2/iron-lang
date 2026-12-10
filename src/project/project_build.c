@@ -624,6 +624,7 @@ static bool is_borrow_flag(const char *arg) {
     return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
            strncmp(arg, "--borrow-check=", 15) == 0 ||
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
+           strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0;
 }
 
@@ -1702,7 +1703,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
-        "--report-borrow", "--report-borrow=", NULL };
+        "--report-borrow", "--report-borrow=", "--format", "--format=", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     bool colors = iron_color_init();
 

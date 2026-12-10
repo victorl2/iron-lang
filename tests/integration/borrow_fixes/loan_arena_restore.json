@@ -1,0 +1,111 @@
+{
+ "diagnostics": [
+  {
+   "code": "E0376",
+   "fixes": [
+    {
+     "cost": 0,
+     "edits": [
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 14,
+       "file": "loan_arena_restore.iron",
+       "line": 13,
+       "new_text": ""
+      },
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 15,
+       "file": "loan_arena_restore.iron",
+       "line": 15,
+       "new_text": "    a.restore(mark)\n"
+      }
+     ],
+     "effect": "`a.restore(mark)` runs after the use on line 14 instead of before it",
+     "kind": "move",
+     "title": "Move `a.restore(mark)` after line 14"
+    }
+   ],
+   "function": "main",
+   "help": "restore the arena after the last use of `late`",
+   "label": null,
+   "message": "`late` is used after its arena was restored to `mark`, a save point taken before its storage was allocated",
+   "note": null,
+   "path": [
+    {
+     "label": "`late` takes the borrow here",
+     "role": "creation",
+     "span": {
+      "col": 5,
+      "end_col": 36,
+      "end_line": 12,
+      "file": "loan_arena_restore.iron",
+      "line": 12
+     }
+    },
+    {
+     "label": "`mark` is declared here",
+     "role": "origin",
+     "span": {
+      "col": 5,
+      "end_col": 24,
+      "end_line": 11,
+      "file": "loan_arena_restore.iron",
+      "line": 11
+     }
+    },
+    {
+     "label": "restored to `mark` here",
+     "role": "end",
+     "span": {
+      "col": 5,
+      "end_col": 20,
+      "end_line": 13,
+      "file": "loan_arena_restore.iron",
+      "line": 13
+     }
+    },
+    {
+     "label": null,
+     "role": "use",
+     "span": {
+      "col": 24,
+      "end_col": 28,
+      "end_line": 14,
+      "file": "loan_arena_restore.iron",
+      "line": 14
+     }
+    }
+   ],
+   "related": {
+    "label": "restored to `mark` here",
+    "span": {
+     "col": 5,
+     "end_col": 20,
+     "end_line": 13,
+     "file": "loan_arena_restore.iron",
+     "line": 13
+    }
+   },
+   "rule": "B1",
+   "severity": "error",
+   "span": {
+    "col": 24,
+    "end_col": 28,
+    "end_line": 14,
+    "file": "loan_arena_restore.iron",
+    "line": 14
+   }
+  }
+ ],
+ "errors": 1,
+ "file": "loan_arena_restore.iron",
+ "fixes": {
+  "tried": 1,
+  "verified": 1
+ },
+ "version": 1,
+ "warnings": 0
+}

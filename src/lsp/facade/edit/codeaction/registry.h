@@ -58,7 +58,7 @@ extern "C" {
 /* Phase 12 Plan 12-01 (D-11) — multi-action quickfix substrate.
  * QF-04/QF-05 (Plan 12-03) emit up to 2 actions per diagnostic; bump
  * this constant when a future requirement needs more. */
-#define ILSP_QUICKFIX_MAX_VARIANTS 2
+#define ILSP_QUICKFIX_MAX_VARIANTS 4
 
 /* Phase 12 Plan 12-01 (D-27) — multi-edit TextEdit array element.
  * QF-03 (Plan 12-03) emits 2 atomic edits per CodeAction (remove inline
@@ -177,6 +177,14 @@ void ilsp_quickfix_type_mismatch_literal(const Iron_Diagnostic *, struct IronLsp
 void ilsp_quickfix_missing_return       (const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 void ilsp_quickfix_unused_import        (const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 void ilsp_quickfix_redundant_cast       (const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
+
+/* Borrow checker, B1 to B4 and B7 (codes 375 to 380): the fixes of
+ * analyzer/borrow_fix.h, each checked on the edited document before it is
+ * offered, cheapest first. */
+void ilsp_quickfix_borrow_verified      (const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
+/* The same fixes, for one diagnostic, up to out_cap of them; returns how many. */
+size_t ilsp_borrow_fix_actions(const Iron_Diagnostic *diag, struct IronLsp_Document *doc,
+                               Iron_Arena *arena, IronLsp_CodeAction *out_arr, size_t out_cap);
 
 /* Phase 12 Plan 12-02 (QF-02) — synthesize default init for an object
  * that has var fields but no init (code 264 / IRON_ERR_V3_NO_INIT).

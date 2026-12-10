@@ -138,6 +138,7 @@ static QF34_UNUSED Iron_Diagnostic qf34_mk_diag(int code,
                                        const char *filename,
                                        const char *msg) {
     Iron_Diagnostic d;
+    memset(&d, 0, sizeof(d));
     d.level         = IRON_DIAG_ERROR;
     d.code          = code;
     d.span.filename = filename;

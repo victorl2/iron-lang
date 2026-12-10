@@ -56,7 +56,16 @@ typedef struct {
     uint32_t related[4];   /* the same; all 0 when there is none */
     bool     has_related;
     char    *message, *label, *related_label, *hint;   /* malloc'd or NULL */
+    /* The loan path: the role of each step (an index into STEP_ROLES), its
+     * span relative to the function as above, and its label. */
+    int      step_count;
+    uint32_t step_role[IRON_BORROW_MAX_NOTED];
+    uint32_t step_span[IRON_BORROW_MAX_NOTED][4];
+    char    *step_label[IRON_BORROW_MAX_NOTED];
 } StoredViolation;
+
+static const char *const STEP_ROLES[] = { "creation", "origin", "end", "use", "related" };
+#define STEP_ROLE_COUNT 5
 
 typedef struct {
     uint64_t         layout;
@@ -77,7 +86,7 @@ typedef struct {
 /* A table larger than this drops what the current run did not use. */
 #define TABLE_MAX_ENTRIES 131072
 #define TABLE_MAGIC       0x43425249u   /* "IRBC" */
-#define TABLE_FORMAT      1u
+#define TABLE_FORMAT      2u
 #define TABLE_FILE        "table-v1.bin"
 
 static void entry_free(Entry *e) {
@@ -86,6 +95,7 @@ static void entry_free(Entry *e) {
         free(e->violations[i].label);
         free(e->violations[i].related_label);
         free(e->violations[i].hint);
+        for (int k = 0; k < e->violations[i].step_count; k++) free(e->violations[i].step_label[k]);
     }
     free(e->violations);
     memset(e, 0, sizeof(*e));
@@ -183,6 +193,15 @@ static void table_parse(Table *t, const unsigned char *data, size_t n) {
             v->label = rd_str(&r);
             v->related_label = rd_str(&r);
             v->hint = rd_str(&r);
+            uint32_t ns = rd_u32(&r);
+            if (ns > IRON_BORROW_MAX_NOTED) { r.bad = true; break; }
+            for (uint32_t k = 0; k < ns && !r.bad; k++) {
+                v->step_count = (int)k + 1;
+                v->step_role[k] = rd_u32(&r);
+                if (v->step_role[k] >= STEP_ROLE_COUNT) r.bad = true;
+                for (int j = 0; j < 4; j++) v->step_span[k][j] = rd_u32(&r);
+                v->step_label[k] = rd_str(&r);
+            }
         }
         if (r.bad) { entry_free(&e); break; }
         hmput(t->entries, key, e);
@@ -280,6 +299,12 @@ static void table_save(Table *t, const char *dir) {
             wr_str(&w, v->label);
             wr_str(&w, v->related_label);
             wr_str(&w, v->hint);
+            wr_u32(&w, (uint32_t)v->step_count);
+            for (int k = 0; k < v->step_count; k++) {
+                wr_u32(&w, v->step_role[k]);
+                for (int j = 0; j < 4; j++) wr_u32(&w, v->step_span[k][j]);
+                wr_str(&w, v->step_label[k]);
+            }
         }
     }
     if (!w.bad) wr_u64(&w, hash_bytes(w.p, w.n));
@@ -448,6 +473,20 @@ bool iron_borrow_cache_lookup(Iron_BorrowCache *cache, const Iron_BorrowKeys *ke
                         out[i].label = arena_dup(arena, v->label);
                         out[i].related_label = arena_dup(arena, v->related_label);
                         out[i].hint = arena_dup(arena, v->hint);
+                        if (v->step_count > 0) {
+                            Iron_DiagStep *steps = (Iron_DiagStep *)iron_arena_alloc(
+                                arena, sizeof(Iron_DiagStep) * (size_t)v->step_count,
+                                _Alignof(Iron_DiagStep));
+                            if (steps) {
+                                for (int k = 0; k < v->step_count; k++) {
+                                    steps[k].role = STEP_ROLES[v->step_role[k]];
+                                    steps[k].span = span_at(fn, v->step_span[k]);
+                                    steps[k].label = arena_dup(arena, v->step_label[k]);
+                                }
+                                out[i].steps = steps;
+                                out[i].step_count = v->step_count;
+                            }
+                        }
                     }
                     *violations = out;
                     *count = e->count;
@@ -510,6 +549,23 @@ void iron_borrow_cache_store(Iron_BorrowCache *cache, uint64_t key, uint64_t lay
             (src->related_label && !v->related_label) || (src->hint && !v->hint)) {
             entry_free(&e);
             return;
+        }
+        /* A path is stored whole or the function is not stored at all, so
+         * a replay shows what a run of the rules shows (I6). */
+        if (src->step_count > IRON_BORROW_MAX_NOTED) { entry_free(&e); return; }
+        for (int k = 0; k < src->step_count; k++) {
+            const Iron_DiagStep *st = &src->steps[k];
+            int role = -1;
+            for (int r = 0; r < STEP_ROLE_COUNT; r++)
+                if (strcmp(st->role, STEP_ROLES[r]) == 0) role = r;
+            v->step_count = k + 1;
+            v->step_role[k] = (uint32_t)(role < 0 ? 0 : role);
+            v->step_label[k] = dup_or_null(st->label);
+            if (role < 0 || !span_rel(fn, st->span, v->step_span[k]) ||
+                (st->label && !v->step_label[k])) {
+                entry_free(&e);
+                return;
+            }
         }
     }
     if (cache->in_memory) pthread_mutex_lock(&g_memory_lock);

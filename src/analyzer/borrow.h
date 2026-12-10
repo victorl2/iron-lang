@@ -41,7 +41,15 @@ typedef struct {
     Iron_Span   related_span;   /* line 0 when there is none */
     const char *related_label;
     const char *hint;
+    /* The loan path (creation, end, use, ...) in path order, built by the
+     * door from what the rule noted (iron_borrow_note_step) and from the
+     * two spans above. Arena-owned. */
+    const Iron_DiagStep *steps;
+    int                  step_count;
 } Iron_BorrowViolation;
+
+/* Steps a rule notes for the violation it reports next. */
+#define IRON_BORROW_MAX_NOTED 6
 
 typedef struct {
     const Iron_Node       *decl;
@@ -93,6 +101,10 @@ typedef struct {
      * built-in functions included, sorted by name (borrow_reach.c). */
     const char           **foreign_calls;
     int                    foreign_call_count;
+    /* Steps noted by a rule for its next violation (iron_borrow_note_step);
+     * the door takes them and clears the list. */
+    Iron_DiagStep          noted[IRON_BORROW_MAX_NOTED];
+    int                    noted_count;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {
@@ -157,6 +169,18 @@ void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_
                                    int code, Iron_Span span, const char *message,
                                    const char *label, Iron_Span related_span,
                                    const char *related_label, const char *hint);
+
+/* Notes one step of the loan path of the violation the rule reports next:
+ * `role` is "creation", "origin", "end", "use" or "related" (a static
+ * string), `label` is copied when the violation is recorded. The door adds
+ * the violation's own span (the use, or for B3 the change that ends the
+ * loan) and its related span when no noted step stands for them. */
+void iron_borrow_note_step(Iron_BorrowFunc *fn, const char *role, Iron_Span span,
+                           const char *label);
+
+/* The rule a borrow-check code belongs to (`B1` for E0376, `strict` for
+ * E0381, ...); NULL for a code of no rule of the checker. */
+const char *iron_borrow_rule_of_code(int code);
 
 /* ── Rules: each checks one function and reports through
  *    iron_borrow_violation. ────────────────────────────────────────────── */

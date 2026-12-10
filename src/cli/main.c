@@ -176,6 +176,7 @@ static int ironc_main(int argc, char **argv) {
     bool report_bounds_checks = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
+    bool format_json = false; /* check --format=json */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -321,6 +322,16 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
+        } else if (strcmp(argv[i], "--format") == 0) {
+            fprintf(stderr, "error: --format takes a value: --format=json or --format=text\n");
+            return 1;
+        } else if (strncmp(argv[i], "--format=", 9) == 0) {
+            if (strcmp(argv[i] + 9, "json") == 0) format_json = true;
+            else if (strcmp(argv[i] + 9, "text") == 0) format_json = false;
+            else {
+                fprintf(stderr, "error: --format takes text or json, not '%s'\n", argv[i] + 9);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
         } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
@@ -431,6 +442,17 @@ static int ironc_main(int argc, char **argv) {
         }
     }
 
+    if (format_json && strcmp(cmd, "check") != 0) {
+        fprintf(stderr, "error: --format belongs to the check command: "
+                        "%s check --format=json\n", IRON_BINARY_NAME);
+        return 1;
+    }
+    if (format_json && report_borrow) {
+        fprintf(stderr, "error: --format=json and --report-borrow both write to standard "
+                        "output: run them separately\n");
+        return 1;
+    }
+
     if (report_borrow && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-borrow belongs to the check command: "
                         "%s check --report-borrow\n", IRON_BINARY_NAME);
@@ -521,7 +543,8 @@ static int ironc_main(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        return iron_check(source_file, verbose, strict_v3, report_borrow, target);
+        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json };
+        return iron_check(source_file, verbose, strict_v3, &check_opts, target);
     }
 
     if (strcmp(cmd, "fmt") == 0) {

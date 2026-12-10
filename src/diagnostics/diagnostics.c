@@ -70,6 +70,23 @@ void iron_diag_emit_labeled(Iron_DiagList *list,
                             const char    *related_label,
                             const char    *note,
                             const char    *suggestion) {
+    iron_diag_emit_path(list, arena, level, code, span, message, label, related_span,
+                        related_label, note, suggestion, NULL, 0);
+}
+
+void iron_diag_emit_path(Iron_DiagList *list,
+                         Iron_Arena    *arena,
+                         Iron_DiagLevel level,
+                         int            code,
+                         Iron_Span      span,
+                         const char    *message,
+                         const char    *label,
+                         Iron_Span      related_span,
+                         const char    *related_label,
+                         const char    *note,
+                         const char    *suggestion,
+                         const Iron_DiagStep *steps,
+                         int            step_count) {
     /* The same error at the same place once is enough: the resolver and the
      * checker both report some errors (an unknown enum variant was printed
      * twice). Only the last 1024 entries are compared, so a runaway error
@@ -95,6 +112,18 @@ void iron_diag_emit_labeled(Iron_DiagList *list,
     d.related_span  = related_span;
     d.related_label = diag_strdup(arena, related_label);
     d.note          = diag_strdup(arena, note);
+    if (steps && step_count > 0) {
+        Iron_DiagStep *copy = (Iron_DiagStep *)iron_arena_alloc(
+            arena, sizeof(Iron_DiagStep) * (size_t)step_count, _Alignof(Iron_DiagStep));
+        if (copy) {
+            for (int i = 0; i < step_count; i++) {
+                copy[i] = steps[i];
+                copy[i].label = diag_strdup(arena, steps[i].label);
+            }
+            d.steps = copy;
+            d.step_count = step_count;
+        }
+    }
 
     arrput(list->items, d);
     list->count += 1;
