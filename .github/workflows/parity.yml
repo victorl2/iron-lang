@@ -61,6 +61,7 @@ jobs:
         id: parity
         run: |
           set -o pipefail
+          ulimit -c 0
           if ctest --test-dir build -R 'test_parity_ironc_lsp(_fmt)?$' --output-on-failure -j4 2>&1 | tee parity-output.log; then
             echo "parity: PASS" >> "$GITHUB_STEP_SUMMARY"
           else

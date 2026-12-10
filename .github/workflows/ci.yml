@@ -186,7 +186,7 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:detect_stack_use_after_return=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
 
       - name: Verify binaries exist
         if: needs.changes.outputs.ci == 'true'
@@ -283,6 +283,7 @@ jobs:
           LLDB_PYTHON: ${{ steps.lldb_python.outputs.python-path }}
         run: |
           $env:PATH += ";" + (Split-Path $env:LLDB_PYTHON)
+          ulimit -c 0
           ctest --test-dir build -j 4 --timeout 600 --output-on-failure
 
   native-release:
@@ -336,7 +337,7 @@ jobs:
         run: cmake --build build
 
       - name: Run unit tests
-        run: ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
 
       - name: Verify binaries exist
         run: |

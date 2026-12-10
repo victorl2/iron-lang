@@ -85,6 +85,7 @@ jobs:
       - name: Run coverage.sh
         id: cov_run
         run: |
+          ulimit -c 0
           bash scripts/coverage.sh
 
       - name: Upload coverage report artifact

@@ -72,6 +72,7 @@ jobs:
         id: v4_acceptance
         run: |
           set -o pipefail
+          ulimit -c 0
           if ctest --test-dir build -L v4-acceptance --output-on-failure -j4 2>&1 | tee v4-acceptance.log; then
             echo "v4-acceptance: PASS" >> "$GITHUB_STEP_SUMMARY"
           else

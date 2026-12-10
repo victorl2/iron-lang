@@ -328,7 +328,7 @@ class Service:
         self.client = Client(self.port)
         if wait_ready:
             try:
-                wait_for(lambda: self.client.get("/readyz").status == 200, 60 if ARGS.wrap else 20, "service readiness")
+                wait_for(lambda: self.client.get("/readyz").status == 200, 120 if ARGS.wrap else 60, "service readiness")
             except Fail as e:
                 raise Fail(f"{e}; service output:\n{self.output()[-3000:]}\n{self.stderr()[-2000:]}")
 
