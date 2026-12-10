@@ -1,0 +1,5 @@
+// The pattern has one position per component of the written type.
+func main() {
+    val (c, d): (Int, Int, Int) = (1, 2, 3)
+    println("{c} {d}")
+}

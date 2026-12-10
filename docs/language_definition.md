@@ -750,7 +750,8 @@ binding can be taken apart again. Where a tuple type is expected (a
 return, an argument, an annotated binding), each element of a tuple literal
 converts to its component as it would to a binding of that type: a plain
 `T` or `null` fills a `T?` component (`return (null, "none")` from a
-function returning `(Int?, String)`). A tuple that holds a list, map or set
+function returning `(Int?, String)`), a list literal takes its component's
+list type and an integer literal a narrower integer component. A tuple that holds a list, map or set
 (also inside an object or an optional component) is taken apart only where
 it is made, `val (a, b) = f()`: destructuring a binding, parameter, field or
 element holding one would give the list a second owner, and is an error
@@ -1260,7 +1261,11 @@ evaluates the initializer and discards it.
 
 `val (a, b) = expr` destructures a tuple; each position is a name or `_`,
 at least two positions are required, an initializer is mandatory and a type
-may be written after the pattern (`val (a, b): (Int, Int) = pair()`).
+may be written after the pattern (`val (a, b): (Int, Int) = pair()`). The
+written type must be a tuple type with one component per position; the
+initializer is checked against it as for `val t: (Int, Int) = ...`, and
+each name takes its component (`val (s, n): (String?, Int) = ("x", 1)`
+makes `s` a `String?`).
 
 The initializer of a `val` or `var` may be a `spawn` expression (section
 7.1); `spawn` cannot appear anywhere else inside an expression.

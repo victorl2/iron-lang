@@ -1,0 +1,5 @@
+// The type after a destructuring pattern must be a tuple type.
+func main() {
+    val (a, b): Int = 5
+    println("{a} {b}")
+}

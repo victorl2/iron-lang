@@ -1,0 +1,7 @@
+// The type written after a destructuring pattern is checked against the
+// initializer as for `val t: (Int, Int) = ...` (#1189): it was ignored, and
+// `a` held a String.
+func main() {
+    val (a, b): (Int, Int) = ("x", 1)
+    println("{a} {b}")
+}
