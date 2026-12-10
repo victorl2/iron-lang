@@ -1,0 +1,12 @@
+-- An integer literal handed to send or set takes the element type, as it
+-- does for any other argument: `ch.send(5)` on a Channel[UInt8] was
+-- rejected by a second check of the argument that did not narrow it (#1213).
+func main() {
+    val ch: Channel[UInt8] = Channel(4)
+    ch.send(5)
+    println("{ch.recv()}")
+    val m = Mutex[Int8](1)
+    val g = m.lock()
+    g.set(-3)
+    println("{g.get()}")
+}

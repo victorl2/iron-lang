@@ -1,0 +1,5 @@
+error[E0217]: argument 1 of 'Channel.send' type mismatch: expected 'Int', got 'String'
+error[E0216]: 'Channel.send' expects 1 argument(s), got 0
+error[E0216]: 'Channel.send' expects 1 argument(s), got 2
+error[E0217]: argument 1 of 'MutexGuard.set' type mismatch: expected 'String', got 'Int'
+error[E0217]: argument 1 of 'RWWriteGuard.set' type mismatch: expected 'String', got 'Bool'

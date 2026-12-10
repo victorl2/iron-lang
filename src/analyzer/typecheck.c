@@ -5793,21 +5793,23 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
  * one argument of the element type (it was not checked, so a value of
  * another type reached the C compiler). */
 static void check_resource_value_arg(TypeCtx *ctx, Iron_MethodCallExpr *mc,
-                                     Iron_Type *elem) {
+                                     const char *type_name, Iron_Type *elem) {
     if (mc->arg_count != 1) {
         char msg[256];
-        snprintf(msg, sizeof(msg), "'%s' expects 1 argument(s), got %d",
-                 mc->method, mc->arg_count);
+        snprintf(msg, sizeof(msg), "'%s.%s' expects 1 argument(s), got %d",
+                 type_name, mc->method, mc->arg_count);
         emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
+        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
         return;
     }
     Iron_Type *at = check_expected(ctx, &mc->args[0], elem, "the element", false);
     if (elem && at && at->kind != IRON_TYPE_ERROR && elem->kind != IRON_TYPE_ERROR &&
         !types_assignable(elem, at) && !is_int_literal_narrowing(elem, at, mc->args[0])) {
         char msg[320];
-        snprintf(msg, sizeof(msg), "'%s' argument 1 expects '%s', got '%s'", mc->method,
-                 iron_type_to_string(elem, ctx->arena), iron_type_to_string(at, ctx->arena));
-        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->args[0]->span, msg, NULL);
+        snprintf(msg, sizeof(msg), "argument 1 of '%s.%s' type mismatch: expected '%s', got '%s'",
+                 type_name, mc->method, iron_type_to_string(elem, ctx->arena),
+                 iron_type_to_string(at, ctx->arena));
+        emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span, msg, NULL);
     }
 }
 
@@ -8532,8 +8534,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                  * arguments: `g.get([1, 2])` and `ch.send()` passed the
                  * checker and failed in the C compiler. */
                 {
-                    int want = -1;          /* argument count; -1: not one of these */
-                    bool want_elem = false; /* the one argument is the element */
+                    /* argument count; -1: not one of these. The value
+                     * argument of set and send is checked, count and type,
+                     * by check_resource_value_arg below (#1213). */
+                    int want = -1;
                     const char *mm = mc->method;
                     if ((strcmp(rn, "Mutex") == 0 && strcmp(mm, "lock") == 0) ||
                         (strcmp(rn, "RWLock") == 0 &&
@@ -8545,10 +8549,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         want = 0;
                     else if (((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWWriteGuard") == 0) &&
                               strcmp(mm, "set") == 0) ||
-                             (strcmp(rn, "Channel") == 0 && strcmp(mm, "send") == 0)) {
+                             (strcmp(rn, "Channel") == 0 && strcmp(mm, "send") == 0))
                         want = 1;
-                        want_elem = true;
-                    }
                     /* Any other method name on these types has no runtime
                      * function: `ch.close()` called an undeclared
                      * Iron_channel_close in the C. */
@@ -8571,21 +8573,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         mc->resolved_type = result;
                         break;
                     }
-                    if (want >= 0 && mc->arg_count != want) {
+                    if (want == 0 && mc->arg_count != 0) {
                         char msg[256];
-                        snprintf(msg, sizeof(msg), "'%s.%s' expects %d argument(s), got %d",
-                                 rn, mm, want, mc->arg_count);
+                        snprintf(msg, sizeof(msg), "'%s.%s' expects 0 argument(s), got %d",
+                                 rn, mm, mc->arg_count);
                         emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                    } else if (want_elem && elem && mc->arg_count == 1) {
-                        Iron_Type *at = check_expected(ctx, &mc->args[0], elem, "the element", false);
-                        if (at && at->kind != IRON_TYPE_ERROR && !types_assignable(elem, at)) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg),
-                                     "'%s.%s' takes a '%s', got '%s'", rn, mm,
-                                     iron_type_to_string(elem, ctx->arena),
-                                     iron_type_to_string(at, ctx->arena));
-                            emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span, msg, NULL);
-                        }
                     }
                 }
                 if (strcmp(rn, "Mutex") == 0 &&
@@ -8615,14 +8607,14 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
                 if (strcmp(rn, "MutexGuard") == 0 &&
                     strcmp(mc->method, "set") == 0) {
-                    check_resource_value_arg(ctx, mc, elem);
+                    check_resource_value_arg(ctx, mc, rn, elem);
                     result = iron_type_make_primitive(IRON_TYPE_VOID);
                     mc->resolved_type = result;
                     break;
                 }
                 if (strcmp(rn, "Channel") == 0 &&
                     strcmp(mc->method, "send") == 0) {
-                    check_resource_value_arg(ctx, mc, elem);
+                    check_resource_value_arg(ctx, mc, rn, elem);
                     result = iron_type_make_primitive(IRON_TYPE_VOID);
                     mc->resolved_type = result;
                     break;
@@ -8673,7 +8665,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
                 if (strcmp(rn, "RWWriteGuard") == 0 &&
                     strcmp(mc->method, "set") == 0) {
-                    check_resource_value_arg(ctx, mc, elem);
+                    check_resource_value_arg(ctx, mc, rn, elem);
                     result = iron_type_make_primitive(IRON_TYPE_VOID);
                     mc->resolved_type = result;
                     break;

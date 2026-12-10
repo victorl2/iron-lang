@@ -1,0 +1,15 @@
+-- The value argument of ch.send(v), guard.set(v) and write_guard.set(v)
+-- is reported once (#1213): a wrong type is E0217, a wrong count E0216,
+-- not a second diagnostic with another code.
+func main() {
+    val ch: Channel[Int] = Channel(4)
+    ch.send("x")
+    ch.send()
+    ch.send(1, 2)
+    val m = Mutex("a")
+    val g = m.lock()
+    g.set(8)
+    val l = RWLock[String]("a")
+    val w = l.write()
+    w.set(true)
+}
