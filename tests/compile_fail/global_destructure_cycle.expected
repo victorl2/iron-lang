@@ -1,0 +1,1 @@
+initialization cycle: global 'a' depends on 'c', which depends on 'a'

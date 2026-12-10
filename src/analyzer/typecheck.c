@@ -14766,6 +14766,12 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * previously `val g: Int = "hello"` at top level passed). */
             check_top_level_binding_init(&ctx, decl_type, init_type,
                                          vd->type_ann, vd->init, vd->span);
+            /* A destructuring `val (a, b) = e`: each name's global takes
+             * its component. */
+            if (vd->binding_count > 0) {
+                vd->declared_type = define_destructured(&ctx, vd, decl_type, true);
+                continue;
+            }
             /* Update the resolver's existing symbol with the resolved type */
             Iron_Symbol *sym = vd->name
                 ? iron_scope_lookup(ctx.global_scope, vd->name) : NULL;

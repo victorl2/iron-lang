@@ -1,0 +1,7 @@
+// A top-level destructuring is a global like any other: its initializer
+// may not depend on one of its own names (#1188).
+val (a, b) = (c + 1, 2)
+val c = a
+func main() {
+    println("{b}")
+}

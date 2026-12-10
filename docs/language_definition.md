@@ -2203,7 +2203,10 @@ functions); a global `var` is a mutable variable shared by the whole
 program (and by all threads, without synchronization). Like every other
 top-level declaration a global is private to its file; `pub val` and
 `pub var` share it with the package's other files (`E0320` otherwise). A
-`pure` method may not read a global `var` (`E0241`).
+`pure` method may not read a global `var` (`E0241`). A destructuring
+`val (a, b) = expr` (section 4.2) at the top level declares one global
+`val` per name: the initializer runs once, its elements go to the names as
+for a local destructuring, and `pub` applies to every name.
 
 Like every declaration, a global is visible in the whole file, also above
 its declaration. Globals are initialized before `main`, every one of them
