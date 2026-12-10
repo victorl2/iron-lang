@@ -1,0 +1,42 @@
+// Destructuring a tuple field of a temporary (`mk().t`) moves its elements
+// out (#1190): nothing else owns the temporary. E0328 refused it when the
+// tuple held a list, as for a field of a binding. Each list here is freed
+// once; the rest of the temporary (another list field, a drop block) is
+// dropped as before.
+object H {
+    val t: ([String], Int)
+    val other: [String]
+}
+object W {
+    val h: H
+    val tag: String
+}
+object D {
+    val t: ([String], Int)
+    val name: String
+    drop { println("drop {self.name}") }
+}
+object Maker {
+    val base: String
+    readonly func mk() -> H { return H(([self.base + "1", self.base + "2"], 2), [self.base + "o"]) }
+}
+func mk() -> H { return H((["x" + "y"], 1), ["o" + "1", "o" + "2"]) }
+func mkw() -> W { return W(mk(), "t" + "ag") }
+func mkd() -> D { return D((["d" + "1"], 5), "d" + "n") }
+func main() {
+    val (s, n) = mk().t
+    println("{s.len()} {s[0]} {n}")
+    val (s2, n2) = mkw().h.t
+    println("{s2[0]} {n2}")
+    val m = Maker("m")
+    val (s3, n3) = m.mk().t
+    println("{s3[1]} {n3}")
+    val (s4, n4) = H((["c" + "1"], 4), []).t
+    println("{s4[0]} {n4}")
+    val (s5, n5) = mkd().t
+    println("{s5[0]} {n5}")
+    for i in range(3) {
+        val (l, c) = mk().t
+        println("{l[0]} {c} {i}")
+    }
+}

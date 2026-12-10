@@ -443,6 +443,33 @@ static bool method_may_mutate_receiver(ListOwnCtx *c, Iron_MethodCallExpr *mc) {
     return md && !md->is_readonly && !md->is_pure;
 }
 
+/* A field of a value nothing else owns: `mk().t`, `H(...).t`, `mk().h.t`,
+ * each step a by-value object reached from a call's or a construction's
+ * result. Taking it apart moves its elements out (the lowering does not
+ * treat it as a place, see iron_hir_expr_is_place). A field reached
+ * through a pointer or a shared handle, or an element a list getter lends,
+ * belongs to its owner. */
+static bool field_of_temporary(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_FIELD_ACCESS) return false;
+    while (n && n->kind == IRON_NODE_FIELD_ACCESS) {
+        Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
+        const Iron_Type *ot = fa->object ? ((Iron_ExprNode *)fa->object)->resolved_type : NULL;
+        if (fa->is_auto_deref || !ot || ot->kind != IRON_TYPE_OBJECT ||
+            iron_type_is_shared_handle(ot))
+            return false;
+        n = fa->object;
+    }
+    if (!n) return false;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_CONSTRUCT) return true;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        const Iron_Type *receiver = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+        return !(receiver && receiver->kind == IRON_TYPE_ARRAY && mc->method &&
+                 (strcmp(mc->method, "get") == 0 || strcmp(mc->method, "get_unchecked") == 0));
+    }
+    return false;
+}
+
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     ListOwnCtx *c = (ListOwnCtx *)v->ctx;
     if (!n) return false;
@@ -462,10 +489,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             else if (iron_report_lent_use(c->arena, c->diags, vd->init, "destructuring", "copy")) break;
             /* `val (a, b) = t` with t a binding, parameter, field or element
              * holding a list: the bindings would own the list t owns (a
-             * parameter's list was freed by the callee, #670). */
+             * parameter's list was freed by the callee, #670). A field of a
+             * temporary (`mk().t`) has no other owner (#1190). */
             else if (vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                                   vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                                   vd->init->kind == IRON_NODE_INDEX) &&
+                     !field_of_temporary(vd->init) &&
                      tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type)) {
                 const char *name = iron_ownership_expr(vd->init, c->arena);
                 char msg[320];
