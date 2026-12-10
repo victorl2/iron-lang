@@ -1114,9 +1114,13 @@ the front end (type checking runs twice in a package with generics, about
 20 ms each), the borrow pass on stored results (about 25 ms: summaries,
 keys, the functions analyzed again) and the passes after it; `--why`
 itself takes well under a millisecond. `tests/integration/borrow_why_time.py`
-(`test_borrow_why_time`) holds `iron check --why` on `apps/inventory` to
-100 ms and `iron.borrowWhy` on an unchanged document to 50 ms, the
-fastest of nine runs, four times that with sanitizers.
+(`test_borrow_why_time`) times `iron check --why` on `apps/inventory` and
+`iron.borrowWhy` on an unchanged document against work timed in the same
+rounds, since a shared machine is several times slower than an idle one:
+a fixed piece of Python work (about 23 ms idle; `--why` may take 5 times
+it, about 2.8 now, and `iron.borrowWhy` half of it, about 0.2 now; four
+times that with sanitizers) and a warm plain `iron check` (`--why` may
+take 1.5 times it, about 1 now). Each is the fastest of nine rounds.
 
 ## Witnesses: `--emit-witness`
 

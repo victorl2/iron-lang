@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""How long `--why` takes on a package with warm results (#1154).
+"""How long `--why` takes on a package with warm results (#1154, #1175).
 
-`iron check --why` on apps/inventory (about 3,000 lines) must answer in
-100 ms from the command line, with the borrow results stored by an
-earlier `iron check`, and the language server's `iron.borrowWhy` in 50 ms
-once it has analyzed the unchanged document. Each limit is checked
-against the fastest of several runs (and of a second batch when the
-first is over), so a busy machine does not fail it while a slower `--why`
-does; the median is printed too. A sanitizer build
-scales the limits (IRON_TEST_TIME_SCALE).
+`iron check --why` on apps/inventory (about 3,000 lines), with the borrow
+results stored by an earlier `iron check`, and the language server's
+`iron.borrowWhy` once it has analyzed the unchanged document. A shared
+machine or a CI runner can be several times slower than an idle one, so
+the limits are not in milliseconds but relative to work timed in the same
+rounds, each limit against the fastest of several rounds (and of a second
+batch when the first is over):
+
+- a fixed piece of Python work (`calibrate`): `--why` may take 5 times
+  it, `iron.borrowWhy` half of it. On an idle x86-64 machine the work takes
+  about 23 ms, `--why` about 2.8 times that and `iron.borrowWhy` about 0.2;
+  a `--why` twice as slow, from the command line or the server, fails.
+  A sanitizer build scales these two limits (IRON_TEST_TIME_SCALE).
+- a warm plain `iron check` of the same package: `--why` may take 1.5
+  times it; it takes about as long, since it answers from the same stored
+  results.
 
 The language server keeps the analysis only while the text is the same:
 the test also edits the document and checks that the answer follows the
@@ -25,8 +33,9 @@ import sys
 import tempfile
 import time
 
-CLI_LIMIT_MS = 100
-LSP_LIMIT_MS = 50
+CLI_PER_WORK = 5.0      # `--why` against the Python work
+LSP_PER_WORK = 0.5      # `iron.borrowWhy` against the Python work
+CLI_PER_CHECK = 1.5     # `--why` against a warm plain `iron check`
 RUNS = 9
 
 
@@ -36,16 +45,35 @@ def timed(fn):
     return (time.monotonic() - start) * 1000, out
 
 
-def measure(what, fn, limit):
-    """The fastest of RUNS runs against the limit; a second batch when the
-    first is over it, since a burst of load on a shared machine can cover
-    a whole batch."""
-    times = [timed(fn)[0] for _ in range(RUNS)]
-    if min(times) > limit:
-        times += [timed(fn)[0] for _ in range(RUNS)]
-    best, median = min(times), statistics.median(times)
-    print(f"{what}: fastest {best:.1f} ms, median {median:.1f} ms of {len(times)} "
-          f"(limit {limit:.0f} ms)")
+def calibrate():
+    """A fixed piece of single-threaded work, about 23 ms on an idle
+    x86-64 machine: what the machine gives one process just now."""
+    table = {}
+    for i in range(300000):
+        table[i & 4095] = table.get(i & 4095, 0) + i
+    return sorted(str(x) for x in range(60000))
+
+
+def measure(what, fn, base_name, base, factor):
+    """`fn` against `factor` times `base`, each the fastest of RUNS rounds
+    that run both one after the other, so a burst of load slows both; a
+    second batch when the first is over, since a burst can cover a whole
+    batch."""
+    ts, bs = [], []
+
+    def batch():
+        for _ in range(RUNS):
+            bs.append(timed(base)[0])
+            ts.append(timed(fn)[0])
+
+    batch()
+    if min(ts) > factor * min(bs):
+        batch()
+    best, median, ref = min(ts), statistics.median(ts), min(bs)
+    limit = factor * ref
+    print(f"{what}: fastest {best:.1f} ms, median {median:.1f} ms of {len(ts)}; "
+          f"{base_name} {ref:.1f} ms; {best / ref:.2f} times it (limit {factor:g}: "
+          f"{limit:.1f} ms)")
     return best <= limit
 
 
@@ -130,7 +158,12 @@ def main():
         first = cli()
         if not first.get("function"):
             sys.exit(f"FAIL: --why={rel}:{line} found no function: {first}")
-        ok &= measure("iron check --why, warm", cli, CLI_LIMIT_MS * scale)
+        def check():
+            subprocess.run([iron, "check"], cwd=pkg, env=env, capture_output=True, timeout=120)
+
+        ok &= measure("iron check --why, warm", cli, "the Python work", calibrate,
+                      CLI_PER_WORK * scale)
+        ok &= measure("iron check --why, warm", cli, "a warm iron check", check, CLI_PER_CHECK)
 
         server = Server(ironls, pkg)
         try:
@@ -151,7 +184,7 @@ def main():
                 sys.exit(f"FAIL: iron.borrowWhy at line {line}: {cold}, the CLI says {first}")
             print(f"iron.borrowWhy, first request: {cold_ms:.1f} ms")
             ok &= measure("iron.borrowWhy, unchanged document", lambda: ask(line),
-                          LSP_LIMIT_MS * scale)
+                          "the Python work", calibrate, LSP_PER_WORK * scale)
 
             # An edit is a new text: the line asked about moves with it.
             server.send("textDocument/didChange", {
