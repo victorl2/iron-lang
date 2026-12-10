@@ -1,0 +1,96 @@
+// A value stored into a `T?` slot whose object type needs its copy fixed up
+// (a `shared` field to retain, a copy block to run) is fixed up as a T and
+// then wrapped (#1121). The fixup used to run on the already wrapped
+// optional, which generated C that clang rejected. Covers fields (direct,
+// through a method, a nested path and a list element), locals, narrowed
+// locals, list elements and constructor arguments.
+nocopy object Owner {
+    val raw: Int
+    drop { println("owner drop {self.raw}") }
+}
+
+object Holder {
+    val owner: shared Owner
+}
+
+object Counted {
+    val id: Int
+    copy { println("copy {self.id}") }
+    drop { println("drop {self.id}") }
+}
+
+object Opts {
+    var h: Holder?
+    var c: Counted?
+    init(h: Holder?) {
+        self.h = h
+        self.c = null
+    }
+    func set(h: Holder) {
+        self.h = h
+    }
+}
+
+object Outer {
+    var opts: Opts
+    init(opts: Opts) {
+        self.opts = opts
+    }
+}
+
+object Plain {
+    val h: Holder?
+}
+
+func raw_of(h: Holder?) -> Int {
+    if h != null {
+        return h.owner.raw
+    }
+    return 0
+}
+
+func main() {
+    val h = Holder(shared Owner(1))
+
+    var o = Opts(null)
+    o.h = h
+    println("field {raw_of(o.h)}")
+    o.h = Holder(shared Owner(2))
+    println("field {raw_of(o.h)}")
+    o.set(h)
+    println("method {raw_of(o.h)}")
+
+    var outer = Outer(Opts(null))
+    outer.opts.h = Holder(shared Owner(3))
+    outer.opts.h = h
+    println("path {raw_of(outer.opts.h)}")
+
+    var list: [Opts] = []
+    list.push(Opts(null))
+    list[0].h = Holder(shared Owner(4))
+    list[0].h = null
+    println("list field {raw_of(list[0].h)}")
+
+    var x: Holder? = null
+    x = h
+    println("local {raw_of(x)}")
+    if x != null {
+        x = Holder(shared Owner(5))
+        println("narrowed {x.owner.raw}")
+    }
+
+    var xs: [Holder?] = [null, null]
+    xs[0] = h
+    xs[1] = Holder(shared Owner(6))
+    xs[1] = h
+    println("elements {raw_of(xs[0])} {raw_of(xs[1])}")
+
+    val p = Plain(h)
+    println("construct {raw_of(p.h)}")
+
+    val c = Counted(7)
+    o.c = c
+    var lone: Counted? = null
+    lone = c
+    println("copy hooks done")
+}

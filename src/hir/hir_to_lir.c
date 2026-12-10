@@ -936,6 +936,17 @@ static IronLIR_ValueId copy_for_new_owner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src
     return iron_lir_load(ctx->current_func, ctx->current_block, tmp, t, span)->id;
 }
 
+/* The type a value is copied as on its way into a `T?` slot: its own T,
+ * since the wrap into the optional follows the copy (#1121). */
+static Iron_Type *copy_type_before_wrap(IronHIR_Expr *src, Iron_Type *slot_t) {
+    Iron_Type *st = src ? src->type : NULL;
+    if (!slot_t || slot_t->kind != IRON_TYPE_NULLABLE || !st ||
+        st->kind == IRON_TYPE_NULLABLE || st->kind == IRON_TYPE_NULL ||
+        st->kind == IRON_TYPE_ERROR || st->kind == IRON_TYPE_VOID)
+        return slot_t;
+    return st;
+}
+
 /* Lower the field values of an object construction. The object owns its
  * fields: an rc field takes its own reference unless the argument hands one
  * over, and an object copied out of a place is fixed up for its new owner.
@@ -963,13 +974,15 @@ static IronLIR_ValueId *lower_construct_fields(HIR_to_LIR_Ctx *ctx,
             i < obj_type->tuple.elem_count)
             ft = obj_type->tuple.elem_types[i];
         /* A `T?` field takes a T argument wrapped (#189): the bare value
-         * would only fill the optional's first member. */
-        if (ft && ft->kind == IRON_TYPE_NULLABLE) fv = coerce_to_optional(ctx, fv, ft, span);
+         * would only fill the optional's first member. A copied object is
+         * fixed up as itself before it is wrapped (#1121). */
         if (ft && type_is_rc_like(ft)) {
+            fv = coerce_to_optional(ctx, fv, ft, span);
             if (!rc_expr_transfers_ownership(fe))
                 emit_rc_retain_for_type(ctx, ft, fv, span);
         } else if (ft) {
-            fv = copy_for_new_owner(ctx, fe, fv, ft, span);
+            fv = copy_for_new_owner(ctx, fe, fv, copy_type_before_wrap(fe, ft), span);
+            fv = coerce_to_optional(ctx, fv, ft, span);
         }
         arrput(field_vals, fv);
     }
@@ -5375,10 +5388,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Evaluate RHS value */
         IronLIR_ValueId val = lower_expr(ctx, stmt->assign.value);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+        /* The slot's own type decides T -> T? wrapping: a narrowed
+         * identifier's HIR type is the unwrapped T. An rc value is wrapped
+         * here; any other value after copy_for_new_owner has fixed up the
+         * copy as its own type (`opt_field = holder` where the object holds
+         * a shared field or has a copy block, #1121). */
+        Iron_Type *slot_t = stmt->assign.target ? stmt->assign.target->type : NULL;
+        bool wrap_after_copy = false;
         {
-            /* The slot's own type decides T -> T? wrapping: a narrowed
-             * identifier's HIR type is the unwrapped T. */
-            Iron_Type *slot_t = stmt->assign.target ? stmt->assign.target->type : NULL;
             if (stmt->assign.target && stmt->assign.target->kind == IRON_HIR_EXPR_IDENT) {
                 ptrdiff_t sai = hmgeti(ctx->var_alloca_map,
                                        stmt->assign.target->ident.var_id);
@@ -5390,7 +5407,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         slot_t = sin->alloca.alloc_type;
                 }
             }
-            val = coerce_to_optional(ctx, val, slot_t, span);
+            wrap_after_copy = slot_t && !type_is_rc_like(slot_t);
+            if (!wrap_after_copy) val = coerce_to_optional(ctx, val, slot_t, span);
         }
 
         /* Phase 26 POL-06 (Plan 26-02) + Phase 37 rc-balance (M4): rc copy
@@ -5442,6 +5460,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     val_def && (val_def->kind == IRON_LIR_HEAP_ALLOC ||
                                 val_def->kind == IRON_LIR_ARENA_ALLOC);
                 bool tgt_rc = type_is_rc_like(tgt_type);
+                /* (A narrowed target's type is already the unwrapped T.) */
+                Iron_Type *copy_t = wrap_after_copy
+                    ? copy_type_before_wrap(stmt->assign.value, slot_t) : tgt_type;
+                if (copy_t == slot_t && slot_t != tgt_type) copy_t = tgt_type;
                 IronLIR_ValueId old_val = IRON_LIR_VALUE_INVALID;
                 /* A droppable object slot: fix up a copied value for its new
                  * owner, then drop the outgoing value before the store (the
@@ -5454,14 +5476,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 } else if (!tgt_rc && (type_needs_drop(tgt_type, ctx->program) ||
                            resource_destroy_helper(ctx, tgt_type, &(const Iron_Type *){NULL}))) {
                     val = copy_for_new_owner(ctx, stmt->assign.value, val,
-                                             tgt_type, span);
+                                             copy_t, span);
                     bool module_init = ctx->current_func && ctx->current_func->name &&
                         strcmp(ctx->current_func->name, "__iron_module_init") == 0;
                     if (!module_init) emit_owned_drop(ctx, slot, tgt_type, span);
                 } else if (!tgt_rc) {
                     val = copy_for_new_owner(ctx, stmt->assign.value, val,
-                                             tgt_type, span);
+                                             copy_t, span);
                 }
+                if (wrap_after_copy) val = coerce_to_optional(ctx, val, slot_t, span);
                 if (tgt_rc) {
                     if (!rc_expr_transfers_ownership(stmt->assign.value)) {
                         emit_rc_retain_for_type(ctx, tgt_type, val, span);
@@ -5492,8 +5515,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (!rc_expr_transfers_ownership(stmt->assign.value))
                     emit_rc_retain_for_type(ctx, fld_t, val, span);
             } else {
-                val = copy_for_new_owner(ctx, stmt->assign.value, val, fld_t, span);
+                val = copy_for_new_owner(ctx, stmt->assign.value, val,
+                                         wrap_after_copy ? copy_type_before_wrap(stmt->assign.value, fld_t)
+                                                         : fld_t, span);
             }
+            if (wrap_after_copy) val = coerce_to_optional(ctx, val, slot_t, span);
             IronLIR_ValueId fld_old = IRON_LIR_VALUE_INVALID;
             if (!ctx->cur_is_init && (fld_rc || fld_drop)) {
                 IronLIR_ValueId fobj = lower_expr(ctx, target->field_access.object);
@@ -5552,8 +5578,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (!rc_expr_transfers_ownership(stmt->assign.value))
                     emit_rc_retain_for_type(ctx, el_t, val, span);
             } else {
-                val = copy_for_new_owner(ctx, stmt->assign.value, val, el_t, span);
+                val = copy_for_new_owner(ctx, stmt->assign.value, val,
+                                         wrap_after_copy ? copy_type_before_wrap(stmt->assign.value, el_t)
+                                                         : el_t, span);
             }
+            if (wrap_after_copy) val = coerce_to_optional(ctx, val, slot_t, span);
             IronLIR_ValueId el_old = IRON_LIR_VALUE_INVALID;
             /* PARM-02: same in-place rule for element writes through a
              * `var` array param. */
