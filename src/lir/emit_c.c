@@ -359,6 +359,11 @@ void emit_copy_fixup_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
     } else if (t->kind == IRON_TYPE_RC) {
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "iron_rc_retain((void *)%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_WEAK_RC) {
+        /* A weak handle copied out of a map, a filter, a slice or fill
+         * holds its own weak count, which its new owner releases. */
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_weak_rc_retain((void *)%s);\n", lv);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl &&
                od_needs_copy_fixup(ctx, t->object.decl)) {
         const char *c = emit_type_to_c(t, ctx);
