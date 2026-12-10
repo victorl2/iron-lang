@@ -31,6 +31,7 @@ loan_enum_payload.iron
 loan_field_block_local.iron
 loan_generic_pointer.iron
 loan_heap_copy_block.iron
+loan_heap_field_freed.iron
 loan_heap_freed.iron
 loan_loop_carried.iron
 loan_map_value_expired.iron

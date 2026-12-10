@@ -2145,6 +2145,20 @@ if(WIN32)
 else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
+# Where a witness run starts (#1156): `main`, a test, a harness; a
+# package and a single file, Windows included.
+if(Python3_FOUND)
+    add_test(
+        NAME test_borrow_witness_runs
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/borrow_witness_runs.py
+                $<TARGET_FILE:iron> $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_borrow_witness_runs PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_witness_runs OK"
+        LABELS "borrow"
+        TIMEOUT 900
+    )
+endif()
 # Exercise the real mixer thread without an audio device or a window system.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(raylib_headless STATIC src/stdlib/iron_raylib.c

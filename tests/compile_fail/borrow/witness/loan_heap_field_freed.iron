@@ -1,0 +1,30 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_heap_field_freed.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer to a field of a heap value, freed on one path only.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//           
+func show(early: Bool) {
+    var h = heap P(7)
+    val hp: *Int = h.hp
+    if early {
+        free h
+    } else {
+        leak h
+    }
+    println("{hp}")
+}
+
+func iron_witness_own_main() {
+    show(false)
+}
+
+-- The harness of `iron check --emit-witness`: it calls the function once.
+func main() {
+    show(true)
+}

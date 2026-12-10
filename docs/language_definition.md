@@ -4975,10 +4975,11 @@ default and narrow.
 Every borrow-check error carries its loan path (6.9.14), which is the
 static witness: the steps by which the program would go wrong.
 `iron check --emit-witness` also tries to show that it does. It builds the
-file with the borrow check off (its `//iron:borrow` and `//iron:strict`
-hints blanked out) and the borrow audit on (6.9.13), runs it with its
-run-time checks, and reads which check stopped it, in which function and
-for which rule. A borrow-check error of that rule in that function is then
+program (a file, or in a package the package as `iron check` packs it)
+with the borrow check off (its `//iron:borrow` and `//iron:strict` hints
+blanked out) and the borrow audit on (6.9.13), runs it with its run-time
+checks, and reads which check stopped it, in which function and for which
+rule. A borrow-check error of that rule in that function is then
 confirmed: the program really fails. The check often fires where the
 pointer is read rather than where the checker blames it, so a stop of the
 same rule in a function on the same chain of calls (a callee or a caller,
@@ -4987,11 +4988,29 @@ names confirms it too. A run stops at its first failing check, so it
 confirms one error at most. A panic of another kind, an exit code or a run
 that does not stop confirms nothing.
 
+The first run starts at `main`. An error in another function that this
+run does not confirm gets runs of its own: each test that calls the
+function (`test "name" { ... }`, run alone in a test build), then a
+harness, a `main` added to the function's file (the program's own `main`
+is renamed) that calls the function once. The harness builds the
+arguments and the receiver from the parameter types where that is simple:
+`1` for an integer, `1.0` for a float, `true`, `"witness"`, `null` for a
+nullable, an empty list, an object built with its `init` or from its
+fields from such values, a local for a pointer or a `var` parameter. A
+generic function, an `init`, a `drop`, a parameter of a function, enum,
+container, fixed array or unchecked pointer type stops it. For these runs
+the check must stop in the function or in one it calls: the test or the
+harness that calls it is never where the failure is. An error with no
+run at all says "not reachable" and why.
+
 ```text
 $ iron check --emit-witness loan_call_result.iron
 error[E0376]: `best` is used after `challenger`, which it borrows from, went out of scope
 ...
-witness: E0376 at loan_call_result.iron:22 is confirmed: the program stops with `iron: dangling stack pointer to frame` (a B1 check in `main`)
+witness: E0376 at loan_call_result.iron:22 is confirmed: the run from main stops with `iron: dangling stack pointer to frame` (a B1 check in `main`)
+$ iron check --emit-witness
+...
+witness: E0375 at src/buffers.iron:31 is confirmed: the run from a harness that calls `unused` stops with `iron: stale pointer dereference` (a B1/B2 check in `unused`)
 ```
 
 An error without a confirmed witness says so, and that the rejection may
@@ -4999,26 +5018,29 @@ be conservative: the checker could not see that the program is correct.
 The verified fixes follow (6.9.14), and the last option, marking the
 function `//iron:noborrow` and keeping the run-time checks as its safety
 net (6.9.3). With `--format=json` each borrow-check error has a `witness`
-object: `{"status": "confirmed", "panic", "function", "rule", "fixture"}`
-(`function` is where the check stopped) or `{"status": "none", "reason",
-"note"}`, with `stopped` (`panic`, `function`, `rule`) when a check of
+object: `{"status": "confirmed", "panic", "function", "rule", "via",
+"fixture"}` (`function` is where the check stopped, `via` where the run
+started: `main`, `test "name"` or ``a harness that calls `f` ``) or
+`{"status": "none", "reason", "via", "note"}` (`via` null when no run was
+made), with `stopped` (`panic`, `function`, `rule`) when a check of
 another rule or chain stopped the run.
 
 ```text
-witness: none for E0375 at consume_double_free.iron:10 (the run did not stop at a run-time check): the rejection may be conservative
+witness: none for E0375 at consume_double_free.iron:10 (the run from main did not stop at a run-time check (it exited with code 134)): the rejection may be conservative
   fix: Remove the second `free buf` on line 10
   or mark `main` with //iron:noborrow and keep the run-time checks as its safety net
 ```
 
-Of the 243 traps of `tests/compile_fail/borrow`, 62 have a confirmed
+Of the 243 traps of `tests/compile_fail/borrow`, 63 have a confirmed
 witness; their runnable programs are stored in its `witness/` directory.
 
-`--emit-witness=DIR` stores each confirmed error as a fixture:
-`DIR/<name>.iron` and `DIR/<name>.expected` (the error, as
-`tests/compile_fail` expects it), and the runnable sibling
-`DIR/witness/<name>.iron`, the program without the hints and with an
-`@expect-panic:` marker naming the check that stops it. The witness runs
-are made for a single file, not a package, and not on Windows.
+`--emit-witness=DIR` stores each confirmed error of a single file run
+from `main` or a harness as a fixture: `DIR/<name>.iron` and
+`DIR/<name>.expected` (the error, as `tests/compile_fail` expects it), and
+the runnable sibling `DIR/witness/<name>.iron`, the program that stopped
+(without the hints, with the harness) and an `@expect-panic:` marker
+naming the check that stops it. The witness runs work on Linux, macOS and
+Windows.
 
 #### 6.9.17 Contracts
 
