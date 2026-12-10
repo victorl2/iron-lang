@@ -3044,7 +3044,9 @@ turned on, such a mistake is a compile error instead of a panic.
 It changes nothing about how a program runs. No syntax is added, there are
 no lifetime annotations, and the run-time checks of sections 6.2 to 6.8
 stay in every build. A program that is accepted with the checker on
-behaves the same with it off.
+behaves the same with it off. A release build can ask to drop the checks
+the checker has proven cannot fail (`elide_checks`, 6.9.16); no rule
+allows that yet, so every check still runs.
 
 The ownership rules of section 6.7 apply in every mode, including
 `E0286` when a `shared` allocation would duplicate a `nocopy` object.
@@ -3175,12 +3177,18 @@ standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
 package: 2 of 4 verified functions are fully verified
 standard library: 2 of 2 verified functions are fully verified
 foreign boundary: the package reaches 1 runtime functions and 1 extern functions
+elision: 0 of 7 rules eligible to drop run-time checks (elide_checks)
+  B1 not eligible  a loan does not outlive its origin: open gaps (#1110): ...
+  ...
+  B7 not eligible  threads: open gaps (#1110): ...
 cache: 10 analyzed, 0 loaded
 ```
 
 The functions of a library used through its stub are counted on a line of
 their own, `libraries:`, with the stamps the stub states; those the
-library did not verify are listed too, marked `[library]`. In a package,
+library did not verify are listed too, marked `[library]`. The `elision:`
+lines are the table of 6.9.16: for each rule, whether a release build may
+drop the run-time checks it stands for, and if not, why. In a package,
 the report ends with how many functions were analyzed and how many were
 loaded from the stored results (section 10.4).
 
@@ -3190,7 +3198,10 @@ included, as JSON in a stable order, each with its `stamp`, its
 default), the first failure, if any, `fully_verified`,
 `unverified_path` where there is one, and `foreign`, the names of the
 functions without an Iron body it calls itself; the totals and the two
-counts follow as `totals`, `fully_verified` and `foreign_boundary`, whose
+counts follow as `totals`, `fully_verified` and `foreign_boundary`, then
+`elision`, the table of 6.9.16 (`rules`, each with `rule`, `title`,
+`eligible` and `blocked`, and `checks`, each with `check`, `rules` and
+`eligible`). In `foreign_boundary`,
 `functions` names each function of the boundary with its `kind`
 (`runtime` or `extern`). A function of the boundary that takes or returns
 a pointer, a view or a function and has no declared summary (an
@@ -4324,7 +4335,8 @@ above.
 
 The run-time checks cover what the checker does not: the dangling and
 stale pointer checks of section 6.4, the list pin of sections 4.6 and 6.8,
-the arena checks of section 6.6. They stay in every build.
+the arena checks of section 6.6. They stay in every build unless a
+release build drops them as 6.9.16 describes, which no rule allows yet.
 
 Where the checker rejects code that is in fact correct, restructure it as
 the message suggests, or mark the function `//iron:noborrow` and keep the
@@ -4467,6 +4479,104 @@ In the editor, hovering a borrow-check error shows its loan path and the
 loans live after its line, and the language server answers the commands
 `iron.borrowWhy` (arguments: the document URI, the 0-based line) and
 `iron.borrowWhySummary` (the URI, the function name) with the same JSON.
+
+#### 6.9.16 Dropping run-time checks: `elide_checks`
+
+A run-time check that the checker has proven cannot fail costs time and
+catches nothing. A package can ask a release build to drop such checks:
+
+| Switch | Where | Effect |
+|--------|-------|--------|
+| `elide_checks = "off" \| "on"` | `[package]` in `iron.toml` | the package's default; `"off"` when absent |
+| `--elide-checks`, `--no-elide-checks` | the command line of `iron build`, `run` and `test` | replaces the manifest for this invocation; the last one wins |
+
+Another value of `elide_checks` stops the build (`E0373`). The setting
+acts only in a release build (`--release`). A debug build (`--debug`,
+`--debug-build`), an unoptimized build (`--no-optimize`), a test build
+(`iron test`, `--test`) and a library (`type = "lib"`, whose callers are
+compiled in another build) keep every check whatever it says, so a mistake
+of the checker still shows up as a panic in testing, named by the
+borrow audit (6.9.13).
+
+A check is dropped only when all of the following hold:
+
+1. **The function is fully verified, in this build.** The function the
+   check is in is verified, and every function it can reach is verified
+   (6.9.10). Its result was computed by this build: a build that may drop
+   checks does not read the stored borrow-check results (10.4), and a
+   library function is known only through its stub, so it never counts.
+   Lambdas, `spawn` bodies and parallel `for` bodies keep their checks.
+2. **The rule behind the check is eligible.** Each check stands for one or
+   more rules, and each rule has an eligibility flag kept in the compiler.
+   A rule becomes eligible only when it has no open gap (6.9.12), a
+   reference model of the rules agrees with the checker on the fuzz
+   corpus, and the run-time checks have caught no function the checker
+   verified over an agreed fuzzing history. A rule whose gap is reopened
+   becomes ineligible again.
+3. **No value comes from outside the claim.** Nothing the function can
+   reach is vouched (`//iron:noborrow`), a function of a library, or a
+   function without an Iron body that takes or returns a pointer, a
+   handle, a list, a map, a set, a function, an interface value or a value
+   of a generic type, or that declares a summary (a declared summary is
+   taken on trust, not checked). And nothing the function is given comes
+   from such code: when a function that can reach it calls it, or its
+   value is taken, its parameters and receiver hold only values of plain
+   types (numbers, `Bool`, `String`, and objects, enums, tuples and
+   nullables of them); and no global it reads may be written by such
+   code.
+4. **No task can reach it.** A function that starts a task (`spawn`, a
+   parallel `for`), or that can reach one that does, keeps every check
+   until the gaps of the thread rule (B7) are closed.
+
+| Check | Rules behind it |
+|-------|-----------------|
+| `pointer`: a dereference through a checked pointer (6.4) | B1, B2, B4 |
+| `heap`: a field of a `heap` value (6.2) | B1, B2 |
+| `arena`: a field of an arena value (6.6) | B1 |
+| `loop-pin`: the pin of a list a `for` loop iterates (4.6, 6.8) | B3 |
+| `receiver-pin`: a receiver's storage held for a call that may free it | B1, B2 |
+| `interface-pin`: an interface value held while one of its methods runs | B3 |
+
+Everything else stays: bounds checks and the other panics that are not
+about memory, the pin of a list element or a `var` argument lent to a call,
+the retain of a `shared` receiver, and the layout of pointers, which keep
+their generation whatever is dropped.
+
+**No rule is eligible yet**, so no build drops a check. `iron check
+--report-borrow` prints the table of the rules, each with what keeps it
+from being eligible (6.9.2):
+
+```text
+elision: 0 of 7 rules eligible to drop run-time checks (elide_checks)
+  B1 not eligible  a loan does not outlive its origin: open gaps (#1110): ...
+  B2 not eligible  a consumed binding is dead: open gaps (#1110): ...
+  B3 not eligible  no structural change while borrowed: open gaps (#1110): ...
+  B4 not eligible  long-lived places hold only static loans: open gaps: ...
+  B5 not eligible  raw memory stays in vouched functions: no open gap; waits for ...
+  B6 not eligible  initialization: no run-time check stands for it: ...
+  B7 not eligible  threads: open gaps (#1110): ...
+```
+
+`iron build --report-elided` (also `iron run`) lists, on standard error,
+the checks a build dropped, one line per function with the count of each
+kind of check and the rules behind it, and for the package's own functions
+whose checks stayed, why: a condition above that fails, or that no rule
+their checks stand for is eligible. A last line gives the totals, or says
+why the build dropped nothing (the setting is off, the build is not a
+release build).
+
+```text
+kept    total  src/main.iron:10  pointer [B1 B2 B4] 1: no rule its checks stand for is eligible
+kept    main   src/main.iron:14  pointer [B1 B2 B4] 1, heap [B1 B2] 1: no rule its checks stand for is eligible
+note: --report-elided: 0 checks dropped in 0 functions, 3 kept in 2 functions; no rule is eligible (iron check --report-borrow)
+```
+
+A program built with checks dropped behaves as the same program built
+with every check, as long as the claims above hold: the checks it drops
+would not have failed. If one of them were wrong, the program would not
+stop with the check's message where it should, and would go on with memory
+that is gone. That is the trade the setting makes, and why it is off by
+default and narrow.
 
 ## 7. Concurrency
 
@@ -5828,6 +5938,7 @@ type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
 borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
+elide_checks = "off"    # optional: "off" (the default) or "on"
 ```
 
 Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
@@ -5851,6 +5962,12 @@ code (`src/` and its tests) is a compile error, with `"off"`, the default,
 it is not reported. Any other value stops the build (`E0373`). Hints on
 single functions and the command line come before it, and vendored code
 does not take it (section 6.9.1).
+
+`elide_checks = "on"` lets a release build drop the run-time checks the
+borrow checker has proven cannot fail, in fully verified code and for the
+rules that are eligible (section 6.9.16); none is yet. `--elide-checks` and
+`--no-elide-checks` replace it for one invocation. Any other value stops
+the build (`E0373`).
 
 #### 10.2.1 Test blocks
 
@@ -5910,7 +6027,10 @@ compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
 check` and `iron test`, replace the package's `borrow_check` for one
 invocation (section 6.9.1). `iron check --report-borrow` prints the stamp
 of each function, and `--report-borrow=json` the same as JSON (section
-6.9.2).
+6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
+test` (whose builds keep every check), replace the package's
+`elide_checks`, and `--report-elided` lists the run-time checks a release
+build dropped and why the others stayed (section 6.9.16).
 In a package the borrow checker keeps each function's result in
 `target/.iron-cache/borrow/` and analyzes again only the functions an edit
 can affect: the one that changed, and those that call it when its stamp or
@@ -6112,7 +6232,7 @@ codes cited in this manual:
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
-| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` that is not `"off"`, `"on"` or `"strict"` |
+| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` that is not `"off"`, `"on"` or `"strict"`, or an `elide_checks` that is not `"off"` or `"on"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |

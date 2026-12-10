@@ -40,6 +40,7 @@
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
@@ -2471,6 +2472,23 @@ int iron_build(const char *source_path, const char *output_path,
      * malformed input across `ironc build` and `ironc check`.
      * The has-errors gate at the analyze site below still prevents codegen. */
 
+    /* Dropping run-time checks (#1133) is for release builds only: a test,
+     * debug or unoptimized build keeps every check, so that a checker
+     * mistake still shows up as an abort there, and a library keeps them
+     * because its callers are compiled in another build. The function
+     * conditions must be computed in this build, so the stored borrow
+     * results are not read. */
+    const char *elide_off = !opts.elide_checks   ? "elide_checks is off"
+                            : !opts.release      ? "not a release build (--release)"
+                            : opts.test_mode     ? "a test build keeps every check"
+                            : opts.debug_info || opts.debug_build
+                                                 ? "a debug build keeps every check"
+                            : opts.no_optimize   ? "an unoptimized build keeps every check"
+                            : opts.emit_archive  ? "a library keeps every check: its callers are "
+                                                   "compiled in another build"
+                                                 : NULL;
+    if (!elide_off) iron_borrow_cache_config_disable();
+
     /* 5. Analyze */
     /* Derive source directory for comptime read_file() resolution */
     char *src_path_copy = strdup(source_path);
@@ -2632,6 +2650,10 @@ int iron_build(const char *source_path, const char *output_path,
     /* --debug keeps every function and binding where the source has it. */
     bool no_optimize = opts.no_optimize || opts.debug_info;
     iron_lir_set_function_inlining(!(opts.debug_info && !opts.release));
+    if (!elide_off)
+        iron_lir_set_verified_elision(true, analysis.borrow, opts.report_elided ? stderr : NULL);
+    else if (opts.report_elided)
+        fprintf(stderr, "note: --report-elided: no check dropped: %s\n", elide_off);
     iron_lir_optimize(ir_module, &optimize_info, &arena,
                      opts.dump_ir_passes, no_optimize,
                      /*elision_enabled=*/ !no_optimize && !opts.debug_build);

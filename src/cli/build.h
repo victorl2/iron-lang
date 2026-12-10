@@ -38,6 +38,12 @@ typedef struct {
     bool        warn_fusion_break; /* --warn-fusion-break: emit diagnostics at fusion chain break points */
     bool        report_compression; /* --report-compression: show which fields were narrowed */
     bool        report_bounds_checks; /* --report-bounds-checks: list the bounds checks left after optimization */
+    /* --elide-checks (#1133): drop the run-time checks the borrow checker
+     * has proven cannot fail, in fully verified code, for the rules that are
+     * eligible. Acts only in a release build (`release`) that is not a test,
+     * debug, unoptimized or library build. */
+    bool        elide_checks;
+    bool        report_elided;    /* --report-elided: list the checks dropped */
     const char *target_cpu;      /* CPU requested for generated code. */
     const char *clang_cl_cpu_flag;
     const char *cpu_flag;        /* Validated Clang argument, set by iron_build. */

@@ -4,6 +4,7 @@
 #include "lir/lir.h"
 #include "lir/func_summary.h"   /* Phase 29 OPT-02: reusable conservative summaries */
 #include "util/arena.h"
+#include <stdio.h>
 #include "vendor/stb_ds.h"
 
 /* ── Expression inlining map types ─────────────────────────────────────────── */
@@ -173,6 +174,21 @@ ArrayParamMode iron_lir_get_array_param_mode(IronLIR_OptimizeInfo *info,
 
 /* Function inlining is on by default; `ironc build --debug` turns it off. */
 void iron_lir_set_function_inlining(bool on);
+
+/* Dropping run-time checks in fully verified code (#1133, elide_checks.c).
+ * The driver asks for it before iron_lir_optimize: `on` for a release
+ * build with elide_checks on, the borrow checker's result, and where
+ * --report-elided writes (NULL for no report). iron_lir_optimize runs it
+ * once, at the end of its passes, and clears the request. */
+struct Iron_BorrowResult;
+void iron_lir_set_verified_elision(bool on, const struct Iron_BorrowResult *borrow, FILE *report);
+bool iron_lir_verified_elision_requested(void);
+int iron_lir_run_requested_elision(IronLIR_Module *module);
+/* The pass itself: drops the eligible checks of every elidable function
+ * and returns how many it dropped; `report` (may be NULL) gets one line per
+ * function. */
+int iron_lir_elide_verified_checks(IronLIR_Module *module, const struct Iron_BorrowResult *borrow,
+                                   FILE *report);
 
 /* --report-bounds-checks: print each index access that keeps its bounds
  * check after optimization (file:line, function, kind) and a total. */

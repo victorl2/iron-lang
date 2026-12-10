@@ -630,6 +630,11 @@ target_link_libraries(test_borrow_reach iron_compiler unity)
 add_test(NAME test_borrow_reach COMMAND test_borrow_reach)
 set_tests_properties(test_borrow_reach PROPERTIES LABELS "unit")
 
+add_executable(test_borrow_elide test_borrow_elide.c)
+target_link_libraries(test_borrow_elide iron_compiler unity)
+add_test(NAME test_borrow_elide COMMAND test_borrow_elide)
+set_tests_properties(test_borrow_elide PROPERTIES LABELS "unit")
+
 add_executable(test_borrow_config test_borrow_config.c)
 target_link_libraries(test_borrow_config iron_compiler unity)
 add_test(NAME test_borrow_config COMMAND test_borrow_config)

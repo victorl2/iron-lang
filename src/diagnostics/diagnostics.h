@@ -719,7 +719,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_VIEW_SOURCE           370   /* the source of a live view is resized, reassigned, taken or passed to a var parameter, or is not borrowable (a temporary, a list behind a pointer) */
 #define IRON_ERR_SIMD_SHAPE            371   /* unsupported vector lane type or count */
 #define IRON_ERR_SIMD_CONDITION        372   /* mask used as a scalar condition */
-#define IRON_ERR_BORROW_CONFIG         373   /* `//iron:borrow` and `//iron:noborrow` on one declaration, or a `borrow_check` value that is not off, on or strict */
+#define IRON_ERR_BORROW_CONFIG         373   /* `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` value that is not off, on or strict, or an `elide_checks` value that is not off or on */
 /* Borrow-checker rules (docs/plans/2026-12-05-borrow-checker-design.md):
  * numbers reserved, emitted as each rule lands. */
 #define IRON_ERR_BORROW_RAW_MEMORY        374   /* B5: raw memory (`*unchecked`, `Ptr.of`, `Ptr.cast`, `Box.unwrap`) or a direct `extern` call in a function that is not vouched */

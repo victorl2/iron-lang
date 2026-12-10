@@ -335,6 +335,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_reach.c
+    src/analyzer/borrow_elide.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
     src/analyzer/borrow_infer.c
@@ -371,6 +372,7 @@ add_library(iron_compiler STATIC
     src/lir/verify.c
     src/lir/lir_optimize.c
     src/lir/lir_reach.c
+    src/lir/elide_checks.c
     src/lir/func_summary.c
     src/lir/web_main_loop_split.c
     # Phase 5 Plan 05-01 (FMT-01, FMT-05, D-01, D-02): src/fmt/ module.
@@ -610,7 +612,9 @@ add_subdirectory(tests/http)
 add_subdirectory(bench/http)
 
 # ── ironc compiler executable ────────────────────────────────────────────────
-add_executable(ironc
+# The CLI is compiled once, as objects, and linked into ironc and into
+# ironc_elide_measure (below), which differ in src/cli/elide_force.c only.
+add_library(ironc_cli OBJECT
     src/cli/main.c
     src/cli/build.c
     src/cli/borrow_audit.c
@@ -630,14 +634,9 @@ add_executable(ironc
     src/cli/ml_backend.c
     src/lsp/store/sha256.c
 )
-target_include_directories(ironc PRIVATE src)
-if(NOT WIN32)
-  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib m pthread)
-else()
-  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib ws2_32 iphlpapi)
-endif()
+target_include_directories(ironc_cli PRIVATE src $<TARGET_PROPERTY:iron_compiler,INTERFACE_INCLUDE_DIRECTORIES>)
 # Inject the absolute path to src/ so the CLI can find runtime sources at build time
-target_compile_definitions(ironc PRIVATE
+target_compile_definitions(ironc_cli PRIVATE
     IRON_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src"
     IRON_VERSION_STRING="${IRON_VERSION_FULL}"
     IRON_GIT_HASH="${IRON_GIT_HASH}"
@@ -649,12 +648,31 @@ if(OpenSSL_FOUND)
   # Preserve the exact installation CMake validated. OpenSSL is keg-only on
   # Homebrew, so plain -lssl/-lcrypto and the compiler default include paths
   # are insufficient for programs that ironc builds directly.
-  target_compile_definitions(ironc PRIVATE
+  target_compile_definitions(ironc_cli PRIVATE
       IRON_CLI_HAVE_OPENSSL=1
       IRON_CLI_OPENSSL_INCLUDE_DIR="${OPENSSL_INCLUDE_DIR}"
       IRON_CLI_OPENSSL_SSL_LIBRARY="${OPENSSL_SSL_LIBRARY}"
       IRON_CLI_OPENSSL_CRYPTO_LIBRARY="${OPENSSL_CRYPTO_LIBRARY}"
   )
+endif()
+
+add_executable(ironc $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c)
+target_include_directories(ironc PRIVATE src)
+if(NOT WIN32)
+  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib m pthread)
+else()
+  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib ws2_32 iphlpapi)
+endif()
+
+# A compiler for measurement only (#1133): IRON_ELIDE_FORCE=rules takes
+# every borrow rule as eligible to drop run-time checks, =all drops every
+# check the pass knows. Used by tests/oracles/elide_parity.sh and
+# scripts/bench_elide_checks.py; never installed or shipped.
+if(NOT WIN32)
+  add_executable(ironc_elide_measure $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c)
+  target_include_directories(ironc_elide_measure PRIVATE src)
+  target_compile_definitions(ironc_elide_measure PRIVATE IRON_ELIDE_MEASURE=1)
+  target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread)
 endif()
 
 # ── ironls language server executable (Phase 2 M1 LSP Core) ──────────────────
@@ -1768,6 +1786,15 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_why PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_why OK"
+        TIMEOUT 300
+    )
+    # Dropping run-time checks (#1133): elide_checks, the flags, the reports.
+    add_test(
+        NAME test_elide_checks_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/elide_checks_smoke.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_elide_checks_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "elide_checks_smoke OK"
         TIMEOUT 300
     )
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,

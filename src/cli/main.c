@@ -17,6 +17,7 @@
 #include "cli/fmt.h"
 #include "cli/test_runner.h"
 #include "cli/cc_cache.h"
+#include "cli/elide_force.h"
 #include "cli/version.h"
 #include "cli/help_registry.h"
 #include "cli/toolchain.h"
@@ -105,6 +106,8 @@ int main(int argc, char **argv) {
 #endif
 
 static int ironc_main(int argc, char **argv) {
+    /* The measurement build's switch (elide_force.c); nothing in ironc. */
+    iron_cli_elide_force_init();
     if (argc < 2) {
         print_usage();
         return 1;
@@ -174,6 +177,8 @@ static int ironc_main(int argc, char **argv) {
     bool warn_fusion_break = false;
     bool report_compression = false;
     bool report_bounds_checks = false;
+    bool elide_checks = false;      /* --elide-checks / --no-elide-checks, last wins */
+    bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
     bool format_json = false; /* check --format=json */
@@ -237,6 +242,12 @@ static int ironc_main(int argc, char **argv) {
             report_compression = true;
         } else if (strcmp(argv[i], "--report-bounds-checks") == 0) {
             report_bounds_checks = true;
+        } else if (strcmp(argv[i], "--elide-checks") == 0) {
+            elide_checks = true;
+        } else if (strcmp(argv[i], "--no-elide-checks") == 0) {
+            elide_checks = false;
+        } else if (strcmp(argv[i], "--report-elided") == 0) {
+            report_elided = true;
         } else if (strcmp(argv[i], "--output") == 0 || strcmp(argv[i], "-o") == 0) {
             if (i + 1 < argc) {
                 output_file = argv[++i];
@@ -502,6 +513,8 @@ static int ironc_main(int argc, char **argv) {
             .warn_fusion_break = warn_fusion_break,
             .report_compression = report_compression,
             .report_bounds_checks = report_bounds_checks,
+            .elide_checks   = elide_checks,
+            .report_elided  = report_elided,
             .target         = target,
             .cross_target   = cross_target,
             .target_cpu     = target_cpu,
@@ -545,6 +558,8 @@ static int ironc_main(int argc, char **argv) {
             .warn_fusion_break = warn_fusion_break,
             .report_compression = report_compression,
             .report_bounds_checks = report_bounds_checks,
+            .elide_checks   = elide_checks,
+            .report_elided  = report_elided,
             .target         = target,
             .cross_target   = cross_target,
             .target_cpu     = target_cpu,
