@@ -1209,6 +1209,23 @@ static bool lir_vid_is_bvec(IronLIR_Func *fn, IronLIR_ValueId vid) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded;
 }
 
+/* An element write that changes the list value itself, not only memory
+ * its buffer points to: a bounded vector holds its elements inline, and
+ * an interface list (a split collection, #180) keeps its per-type counts
+ * and order inline and moves the element between its per-type arrays.
+ * `xs[i] = x` on either writes the slot at the root of the operand chain,
+ * like a field write: forwarding an earlier stored copy of the slot made
+ * the write land in that copy (#1242: the old element dropped by the
+ * write and again by the list's own drop). */
+static bool lir_set_index_writes_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    if (lir_vid_is_bvec(fn, vid)) return true;
+    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *in = fn->value_table[vid];
+    Iron_Type *t = in ? (in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type) : NULL;
+    return t && t->kind == IRON_TYPE_ARRAY && !t->array.is_bounded && t->array.size < 0 &&
+           t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE;
+}
+
 static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId vid,
                                               IronLIR_ValueId *out_load) {
     for (int guard = 0; guard < 64; guard++) {
@@ -1283,7 +1300,8 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 chain = in->call.args[0];
             else if (in->kind == IRON_LIR_SET_FIELD)
                 chain = in->field.object;
-            else if (in->kind == IRON_LIR_SET_INDEX && lir_vid_is_bvec(fn, in->index.array))
+            else if (in->kind == IRON_LIR_SET_INDEX &&
+                     lir_set_index_writes_slot(fn, in->index.array))
                 chain = in->index.array;   /* `bv[i] = x` writes inside the slot's vector */
             if (chain == IRON_LIR_VALUE_INVALID) continue;
             IronLIR_ValueId root_load = IRON_LIR_VALUE_INVALID;
@@ -1381,10 +1399,11 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                      * second mutation so copy_prop will not forward the whole-array
                      * STORE value past this instruction. */
                     IronLIR_ValueId arr = in->index.array;
-                    /* A bounded vector's element write lands in the slot at
-                     * the root of the operand chain (`bv[i] = x` through a
-                     * load of bv), like a field write. */
-                    if (lir_vid_is_bvec(fn, arr)) {
+                    /* A bounded vector's or an interface list's element
+                     * write lands in the slot at the root of the operand
+                     * chain (`bv[i] = x` through a load of bv), like a field
+                     * write. */
+                    if (lir_set_index_writes_slot(fn, arr)) {
                         IronLIR_ValueId root = lir_storage_chain_root(fn, arr, NULL);
                         if (root != IRON_LIR_VALUE_INVALID) arr = root;
                     }
@@ -2392,11 +2411,12 @@ static bool run_store_load_elim(IronLIR_Module *module) {
 
                 case IRON_LIR_SET_INDEX:
                     /* SET_INDEX mutates the array element — invalidate that alloca;
-                     * for a bounded vector the write lands in the slot at the
-                     * root of the operand chain, as a field write does. */
+                     * for a bounded vector or an interface list the write
+                     * lands in the slot at the root of the operand chain, as
+                     * a field write does. */
                     if (last_store) {
                         hmdel(last_store, in->index.array);
-                        if (lir_vid_is_bvec(fn, in->index.array)) {
+                        if (lir_set_index_writes_slot(fn, in->index.array)) {
                             IronLIR_ValueId root = lir_storage_chain_root(fn, in->index.array, NULL);
                             if (root != IRON_LIR_VALUE_INVALID) hmdel(last_store, root);
                         }
