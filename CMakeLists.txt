@@ -1979,7 +1979,10 @@ if(UNIX)
     # docs/dev/BORROW-CHECK.md.
     # The absolute time limit holds for an uninstrumented compiler only: a
     # sanitizer build is several times slower, so it keeps the ratio checks.
-    set(_borrow_cost_abs --max-pass-ms 250)
+    # It grows with the functions analyzed, so it does not tighten as the
+    # standard library grows (all_modules.iron imports every module, ml
+    # included).
+    set(_borrow_cost_abs --max-pass-ms 250 --pass-ms-per-function 0.1)
     if(IRON_ENABLE_SANITIZERS)
         set(_borrow_cost_abs "")
     endif()

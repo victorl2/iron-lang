@@ -57,6 +57,9 @@ def main():
     ap.add_argument("--markdown", action="store_true")
     ap.add_argument("--max-pass-ms", type=float, default=None,
                     help="fail if any uncached borrow pass takes longer (median)")
+    ap.add_argument("--pass-ms-per-function", type=float, default=0.0,
+                    help="raise --max-pass-ms by this many milliseconds per analyzed function, "
+                         "so the limit follows the size of what a program imports")
     ap.add_argument("--max-share", type=float, default=None,
                     help="fail if the uncached pass exceeds this share of the unchecked "
                          "check, summed over the corpus")
@@ -118,15 +121,20 @@ def main():
     print(f"\ntotal: check off {tot_off:.1f} ms; pass no cache {tot['nocache_pass']:.2f} ms "
           f"({share * 100:.1f}% of the unchecked check), cold {tot['cold_pass']:.2f} ms, "
           f"warm {tot['warm_pass']:.2f} ms")
-    worst = max((r["nocache_pass"] for r in rows if r["nocache_pass"] == r["nocache_pass"]), default=0.0)
     failed = False
     missing = [r["file"] for r in rows if r["nocache_pass"] != r["nocache_pass"] or r["rc"] != 0]
     if missing:
         print(f"FAIL: no borrow pass time, or a failed check, for {missing}", file=sys.stderr)
         failed = True
-    if args.max_pass_ms is not None and worst > args.max_pass_ms:
-        print(f"FAIL: slowest uncached pass {worst:.2f} ms > {args.max_pass_ms} ms", file=sys.stderr)
-        failed = True
+    if args.max_pass_ms is not None:
+        for r in rows:
+            if r["nocache_pass"] != r["nocache_pass"]:
+                continue
+            limit = args.max_pass_ms + args.pass_ms_per_function * (r["functions"] or 0)
+            if r["nocache_pass"] > limit:
+                print(f"FAIL: uncached pass {r['nocache_pass']:.2f} ms for {r['file']} "
+                      f"({r['functions']} functions) > {limit:.1f} ms", file=sys.stderr)
+                failed = True
     if args.max_share is not None and share > args.max_share:
         print(f"FAIL: pass share {share * 100:.1f}% > {args.max_share * 100:.1f}%", file=sys.stderr)
         failed = True
