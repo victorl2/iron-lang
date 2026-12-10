@@ -21,6 +21,16 @@
  *     exception crosses the boundary.
  *   - A function that cannot fail returns its result directly.
  *
+ *   - An optional argument is a has-flag followed by its value; a Scalar
+ *     is (kind, integer, double) with kind -1 for an absent one.
+ *
+ * The operator entry points (iron_ml_op_*) are generated from LibTorch's
+ * schemas by src/ml/gen/ml_ops.py into iron_ml_ops_abi.h, included below,
+ * and are part of this ABI. Their table has its own digest
+ * (IRON_ML_OPS_DIGEST, returned by iron_ml_ops_digest) that the shim
+ * compares with the loaded bridge's, so a package built from another
+ * generation of the table is refused even at the same version.
+ *
  * IRON_ML_ABI_VERSION changes whenever a declaration below changes in a
  * way an existing caller or bridge would misread: the compiler refuses a
  * backend package built for another version, and the shim checks the
@@ -32,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 1
+#define IRON_ML_ABI_VERSION 2
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -47,6 +57,7 @@ extern "C" {
 #endif
 
 typedef struct IronMlTensor IronMlTensor;
+typedef struct IronMlGenerator IronMlGenerator;
 
 /* Status codes. They map one to one onto MlErrorKind in stdlib/ml.iron;
  * the LibTorch exception classes come first. */
@@ -74,10 +85,53 @@ enum {
 /* Element types the ABI names. A tensor of any other type reports
  * IRON_ML_DTYPE_OTHER. */
 enum {
-    IRON_ML_DTYPE_OTHER   = -1,
-    IRON_ML_DTYPE_FLOAT32 = 0,
-    IRON_ML_DTYPE_FLOAT64 = 1
+    IRON_ML_DTYPE_OTHER      = -1,
+    IRON_ML_DTYPE_FLOAT32    = 0,
+    IRON_ML_DTYPE_FLOAT64    = 1,
+    IRON_ML_DTYPE_FLOAT16    = 2,
+    IRON_ML_DTYPE_BFLOAT16   = 3,
+    IRON_ML_DTYPE_INT8       = 4,
+    IRON_ML_DTYPE_INT16      = 5,
+    IRON_ML_DTYPE_INT32      = 6,
+    IRON_ML_DTYPE_INT64      = 7,
+    IRON_ML_DTYPE_UINT8      = 8,
+    IRON_ML_DTYPE_BOOL       = 9,
+    IRON_ML_DTYPE_COMPLEX64  = 10,
+    IRON_ML_DTYPE_COMPLEX128 = 11
 };
+
+/* Tensor layouts (upstream c10::Layout). */
+enum {
+    IRON_ML_LAYOUT_STRIDED    = 0,
+    IRON_ML_LAYOUT_SPARSE     = 1,
+    IRON_ML_LAYOUT_SPARSE_CSR = 2,
+    IRON_ML_LAYOUT_SPARSE_CSC = 3,
+    IRON_ML_LAYOUT_SPARSE_BSR = 4,
+    IRON_ML_LAYOUT_SPARSE_BSC = 5,
+    IRON_ML_LAYOUT_MKLDNN     = 6,
+    IRON_ML_LAYOUT_JAGGED     = 7
+};
+
+/* Memory formats (upstream c10::MemoryFormat). */
+enum {
+    IRON_ML_MEMORY_FORMAT_CONTIGUOUS       = 0,
+    IRON_ML_MEMORY_FORMAT_PRESERVE         = 1,
+    IRON_ML_MEMORY_FORMAT_CHANNELS_LAST    = 2,
+    IRON_ML_MEMORY_FORMAT_CHANNELS_LAST_3D = 3
+};
+
+/* A c10::Scalar: an integer (i), a float (f) or a Bool (i is 0 or 1). An
+ * optional Scalar argument is absent when its kind is negative. */
+enum {
+    IRON_ML_SCALAR_INT   = 0,
+    IRON_ML_SCALAR_FLOAT = 1,
+    IRON_ML_SCALAR_BOOL  = 2
+};
+typedef struct {
+    int32_t kind;
+    int64_t i;
+    double  f;
+} IronMlScalar;
 
 /* ── Bridge identity ─────────────────────────────────────────────────── */
 
@@ -91,6 +145,9 @@ IRON_ML_API void        iron_ml_string_free(char *message);
 /* "cpu" or "cuda": the LibTorch flavor the bridge was built against.
  * Static storage. */
 IRON_ML_API const char *iron_ml_backend_kind(void);
+/* IRON_ML_OPS_DIGEST of the generated entries the bridge was built with
+ * (iron_ml_ops_abi.h). Static storage. */
+IRON_ML_API const char *iron_ml_ops_digest(void);
 
 /* ── Devices ─────────────────────────────────────────────────────────── */
 
@@ -111,24 +168,39 @@ IRON_ML_API void         iron_ml_manual_seed(uint64_t seed);
 
 IRON_ML_API void iron_ml_tensor_retain(IronMlTensor *t);
 IRON_ML_API void iron_ml_tensor_release(IronMlTensor *t);
+/* Free the array of a tensor-list result (its handles are the caller's). */
+IRON_ML_API void iron_ml_handles_free(IronMlTensor **items);
+
+/* ── Generators ──────────────────────────────────────────────────────── */
+
+/* A new random number generator for a device, seeded with `seed`: an
+ * independent copy of the device's default generator (upstream
+ * Generator::clone and set_current_seed). */
+IRON_ML_API IronMlStatus iron_ml_generator_new(int32_t device_type, int64_t device_index,
+                                               uint64_t seed, IronMlGenerator **out,
+                                               char **message);
+IRON_ML_API void         iron_ml_generator_release(IronMlGenerator *g);
+IRON_ML_API uint64_t     iron_ml_generator_seed(const IronMlGenerator *g);
 
 /* ── Construction ────────────────────────────────────────────────────── */
 
-/* A Float64 tensor of the given sizes holding a copy of `values` (count
- * must equal the product of the sizes) on the given device. */
-IRON_ML_API IronMlStatus iron_ml_tensor_from_f64(const double *values, int64_t count,
-                                                 const int64_t *sizes, int64_t ndim,
-                                                 int32_t device_type, int64_t device_index,
-                                                 IronMlTensor **out, char **message);
-
-/* Uniform random values in [0, 1) of the given sizes, element type and
- * device (upstream torch::rand). */
-IRON_ML_API IronMlStatus iron_ml_rand(const int64_t *sizes, int64_t ndim, int32_t dtype,
-                                      int32_t device_type, int64_t device_index,
-                                      IronMlTensor **out, char **message);
+/* A tensor of the given element type and sizes holding a copy of `count`
+ * host values on the given device. The host values are `values` read as
+ * the C type of `host_type`: double (FLOAT64), float (FLOAT32), int64_t
+ * (INT64) or bool (BOOL); count must equal the product of the sizes. The
+ * tensor's element type is `host_type` too. */
+IRON_ML_API IronMlStatus iron_ml_tensor_from_data(const void *values, int64_t count,
+                                                  int32_t host_type,
+                                                  const int64_t *sizes, int64_t ndim,
+                                                  int32_t device_type, int64_t device_index,
+                                                  IronMlTensor **out, char **message);
 
 /* ── Inspection (cannot fail) ────────────────────────────────────────── */
 
+/* 0 for an undefined tensor (an operator may return one, for example a
+ * gradient it was asked not to compute); every other inspection reports
+ * an undefined tensor as zero-dimensional and empty. */
+IRON_ML_API int32_t iron_ml_tensor_defined(const IronMlTensor *t);
 IRON_ML_API int64_t iron_ml_tensor_dim(const IronMlTensor *t);
 IRON_ML_API int64_t iron_ml_tensor_numel(const IronMlTensor *t);
 /* Write min(dim, cap) sizes (strides) to out; return dim. */
@@ -148,73 +220,41 @@ IRON_ML_API const char *iron_ml_tensor_dtype_name(const IronMlTensor *t);
 
 /* ── Reading values ──────────────────────────────────────────────────── */
 
-/* The single value of a one-element tensor, converted to double. */
-IRON_ML_API IronMlStatus iron_ml_tensor_item_f64(const IronMlTensor *t, double *out,
-                                                 char **message);
-/* Every element in row-major order of the logical sizes, converted to
- * double, into out[0 .. count); count must equal numel. */
-IRON_ML_API IronMlStatus iron_ml_tensor_copy_f64(const IronMlTensor *t, double *out,
-                                                 int64_t count, char **message);
+/* Every element in row-major order of the logical sizes, converted to the
+ * C type of `host_type` (as for iron_ml_tensor_from_data), into
+ * out[0 .. count); count must equal numel. */
+IRON_ML_API IronMlStatus iron_ml_tensor_copy_data(const IronMlTensor *t, int32_t host_type,
+                                                  void *out, int64_t count, char **message);
+
+/* Zero-copy read access: a new handle in *view on a CPU tensor with the
+ * element type `host_type` and contiguous row-major storage, and the
+ * address of its first element in *data. The view is `t` itself (sharing
+ * its storage, *copied = 0) when t is already such a tensor, and a
+ * contiguous copy otherwise (*copied = 1); a CUDA tensor or another
+ * element type is an ARGUMENT error. *data stays valid while the view
+ * handle is retained, whatever happens to t's handle. */
+IRON_ML_API IronMlStatus iron_ml_tensor_host_view(const IronMlTensor *t, int32_t host_type,
+                                                  IronMlTensor **view, int64_t *data,
+                                                  int32_t *copied, char **message);
 
 /* ── Autograd ────────────────────────────────────────────────────────── */
 
-IRON_ML_API IronMlStatus iron_ml_tensor_set_requires_grad(IronMlTensor *t, int32_t flag,
-                                                          char **message);
 IRON_ML_API IronMlStatus iron_ml_tensor_backward(const IronMlTensor *t, char **message);
 /* The accumulated gradient: a new handle, or *out = NULL with IRON_ML_OK
  * when the gradient is undefined. */
 IRON_ML_API IronMlStatus iron_ml_tensor_grad(const IronMlTensor *t, IronMlTensor **out,
                                              char **message);
 
-/* ── Operations: each returns a new handle in *out ───────────────────── */
+/* ── Operations ──────────────────────────────────────────────────────── */
 
-IRON_ML_API IronMlStatus iron_ml_mul_tensor(const IronMlTensor *a, const IronMlTensor *b,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_mul_scalar(const IronMlTensor *a, double b,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_add_tensor(const IronMlTensor *a, const IronMlTensor *b,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_add_scalar(const IronMlTensor *a, double b,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_matmul(const IronMlTensor *a, const IronMlTensor *b,
-                                        IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_pow_scalar(const IronMlTensor *a, double exponent,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_square(const IronMlTensor *a, IronMlTensor **out,
-                                        char **message);
-IRON_ML_API IronMlStatus iron_ml_sum(const IronMlTensor *a, IronMlTensor **out,
-                                     char **message);
-/* A view sharing a's storage with dimensions dim0 and dim1 swapped. */
-IRON_ML_API IronMlStatus iron_ml_transpose(const IronMlTensor *a, int64_t dim0, int64_t dim1,
-                                           IronMlTensor **out, char **message);
-/* A copy of the data (upstream Tensor::clone). */
-IRON_ML_API IronMlStatus iron_ml_clone(const IronMlTensor *a, IronMlTensor **out,
-                                       char **message);
-/* The same data outside the autograd graph (upstream Tensor::detach). */
-IRON_ML_API IronMlStatus iron_ml_detach(const IronMlTensor *a, IronMlTensor **out,
-                                        char **message);
-IRON_ML_API IronMlStatus iron_ml_sub_tensor(const IronMlTensor *a, const IronMlTensor *b,
-                                            IronMlTensor **out, char **message);
-IRON_ML_API IronMlStatus iron_ml_abs(const IronMlTensor *a, IronMlTensor **out,
-                                     char **message);
-/* The largest element, as a zero-dimensional tensor. */
-IRON_ML_API IronMlStatus iron_ml_max(const IronMlTensor *a, IronMlTensor **out,
-                                     char **message);
-IRON_ML_API IronMlStatus iron_ml_mean(const IronMlTensor *a, IronMlTensor **out,
-                                      char **message);
 /* The tensor on another device (upstream Tensor::to(Device)); the same
  * tensor when it is already there. */
 IRON_ML_API IronMlStatus iron_ml_to_device(const IronMlTensor *a, int32_t device_type,
                                            int64_t device_index, IronMlTensor **out,
                                            char **message);
-/* The tensor converted to another element type (Tensor::to(ScalarType)). */
-IRON_ML_API IronMlStatus iron_ml_to_dtype(const IronMlTensor *a, int32_t dtype,
-                                          IronMlTensor **out, char **message);
-/* |a - b| <= atol + rtol * |b| elementwise (upstream Tensor::allclose):
- * *out is 1 or 0. */
-IRON_ML_API IronMlStatus iron_ml_allclose(const IronMlTensor *a, const IronMlTensor *b,
-                                          double rtol, double atol, int32_t *out,
-                                          char **message);
+
+/* The upstream operators, one entry per generated overload. */
+#include "iron_ml_ops_abi.h"
 
 #ifdef __cplusplus
 }

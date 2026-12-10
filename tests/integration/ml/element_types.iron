@@ -1,0 +1,153 @@
+// Element types in and out (Float64, Float32, Int64, Bool lists), the
+// zero-copy host views and the owner they keep alive, generators, Scalar
+// results and the options of a generated factory.
+import ml
+import os
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+// The tensor of a step that must succeed; a failure ends the program.
+func ok(r: MlResult[Tensor]) -> Tensor {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> {
+            println(e.to_string())
+            OS.exit(1)
+        }
+    }
+    return ok(r)
+}
+
+// A view of a tensor that only the view keeps alive: the Tensor made here
+// is dropped when the function returns.
+func float_view() -> MlFloatView? {
+    val t = ok(Ml.from_floats([0.5, 1.5, 2.5, 3.5], [2, 2], MlDevice.cpu()))
+    val r = t.host_floats()
+    match r {
+        MlResult.Ok(v) -> {
+            println("float view copied {v.copied} len {v.len()}")
+            return v
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    return null
+}
+
+func main() {
+    val cpu = MlDevice.cpu()
+
+    // Round trips through each element type.
+    val f32 = ok(Ml.from_float32s([Float32(1.25), Float32(-2.5)], [2], cpu))
+    println("float32 {f32.dtype_name()} sizes {ints(f32.sizes())}")
+    val f32s = f32.to_float32s()
+    match f32s {
+        MlResult.Ok(vs) -> println("float32 values {vs[0]} {vs[1]}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val i64 = ok(Ml.from_ints([3, -4, 5, 9000000000], [2, 2], cpu))
+    println("int64 {i64.dtype_name()} strides {ints(i64.strides())}")
+    val i64s = i64.to_ints()
+    match i64s {
+        MlResult.Ok(vs) -> println("int64 values {ints(vs)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val b = ok(Ml.from_bools([true, false, true], [3], cpu))
+    val bs = b.to_bools()
+    match bs {
+        MlResult.Ok(vs) -> println("bool {b.dtype_name()} values {vs[0]} {vs[1]} {vs[2]}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    // to_ints on a Float64 tensor converts, as to_floats on an Int64 one.
+    val conv = i64.to_floats()
+    match conv {
+        MlResult.Ok(vs) -> println("int64 as floats {vs[0]} {vs[3]}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    match Ml.from_ints([1, 2, 3], [2], cpu) {
+        MlResult.Ok(t) -> println("unexpected {t.numel()}")
+        MlResult.Err(e) -> println("size mismatch: {e.kind == MlErrorKind.InvalidArgument}")
+    }
+
+    // Zero-copy views: contiguous sources are read in place; the view
+    // keeps its storage alive after the source Tensor is gone.
+    val fv = float_view()
+    println("live tensors with only the view: {Ml.live_tensors()}")
+    if fv != null {
+        println("float view {fv.get(0)} {fv.get(3)}")
+    }
+    val iv_r = i64.host_ints()
+    match iv_r {
+        MlResult.Ok(v) -> println("int view copied {v.copied} {v.get(0)} {v.get(3)} same storage {v.tensor.is_alias_of(i64)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val tr = ok(i64.transpose_int(0, 1))
+    val tv_r = tr.host_ints()
+    match tv_r {
+        MlResult.Ok(v) -> println("transposed int view copied {v.copied} {v.get(1)} same storage {v.tensor.is_alias_of(i64)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val f32v = f32.host_float32s()
+    match f32v {
+        MlResult.Ok(v) -> println("float32 view {v.get(1)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val bv = b.host_bools()
+    match bv {
+        MlResult.Ok(v) -> println("bool view {v.get(0)} {v.get(1)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val wrong = i64.host_floats()
+    match wrong {
+        MlResult.Ok(v) -> println("unexpected {v.len()}")
+        MlResult.Err(e) -> println("wrong element type: {e.message}")
+    }
+
+    // Generators: the same seed gives the same numbers.
+    val g1 = MlGenerator.new(cpu, 7)
+    val g2 = MlGenerator.new(cpu, 7)
+    match g1 {
+        MlResult.Ok(a) -> {
+            match g2 {
+                MlResult.Ok(c) -> {
+                    println("generator seed {a.seed()}")
+                    val x = ok(Ml.rand_generator([4], a))
+                    val y = ok(Ml.rand_generator([4], c))
+                    match x.equal(y) {
+                        MlResult.Ok(same) -> println("same seed, same numbers: {same}")
+                        MlResult.Err(e) -> println(e.to_string())
+                    }
+                }
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+
+    // Scalar results and factory options.
+    val s = ok(Ml.from_ints([2, 3, 4], [3], cpu))
+    match s.sum() {
+        MlResult.Ok(total) -> {
+            match total.item() {
+                MlResult.Ok(v) -> println("item kind int {v.is_int()} value {v.to_int()}")
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val z = ok(Ml.zeros_with([2, 3], MlTensorOptions.defaults().with_dtype(MlDtype.Int32)))
+    println("zeros {z.dtype_name()} sizes {ints(z.sizes())} device {z.device().to_string()}")
+    var ao = MlArangeStartStepOptions.defaults()
+    ao.step = MlScalar.int(3)
+    val ar = ok(Ml.arange_start_step_with(MlScalar.int(1), MlScalar.int(10), ao))
+    val ars = ar.to_ints()
+    match ars {
+        MlResult.Ok(vs) -> println("arange {ar.dtype_name()} {ints(vs)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

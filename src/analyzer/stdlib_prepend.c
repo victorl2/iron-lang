@@ -372,6 +372,10 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
         stdlib_prepended_lines +=
             check_prepend_marked_file(source_io, base_dir, "stdlib/ml.iron",
                                       line_markers);
+        /* The generated operators (src/ml/gen/ml_ops.py). */
+        stdlib_prepended_lines +=
+            check_prepend_marked_file(source_io, base_dir, "stdlib/ml_ops.iron",
+                                      line_markers);
     }
 
     /* Phase 59 05: detect "import url" and prepend url.iron (pure Iron,

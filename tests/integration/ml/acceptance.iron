@@ -25,7 +25,7 @@ func fail(e: MlError) {
 func main() {
     match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
         MlResult.Ok(x) -> {
-            match x.set_requires_grad(true) {
+            match x.requires_grad_() {
                 MlResult.Ok(leaf) -> println("leaf requires grad: {leaf.requires_grad()}")
                 MlResult.Err(e1) -> fail(e1)
             }
@@ -34,7 +34,7 @@ func main() {
                     match squares.sum() {
                         MlResult.Ok(total) -> {
                             match total.item() {
-                                MlResult.Ok(v) -> println("sum of squares: {v}")
+                                MlResult.Ok(v) -> println("sum of squares: {v.to_float()}")
                                 MlResult.Err(e2) -> fail(e2)
                             }
                             println("sum dim: {total.dim()}")
@@ -52,18 +52,18 @@ func main() {
             if g == null {
                 println("no gradient")
             } else {
-                match g.to_list() {
+                match g.to_floats() {
                     MlResult.Ok(values) -> println("grad: {floats(values)}")
                     MlResult.Err(e5) -> fail(e5)
                 }
             }
-            // The same through pow_scalar and square.
-            match x.pow_scalar(2.0) {
+            // The same through pow_tensor_scalar and square.
+            match x.pow_tensor_scalar(MlScalar.float(2.0)) {
                 MlResult.Ok(p) -> {
                     match p.sum() {
                         MlResult.Ok(s) -> {
                             match s.item() {
-                                MlResult.Ok(v2) -> println("pow sum: {v2}")
+                                MlResult.Ok(v2) -> println("pow sum: {v2.to_float()}")
                                 MlResult.Err(e6) -> fail(e6)
                             }
                         }
@@ -74,7 +74,7 @@ func main() {
             }
             match x.square() {
                 MlResult.Ok(q) -> {
-                    match q.to_list() {
+                    match q.to_floats() {
                         MlResult.Ok(qs) -> println("square: {floats(qs)}")
                         MlResult.Err(e9) -> fail(e9)
                     }

@@ -6,15 +6,18 @@ name: ml
 # tests of tests/integration/ml exit as skipped, and test_ml_check_without_backend
 # and lsp_ml_module check that `iron check` and the editor need no backend.
 # This job builds the pinned CPU backend package (src/ml/libtorch.pin) and
-# runs the label `ml` with it, plus the AddressSanitizer pass.
+# runs the label `ml` with it (the programs, the parity cases against
+# native C++, the generated-source and inventory checks), plus the
+# AddressSanitizer passes. It also checks the operator inventory against
+# the upstream schema files of src/ml/gen/upstream.pin.
 #
 # GPU job (described, not enabled). On a self-hosted runner with an NVIDIA
 # GPU, a driver for CUDA 13.x and the CUDA 13.2 toolkit (labels
 # [self-hosted, linux, x64, gpu]), the steps would be:
 #   sh src/ml/build_backend.sh --flavor cu132 --archive <cached cu132 zip>
 #   IRON_ML_BACKEND=cu132 IRON_ML_EXPECT_GPU="<device name>" \
-#     ctest --test-dir build -R '^test_ml_gpu$' --output-on-failure
-# test_ml_gpu exits 77 (skipped) without a CUDA package or a visible device,
+#     ctest --test-dir build -R '^test_ml_(gpu|parity_gpu)$' --output-on-failure
+# test_ml_gpu and test_ml_parity_gpu exit 77 (skipped) without a CUDA package or a visible device,
 # so it is safe in the ordinary suite; it was validated by hand on an
 # RTX 4080 (driver 580, CUDA 13.0) in podman with --device nvidia.com/gpu=all.
 
@@ -22,10 +25,12 @@ on:
   pull_request:
     paths: &suite_paths
       - 'src/stdlib/ml.iron'
+      - 'src/stdlib/ml_ops.iron'
       - 'src/stdlib/iron_ml*'
       - 'src/ml/**'
       - 'src/cli/ml_backend.*'
       - 'src/cli/build.c'
+      - 'src/analyzer/stdlib_prepend.c'
       - 'tests/integration/ml/**'
       - 'CMakeLists.txt'
       - '.github/workflows/ml.yml'
@@ -53,7 +58,7 @@ jobs:
       - name: Install deps
         run: |
           (sudo apt-get update -o Acquire::Retries=3 || true)
-          sudo apt-get install -y ninja-build clang cmake g++
+          sudo apt-get install -y ninja-build clang cmake g++ python3 python3-yaml
 
       - name: LibTorch archive
         id: pin
@@ -75,6 +80,22 @@ jobs:
 
       - name: Build the CPU backend package
         run: sh src/ml/build_backend.sh --flavor cpu --archive ~/libtorch-cache/libtorch-cpu.zip --jobs 4
+
+      - name: Operator inventory matches the pin
+        # Every overload of the pinned release is listed once, with the
+        # schema upstream gives it, and the generated sources are current.
+        run: |
+          mkdir -p ~/ml-upstream
+          grep -v '^#' src/ml/gen/upstream.pin | while read -r name url sha; do
+            [ -n "$name" ] || continue
+            curl -fsSL --retry 3 -o ~/ml-upstream/"$name" "$url"
+            echo "$sha  $HOME/ml-upstream/$name" | sha256sum -c -
+          done
+          root=$(ls -d ~/.iron/ml/libtorch-*-cpu-abi* | head -1)
+          python3 src/ml/gen/ml_ops.py check \
+            --native-functions ~/ml-upstream/native_functions.yaml \
+            --derivatives ~/ml-upstream/derivatives.yaml \
+            --registrations "$root/libtorch/include/ATen/RegistrationDeclarations.h"
 
       - name: Build Iron
         run: |

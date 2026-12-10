@@ -20,7 +20,7 @@ func scalar(r: MlResult[Tensor]) -> Float {
     match r {
         MlResult.Ok(t) -> {
             match t.item() {
-                MlResult.Ok(v) -> return v
+                MlResult.Ok(v) -> return v.to_float()
                 MlResult.Err(e) -> fail(e)
             }
         }
@@ -44,7 +44,7 @@ func max_abs_diff(a: Tensor, b: Tensor) -> Float {
 }
 
 func close(a: Tensor, b: Tensor, rtol: Float, atol: Float) -> Bool {
-    match a.allclose(b, rtol, atol) {
+    match a.allclose_with(b, MlAllcloseOptions(rtol, atol, false)) {
         MlResult.Ok(same) -> return same
         MlResult.Err(e) -> fail(e)
     }
@@ -89,13 +89,13 @@ func autograd_on_gpu() {
     match Ml.from_floats([1.0, 2.0, 3.0], [3], gpu) {
         MlResult.Ok(x) -> {
             println("x on {x.device().to_string()}")
-            val leaf = ok(x.set_requires_grad(true))
+            val leaf = ok(x.requires_grad_())
             val sq = ok(x.mul_tensor(x))
             if sq != null {
                 val total = ok(sq.sum())
                 if total != null {
                     match total.item() {
-                        MlResult.Ok(v) -> println("gpu sum of squares: {v}")
+                        MlResult.Ok(v) -> println("gpu sum of squares: {v.to_float()}")
                         MlResult.Err(e) -> fail(e)
                     }
                     val err = total.backward()
@@ -107,7 +107,7 @@ func autograd_on_gpu() {
             val g = x.grad()
             if g != null {
                 println("gpu grad on {g.device().to_string()}")
-                match g.to_list() {
+                match g.to_floats() {
                     MlResult.Ok(vs) -> println("gpu grad: {floats(vs)}")
                     MlResult.Err(e2) -> fail(e2)
                 }
@@ -123,8 +123,8 @@ func compare_cpu_gpu() {
     val gpu = MlDevice.cuda(0)
     Ml.manual_seed(1100)
     val n = 2048
-    val a = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
-    val b = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    val a = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
+    val b = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
     if a == null or b == null {
         return
     }
@@ -146,7 +146,7 @@ func compare_cpu_gpu() {
     println("matmul allclose(rtol 1e-4, atol 1e-3): {close(back, c_cpu, 0.0001, 0.001)}")
 
     // A small backward pass in Float64: d/dx sum(x @ x).
-    val x64 = ok(Ml.rand([256, 256], MlDtype.Float64, cpu))
+    val x64 = ok(Ml.rand_with([256, 256], MlTensorOptions.of(MlDtype.Float64, cpu)))
     if x64 == null {
         return
     }
@@ -159,7 +159,7 @@ func compare_cpu_gpu() {
     for x in [xc, xg] {
         val leaf = ok(x.detach())
         if leaf != null {
-            val l2 = ok(leaf.set_requires_grad(true))
+            val l2 = ok(leaf.requires_grad_())
             val y = ok(leaf.matmul(leaf))
             if y != null {
                 val s = ok(y.sum())
@@ -190,8 +190,8 @@ func timing() {
     val cpu = MlDevice.cpu()
     val gpu = MlDevice.cuda(0)
     val n = 4096
-    val a = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
-    val b = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    val a = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
+    val b = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
     if a == null or b == null {
         return
     }
@@ -235,7 +235,7 @@ func copy_back() {
     }
     if host != null {
         println("host copy on {host.device().to_string()}")
-        match host.to_list() {
+        match host.to_floats() {
             MlResult.Ok(vs) -> println("host copy after the gpu owner is dropped: {floats(vs)}")
             MlResult.Err(e) -> fail(e)
         }

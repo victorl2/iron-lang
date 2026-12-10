@@ -22,9 +22,14 @@
 //
 // Operations that can fail return MlResult[T] (or, when they have no value,
 // MlError? that is null on success); nothing here panics on a LibTorch
-// error. Iron has neither overloading nor default parameters, so each
-// upstream overload has its own name: mul_tensor and mul_scalar are the
-// Tensor and Scalar overloads of upstream's mul.
+// error. The upstream operators are generated into ml_ops.iron from the
+// pinned schemas (src/ml/gen/ml_ops.py). Iron has neither overloading nor
+// default parameters, so each upstream overload has its own name, derived
+// from it: mul_tensor and mul_scalar are the Tensor and Scalar overloads of
+// upstream's mul, and an upstream default lives in an options object whose
+// defaults() carries it (sum() and sum_with(MlSumOptions)). This file holds
+// the hand-written part: devices, element types, host data, inspection and
+// autograd entry points that are not schema operators.
 
 // The class of a failure. The first five are LibTorch's exception classes
 // (c10::Error and its IndexError, ValueError, TypeError and
@@ -96,12 +101,248 @@ object MlDevice {
     }
 }
 
-// Element types. from_floats makes Float64 tensors; rand and to_dtype
-// take either. Other reports a type this API does not name yet.
+// Element types (upstream c10::ScalarType). Other reports a type this
+// API does not name.
 enum MlDtype {
     Float32,
     Float64,
+    Float16,
+    BFloat16,
+    Int8,
+    Int16,
+    Int32,
+    Int64,
+    UInt8,
+    Bool,
+    Complex64,
+    Complex128,
     Other,
+}
+
+// Tensor layouts (upstream c10::Layout); Sparse is the COO layout.
+enum MlLayout {
+    Strided,
+    Sparse,
+    SparseCsr,
+    SparseCsc,
+    SparseBsr,
+    SparseBsc,
+    Mkldnn,
+    Jagged,
+}
+
+// Memory formats (upstream c10::MemoryFormat).
+enum MlMemoryFormat {
+    Contiguous,
+    Preserve,
+    ChannelsLast,
+    ChannelsLast3d,
+}
+
+// A number argument or result of an operator (upstream c10::Scalar): an
+// integer, a float or a Bool. kind is 0, 1 or 2; i holds an integer or a
+// Bool (0 or 1), f a float, and each also carries the other's conversion.
+object MlScalar {
+    val kind: Int
+    val i: Int
+    val f: Float
+
+    static func int(v: Int) -> MlScalar {
+        return MlScalar(0, v, Float(v))
+    }
+
+    static func float(v: Float) -> MlScalar {
+        return MlScalar(1, Int(v), v)
+    }
+
+    static func bool(v: Bool) -> MlScalar {
+        if v {
+            return MlScalar(2, 1, 1.0)
+        }
+        return MlScalar(2, 0, 0.0)
+    }
+
+    readonly func is_int() -> Bool {
+        return self.kind == 0
+    }
+
+    readonly func is_float() -> Bool {
+        return self.kind == 1
+    }
+
+    readonly func is_bool() -> Bool {
+        return self.kind == 2
+    }
+
+    // The value as a Float (an integer or Bool converted).
+    readonly func to_float() -> Float {
+        if self.kind == 1 {
+            return self.f
+        }
+        return Float(self.i)
+    }
+
+    // The value as an Int (a float truncated toward zero).
+    readonly func to_int() -> Int {
+        return self.i
+    }
+
+    readonly func to_bool() -> Bool {
+        if self.kind == 1 {
+            return self.f != 0.0
+        }
+        return self.i != 0
+    }
+
+    readonly func to_string() -> String {
+        if self.kind == 1 {
+            return "{self.f}"
+        }
+        if self.kind == 2 {
+            if self.i != 0 {
+                return "true"
+            }
+            return "false"
+        }
+        return "{self.i}"
+    }
+}
+
+// The element type, layout, device and pinning of a tensor an operator
+// makes (upstream TensorOptions): each field null takes upstream's
+// default (the default element type, strided, the CPU, not pinned).
+object MlTensorOptions {
+    var dtype: MlDtype?
+    var layout: MlLayout?
+    var device: MlDevice?
+    var pin_memory: Bool?
+
+    init(dtype: MlDtype?, layout: MlLayout?, device: MlDevice?, pin_memory: Bool?) {
+        self.dtype = dtype
+        self.layout = layout
+        self.device = device
+        self.pin_memory = pin_memory
+    }
+
+    static func defaults() -> MlTensorOptions {
+        return MlTensorOptions(null, null, null, null)
+    }
+
+    static func of(dtype: MlDtype, device: MlDevice) -> MlTensorOptions {
+        return MlTensorOptions(dtype, null, device, null)
+    }
+
+    readonly func with_dtype(dtype: MlDtype) -> MlTensorOptions {
+        return MlTensorOptions(dtype, self.layout, self.device, self.pin_memory)
+    }
+
+    readonly func with_device(device: MlDevice) -> MlTensorOptions {
+        return MlTensorOptions(self.dtype, self.layout, device, self.pin_memory)
+    }
+
+    readonly func with_layout(layout: MlLayout) -> MlTensorOptions {
+        return MlTensorOptions(self.dtype, layout, self.device, self.pin_memory)
+    }
+}
+
+// A random number generator of one device (upstream at::Generator), for
+// the random operators that take one: an independent copy of the device's
+// default generator, seeded on creation.
+nocopy object MlGeneratorOwner {
+    val raw: Int
+
+    drop {
+        MlNative.generator_release(self.raw)
+    }
+}
+
+object MlGenerator {
+    val owner: shared MlGeneratorOwner
+
+    static func new(device: MlDevice, seed: Int) -> MlResult[MlGenerator] {
+        val (h, code, message) = MlNative.generator_new(MlSupport.device_type(device), device.index, seed)
+        if code != 0 {
+            val err: MlResult[MlGenerator] = MlResult.Err(MlSupport.error(code, "MlGenerator.new", message))
+            return err
+        }
+        val ok: MlResult[MlGenerator] = MlResult.Ok(MlGenerator(shared MlGeneratorOwner(h)))
+        return ok
+    }
+
+    readonly func seed() -> Int {
+        return MlNative.generator_seed(self.owner.raw)
+    }
+}
+
+// Zero-copy read access to a CPU tensor's elements (Tensor.host_floats and
+// its siblings). The view holds its own reference to the tensor it reads,
+// so the storage stays alive while the view does, whatever happens to the
+// Tensor it came from. copied is true when the source was not contiguous
+// (or was a view with gaps) and the view reads a contiguous copy instead.
+object MlFloatView {
+    val tensor: Tensor
+    val data: Int
+    val count: Int
+    val copied: Bool
+
+    readonly func len() -> Int {
+        return self.count
+    }
+
+    // Element i in row-major order; an index outside 0 ..< len() panics,
+    // as for a list.
+    readonly func get(i: Int) -> Float {
+        MlSupport.check_index(i, self.count)
+        return MlNative.view_float(self.data, i)
+    }
+}
+
+object MlFloat32View {
+    val tensor: Tensor
+    val data: Int
+    val count: Int
+    val copied: Bool
+
+    readonly func len() -> Int {
+        return self.count
+    }
+
+    readonly func get(i: Int) -> Float32 {
+        MlSupport.check_index(i, self.count)
+        return MlNative.view_float32(self.data, i)
+    }
+}
+
+object MlIntView {
+    val tensor: Tensor
+    val data: Int
+    val count: Int
+    val copied: Bool
+
+    readonly func len() -> Int {
+        return self.count
+    }
+
+    readonly func get(i: Int) -> Int {
+        MlSupport.check_index(i, self.count)
+        return MlNative.view_int(self.data, i)
+    }
+}
+
+object MlBoolView {
+    val tensor: Tensor
+    val data: Int
+    val count: Int
+    val copied: Bool
+
+    readonly func len() -> Int {
+        return self.count
+    }
+
+    readonly func get(i: Int) -> Bool {
+        MlSupport.check_index(i, self.count)
+        return MlNative.view_bool(self.data, i)
+    }
 }
 
 // The single owner of one native handle. Never copied (nocopy): a Tensor
@@ -151,14 +392,267 @@ object MlSupport {
         return 0
     }
 
+    // IRON_ML_DTYPE_* of iron_ml_abi.h.
     static func dtype_code(dtype: MlDtype) -> Int {
-        if dtype == MlDtype.Float32 {
-            return 0
+        match dtype {
+            MlDtype.Float32 -> return 0
+            MlDtype.Float64 -> return 1
+            MlDtype.Float16 -> return 2
+            MlDtype.BFloat16 -> return 3
+            MlDtype.Int8 -> return 4
+            MlDtype.Int16 -> return 5
+            MlDtype.Int32 -> return 6
+            MlDtype.Int64 -> return 7
+            MlDtype.UInt8 -> return 8
+            MlDtype.Bool -> return 9
+            MlDtype.Complex64 -> return 10
+            MlDtype.Complex128 -> return 11
+            MlDtype.Other -> return -1
         }
-        if dtype == MlDtype.Float64 {
-            return 1
+    }
+
+    static func dtype_of(code: Int) -> MlDtype {
+        if code == 0 {
+            return MlDtype.Float32
+        }
+        if code == 1 {
+            return MlDtype.Float64
+        }
+        if code == 2 {
+            return MlDtype.Float16
+        }
+        if code == 3 {
+            return MlDtype.BFloat16
+        }
+        if code == 4 {
+            return MlDtype.Int8
+        }
+        if code == 5 {
+            return MlDtype.Int16
+        }
+        if code == 6 {
+            return MlDtype.Int32
+        }
+        if code == 7 {
+            return MlDtype.Int64
+        }
+        if code == 8 {
+            return MlDtype.UInt8
+        }
+        if code == 9 {
+            return MlDtype.Bool
+        }
+        if code == 10 {
+            return MlDtype.Complex64
+        }
+        if code == 11 {
+            return MlDtype.Complex128
+        }
+        return MlDtype.Other
+    }
+
+    // IRON_ML_LAYOUT_*.
+    static func layout_code(layout: MlLayout) -> Int {
+        match layout {
+            MlLayout.Strided -> return 0
+            MlLayout.Sparse -> return 1
+            MlLayout.SparseCsr -> return 2
+            MlLayout.SparseCsc -> return 3
+            MlLayout.SparseBsr -> return 4
+            MlLayout.SparseBsc -> return 5
+            MlLayout.Mkldnn -> return 6
+            MlLayout.Jagged -> return 7
+        }
+    }
+
+    // IRON_ML_MEMORY_FORMAT_*.
+    static func memory_format_code(format: MlMemoryFormat) -> Int {
+        match format {
+            MlMemoryFormat.Contiguous -> return 0
+            MlMemoryFormat.Preserve -> return 1
+            MlMemoryFormat.ChannelsLast -> return 2
+            MlMemoryFormat.ChannelsLast3d -> return 3
+        }
+    }
+
+    // ── Optional arguments of the generated operators: a has flag and a
+    // value (0, false, empty when absent).
+
+    static func opt_handle(t: Tensor?) -> Int {
+        if t != null {
+            return t.owner.raw
+        }
+        return 0
+    }
+
+    static func handles(ts: [Tensor]) -> [Int] {
+        var out: [Int] = []
+        for t in ts {
+            out.push(t.owner.raw)
+        }
+        return out
+    }
+
+    static func opt_handles(ts: [Tensor?]) -> [Int] {
+        var out: [Int] = []
+        for t in ts {
+            if t != null {
+                out.push(t.owner.raw)
+            } else {
+                out.push(0)
+            }
+        }
+        return out
+    }
+
+    static func opt_generator(g: MlGenerator?) -> Int {
+        if g != null {
+            return g.owner.raw
+        }
+        return 0
+    }
+
+    static func has_int(v: Int?) -> Bool {
+        return v != null
+    }
+
+    static func int_value(v: Int?) -> Int {
+        if v != null {
+            return v
+        }
+        return 0
+    }
+
+    static func has_float(v: Float?) -> Bool {
+        return v != null
+    }
+
+    static func float_value(v: Float?) -> Float {
+        if v != null {
+            return v
+        }
+        return 0.0
+    }
+
+    static func has_bool(v: Bool?) -> Bool {
+        return v != null
+    }
+
+    static func bool_value(v: Bool?) -> Bool {
+        if v != null {
+            return v
+        }
+        return false
+    }
+
+    static func has_string(v: String?) -> Bool {
+        return v != null
+    }
+
+    static func string_value(v: String?) -> String {
+        if v != null {
+            return v
+        }
+        return ""
+    }
+
+    static func has_ints(v: [Int]?) -> Bool {
+        return v != null
+    }
+
+    static func ints_value(v: [Int]?) -> [Int] {
+        if v != null {
+            return v.copy()
+        }
+        return []
+    }
+
+    static func has_floats(v: [Float]?) -> Bool {
+        return v != null
+    }
+
+    static func floats_value(v: [Float]?) -> [Float] {
+        if v != null {
+            return v.copy()
+        }
+        return []
+    }
+
+    // A Scalar? is absent when its kind is -1.
+    static func scalar_kind(v: MlScalar?) -> Int {
+        if v != null {
+            return v.kind
         }
         return -1
+    }
+
+    static func scalar_int(v: MlScalar?) -> Int {
+        if v != null {
+            return v.i
+        }
+        return 0
+    }
+
+    static func scalar_float(v: MlScalar?) -> Float {
+        if v != null {
+            return v.f
+        }
+        return 0.0
+    }
+
+    static func has_dtype(v: MlDtype?) -> Bool {
+        return v != null
+    }
+
+    static func dtype_value(v: MlDtype?) -> Int {
+        if v != null {
+            return MlSupport.dtype_code(v)
+        }
+        return 0
+    }
+
+    static func has_layout(v: MlLayout?) -> Bool {
+        return v != null
+    }
+
+    static func layout_value(v: MlLayout?) -> Int {
+        if v != null {
+            return MlSupport.layout_code(v)
+        }
+        return 0
+    }
+
+    static func has_memory_format(v: MlMemoryFormat?) -> Bool {
+        return v != null
+    }
+
+    static func memory_format_value(v: MlMemoryFormat?) -> Int {
+        if v != null {
+            return MlSupport.memory_format_code(v)
+        }
+        return 0
+    }
+
+    static func has_device(v: MlDevice?) -> Bool {
+        return v != null
+    }
+
+    static func device_type_value(v: MlDevice?) -> Int {
+        if v != null {
+            return MlSupport.device_type(v)
+        }
+        return 0
+    }
+
+    static func device_index_value(v: MlDevice?) -> Int {
+        if v != null {
+            return v.index
+        }
+        return -1
+    }
+
+    static func check_index(i: Int, count: Int) {
+        assert(i >= 0 and i < count, "host view index {i} is out of range for {count} elements")
     }
 
     static func error(code: Int, op: String, message: String) -> MlError {
@@ -167,6 +661,82 @@ object MlSupport {
 
     static func adopt(h: Int) -> Tensor {
         return Tensor(shared MlTensorOwner(h))
+    }
+
+    // ── Results of the generated operators.
+
+    static func tensor_list(hs: [Int], code: Int, message: String, op: String) -> MlResult[[Tensor]] {
+        if code != 0 {
+            val err: MlResult[[Tensor]] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var out: [Tensor] = []
+        for h in hs {
+            out.push(MlSupport.adopt(h))
+        }
+        val ok: MlResult[[Tensor]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    static func status(code: Int, message: String, op: String) -> MlError? {
+        if code != 0 {
+            return MlSupport.error(code, op, message)
+        }
+        return null
+    }
+
+    static func bool_result(v: Bool, code: Int, message: String, op: String) -> MlResult[Bool] {
+        if code != 0 {
+            val err: MlResult[Bool] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[Bool] = MlResult.Ok(v)
+        return ok
+    }
+
+    static func int_result(v: Int, code: Int, message: String, op: String) -> MlResult[Int] {
+        if code != 0 {
+            val err: MlResult[Int] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[Int] = MlResult.Ok(v)
+        return ok
+    }
+
+    static func float_result(v: Float, code: Int, message: String, op: String) -> MlResult[Float] {
+        if code != 0 {
+            val err: MlResult[Float] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[Float] = MlResult.Ok(v)
+        return ok
+    }
+
+    static func scalar_result(kind: Int, i: Int, f: Float, code: Int, message: String, op: String) -> MlResult[MlScalar] {
+        if code != 0 {
+            val err: MlResult[MlScalar] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlScalar] = MlResult.Ok(MlScalar(kind, i, f))
+        return ok
+    }
+
+    static func dtype_result(v: Int, code: Int, message: String, op: String) -> MlResult[MlDtype] {
+        if code != 0 {
+            val err: MlResult[MlDtype] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlDtype] = MlResult.Ok(MlSupport.dtype_of(v))
+        return ok
+    }
+
+    static func floats(values: [Float], code: Int, message: String, op: String) -> MlResult[[Float]] {
+        if code != 0 {
+            val err: MlResult[[Float]] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[[Float]] = MlResult.Ok(values.copy())
+        return ok
     }
 
     static func tensor(h: Int, code: Int, message: String, op: String) -> MlResult[Tensor] {
@@ -180,10 +750,18 @@ object MlSupport {
 }
 
 // An n-dimensional array of numbers in LibTorch, with its autograd state.
+// The upstream operators are its generated methods (ml_ops.iron); the
+// methods here inspect it, read its values and drive autograd.
 object Tensor {
     val owner: shared MlTensorOwner
 
     // ── Inspection ──────────────────────────────────────────────────────
+    // A tensor an operator returns undefined (for example a gradient it was
+    // asked not to compute) is reported as zero-dimensional and empty.
+
+    readonly func defined() -> Bool {
+        return MlNative.defined(self.owner.raw)
+    }
 
     readonly func dim() -> Int {
         return MlNative.dim(self.owner.raw)
@@ -197,6 +775,7 @@ object Tensor {
         return MlNative.sizes(self.owner.raw)
     }
 
+    // The strides of a strided tensor; [] for a sparse or nested one.
     readonly func strides() -> [Int] {
         return MlNative.strides(self.owner.raw)
     }
@@ -222,14 +801,7 @@ object Tensor {
     }
 
     readonly func dtype() -> MlDtype {
-        val code = MlNative.dtype(self.owner.raw)
-        if code == 0 {
-            return MlDtype.Float32
-        }
-        if code == 1 {
-            return MlDtype.Float64
-        }
-        return MlDtype.Other
+        return MlSupport.dtype_of(MlNative.dtype(self.owner.raw))
     }
 
     // Upstream's name of the element type: "Double" for from_floats.
@@ -238,45 +810,99 @@ object Tensor {
     }
 
     // ── Reading values ──────────────────────────────────────────────────
+    // to_floats, to_float32s, to_ints and to_bools copy every element, in
+    // row-major order of sizes(), converted to the list's element type,
+    // from any device. host_floats and its siblings read the elements of a
+    // CPU tensor of exactly that element type in place (see MlFloatView).
 
-    // The value of a one-element tensor.
-    readonly func item() -> MlResult[Float] {
-        val (value, code, message) = MlNative.item(self.owner.raw)
+    readonly func to_floats() -> MlResult[[Float]] {
+        val (values, code, message) = MlNative.to_floats(self.owner.raw)
+        return MlSupport.floats(values, code, message, "Tensor.to_floats")
+    }
+
+    readonly func to_float32s() -> MlResult[[Float32]] {
+        val (values, code, message) = MlNative.to_float32s(self.owner.raw)
         if code != 0 {
-            val err: MlResult[Float] = MlResult.Err(MlSupport.error(code, "Tensor.item", message))
+            val err: MlResult[[Float32]] = MlResult.Err(MlSupport.error(code, "Tensor.to_float32s", message))
             return err
         }
-        val ok: MlResult[Float] = MlResult.Ok(value)
+        val ok: MlResult[[Float32]] = MlResult.Ok(values.copy())
         return ok
     }
 
-    // Every element, in row-major order of sizes(), as Float.
-    readonly func to_list() -> MlResult[[Float]] {
-        val (values, code, message) = MlNative.to_floats(self.owner.raw)
+    readonly func to_ints() -> MlResult[[Int]] {
+        val (values, code, message) = MlNative.to_ints(self.owner.raw)
         if code != 0 {
-            val err: MlResult[[Float]] = MlResult.Err(MlSupport.error(code, "Tensor.to_list", message))
+            val err: MlResult[[Int]] = MlResult.Err(MlSupport.error(code, "Tensor.to_ints", message))
             return err
         }
-        val ok: MlResult[[Float]] = MlResult.Ok(values.copy())
+        val ok: MlResult[[Int]] = MlResult.Ok(values.copy())
+        return ok
+    }
+
+    readonly func to_bools() -> MlResult[[Bool]] {
+        val (values, code, message) = MlNative.to_bools(self.owner.raw)
+        if code != 0 {
+            val err: MlResult[[Bool]] = MlResult.Err(MlSupport.error(code, "Tensor.to_bools", message))
+            return err
+        }
+        val ok: MlResult[[Bool]] = MlResult.Ok(values.copy())
+        return ok
+    }
+
+    // The elements of a Float64 CPU tensor, read in place.
+    readonly func host_floats() -> MlResult[MlFloatView] {
+        val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 1)
+        if code != 0 {
+            val err: MlResult[MlFloatView] = MlResult.Err(MlSupport.error(code, "Tensor.host_floats", message))
+            return err
+        }
+        val t = MlSupport.adopt(h)
+        val ok: MlResult[MlFloatView] = MlResult.Ok(MlFloatView(t, data, t.numel(), copied))
+        return ok
+    }
+
+    // The elements of a Float32 CPU tensor, read in place.
+    readonly func host_float32s() -> MlResult[MlFloat32View] {
+        val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 0)
+        if code != 0 {
+            val err: MlResult[MlFloat32View] = MlResult.Err(MlSupport.error(code, "Tensor.host_float32s", message))
+            return err
+        }
+        val t = MlSupport.adopt(h)
+        val ok: MlResult[MlFloat32View] = MlResult.Ok(MlFloat32View(t, data, t.numel(), copied))
+        return ok
+    }
+
+    // The elements of an Int64 CPU tensor, read in place.
+    readonly func host_ints() -> MlResult[MlIntView] {
+        val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 7)
+        if code != 0 {
+            val err: MlResult[MlIntView] = MlResult.Err(MlSupport.error(code, "Tensor.host_ints", message))
+            return err
+        }
+        val t = MlSupport.adopt(h)
+        val ok: MlResult[MlIntView] = MlResult.Ok(MlIntView(t, data, t.numel(), copied))
+        return ok
+    }
+
+    // The elements of a Bool CPU tensor, read in place.
+    readonly func host_bools() -> MlResult[MlBoolView] {
+        val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 9)
+        if code != 0 {
+            val err: MlResult[MlBoolView] = MlResult.Err(MlSupport.error(code, "Tensor.host_bools", message))
+            return err
+        }
+        val t = MlSupport.adopt(h)
+        val ok: MlResult[MlBoolView] = MlResult.Ok(MlBoolView(t, data, t.numel(), copied))
         return ok
     }
 
     // ── Autograd ────────────────────────────────────────────────────────
+    // Upstream requires_grad_ is the generated requires_grad_().
 
     readonly func requires_grad() -> Bool {
         return MlNative.requires_grad(self.owner.raw)
-    }
-
-    // Upstream requires_grad_: changes this tensor (every copy of it) and
-    // returns it.
-    readonly func set_requires_grad(flag: Bool) -> MlResult[Tensor] {
-        val (code, message) = MlNative.set_requires_grad(self.owner.raw, flag)
-        if code != 0 {
-            val err: MlResult[Tensor] = MlResult.Err(MlSupport.error(code, "Tensor.set_requires_grad", message))
-            return err
-        }
-        val ok: MlResult[Tensor] = MlResult.Ok(self)
-        return ok
     }
 
     // Accumulate the gradient of this one-element tensor into the leaves
@@ -298,129 +924,40 @@ object Tensor {
         return MlSupport.adopt(h)
     }
 
-    // ── Operations ──────────────────────────────────────────────────────
-
-    readonly func mul_tensor(other: Tensor) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.mul_tensor(self.owner.raw, other.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.mul_tensor")
-    }
-
-    readonly func mul_scalar(other: Float) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.mul_scalar(self.owner.raw, other)
-        return MlSupport.tensor(h, code, message, "Tensor.mul_scalar")
-    }
-
-    readonly func add_tensor(other: Tensor) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.add_tensor(self.owner.raw, other.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.add_tensor")
-    }
-
-    readonly func add_scalar(other: Float) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.add_scalar(self.owner.raw, other)
-        return MlSupport.tensor(h, code, message, "Tensor.add_scalar")
-    }
-
-    readonly func matmul(other: Tensor) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.matmul(self.owner.raw, other.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.matmul")
-    }
-
-    // Upstream pow with a Scalar exponent.
-    readonly func pow_scalar(exponent: Float) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.pow_scalar(self.owner.raw, exponent)
-        return MlSupport.tensor(h, code, message, "Tensor.pow_scalar")
-    }
-
-    readonly func square() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.square(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.square")
-    }
-
-    // The sum of every element, as a zero-dimensional tensor.
-    readonly func sum() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.sum(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.sum")
-    }
-
-    // A view with dimensions dim0 and dim1 swapped, sharing the storage.
-    readonly func transpose(dim0: Int, dim1: Int) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.transpose(self.owner.raw, dim0, dim1)
-        return MlSupport.tensor(h, code, message, "Tensor.transpose")
-    }
-
-    // A copy of the data, in the autograd graph (upstream clone).
-    readonly func clone() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.clone(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.clone")
-    }
-
-    readonly func sub_tensor(other: Tensor) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.sub_tensor(self.owner.raw, other.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.sub_tensor")
-    }
-
-    readonly func abs() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.abs(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.abs")
-    }
-
-    // The largest element, as a zero-dimensional tensor.
-    readonly func max() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.max(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.max")
-    }
-
-    readonly func mean() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.mean(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.mean")
-    }
+    // ── Devices ─────────────────────────────────────────────────────────
 
     // The tensor on another device (upstream to(Device)): a copy there, or
-    // this tensor when it is already there.
+    // this tensor when it is already there. The generated to_device,
+    // to_dtype and to_dtype_layout_with cover the other overloads of to.
     readonly func to(device: MlDevice) -> MlResult[Tensor] {
         val (h, code, message) = MlNative.to_device(self.owner.raw, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Tensor.to")
     }
-
-    // The tensor converted to another element type (upstream to(ScalarType)).
-    readonly func to_dtype(dtype: MlDtype) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.to_dtype(self.owner.raw, MlSupport.dtype_code(dtype))
-        return MlSupport.tensor(h, code, message, "Tensor.to_dtype")
-    }
-
-    // |self - other| <= atol + rtol * |other| for every element (upstream
-    // allclose). Both tensors must be on the same device.
-    readonly func allclose(other: Tensor, rtol: Float, atol: Float) -> MlResult[Bool] {
-        val (same, code, message) = MlNative.allclose(self.owner.raw, other.owner.raw, rtol, atol)
-        if code != 0 {
-            val err: MlResult[Bool] = MlResult.Err(MlSupport.error(code, "Tensor.allclose", message))
-            return err
-        }
-        val ok: MlResult[Bool] = MlResult.Ok(same)
-        return ok
-    }
-
-    // The same data outside the autograd graph (upstream detach).
-    readonly func detach() -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.detach(self.owner.raw)
-        return MlSupport.tensor(h, code, message, "Tensor.detach")
-    }
 }
 
 object Ml {
-    // A Float64 tensor holding a copy of values, laid out row-major in
-    // the given sizes (their product must equal the number of values;
-    // [] makes a zero-dimensional tensor of one value).
+    // Tensors holding a copy of host values, laid out row-major in the
+    // given sizes (their product must equal the number of values; [] makes
+    // a zero-dimensional tensor of one value): Float64 from [Float],
+    // Float32 from [Float32], Int64 from [Int] and Bool from [Bool].
     static func from_floats(values: [Float], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
         val (h, code, message) = MlNative.from_floats(values, sizes, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Ml.from_floats")
     }
 
-    // Uniform random values in [0, 1) (upstream torch::rand), from the
-    // generator of the device (see manual_seed).
-    static func rand(sizes: [Int], dtype: MlDtype, device: MlDevice) -> MlResult[Tensor] {
-        val (h, code, message) = MlNative.rand(sizes, MlSupport.dtype_code(dtype), MlSupport.device_type(device), device.index)
-        return MlSupport.tensor(h, code, message, "Ml.rand")
+    static func from_float32s(values: [Float32], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.from_float32s(values, sizes, MlSupport.device_type(device), device.index)
+        return MlSupport.tensor(h, code, message, "Ml.from_float32s")
+    }
+
+    static func from_ints(values: [Int], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.from_ints(values, sizes, MlSupport.device_type(device), device.index)
+        return MlSupport.tensor(h, code, message, "Ml.from_ints")
+    }
+
+    static func from_bools(values: [Bool], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.from_bools(values, sizes, MlSupport.device_type(device), device.index)
+        return MlSupport.tensor(h, code, message, "Ml.from_bools")
     }
 
     // Seed every generator LibTorch uses (upstream torch::manual_seed).
@@ -482,12 +1019,20 @@ object Ml {
 }
 
 // Native entry points (src/stdlib/iron_ml.c, which calls the bridge's C
-// ABI in iron_ml_abi.h). Handles are opaque; use Tensor. A fallible entry
-// returns its status code (0 on success) and the message of a failure.
+// ABI in iron_ml_abi.h; the generated ones are in ml_ops.iron). Handles
+// are opaque; use Tensor. A fallible entry returns its status code (0 on
+// success) and the message of a failure.
 object MlNative {}
 
 func MlNative.tensor_release(h: Int) {}
 func MlNative.from_floats(values: [Float], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+func MlNative.from_float32s(values: [Float32], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+func MlNative.from_ints(values: [Int], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+func MlNative.from_bools(values: [Bool], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+func MlNative.generator_new(device_type: Int, device_index: Int, seed: Int) -> (Int, Int, String) {}
+func MlNative.generator_release(g: Int) {}
+func MlNative.generator_seed(g: Int) -> Int {}
+func MlNative.defined(h: Int) -> Bool {}
 func MlNative.dim(h: Int) -> Int {}
 func MlNative.numel(h: Int) -> Int {}
 func MlNative.sizes(h: Int) -> [Int] {}
@@ -497,31 +1042,19 @@ func MlNative.is_contiguous(h: Int) -> Bool {}
 func MlNative.is_alias_of(a: Int, b: Int) -> Bool {}
 func MlNative.device_index(h: Int) -> Int {}
 func MlNative.dtype_name(h: Int) -> String {}
-func MlNative.item(h: Int) -> (Float, Int, String) {}
 func MlNative.to_floats(h: Int) -> ([Float], Int, String) {}
+func MlNative.to_float32s(h: Int) -> ([Float32], Int, String) {}
+func MlNative.to_ints(h: Int) -> ([Int], Int, String) {}
+func MlNative.to_bools(h: Int) -> ([Bool], Int, String) {}
+func MlNative.host_view(h: Int, host_type: Int) -> (Int, Int, Bool, Int, String) {}
+func MlNative.view_float(data: Int, i: Int) -> Float {}
+func MlNative.view_float32(data: Int, i: Int) -> Float32 {}
+func MlNative.view_int(data: Int, i: Int) -> Int {}
+func MlNative.view_bool(data: Int, i: Int) -> Bool {}
 func MlNative.requires_grad(h: Int) -> Bool {}
-func MlNative.set_requires_grad(h: Int, flag: Bool) -> (Int, String) {}
 func MlNative.backward(h: Int) -> (Int, String) {}
 func MlNative.grad(h: Int) -> (Int, Int, String) {}
-func MlNative.mul_tensor(a: Int, b: Int) -> (Int, Int, String) {}
-func MlNative.mul_scalar(a: Int, b: Float) -> (Int, Int, String) {}
-func MlNative.add_tensor(a: Int, b: Int) -> (Int, Int, String) {}
-func MlNative.add_scalar(a: Int, b: Float) -> (Int, Int, String) {}
-func MlNative.matmul(a: Int, b: Int) -> (Int, Int, String) {}
-func MlNative.pow_scalar(a: Int, exponent: Float) -> (Int, Int, String) {}
-func MlNative.square(a: Int) -> (Int, Int, String) {}
-func MlNative.sum(a: Int) -> (Int, Int, String) {}
-func MlNative.transpose(a: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
-func MlNative.clone(a: Int) -> (Int, Int, String) {}
-func MlNative.detach(a: Int) -> (Int, Int, String) {}
-func MlNative.sub_tensor(a: Int, b: Int) -> (Int, Int, String) {}
-func MlNative.abs(a: Int) -> (Int, Int, String) {}
-func MlNative.max(a: Int) -> (Int, Int, String) {}
-func MlNative.mean(a: Int) -> (Int, Int, String) {}
 func MlNative.to_device(a: Int, device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.to_dtype(a: Int, dtype: Int) -> (Int, Int, String) {}
-func MlNative.allclose(a: Int, b: Int, rtol: Float, atol: Float) -> (Bool, Int, String) {}
-func MlNative.rand(sizes: [Int], dtype: Int, device_type: Int, device_index: Int) -> (Int, Int, String) {}
 func MlNative.device_type(h: Int) -> Int {}
 func MlNative.dtype(h: Int) -> Int {}
 func MlNative.cuda_is_available() -> Bool {}

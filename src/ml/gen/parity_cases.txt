@@ -1,0 +1,150 @@
+# Parity cases of the generated ml operators (#1100); the format is in
+# ml_parity.py. Each case calls one overload through `import ml` and
+# through LibTorch's C++ operator and compares everything observable.
+
+# Arithmetic: tensor and scalar overloads, options, broadcasting, strided
+# inputs, in-place and out= forms, autograd.
+add_tensor | add.Tensor | self=f64[2,3].g other=f64[2,3].g alpha=float:0.5 | backward
+add_tensor_broadcast | add.Tensor | self=f64[2,3] other=f64[3]
+add_tensor_strided | add.Tensor | self=f64[3,2].t other=f64[2,3]
+add_scalar | add.Scalar | self=f64[2,3] other=int:2 alpha=int:3
+add_inplace | add_.Tensor | self=f64[2,3] other=f64[2,3]
+add_out | add.out | self=f64[2,3] other=f64[2,3] out=f64[2,3]
+add_shape_error | add.Tensor | self=f64[2,3] other=f64[2,2]
+mul_int_float | mul.Tensor | self=i64[4] other=f32[4]
+mul_inplace_dtype_error | mul_.Tensor | self=i64[4] other=f64[4]
+div_mode | div.Tensor_mode | self=f64[2,3] other=p64[2,3] rounding_mode="floor"
+pow_scalar | pow.Tensor_Scalar | self=f64[2,3].g exponent=int:3 | backward
+pow_scalar_base | pow.Scalar | self=float:2.0 exponent=f64[4]
+matmul | matmul | self=f64[2,3].g other=f64[3,4].g | backward
+matmul_error | matmul | self=f64[2,3] other=f64[2,3]
+bmm | bmm | self=f32[2,2,3] mat2=f32[2,3,2]
+dot | dot | self=f64[4] tensor=f64[4]
+square_grad | square | self=f64[3].g | backward
+abs_grad | abs | self=f64[2,3].g | backward
+
+# Reductions: no arguments, dims lists, optional dims, keepdim and dtype
+# options, multiple results.
+sum_all | sum | self=f64[2,3]
+sum_dtype | sum | self=i64[6] dtype=Float32
+sum_dims | sum.dim_IntList | self=f64[2,3,2].g dim=[0,2] keepdim=true | backward
+sum_dims_null | sum.dim_IntList | self=f64[2,3] dim=null
+mean_dim | mean.dim | self=f64[2,3] dim=[1]
+mean_int_error | mean | self=i64[4]
+max_dim | max.dim | self=f64[3,4] dim=1 keepdim=true
+max_dim_out | max.dim_max | self=f64[3,4] dim=0 max=f64[4] max_values=i64[4]
+max_all | max | self=f64[3,4]
+min_dim | min.dim | self=f64[3,4] dim=-1
+argmax | argmax | self=f64[3,4] dim=1
+var_correction | var.correction | self=f64[3,4] dim=[1] correction=int:0
+std_unbiased | std | self=f64[3,4] unbiased=false
+prod_dim | prod.dim_int | self=p64[2,3] dim=1
+cumsum | cumsum | self=f64[2,3] dim=1 dtype=Float64
+norm_p | norm.ScalarOpt_dim | self=f64[2,3] p=float:3.0 dim=[1]
+topk | topk | self=f64[6] k=3
+sort_stable | sort.stable | self=f64[6] stable=true descending=true
+allclose_default | allclose | self=f64[4] other=f64[4]
+allclose_tol | allclose | self=f64[4] other=p64[4] rtol=0.5 atol=2.0 equal_nan=true
+equal | equal | self=f64[4] other=f64[4]
+item | item | self=f64[1]
+item_int | item | self=i64[1]
+item_error | item | self=f64[3]
+
+# Shapes, views and aliasing: symbolic sizes, int lists, strides of views,
+# storage offsets.
+view | view | self=f64[2,6] size=[3,4]
+view_error | view | self=f64[3,2].t size=[6]
+reshape | reshape | self=f64[3,2].t shape=[6]
+transpose_view | transpose.int | self=f64[2,3] dim0=0 dim1=1
+t_view | t | self=f64[2,3]
+narrow | narrow | self=f64[4,3] dim=0 start=1 length=2
+select | select.int | self=f64[4,3] dim=1 index=2
+select_error | select.int | self=f64[4,3] dim=1 index=5
+expand | expand | self=f64[3,1] size=[3,4]
+permute | permute | self=f64[2,3,4] dims=[2,0,1]
+unsqueeze | unsqueeze | self=f64[3] dim=0
+squeeze_dims | squeeze.dims | self=f64[1,3,1] dim=[0,2]
+flatten | flatten.using_ints | self=f64[2,3,2] start_dim=1
+contiguous_self | contiguous | self=f64[2,3]
+contiguous_copy | contiguous | self=f64[3,2].t
+contiguous_channels_last | contiguous | self=f64[1,2,2,2] memory_format=ChannelsLast
+clone_preserve | clone | self=f64[3,2].t memory_format=Preserve
+detach | detach | self=f64[3].g
+split | split.Tensor | self=f64[5,2] split_size=2
+chunk | chunk | self=f64[6] chunks=3
+unbind | unbind.int | self=f64[2,3]
+
+# Tensor lists in, optional tensors, index tensors.
+cat | cat | tensors=[f64[2,3],f64[1,3]] dim=0
+cat_error | cat | tensors=[f64[2,3],f64[2,2]]
+stack | stack | tensors=[f64[3],f64[3],f64[3]] dim=1
+where | where.self | condition=b8[2,3] self=f64[2,3] other=f64[2,3]
+masked_fill | masked_fill.Scalar | self=f64[2,3] mask=b8[2,3] value=float:-1.0
+index_select | index_select | self=f64[3,4] dim=1 index=x64[2]
+gather | gather | self=f64[3,3] dim=1 index=x64[3,2]
+index_put | index_put | self=f64[3,3] indices=[x64[2],null] values=f64[1]
+clamp_opt | clamp | self=f64[2,3] min=float:-0.5 max=null
+clamp_tensor | clamp.Tensor | self=f64[2,3] min=f64[2,3] max=null
+nll_loss | nll_loss | self=f64[3,4].g target=x64[3] weight=null reduction=2 | backward
+linear_bias | linear | input=f64[2,3].g weight=f64[4,3].g bias=f64[4] | backward
+linear_no_bias | linear | input=f64[2,3] weight=f64[4,3]
+
+# Factories: tensor options, symbolic sizes, generators.
+zeros | zeros | size=[2,3]
+zeros_dtype | zeros | size=[2,3] dtype=Int32
+ones_device | ones | size=[4] dtype=Float32 device=dev
+full | full | size=[2,2] fill_value=float:2.5
+arange | arange.start_step | start=int:1 end=int:10 step=int:3 dtype=Int64
+linspace | linspace | start=float:0.0 end=float:1.0 steps=5
+eye | eye.m | n=2 m=3 dtype=Float64
+zeros_like | zeros_like | self=f32[2,3]
+rand_generator | rand.generator | size=[2,3] generator=gen:5 dtype=Float64 device=dev
+randn_seeded | randn | size=[3] dtype=Float64 device=dev
+randint_generator | randint.low_generator | low=0 high=10 size=[5] generator=gen:9 device=dev
+randperm | randperm | n=6 device=dev
+normal_inplace | normal_ | self=f64[4] mean=1.0 std=0.5 generator=gen:3
+uniform_inplace | uniform_ | self=f64[4] from=-1.0 to=1.0
+
+# Element type conversions and results that are not tensors.
+to_dtype | to.dtype | self=f64[4] dtype=Float32
+to_dtype_copy | to.dtype | self=f64[4] dtype=Float64 copy=true
+to_device | to.device | self=f64[4] device=dev dtype=Float64
+logical_and | logical_and | self=b8[4] other=b8[4]
+eq_scalar | eq.Scalar | self=i64[4] other=int:0
+nonzero | nonzero | self=b8[2,3]
+unique_dim | unique_dim | self=i64[6,1] dim=0 return_inverse=true return_counts=true
+
+# Neural network functions.
+relu_grad | relu | self=f64[2,3].g | backward
+relu_inplace | relu_ | self=f64[2,3]
+softmax | softmax.int | self=f64[2,3].g dim=1 | backward
+log_softmax | log_softmax.int | self=f64[2,3] dim=1 dtype=Float32
+gelu_tanh | gelu | self=f64[2,3] approximate="tanh"
+dropout_eval | dropout | input=f64[2,3] p=0.5 train=false
+dropout_train | dropout | input=f64[2,3] p=0.5 train=true
+conv2d | conv2d | input=f64[1,1,4,4].g weight=f64[2,1,3,3].g bias=null padding=[1,1] | backward
+max_pool2d | max_pool2d | self=f64[1,1,4,4] kernel_size=[2,2]
+batch_norm_eval | batch_norm | input=f64[2,3] weight=null bias=null running_mean=f64[3] running_var=p64[3] training=false momentum=0.1 eps=0.00001 cudnn_enabled=false
+layer_norm | layer_norm | input=f64[2,3].g normalized_shape=[3] weight=null bias=null | backward
+embedding | embedding | weight=f64[5,3] indices=x64[4]
+mse_loss | mse_loss | self=f64[2,3].g target=f64[2,3] | backward
+cross_entropy | cross_entropy_loss | self=f64[3,4] target=x64[3] label_smoothing=0.1
+binary_cross_entropy_with_logits | binary_cross_entropy_with_logits | self=f64[4] target=p64[4]
+
+# Linear algebra.
+linalg_inv | linalg_inv | A=p64[2,2]
+linalg_det | linalg_det | A=f64[3,3]
+linalg_solve | linalg_solve | A=p64[2,2] B=f64[2,1]
+linalg_svd | linalg_svd | A=f64[3,2] full_matrices=false
+linalg_qr | linalg_qr | A=f64[3,2] mode="reduced"
+linalg_vector_norm | linalg_vector_norm | self=f64[2,3] ord=float:2.0 dim=[1]
+linalg_inv_error | linalg_inv | A=f64[2,3]
+
+# Every declared overload whose required arguments are tensors or Scalars,
+# with standard inputs: a [3, 3] Float64 tensor of values in (0, 1) per
+# tensor argument, 0.5 per Scalar and a [3, 3] Float64 tensor per out=
+# argument.
+# Operators whose result is not determined by their inputs are skipped:
+# uninitialized memory (empty*) and seeds read from the device.
+auto
+auto-skip empty* new_empty* empty_like* empty_strided* new_empty_strided*

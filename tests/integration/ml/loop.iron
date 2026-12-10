@@ -6,14 +6,14 @@ func main() {
     for i in range(20000) {
         match Ml.from_floats([1.0, 2.0, 3.0, Float(i)], [2, 2], MlDevice.cpu()) {
             MlResult.Ok(x) -> {
-                match x.transpose(0, 1) {
+                match x.transpose_int(0, 1) {
                     MlResult.Ok(v) -> {
                         match v.mul_tensor(x) {
                             MlResult.Ok(p) -> {
                                 match p.sum() {
                                     MlResult.Ok(s) -> {
                                         match s.item() {
-                                            MlResult.Ok(f) -> total = total + f
+                                            MlResult.Ok(f) -> total = total + f.to_float()
                                             MlResult.Err(e) -> println(e.to_string())
                                         }
                                     }

@@ -14,7 +14,7 @@ fail() { echo "FAIL $*"; fails=$((fails + 1)); }
 IRON_ML_BACKEND="$WORK/no-backend-here"
 export IRON_ML_BACKEND
 
-for f in check_only acceptance shape_error view_lifetime ownership loop gpu/gpu; do
+for f in check_only acceptance shape_error view_lifetime ownership loop element_types gpu/gpu parity/parity; do
     "$IRONC" check "$HERE/$f.iron" >"$WORK/check.log" 2>&1 || { fail "check $f"; cat "$WORK/check.log"; }
 done
 cp -R "$HERE/project" "$WORK/project"

@@ -73,9 +73,12 @@ def main():
             errors = [d for d in c.diagnostics("prog.iron") if d.get("severity") == 1]
             check(not errors, "import ml program has no errors (%s)" % [(d.get("code"), d["message"]) for d in errors])
 
-            got = labels(c.request("textDocument/completion", c.at("prog.iron", "Ml.from_floats", 3)))
-            check("from_floats" in got and "cuda_is_available" in got,
-                  "`Ml.` completes its functions (%s)" % sorted(got)[:12])
+            # Ml has more members than one completion list holds (the
+            # generated operators), so complete after a prefix.
+            got = labels(c.request("textDocument/completion", c.at("prog.iron", "Ml.from_floats", 5)))
+            got_cu = labels(c.request("textDocument/completion", c.at("prog.iron", "Ml.cuda_device_count", 5)))
+            check("from_floats" in got and "cuda_is_available" in got_cu,
+                  "`Ml.` completes its functions (%s, %s)" % (sorted(got)[:12], sorted(got_cu)[:12]))
 
             h = c.request("textDocument/hover", c.at("prog.iron", "from_floats", 2))
             text = h["contents"]["value"] if h else ""

@@ -1,0 +1,458 @@
+// iron_ml_bridge_internal.h -- what the two halves of the ml bridge share:
+// the handle types, the exception guard and the conversions between the C
+// ABI (iron_ml_abi.h) and LibTorch's C++ types. iron_ml_bridge.cpp is the
+// hand-written half, iron_ml_ops.cpp the generated operator entries.
+//
+// Every fallible entry point runs its body through `guarded`, which turns
+// any C++ exception into a status and an owned message, so nothing unwinds
+// into the C caller. Results are written to the output slots only after
+// the operation has fully succeeded; handles made on the way are owned by
+// unique_ptrs until then, so a failure releases them.
+
+#ifndef IRON_ML_BRIDGE_INTERNAL_H
+#define IRON_ML_BRIDGE_INTERNAL_H
+
+#define IRON_ML_BRIDGE_BUILD 1
+#include "iron_ml_abi.h"
+
+#include <torch/torch.h>
+
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <memory>
+#include <new>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#ifndef IRON_ML_BACKEND_VERSION
+#define IRON_ML_BACKEND_VERSION "unknown"
+#endif
+#ifndef IRON_ML_BACKEND_KIND
+#define IRON_ML_BACKEND_KIND "cpu"
+#endif
+
+struct IronMlTensor {
+    std::atomic<int64_t> refs{1};
+    at::Tensor tensor;
+    explicit IronMlTensor(at::Tensor t) : tensor(std::move(t)) {}
+};
+
+struct IronMlGenerator {
+    std::atomic<int64_t> refs{1};
+    at::Generator generator;
+    explicit IronMlGenerator(at::Generator g) : generator(std::move(g)) {}
+};
+
+namespace iron_ml {
+
+// Tensor handles alive now (iron_ml_live_tensors).
+extern std::atomic<int64_t> g_live;
+
+inline IronMlTensor *new_handle(at::Tensor t) {
+    IronMlTensor *h = new IronMlTensor(std::move(t));
+    g_live.fetch_add(1, std::memory_order_relaxed);
+    return h;
+}
+
+inline void delete_handle(IronMlTensor *h) {
+    delete h;
+    g_live.fetch_sub(1, std::memory_order_relaxed);
+}
+
+struct HandleDeleter {
+    void operator()(IronMlTensor *h) const { delete_handle(h); }
+};
+using OwnedHandle = std::unique_ptr<IronMlTensor, HandleDeleter>;
+
+inline char *copy_message(const std::string &s) {
+    char *m = static_cast<char *>(std::malloc(s.size() + 1));
+    if (!m) return nullptr;
+    std::memcpy(m, s.data(), s.size());
+    m[s.size()] = '\0';
+    return m;
+}
+
+// c10::Error carries the upstream message and, with
+// TORCH_SHOW_CPP_STACKTRACES, a backtrace; only the message crosses.
+inline IronMlStatus fail(char **message, IronMlStatus code, const std::string &text) {
+    if (message) *message = copy_message(text);
+    return code;
+}
+
+template <typename F>
+IronMlStatus guarded(char **message, F &&body) {
+    if (message) *message = nullptr;
+    try {
+        body();
+        return IRON_ML_OK;
+    } catch (const c10::IndexError &e) {
+        return fail(message, IRON_ML_ERR_INDEX, e.what_without_backtrace());
+    } catch (const c10::ValueError &e) {
+        return fail(message, IRON_ML_ERR_VALUE, e.what_without_backtrace());
+    } catch (const c10::TypeError &e) {
+        return fail(message, IRON_ML_ERR_TYPE, e.what_without_backtrace());
+    } catch (const c10::NotImplementedError &e) {
+        return fail(message, IRON_ML_ERR_NOT_IMPLEMENTED, e.what_without_backtrace());
+    } catch (const c10::OutOfMemoryError &e) {
+        return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, e.what_without_backtrace());
+    } catch (const c10::Error &e) {
+        return fail(message, IRON_ML_ERR_TORCH, e.what_without_backtrace());
+    } catch (const std::bad_alloc &) {
+        return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    } catch (const std::exception &e) {
+        return fail(message, IRON_ML_ERR_BACKEND, e.what());
+    } catch (...) {
+        return fail(message, IRON_ML_ERR_BACKEND, "unknown exception in the ml backend");
+    }
+}
+
+struct ArgumentError {
+    std::string text;
+};
+
+struct DeviceError {
+    std::string text;
+};
+
+// The bridge's own checks fail as IRON_ML_ERR_ARGUMENT or
+// IRON_ML_ERR_DEVICE.
+template <typename F>
+IronMlStatus checked(char **message, F &&body) {
+    std::string own_error;
+    IronMlStatus own_code = IRON_ML_OK;
+    IronMlStatus st = guarded(message, [&] {
+        try {
+            body();
+        } catch (const ArgumentError &e) {
+            own_error = e.text;
+            own_code = IRON_ML_ERR_ARGUMENT;
+        } catch (const DeviceError &e) {
+            own_error = e.text;
+            own_code = IRON_ML_ERR_DEVICE;
+        }
+    });
+    if (st == IRON_ML_OK && own_code != IRON_ML_OK) return fail(message, own_code, own_error);
+    return st;
+}
+
+// ── Arguments ───────────────────────────────────────────────────────────────
+
+// The LibTorch device for an ABI device, checked before any work is
+// queued on it: a CUDA request without CUDA, or for an index past the
+// last device, is a recoverable error rather than a CUDA failure later.
+inline c10::Device device_of(int32_t type, int64_t index) {
+    if (type == IRON_ML_DEVICE_CPU) {
+        if (index != -1 && index != 0)
+            throw DeviceError{"the CPU device has no index " + std::to_string(index)};
+        return c10::Device(c10::kCPU);
+    }
+    if (type == IRON_ML_DEVICE_CUDA) {
+        if (std::string(IRON_ML_BACKEND_KIND) != "cuda")
+            throw DeviceError{"CUDA is not available: this ml backend is the CPU build of LibTorch "
+                              IRON_ML_BACKEND_VERSION};
+        if (!torch::cuda::is_available())
+            throw DeviceError{"CUDA is not available: LibTorch found no CUDA driver or device"};
+        int64_t n = static_cast<int64_t>(torch::cuda::device_count());
+        if (index < 0 || index >= n)
+            throw DeviceError{"CUDA device " + std::to_string(index) + " does not exist (" +
+                              std::to_string(n) + (n == 1 ? " device)" : " devices)")};
+        return c10::Device(c10::kCUDA, static_cast<c10::DeviceIndex>(index));
+    }
+    throw ArgumentError{"unknown device type " + std::to_string(type)};
+}
+
+inline std::optional<c10::Device> opt_device(int32_t has, int32_t type, int64_t index) {
+    if (!has) return std::nullopt;
+    return device_of(type, index);
+}
+
+inline c10::ScalarType dtype_of(int32_t code) {
+    switch (code) {
+        case IRON_ML_DTYPE_FLOAT32: return at::kFloat;
+        case IRON_ML_DTYPE_FLOAT64: return at::kDouble;
+        case IRON_ML_DTYPE_FLOAT16: return at::kHalf;
+        case IRON_ML_DTYPE_BFLOAT16: return at::kBFloat16;
+        case IRON_ML_DTYPE_INT8: return at::kChar;
+        case IRON_ML_DTYPE_INT16: return at::kShort;
+        case IRON_ML_DTYPE_INT32: return at::kInt;
+        case IRON_ML_DTYPE_INT64: return at::kLong;
+        case IRON_ML_DTYPE_UINT8: return at::kByte;
+        case IRON_ML_DTYPE_BOOL: return at::kBool;
+        case IRON_ML_DTYPE_COMPLEX64: return at::kComplexFloat;
+        case IRON_ML_DTYPE_COMPLEX128: return at::kComplexDouble;
+        default: throw ArgumentError{"unknown element type " + std::to_string(code)};
+    }
+}
+
+inline int32_t dtype_code(c10::ScalarType t) {
+    switch (t) {
+        case at::kFloat: return IRON_ML_DTYPE_FLOAT32;
+        case at::kDouble: return IRON_ML_DTYPE_FLOAT64;
+        case at::kHalf: return IRON_ML_DTYPE_FLOAT16;
+        case at::kBFloat16: return IRON_ML_DTYPE_BFLOAT16;
+        case at::kChar: return IRON_ML_DTYPE_INT8;
+        case at::kShort: return IRON_ML_DTYPE_INT16;
+        case at::kInt: return IRON_ML_DTYPE_INT32;
+        case at::kLong: return IRON_ML_DTYPE_INT64;
+        case at::kByte: return IRON_ML_DTYPE_UINT8;
+        case at::kBool: return IRON_ML_DTYPE_BOOL;
+        case at::kComplexFloat: return IRON_ML_DTYPE_COMPLEX64;
+        case at::kComplexDouble: return IRON_ML_DTYPE_COMPLEX128;
+        default: return IRON_ML_DTYPE_OTHER;
+    }
+}
+
+inline std::optional<c10::ScalarType> opt_dtype(int32_t has, int32_t code) {
+    if (!has) return std::nullopt;
+    return dtype_of(code);
+}
+
+inline c10::Layout layout_of(int32_t code) {
+    switch (code) {
+        case IRON_ML_LAYOUT_STRIDED: return at::kStrided;
+        case IRON_ML_LAYOUT_SPARSE: return at::kSparse;
+        case IRON_ML_LAYOUT_SPARSE_CSR: return at::kSparseCsr;
+        case IRON_ML_LAYOUT_SPARSE_CSC: return at::kSparseCsc;
+        case IRON_ML_LAYOUT_SPARSE_BSR: return at::kSparseBsr;
+        case IRON_ML_LAYOUT_SPARSE_BSC: return at::kSparseBsc;
+        case IRON_ML_LAYOUT_MKLDNN: return at::kMkldnn;
+        case IRON_ML_LAYOUT_JAGGED: return at::kJagged;
+        default: throw ArgumentError{"unknown layout " + std::to_string(code)};
+    }
+}
+
+inline std::optional<c10::Layout> opt_layout(int32_t has, int32_t code) {
+    if (!has) return std::nullopt;
+    return layout_of(code);
+}
+
+inline c10::MemoryFormat memory_format_of(int32_t code) {
+    switch (code) {
+        case IRON_ML_MEMORY_FORMAT_CONTIGUOUS: return c10::MemoryFormat::Contiguous;
+        case IRON_ML_MEMORY_FORMAT_PRESERVE: return c10::MemoryFormat::Preserve;
+        case IRON_ML_MEMORY_FORMAT_CHANNELS_LAST: return c10::MemoryFormat::ChannelsLast;
+        case IRON_ML_MEMORY_FORMAT_CHANNELS_LAST_3D: return c10::MemoryFormat::ChannelsLast3d;
+        default: throw ArgumentError{"unknown memory format " + std::to_string(code)};
+    }
+}
+
+inline std::optional<c10::MemoryFormat> opt_memory_format(int32_t has, int32_t code) {
+    if (!has) return std::nullopt;
+    return memory_format_of(code);
+}
+
+inline at::Tensor &tensor_ref(const IronMlTensor *t, const char *what) {
+    if (!t) throw ArgumentError{std::string("argument ") + what + " is not a tensor"};
+    // A handle owns its at::Tensor; in-place and out= operators take it by
+    // non-const reference and change the shared TensorImpl, never the
+    // handle itself.
+    return const_cast<IronMlTensor *>(t)->tensor;
+}
+
+inline std::optional<at::Tensor> opt_tensor(const IronMlTensor *t) {
+    if (!t) return std::nullopt;
+    return t->tensor;
+}
+
+inline std::vector<at::Tensor> tensor_list(IronMlTensor *const *items, int64_t n) {
+    if (n < 0 || (n > 0 && !items)) throw ArgumentError{"no tensors given"};
+    std::vector<at::Tensor> v;
+    v.reserve(static_cast<size_t>(n));
+    for (int64_t i = 0; i < n; i++) {
+        if (!items[i]) throw ArgumentError{"element " + std::to_string(i) + " is not a tensor"};
+        v.push_back(items[i]->tensor);
+    }
+    return v;
+}
+
+inline c10::List<std::optional<at::Tensor>> opt_tensor_list(IronMlTensor *const *items, int64_t n) {
+    if (n < 0 || (n > 0 && !items)) throw ArgumentError{"no tensors given"};
+    c10::List<std::optional<at::Tensor>> v;
+    v.reserve(static_cast<size_t>(n));
+    for (int64_t i = 0; i < n; i++)
+        v.push_back(items[i] ? std::optional<at::Tensor>(items[i]->tensor) : std::nullopt);
+    return v;
+}
+
+inline void check_buffer(const void *p, int64_t n) {
+    if (n < 0 || (n > 0 && !p)) throw ArgumentError{"a list argument has no data"};
+}
+
+inline c10::IntArrayRef int_list(const int64_t *p, int64_t n) {
+    check_buffer(p, n);
+    return c10::IntArrayRef(p, static_cast<size_t>(n));
+}
+
+inline c10::SymIntArrayRef symint_list(const int64_t *p, int64_t n) {
+    return c10::fromIntArrayRefSlow(int_list(p, n));
+}
+
+inline at::OptionalIntArrayRef opt_int_list(int32_t has, const int64_t *p, int64_t n) {
+    if (!has) return std::nullopt;
+    return int_list(p, n);
+}
+
+inline at::OptionalSymIntArrayRef opt_symint_list(int32_t has, const int64_t *p, int64_t n) {
+    if (!has) return std::nullopt;
+    return symint_list(p, n);
+}
+
+inline std::optional<int64_t> opt_int(int32_t has, int64_t v) {
+    if (!has) return std::nullopt;
+    return v;
+}
+
+inline std::optional<c10::SymInt> opt_symint(int32_t has, int64_t v) {
+    if (!has) return std::nullopt;
+    return c10::SymInt(v);
+}
+
+inline std::optional<double> opt_float(int32_t has, double v) {
+    if (!has) return std::nullopt;
+    return v;
+}
+
+inline std::optional<c10::ArrayRef<double>> opt_float_list(int32_t has, const double *p, int64_t n) {
+    if (!has) return std::nullopt;
+    check_buffer(p, n);
+    return c10::ArrayRef<double>(p, static_cast<size_t>(n));
+}
+
+inline std::optional<bool> opt_bool(int32_t has, int32_t v) {
+    if (!has) return std::nullopt;
+    return v != 0;
+}
+
+template <size_t N>
+std::array<bool, N> bool_array(const bool *p, int64_t n) {
+    if (n != static_cast<int64_t>(N))
+        throw ArgumentError{"a list of " + std::to_string(N) + " Bool values was expected, " +
+                            std::to_string(n) + " were given"};
+    std::array<bool, N> a{};
+    for (size_t i = 0; i < N; i++) a[i] = p[i];
+    return a;
+}
+
+inline c10::string_view string_arg(const char *p, int64_t n) {
+    check_buffer(p, n);
+    return c10::string_view(p ? p : "", static_cast<size_t>(n));
+}
+
+inline std::optional<c10::string_view> opt_string(int32_t has, const char *p, int64_t n) {
+    if (!has) return std::nullopt;
+    return string_arg(p, n);
+}
+
+inline at::Scalar scalar_arg(int64_t kind, int64_t i, double f) {
+    switch (kind) {
+        case IRON_ML_SCALAR_INT: return at::Scalar(i);
+        case IRON_ML_SCALAR_FLOAT: return at::Scalar(f);
+        case IRON_ML_SCALAR_BOOL: return at::Scalar(i != 0);
+        default: throw ArgumentError{"unknown scalar kind " + std::to_string(kind)};
+    }
+}
+
+inline std::optional<at::Scalar> opt_scalar(int64_t kind, int64_t i, double f) {
+    if (kind < 0) return std::nullopt;
+    return scalar_arg(kind, i, f);
+}
+
+inline std::optional<at::Generator> opt_generator(const IronMlGenerator *g) {
+    if (!g) return std::nullopt;
+    return g->generator;
+}
+
+// ── Results ─────────────────────────────────────────────────────────────────
+
+template <typename F>
+IronMlStatus produce(IronMlTensor **out, char **message, F &&make) {
+    if (out) *out = nullptr;
+    OwnedHandle made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        made.reset(new_handle(make()));
+    });
+    if (st == IRON_ML_OK) *out = made.release();
+    return st;
+}
+
+template <size_t N, typename F>
+IronMlStatus produce_tuple(IronMlTensor **out, char **message, F &&make) {
+    if (out)
+        for (size_t i = 0; i < N; i++) out[i] = nullptr;
+    std::array<OwnedHandle, N> made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slots"};
+        auto result = make();
+        size_t i = 0;
+        std::apply([&](auto &&...t) { ((made[i++].reset(new_handle(at::Tensor(t)))), ...); }, result);
+    });
+    if (st == IRON_ML_OK)
+        for (size_t i = 0; i < N; i++) out[i] = made[i].release();
+    return st;
+}
+
+template <typename F>
+IronMlStatus produce_list(IronMlTensor ***out, int64_t *count, char **message, F &&make) {
+    if (out) *out = nullptr;
+    if (count) *count = 0;
+    std::vector<OwnedHandle> made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out || !count) throw ArgumentError{"no output slot"};
+        std::vector<at::Tensor> result = make();
+        made.reserve(result.size());
+        for (auto &t : result) made.emplace_back(new_handle(std::move(t)));
+    });
+    if (st != IRON_ML_OK) return st;
+    IronMlTensor **items =
+        static_cast<IronMlTensor **>(std::malloc(sizeof(IronMlTensor *) * (made.size() + 1)));
+    if (!items) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    for (size_t i = 0; i < made.size(); i++) items[i] = made[i].release();
+    *out = items;
+    *count = static_cast<int64_t>(made.size());
+    return st;
+}
+
+template <typename T, typename F>
+IronMlStatus produce_value(T *out, char **message, F &&make) {
+    T value{};
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        value = make();
+    });
+    if (st == IRON_ML_OK) *out = value;
+    return st;
+}
+
+inline int64_t int_value(int64_t v) { return v; }
+inline int64_t int_value(const c10::SymInt &v) { return v.expect_int(); }
+
+inline IronMlScalar scalar_value(const at::Scalar &s) {
+    IronMlScalar r{IRON_ML_SCALAR_FLOAT, 0, 0.0};
+    if (s.isBoolean()) {
+        r.kind = IRON_ML_SCALAR_BOOL;
+        r.i = s.toBool() ? 1 : 0;
+        r.f = static_cast<double>(r.i);
+    } else if (s.isIntegral(false)) {
+        r.kind = IRON_ML_SCALAR_INT;
+        r.i = s.toLong();
+        r.f = static_cast<double>(r.i);
+    } else if (s.isFloatingPoint()) {
+        r.f = s.toDouble();
+        r.i = static_cast<int64_t>(r.f);
+    } else {
+        throw ArgumentError{"the scalar is complex, which the ml module does not represent yet"};
+    }
+    return r;
+}
+
+}  // namespace iron_ml
+
+#endif  // IRON_ML_BRIDGE_INTERNAL_H

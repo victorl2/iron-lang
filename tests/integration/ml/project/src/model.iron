@@ -4,7 +4,7 @@ import ml
 pub func sum_of_squares(values: [Float]) -> String {
     match Ml.from_floats(values, [values.len()], MlDevice.cpu()) {
         MlResult.Ok(x) -> {
-            match x.set_requires_grad(true) {
+            match x.requires_grad_() {
                 MlResult.Ok(leaf) -> {
                 }
                 MlResult.Err(e) -> return e.to_string()
@@ -23,8 +23,8 @@ pub func sum_of_squares(values: [Float]) -> String {
                                     if g == null {
                                         return "no gradient"
                                     }
-                                    match g.to_list() {
-                                        MlResult.Ok(gs) -> return "{v} [{gs[0]}, {gs[1]}, {gs[2]}]"
+                                    match g.to_floats() {
+                                        MlResult.Ok(gs) -> return "{v.to_float()} [{gs[0]}, {gs[1]}, {gs[2]}]"
                                         MlResult.Err(e1) -> return e1.to_string()
                                     }
                                 }
