@@ -528,10 +528,13 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
             color_start, level_str, code_letter, d->code, color_end, d->message);
 
     /* Location: "  --> file.iron:5:10" */
-    fprintf(stderr, "  --> %s:%u:%u\n",
-            d->span.filename ? d->span.filename : "<unknown>",
-            d->span.line,
-            d->span.col);
+    if (d->outside_source && d->span.line == 0)
+        fprintf(stderr, "  --> %s\n", d->span.filename ? d->span.filename : "<unknown>");
+    else
+        fprintf(stderr, "  --> %s:%u:%u\n",
+                d->span.filename ? d->span.filename : "<unknown>",
+                d->span.line,
+                d->span.col);
 
     /* Source context: up to 3 lines (line above, error line, line below).
      * 2026-07 diagnostics remediation: spans carry per-file line numbers
@@ -540,7 +543,9 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
      * (identity for marker-less sources). Labels stay in the span's own
      * (per-file) numbering; `-- @file:` marker lines are suppressed from
      * the context window (they sit on file boundaries). */
-    if (source_text != NULL && (d->label || d->related_label || d->note)) {
+    if (d->outside_source) {
+        /* No excerpt: the file is not part of the source. */
+    } else if (source_text != NULL && (d->label || d->related_label || d->note)) {
         print_labeled_source(d, source_text, color_start, color_end);
         if (d->note) print_multiline("note", d->note);
     } else if (source_text != NULL) {
@@ -578,7 +583,7 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
         }
     }
 
-    if (source_text == NULL && d->note) print_multiline("note", d->note);
+    if ((source_text == NULL || d->outside_source) && d->note) print_multiline("note", d->note);
 
     /* Suggestion. */
     if (d->suggestion != NULL) {
@@ -586,6 +591,17 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
     }
 
     fprintf(stderr, "\n");
+}
+
+void iron_diag_emit_outside(Iron_DiagList *list, Iron_Arena *arena, Iron_DiagLevel level,
+                            int code, Iron_Span span, const char *message,
+                            const char *suggestion) {
+    int before = list->count;
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_diag_emit_labeled(list, arena, level, code, span, message, NULL, none, NULL, NULL,
+                           suggestion);
+    if (list->count > before) list->items[list->count - 1].outside_source = true;
 }
 
 void iron_diag_print_all(const Iron_DiagList *list, const char *source_text) {

@@ -929,6 +929,12 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
     }
     h = mix(h, iron_borrow_decl_is_foreign(d) ? 1 : 0);
     h = mix(h, summary_sig(iron_borrow_summary_of(k->summaries, d)));
+    /* A caller outside the callee's package reads its contract instead
+     * (borrow_contract.h): the key covers both. */
+    {
+        const Iron_BorrowSummary *contract = iron_borrow_summary_contract_of(k->summaries, d);
+        if (contract) h = mix(mix(h, 0xc0de), summary_sig(contract));
+    }
     h = mix_str(h, iron_borrow_direct_store_field(d));
     /* B3 reads the body of a callee that takes a function: does it only
      * call it? */
@@ -1323,9 +1329,13 @@ uint64_t iron_borrow_key_layout(const Iron_BorrowKeys *k, int u) {
     Iron_Visitor v = { st, layout_visit, NULL };
     iron_ast_walk((Iron_Node *)d, &v);
     /* A message may quote the line of a callee that causes it. */
-    for (ptrdiff_t e = 0; e < arrlen(k->edges[u]); e++)
-        st[0] = summary_causes(iron_borrow_summary_of(k->summaries, k->funcs[k->edges[u][e]].decl),
-                               st[0]);
+    for (ptrdiff_t e = 0; e < arrlen(k->edges[u]); e++) {
+        const Iron_Node *callee = k->funcs[k->edges[u][e]].decl;
+        st[0] = summary_causes(iron_borrow_summary_of(k->summaries, callee), st[0]);
+        /* Or the line of its contract (borrow_contract.h). */
+        const Iron_BorrowSummary *contract = iron_borrow_summary_contract_of(k->summaries, callee);
+        if (contract) st[0] = summary_causes(contract, mix(st[0], 0xc0de));
+    }
     return st[0] ? st[0] : 1;
 }
 

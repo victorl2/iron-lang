@@ -2,6 +2,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_elide.h"
+#include "analyzer/borrow_contract.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
@@ -224,7 +225,11 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
             return;
         }
     }
+    /* A call in the body reads the callee's contract when it comes from
+     * outside the callee's package (borrow_contract.h). */
+    iron_borrow_summaries_set_caller(result->summaries, fn->decl);
     run_rules(fn, program, result->summaries, arena, diags, cancel_flag);
+    iron_borrow_summaries_set_caller(result->summaries, NULL);
     result->analyzed++;
     if (fn->incomplete) {
         if (!fn->enforcement.vouched) fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
@@ -246,8 +251,12 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t started = trace ? clock() : 0;
 
     int total = program->decl_count + program->prelude_decl_count;
+    /* Contracts are compared with, or written from, summaries worth the
+     * name: those of a program that has no error yet. */
+    bool clean = diags->error_count == 0;
     iron_borrow_stub_check(program, arena, diags);
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
+    iron_borrow_contracts_load(program, result->summaries, arena, diags);
     clock_t infer_started = trace ? clock() : 0;
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
     iron_borrow_structural_begin(result->summaries);
@@ -330,6 +339,8 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     }
     clock_t reach_started = trace ? clock() : 0;
     iron_borrow_reach(program, result, arena, diags, cancel_flag);
+    if (!cancel_requested(cancel_flag))
+        iron_borrow_contracts_check(program, result, arena, diags, clean);
 
     if (trace) {
 #define BORROW_MS(a, b) ((double)((b) - (a)) * 1000.0 / (double)CLOCKS_PER_SEC)

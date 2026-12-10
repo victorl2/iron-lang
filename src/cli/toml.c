@@ -148,6 +148,7 @@ static const char *KNOWN_SECTIONS[] = {
     "project",
     "web",
     "fmt",        /* Phase 5 Plan 05-01 (D-02, FMT-05) */
+    "borrow",
     NULL
 };
 
@@ -303,6 +304,8 @@ IronProject *iron_toml_parse(const char *path) {
                     section = 4;
                 } else if (!strcmp(sec_name, "build")) {
                     section = 5;
+                } else if (!strcmp(sec_name, "borrow")) {
+                    section = 6;
                 } else {
                     /* Unknown section: check if it's a typo of a known one (Levenshtein ≤2). */
                     int best_dist = INT_MAX;
@@ -333,7 +336,7 @@ IronProject *iron_toml_parse(const char *path) {
         char *key = trim(s);
         char *val_str = trim(eq + 1);
 
-        if ((section == 1 || section == 5) && !proj->error) {
+        if ((section == 1 || section == 5 || section == 6) && !proj->error) {
             /* A malformed string in [package] stops iron (proj->error). */
             const char *verr = NULL;
             char *probe = extract_value_err(val_str, &verr);
@@ -389,6 +392,23 @@ IronProject *iron_toml_parse(const char *path) {
                              "line %d: elide_checks must be \"off\" or \"on\" (E0373)", lineno);
                     proj->error = strdup(msg);
                 }
+            }
+        } else if (section == 6) {
+            /* [borrow]: the package's borrow-check contracts (manual 6.9.17). */
+            if (strcmp(key, "contracts") == 0) {
+                free(proj->borrow_contracts);
+                proj->borrow_contracts = extract_value(val_str);
+                const char *c = proj->borrow_contracts;
+                if (!proj->error && (!c || (strcmp(c, "packages") != 0 && strcmp(c, "files") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: [borrow] contracts must be \"packages\" or \"files\"", lineno);
+                    proj->error = strdup(msg);
+                }
+            } else if (!proj->error) {
+                char msg[320];
+                snprintf(msg, sizeof(msg), "line %d: unknown [borrow] key '%.200s'", lineno, key);
+                proj->error = strdup(msg);
             }
         } else if (section == 5) {
             if (!strcmp(key, "target_cpu")) {
@@ -527,6 +547,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->iron_constraint);   /* Phase 95 PIN-01 */
     free(proj->borrow_check);
     free(proj->elide_checks);
+    free(proj->borrow_contracts);
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->legacy_dep_name);

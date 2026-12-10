@@ -338,6 +338,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_elide.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
+    src/analyzer/borrow_contract.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_builtins.c
@@ -1906,6 +1907,14 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_stub PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_stub OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_contracts
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_contracts.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_contracts PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_contracts OK"
         TIMEOUT 300
     )
     add_test(

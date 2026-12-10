@@ -5,6 +5,7 @@
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_contract.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
@@ -341,9 +342,38 @@ typedef struct {
     char  *buf;
     size_t len, cap;
     Iron_Arena *arena;
+    /* Listing (iron_borrow_summary_items): each item is kept on its own,
+     * with `span`, where the fact it states comes from. */
+    bool         listing;
+    Iron_Span    span;
+    const char **items;
+    Iron_Span   *spans;
+    int          count, items_cap;
 } Text;
 
+static void text_list(Text *t, const char *item, size_t n) {
+    if (t->count == t->items_cap) {
+        int cap = t->items_cap ? t->items_cap * 2 : 8;
+        const char **items = BORROW_ARRAY(t->arena, const char *, (size_t)cap);
+        Iron_Span *spans = BORROW_ARRAY(t->arena, Iron_Span, (size_t)cap);
+        if (t->count) {
+            memcpy(items, t->items, sizeof(*items) * (size_t)t->count);
+            memcpy(spans, t->spans, sizeof(*spans) * (size_t)t->count);
+        }
+        t->items = items;
+        t->spans = spans;
+        t->items_cap = cap;
+    }
+    t->items[t->count] = summary_string(t->arena, item, n);
+    t->spans[t->count] = t->span;
+    t->count++;
+}
+
 static void text_put(Text *t, const char *item, size_t n) {
+    if (t->listing) {
+        text_list(t, item, n);
+        return;
+    }
     size_t need = t->len + (t->len ? 2 : 0) + n + 1;
     if (need > t->cap) {
         size_t cap = t->cap && t->cap <= SIZE_MAX / 2 ? t->cap * 2 : 128;
@@ -401,51 +431,88 @@ static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowPa
     text_put(t, item, at);
 }
 
-const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
-    if (iron_borrow_summary_is_default(s)) return "none";
-    Text t = { NULL, 0, 0, arena };
+/* Every item of the summary in the syntax of the hint, in a fixed order,
+ * each with `t->span` set to where its fact comes from before it is added
+ * (line 0 when that is not recorded). */
+static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         /* `&`: the parameter's own storage, where the plain form does not
          * already say so (a pointer is what its value carries). */
         #define AMP(fact) ((!p->pointer && ((p->direct >> (int)(fact)) & 1u)) ? "&" : "")
-        if (p->to_result) text_add(&t, "%s%s>result", AMP(IRON_BORROW_FACT_TO_RESULT), p->name);
+        t->span = p->cause[IRON_BORROW_FACT_TO_RESULT];
+        if (p->to_result) text_add(t, "%s%s>result", AMP(IRON_BORROW_FACT_TO_RESULT), p->name);
+        t->span = p->cause[IRON_BORROW_FACT_TO_PARAM];
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->to_param >> j) & 1u)
-                text_add(&t, "%s%s>%s", AMP(IRON_BORROW_FACT_TO_PARAM), p->name, s->params[j].name);
-        if (p->escapes) text_add(&t, "escapes(%s%s)", AMP(IRON_BORROW_FACT_ESCAPES), p->name);
-        if (p->task.line) text_add(&t, "task(%s)", p->name);
+                text_add(t, "%s%s>%s", AMP(IRON_BORROW_FACT_TO_PARAM), p->name, s->params[j].name);
+        t->span = p->cause[IRON_BORROW_FACT_ESCAPES];
+        if (p->escapes) text_add(t, "escapes(%s%s)", AMP(IRON_BORROW_FACT_ESCAPES), p->name);
+        t->span = p->task;
+        if (p->task.line) text_add(t, "task(%s)", p->name);
         #undef AMP
-        if (p->restructures) text_add(&t, "restructures(%s)", p->name);
-        if (p->resets) text_add(&t, "resets(%s)", p->name);
-        if (p->releases) text_add(&t, "releases(%s)", p->name);
-        if (p->consumes) text_add(&t, "consumes(%s)", p->name);
-        if (p->stale) text_add(&t, "stale(%s)", p->name);
-        if (p->calls) text_calls(&t, s, p);
+        t->span = p->cause[IRON_BORROW_FACT_RESTRUCTURES];
+        if (p->restructures) text_add(t, "restructures(%s)", p->name);
+        t->span = p->cause[IRON_BORROW_FACT_RESETS];
+        if (p->resets) text_add(t, "resets(%s)", p->name);
+        t->span = none;
+        if (p->releases) text_add(t, "releases(%s)", p->name);
+        if (p->consumes) text_add(t, "consumes(%s)", p->name);
+        t->span = p->cause[IRON_BORROW_FACT_STALE];
+        if (p->stale) text_add(t, "stale(%s)", p->name);
+        t->span = none;
+        if (p->calls) text_calls(t, s, p);
         for (int j = 0; j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
-            if ((p->short_args >> j) & 1u) text_add(&t, "calls-local(%s %d)", p->name, j);
-        if (p->writes) text_add(&t, "writes(%s)", p->name);
-        if (p->lent) text_add(&t, "result>%s", p->name);
+            if ((p->short_args >> j) & 1u) text_add(t, "calls-local(%s %d)", p->name, j);
+        if (p->writes) text_add(t, "writes(%s)", p->name);
+        if (p->lent) text_add(t, "result>%s", p->name);
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->replaces >> j) & 1u)
-                text_add(&t, "replaces(%s>%s)", p->name, s->params[j].name);
+                text_add(t, "replaces(%s>%s)", p->name, s->params[j].name);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *f = &s->task_facts[i];
-        text_add(&t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
+        t->span = f->at;
+        text_add(t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
                  f->kind == IRON_TASK_INTERFACE ? "task-interface" : "task", f->name);
     }
-    if (s->calls_field) text_add(&t, "calls(self.%s)", s->calls_field);
+    t->span = none;
+    if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
     for (int i = 0; i < s->shared_type_count; i++)
-        text_add(&t, "restructures-shared(%s)", s->shared_types[i]);
+        text_add(t, "restructures-shared(%s)", s->shared_types[i]);
     if (s->reads_globals || s->writes_globals)
-        text_add(&t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
-    text_globals(&t, "r", s->read_globals, s->read_global_count);
-    text_globals(&t, "w", s->written_globals, s->written_global_count);
-    if (s->touches_guarded) text_add(&t, "globals(guarded)");
-    if (s->detaches) text_add(&t, "detaches");
-    if (s->main_thread) text_add(&t, "main-thread");
+        text_add(t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
+    text_globals(t, "r", s->read_globals, s->read_global_count);
+    text_globals(t, "w", s->written_globals, s->written_global_count);
+    if (s->touches_guarded) text_add(t, "globals(guarded)");
+    if (s->detaches) text_add(t, "detaches");
+    if (s->main_thread) text_add(t, "main-thread");
+}
+
+const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena) {
+    if (iron_borrow_summary_is_default(s)) return "none";
+    Text t;
+    memset(&t, 0, sizeof(t));
+    t.arena = arena;
+    summary_walk(s, &t);
     return t.buf ? t.buf : "none";
+}
+
+int iron_borrow_summary_items(const Iron_BorrowSummary *s, Iron_Arena *arena,
+                              const char ***items, Iron_Span **spans) {
+    *items = NULL;
+    *spans = NULL;
+    if (iron_borrow_summary_is_default(s)) return 0;
+    Text t;
+    memset(&t, 0, sizeof(t));
+    t.arena = arena;
+    t.listing = true;
+    summary_walk(s, &t);
+    *items = t.items;
+    *spans = t.spans;
+    return t.count;
 }
 
 /* ── Table ───────────────────────────────────────────────────────────────── */
@@ -463,10 +530,31 @@ typedef struct {
     int              arg_count;  /* of an init: its parameters after the receiver */
 } MethodEntry;
 
+/* The contract of a public function (borrow_contract.h): what a call from
+ * outside its package, or from another of its package's files when the
+ * package asks for that, reads in place of the inferred summary. */
+typedef struct {
+    Iron_BorrowSummary *summary;
+    int                 package;
+    const char         *file;
+    bool                files;
+} ContractView;
+
+typedef struct {
+    const Iron_Node *key;
+    ContractView     value;
+} ViewEntry;
+
 struct Iron_BorrowSummaries {
     Entry       *entries;   /* keyed by declaration identity */
     MethodEntry *methods;   /* sorted by type name, then method name */
     int          method_count;
+    ViewEntry   *views;     /* NULL unless a contract file is read */
+    /* The function whose body is being read: whether a call reads a
+     * contract depends on where it is made. NULL outside such a read. */
+    const Iron_Node *caller;
+    int              caller_package;
+    const char      *caller_file;
 };
 
 static int cmp_methods(const void *a, const void *b) {
@@ -658,6 +746,7 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
 static void free_summary_index(void *ctx) {
     Iron_BorrowSummaries *table = ctx;
     hmfree(table->entries);
+    hmfree(table->views);
 }
 
 Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
@@ -669,9 +758,62 @@ Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
     return at >= 0 ? entries[at].value : NULL;
 }
 
+/* A contract as a call reads it. What the text of a summary cannot say is
+ * proved by the body, as for a call within the package: those facts stay
+ * the body's own, and so does an analysis that did not finish. */
+static const Iron_BorrowSummary *contract_view(Iron_BorrowSummary *c, const Iron_BorrowSummary *own) {
+    if (!own) return c;
+    c->integer_function = own->integer_function;
+    c->reads_elements = own->reads_elements;
+    c->appends_element = own->appends_element;
+    c->returns_pointer_arg = own->returns_pointer_arg;
+    c->take_list = own->take_list;
+    c->take_index = own->take_index;
+    c->take_literal = own->take_literal;
+    c->incomplete = own->incomplete;
+    return c;
+}
+
 const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *table,
                                                  const Iron_Node *callee_decl) {
-    return iron_borrow_summary_mut((Iron_BorrowSummaries *)table, callee_decl);
+    Iron_BorrowSummary *own = iron_borrow_summary_mut((Iron_BorrowSummaries *)table, callee_decl);
+    if (!own || !table->views || !table->caller) return own;
+    ptrdiff_t at;
+    ViewEntry *views = table->views;
+    (void)hmgeti_ts(views, callee_decl, at);
+    if (at < 0) return own;
+    const ContractView *v = &views[at].value;
+    if (v->package == table->caller_package &&
+        !(v->files && v->file && table->caller_file && strcmp(v->file, table->caller_file) != 0))
+        return own;
+    return contract_view(v->summary, own);
+}
+
+const Iron_BorrowSummary *iron_borrow_summary_contract_of(const Iron_BorrowSummaries *table,
+                                                          const Iron_Node *decl) {
+    if (!table || !table->views || !decl) return NULL;
+    ptrdiff_t at;
+    ViewEntry *views = table->views;
+    (void)hmgeti_ts(views, decl, at);
+    return at >= 0 ? contract_view(views[at].value.summary,
+                                   iron_borrow_summary_mut((Iron_BorrowSummaries *)table, decl))
+                   : NULL;
+}
+
+void iron_borrow_summaries_set_contract(Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                        Iron_BorrowSummary *contract, int package,
+                                        bool files) {
+    if (!table || !decl || !contract) return;
+    ContractView v = { contract, package, decl->span.filename, files };
+    hmput(table->views, decl, v);
+}
+
+void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_Node *caller) {
+    if (!table) return;
+    table->caller = table->views ? caller : NULL;
+    if (!table->caller) return;
+    table->caller_file = caller->span.filename;
+    table->caller_package = iron_borrow_contract_package_of(caller->span.filename);
 }
 
 /* ── `//iron:summary` ────────────────────────────────────────────────────── */
@@ -1231,12 +1373,52 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
     summary->hint_span = first;
 }
 
+Iron_BorrowSummary *iron_borrow_summary_parse(const Iron_Node *decl, const char *text,
+                                              Iron_Program *program, Iron_Arena *arena,
+                                              const char **error) {
+    *error = NULL;
+    DeclShape shape;
+    if (!decl_shape(decl, &shape)) {
+        *error = "not a function or a method";
+        return NULL;
+    }
+    Iron_BorrowSummary *summary = summary_for_shape(&shape, arena);
+    Iron_DiagList scratch = iron_diaglist_create();
+    Hint h;
+    memset(&h, 0, sizeof(h));
+    h.arena = arena;
+    h.diags = &scratch;
+    h.decl = decl;
+    h.program = program;
+    h.summary = summary;
+    h.shape = shape;
+    /* Facts read from a contract come from the declaration itself. */
+    h.span = iron_span_make(decl->span.filename, decl->span.line, decl->span.col,
+                            decl->span.line, decl->span.col);
+    read_line(&h, text);
+    if (!h.failed && h.saw_none && h.saw_item) {
+        h.failed = true;
+        *error = "`none` is combined with other items";
+    }
+    if (h.failed && !*error) {
+        const char *m = scratch.count > 0 && scratch.items[0].message ? scratch.items[0].message
+                                                                      : "malformed summary";
+        *error = summary_string(arena, m, strlen(m));
+    }
+    iron_diaglist_free(&scratch);
+    return h.failed ? NULL : summary;
+}
+
 Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Arena *arena,
                                                   Iron_DiagList *diags) {
     Iron_BorrowSummaries *table = BORROW_ARRAY(arena, Iron_BorrowSummaries, 1);
     table->entries = NULL;
     table->methods = NULL;
     table->method_count = 0;
+    table->views = NULL;
+    table->caller = NULL;
+    table->caller_package = 0;
+    table->caller_file = NULL;
     if (!program) return table;
 
     int total = program->decl_count + program->prelude_decl_count;

@@ -12,6 +12,7 @@
 #include "cli/build.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
+#include "analyzer/borrow_contract.h"
 #include "cli/target.h"
 #include "cli/check.h"
 #include "cli/fmt.h"
@@ -186,6 +187,7 @@ static int ironc_main(int argc, char **argv) {
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
     bool emit_witness = false;          /* check --emit-witness[=DIR] */
     const char *witness_dir = NULL;
+    bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -380,6 +382,20 @@ static int ironc_main(int argc, char **argv) {
             iron_borrow_cache_config_set_dir(argv[i] + 19);
         } else if (strcmp(argv[i], "--no-borrow-cache") == 0) {
             iron_borrow_cache_config_disable();
+        } else if (strncmp(argv[i], "--borrow-contract=", 18) == 0) {
+            /* Written by `iron`: the package's contract file (borrow_contract.h). */
+            iron_borrow_contract_config_set_own(argv[i] + 18);
+        } else if (strncmp(argv[i], "--borrow-contract-path=", 23) == 0) {
+            /* Written by `iron` for a vendored package: <prefix>/=<file>. */
+            if (!iron_borrow_contract_config_add_path_arg(argv[i] + 23)) {
+                fprintf(stderr, "error: --borrow-contract-path takes <prefix>/=<file>, not '%s'\n",
+                        argv[i] + 23);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--borrow-contract-files") == 0) {
+            iron_borrow_contract_config_set_files(true);
+        } else if (strcmp(argv[i], "--update-contracts") == 0) {
+            update_contracts = true;
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();
@@ -483,6 +499,22 @@ static int ironc_main(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if (update_contracts) {
+        if (strcmp(cmd, "check") != 0) {
+            fprintf(stderr, "error: --update-contracts belongs to the check command: "
+                            "iron check --update-contracts\n");
+            return 1;
+        }
+        if (!iron_borrow_contract_config_active()) {
+            fprintf(stderr, "error: --update-contracts writes a package's iron.borrow: run "
+                            "`iron check --update-contracts` in the package\n");
+            return 1;
+        }
+        iron_borrow_contract_config_set_update(true);
+    }
+    /* `check` is what CI runs: an out-of-date contract file fails it, and
+     * only warns elsewhere. */
+    iron_borrow_contract_config_set_stale_error(strcmp(cmd, "check") == 0);
 
     if ((why_arg || why_summary_arg) && (strcmp(cmd, "check") != 0 || report_borrow)) {
         fprintf(stderr, "error: --why and --why-summary belong to the check command, without "

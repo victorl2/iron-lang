@@ -28,6 +28,10 @@ typedef struct {
      * in fully verified code; ironc gets --elide-checks. NULL when absent
      * (off). Another value sets `error`. */
     char *elide_checks;
+    /* [borrow].contracts: "packages" (the default) or "files": which calls
+     * into a public function read its contract in iron.borrow. NULL when
+     * absent; any other value sets `error`. */
+    char *borrow_contracts;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 

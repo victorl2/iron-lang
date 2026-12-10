@@ -69,6 +69,9 @@ typedef struct {
      * for any other diagnostic. Arena-allocated, in path order. */
     const Iron_DiagStep *steps;
     int                  step_count;
+    /* The span is in a file that is not part of the compiled source (a
+     * contract file): no excerpt is printed. */
+    bool            outside_source;
 } Iron_Diagnostic;
 
 /* ── Diagnostic list ─────────────────────────────────────────────────────── */
@@ -120,6 +123,11 @@ void iron_diag_emit_path(Iron_DiagList *list,
                          const char    *suggestion,
                          const Iron_DiagStep *steps,
                          int            step_count);
+/* A diagnostic about a line of a file the compiler reads beside the source
+ * (`iron.borrow`): printed with its location and no excerpt. */
+void iron_diag_emit_outside(Iron_DiagList *list, Iron_Arena *arena, Iron_DiagLevel level,
+                            int code, Iron_Span span, const char *message,
+                            const char *suggestion);
 
 /* The whole text of a diagnostic for a client that shows only one message
  * (an editor): the message, then the labels, the note and the help, one per
@@ -731,6 +739,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
 #define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub */
+#define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
+#define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */
@@ -799,6 +809,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_UNKNOWN_IRON_HINT  617  /* `//iron:<hint>` names no compiler hint, or one that does not apply there */
 #define IRON_WARN_FUSIBLE_HINT_UNMET 618  /* `//iron:fusible` on a function that cannot run inside a fused loop */
 #define IRON_WARN_BORROW_EMPTY_LIST  619  /* element read after take() or clear() on every path */
+#define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */
 
