@@ -734,7 +734,7 @@ the only difference:
 | `shared_len` | `len()` of a list that borrows from a released `shared` object is not a use, while it is one after any other storage ended | #1110, same row |
 
 **What it found.** Two summaries were incomplete and are fixed with this
-model (rules version 94): a list of a global or behind a handle passed to a
+model (rules version 95): a list of a global or behind a handle passed to a
 function that restructures it (`grow(gxs)`) did not make the caller
 `restructures-shared`, and a named function passed as a value
 (`apply(mutate)`) did not bring its globals into the caller's summary, so
