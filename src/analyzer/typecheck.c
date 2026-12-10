@@ -4378,6 +4378,7 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
  * parameter was silently truncated. */
 static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *param_t);
 static bool is_plain_list_literal(const Iron_Node *n);
+static bool shared_list_or_weak_null(const Iron_Node *n);
 static bool lambda_omits_types(const Iron_Node *n);
 static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                               Iron_Node **params, int count, int first,
@@ -4418,6 +4419,8 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         /* So does a lambda that leaves out its types (`c.apply(func(x) {
          * return x * 2 })`), typed before the instance it calls existed. */
         if (lambda_omits_types(mc->args[i])) shaped = true;
+        /* And `shared [..]` and `weak null` (`h.add(shared [])`). */
+        if (shared_list_or_weak_null(mc->args[i])) shaped = true;
         if (mc->args[i]->kind == IRON_NODE_ARRAY_LIT && !shaped) {
             Iron_Node *ta = ((Iron_ArrayLit *)mc->args[i])->type_ann;
             shaped = ta && ta->kind == IRON_NODE_TYPE_ANNOTATION &&
@@ -6217,6 +6220,16 @@ static bool is_plain_list_literal(const Iron_Node *n) {
     return !al->type_ann && !al->size;
 }
 
+/* `shared [..]` with a plain list literal inside, or `weak null`: both
+ * take their type from the type expected of them. */
+static bool shared_list_or_weak_null(const Iron_Node *n) {
+    if (!n) return false;
+    if (n->kind == IRON_NODE_RC)
+        return is_plain_list_literal(((const Iron_RcExpr *)n)->inner);
+    return n->kind == IRON_NODE_WEAK_RC_NULL &&
+           !((const Iron_WeakRcNullExpr *)n)->is_alloc_form;
+}
+
 /* A lambda that leaves out a parameter type or its return type
  * (`func(x) { return x * 2 }`): they come from the function type of the
  * parameter it is passed to (3.7). */
@@ -6288,7 +6301,7 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
             if (is_plain_list_literal(a) && !((Iron_ArrayLit *)a)->resolved_type)
                 check_expr_impl(ctx, a);
             else if (a && !((Iron_ExprNode *)a)->resolved_type &&
-                     arg_waits_for_param(ctx, a))
+                     (arg_waits_for_param(ctx, a) || shared_list_or_weak_null(a)))
                 check_expr_impl(ctx, a);
         }
     }
@@ -8220,8 +8233,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * any that no path typed. */
             for (int i = 0; i < mc->arg_count; i++) {
                 if (is_plain_list_literal(mc->args[i])) continue;
-                /* `b.add(Set())` likewise waits for the parameter type. */
-                if (arg_waits_for_param(ctx, mc->args[i])) continue;
+                /* `b.add(Set())` likewise waits for the parameter type, and
+                 * so do `shared [..]` and `weak null` (`m.put(k, shared
+                 * [[]])`, #1209). */
+                if (arg_waits_for_param(ctx, mc->args[i]) ||
+                    shared_list_or_weak_null(mc->args[i])) continue;
                 check_expr(ctx, mc->args[i]);
             }
 
