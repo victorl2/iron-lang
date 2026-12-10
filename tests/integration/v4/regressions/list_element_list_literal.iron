@@ -1,0 +1,47 @@
+// A list literal assigned to an element of a list of lists is a list, not
+// a C array (#1241). The literal was promoted to a stack array, whose
+// escape check did not count an index assignment as a store.
+
+object H {
+    var rows: [[Int]]
+    init() {
+        self.rows = [[1]]
+    }
+}
+
+func total(xs: [[Int]]) -> Int {
+    var t = 0
+    for r in xs {
+        for v in r {
+            t = t + v
+        }
+    }
+    return t
+}
+
+func main() {
+    var xs: [[Bool]] = [[], []]
+    xs[1] = [false, true, true]
+    println("{xs[1].len()}")
+
+    var ss: [[String]] = [["a"], ["b"]]
+    ss[0] = ["x", "y"]
+    println("{ss[0][1]} {ss[1][0]}")
+
+    var ns: [[Int]] = [[], [], []]
+    var i = 0
+    while i < 3 {
+        ns[i] = [i, i * 10]
+        i = i + 1
+    }
+    println("{total(ns)}")
+
+    var deep: [[[Int]]] = [[[1], [2]], [[3]]]
+    deep[0][1] = [4, 5, 6]
+    deep[1] = [[7], [8, 9]]
+    println("{deep[0][1].len()} {deep[1][1][1]}")
+
+    var h = H()
+    h.rows[0] = [2, 3]
+    println("{total(h.rows)}")
+}
