@@ -584,8 +584,10 @@ static char *s_sl_mysql = NULL;
 /* stdlib/iron_ml.c and the backend package it links (ml_backend.h),
  * for programs that import ml (opts.use_ml). */
 static char *s_sl_ml = NULL;
+#ifndef _WIN32  /* no ml backend for Windows yet */
 static IronMlBackend s_ml_backend;
 static char s_ml_rpath[4200];
+#endif
 
 #ifdef _WIN32
 /* --debug on Windows (#312): Visual Studio views of Iron values. A natvis
