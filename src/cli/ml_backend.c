@@ -2,6 +2,7 @@
 #include "cli/ml_backend.h"
 
 #include "cli/toolchain.h"
+#include "util/os.h"  /* S_ISREG on Windows */
 #include "stdlib/iron_ml_abi.h"
 
 #include <stdbool.h>
