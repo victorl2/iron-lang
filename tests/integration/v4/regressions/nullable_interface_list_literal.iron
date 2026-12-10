@@ -1,0 +1,52 @@
+-- An interface value in a `Shape?` slot: a list literal, push, index
+-- assignment, map, field, return and argument (#1178).
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Circ impl Shape {
+    val r: Int
+    val name: String
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Holder {
+    var s: Shape?
+    var xs: [Shape?]
+    init(s: Shape?, xs: [Shape?]) {
+        self.s = s
+        self.xs = xs.copy()
+    }
+}
+func opt(t: Shape) -> Shape? {
+    return t
+}
+func take(x: Shape?) -> Int {
+    if x != null { return x.area() }
+    return 0
+}
+func sum(xs: [Shape?]) -> Int {
+    var n = 0
+    for x in xs { if x != null { n += x.area() } }
+    return n
+}
+func main() {
+    val t: Shape = Circ(2, "two")
+    val a: Shape? = t
+    var b: Shape? = null
+    b = t
+    val xs: [Shape?] = [t, null, a]
+    var ys: [Shape?] = []
+    ys.push(t)
+    ys.push(null)
+    ys[1] = t
+    var m = Map[String, Shape?]()
+    m.put("k", t)
+    val h = Holder(t, [t, null])
+    var h2 = h.copy()
+    h2.s = t
+    val (p, q) = (t, 1)
+    println("{take(a)} {take(b)} {sum(xs)} {sum(ys)} {take(opt(t))} {take(t)} {m.len()} {take(h.s)} {sum(h.xs)} {take(h2.s)} {p.area()} {q}")
+}

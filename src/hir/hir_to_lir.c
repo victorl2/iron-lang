@@ -4705,7 +4705,8 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 if (!rc_expr_transfers_ownership(ee))
                     emit_rc_retain_for_type(ctx, lit_et, ev, span);
             } else if (lit_et) {
-                ev = copy_for_new_owner(ctx, ee, ev, lit_et, span);
+                ev = copy_for_new_owner(ctx, ee, ev,
+                                        copy_type_before_wrap(ee, lit_et), span);
             }
             ev = coerce_to_optional(ctx, ev, lit_et, span);
             arrput(elements, ev);

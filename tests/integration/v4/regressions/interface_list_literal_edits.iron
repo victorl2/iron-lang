@@ -1,0 +1,100 @@
+-- Interface values in list literals inside methods, interface methods,
+-- generic functions and nested lists, edited afterwards (#1178).
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Circ impl Shape {
+    val r: Int
+    val name: String
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Big impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val tag: String
+    readonly func area() -> Int { return self.a + self.h }
+}
+interface Sink {
+    func put_all(xs: [Shape]) -> Int
+}
+object Counter impl Sink {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func put_all(xs: [Shape]) -> Int {
+        for x in xs { self.n += x.area() }
+        return self.n
+    }
+}
+object Scene {
+    var shapes: [Shape]
+    init() { self.shapes = [] }
+    func add_two(a: Shape, b: Shape) { self.shapes = [a, b] }
+    func extend(a: Shape) {
+        val more: [Shape] = [a, a]
+        for m in more { self.shapes.push(m) }
+    }
+    readonly func total() -> Int {
+        var t = 0
+        for s in self.shapes { t += s.area() }
+        return t
+    }
+}
+func wrap[T](x: T) -> [T] {
+    return [x, x]
+}
+func total(xs: [Shape]) -> Int {
+    var t = 0
+    for x in xs { t += x.area() }
+    return t
+}
+func make(k: Int) -> Shape {
+    if k == 0 { return Sq(k + 1) }
+    if k == 1 { return Circ(k, "c{k}") }
+    return Big(1, 2, 3, 4, 5, 6, 7, k, "big{k}")
+}
+func main() {
+    val a = make(0)
+    val b = make(1)
+    val c = make(2)
+    var xs: [Shape] = [a, b, c, make(1), make(2)]
+    xs[0] = c
+    xs.insert(1, b)
+    xs.push(make(2))
+    val r = xs.remove(2)
+    println("list {xs.len()} {total(xs)} {r.area()}")
+    var sc = Scene()
+    sc.add_two(b, c)
+    sc.extend(c)
+    println("scene {sc.shapes.len()} {sc.total()}")
+    val w = wrap(c)
+    val w2 = wrap[Shape](b)
+    println("generic {w.len()} {total(w)} {w2.len()}")
+    var cnt = Counter(0)
+    var sk: Sink = Counter(0)
+    println("iface method {cnt.put_all([a, b, c])} {sk.put_all([c, c])}")
+    var mm = Map[Int, Shape]()
+    mm.put(1, c)
+    mm.put(2, b)
+    println("map {mm.len()}")
+    var nest: [[Shape]] = [[a], [b, c]]
+    nest.push([c, c, c])
+    var nt = 0
+    for row in nest { nt += total(row) }
+    println("nested {nest.len()} {nt}")
+    val cp = xs.copy()
+    println("copy {cp.len()} {total(cp)}")
+    var e: [Shape] = []
+    e = [c]
+    e = [b, a]
+    println("assign {total(e)}")
+}

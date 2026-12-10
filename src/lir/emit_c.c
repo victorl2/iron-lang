@@ -8969,20 +8969,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, " = {0};\n");
             }
             emit_list_alignment(sb, instr->id, instr->type, ind);
-            /* Push each element to the correct type sub-array */
+            /* Push each element to the correct type sub-array: a concrete
+             * object straight to its own, an interface value (`[t, t]` for
+             * a `t: Shape`) to the one its tag names. */
             for (int i = 0; i < instr->array_lit.element_count; i++) {
                 IronLIR_ValueId eid = instr->array_lit.elements[i];
                 Iron_Type *et = emit_get_value_type(fn, eid);
+                emit_indent(sb, ind);
                 if (et && et->kind == IRON_TYPE_OBJECT && et->object.decl) {
-                    emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "Iron_SplitList_%s_push_%s(&",
                         iface_mangled, emit_c_user_identifier(
                             et->object.decl->name, ctx->arena));
                     emit_val(sb, instr->id);
                     iron_strbuf_appendf(sb, ", ");
                     emit_iface_wrap_operand(sb, eid, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ");\n");
+                } else {
+                    iron_strbuf_appendf(sb, "Iron_SplitList_%s__append(&", iface_mangled);
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_expr_to_buf(sb, eid, fn, ctx, ctx->current_block_id, 0);
                 }
+                iron_strbuf_appendf(sb, ");\n");
             }
             /* Track this ValueId as a split collection */
             const char *iface_mangled_copy = iron_arena_strdup(ctx->arena, iface_mangled, strlen(iface_mangled));
@@ -14248,6 +14255,16 @@ void emit_program_main(EmitCtx *ctx) {
     iron_strbuf_appendf(&ctx->main_wrapper, "}\n");
 }
 
+/* Whether every element of an interface list literal is a concrete object,
+ * so the literal's implementors are known. */
+static bool array_lit_elems_all_objects(IronLIR_Func *fn, IronLIR_Instr *lit) {
+    for (int i = 0; i < lit->array_lit.element_count; i++) {
+        Iron_Type *et = emit_get_value_type(fn, lit->array_lit.elements[i]);
+        if (!et || et->kind != IRON_TYPE_OBJECT || !et->object.decl) return false;
+    }
+    return true;
+}
+
 /* ── Main entry point ─────────────────────────────────────────────────────── */
 
 const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
@@ -14353,6 +14370,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
      * func_return_types: maps function name -> stb_ds array of concrete type
      * names found in the function's RETURN instructions. */
     struct { char *key; const char **value; } *func_return_types = NULL;
+    /* Functions returning a literal whose concrete types are unknown. */
+    struct { char *key; bool value; } *ret_unknown = NULL;
 
     if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
         for (int fi = 0; fi < module->func_count; fi++) {
@@ -14403,7 +14422,13 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                             arr_lit = fn->value_table[origin_vid];
                         if (!arr_lit || arr_lit->kind != IRON_LIR_ARRAY_LIT) continue;
 
-                        /* Collect concrete types from the ARRAY_LIT elements */
+                        /* Collect concrete types from the ARRAY_LIT elements.
+                         * An interface-typed element can be any implementor:
+                         * the function's result has no known type set. */
+                        if (!array_lit_elems_all_objects(fn, arr_lit)) {
+                            shput(ret_unknown, fn->name, true);
+                            continue;
+                        }
                         const char **ret_types = NULL;
                         ptrdiff_t rt_idx = shgeti(func_return_types, fn->name);
                         if (rt_idx >= 0) ret_types = func_return_types[rt_idx].value;
@@ -14426,6 +14451,14 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             }
             hmfree(vid_origin);
         }
+        for (ptrdiff_t i = 0; i < shlen(ret_unknown); i++) {
+            ptrdiff_t rt_idx = shgeti(func_return_types, ret_unknown[i].key);
+            if (rt_idx >= 0) {
+                arrfree(func_return_types[rt_idx].value);
+                shdel(func_return_types, ret_unknown[i].key);
+            }
+        }
+        shfree(ret_unknown);
     }
 
     /* ── Phase 49: Monomorphic collection detection ─────────────────────────
@@ -14459,8 +14492,11 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                         hmgeti(ctx.split_collection_ids, in2->id) >= 0) {
                         hmput(vid_origin, in2->id, in2->id);
 
-                        /* Record concrete types from ARRAY_LIT elements */
-                        for (int ei = 0; ei < in2->array_lit.element_count; ei++) {
+                        /* Record concrete types from ARRAY_LIT elements; a
+                         * literal with an interface-typed element (any
+                         * implementor) records none, so it never collapses. */
+                        bool known_elems = array_lit_elems_all_objects(fn, in2);
+                        for (int ei = 0; known_elems && ei < in2->array_lit.element_count; ei++) {
                             IronLIR_ValueId eid = in2->array_lit.elements[ei];
                             Iron_Type *et = emit_get_value_type(fn, eid);
                             if (et && et->kind == IRON_TYPE_OBJECT && et->object.decl) {

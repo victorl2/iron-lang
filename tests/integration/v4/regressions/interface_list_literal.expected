@@ -1,0 +1,17 @@
+local 2 19
+param 18
+direct arg 23
+ret 19
+mixed 16 2
+mixed local 3 35
+field 2 19
+field assign 15
+nested 3 34
+map 19
+push list 30
+shared 2
+generic 2 19
+closures 2 19
+reassign 3 34
+loop 4
+loop 15
