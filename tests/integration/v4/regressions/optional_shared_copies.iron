@@ -1,0 +1,27 @@
+// A `shared T?` or a `String?` copied out of a map (get, get_or) or by
+// filter takes a count of its own: the copy glue did nothing for them and
+// the extra release freed the shared value early (#1227, shape fuzzer).
+
+object D2 {
+    val n: Int
+}
+func show(x: shared D2?) -> String {
+    val y = x
+    if y != null {
+        return "D2({y.n})"
+    }
+    return "N"
+}
+func main() {
+    var m = Map[String, shared D2?]()
+    m.put("k", shared D2(3))
+    m.put("z", null)
+    println(show(m.get("k")) + " " + show(m.get("z")) + " " + show(m.get_or("q", null)))
+    var ms = Map[String, String?]()
+    ms.put("a", "x" + "y")
+    ms.put("b", null)
+    val a = ms.get("a")
+    println("{a} {ms.get("b")}")
+    val xs: [shared D2?] = [shared D2(4), null]
+    println(show(xs.filter(func(x: shared D2?) -> Bool { return x != null })[0]))
+}

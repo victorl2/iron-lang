@@ -364,6 +364,20 @@ void emit_copy_fixup_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
          * holds its own weak count, which its new owner releases. */
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "iron_weak_rc_retain((void *)%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
+               (t->nullable.inner->kind == IRON_TYPE_STRING ||
+                t->nullable.inner->kind == IRON_TYPE_RC ||
+                t->nullable.inner->kind == IRON_TYPE_WEAK_RC)) {
+        /* `String?`, `shared T?`, `weak T?`: the present value takes its
+         * own count, as the drop releases one (emit_cell_drop_fn). */
+        const Iron_Type *in = t->nullable.inner;
+        emit_indent(sb, ind);
+        if (in->kind == IRON_TYPE_STRING)
+            iron_strbuf_appendf(sb, "if (%s.has_value) iron_string_retain(&%s.value);\n", lv, lv);
+        else
+            iron_strbuf_appendf(sb, "if (%s.has_value) %s((void *)%s.value);\n", lv,
+                                in->kind == IRON_TYPE_RC ? "iron_rc_retain" : "iron_weak_rc_retain",
+                                lv);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl &&
                od_needs_copy_fixup(ctx, t->object.decl)) {
         const char *c = emit_type_to_c(t, ctx);
