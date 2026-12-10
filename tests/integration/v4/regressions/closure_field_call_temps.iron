@@ -1,0 +1,71 @@
+// A call through a func-typed field is a call of the field's closure: on a
+// receiver that is a temporary (`m.get(k).f()`, `mk().f()`, `xs.pop().f()`)
+// the receiver is dropped and the closure released after the call, an
+// owned temporary argument is dropped, and a value passed for a T?
+// parameter is wrapped (#1207). The receiver is evaluated before the
+// arguments.
+var made = 0
+var dropped = 0
+var order = ""
+
+func note(s: String) -> String {
+    order = order + s
+    return s
+}
+
+object D {
+    val n: Int
+    init(n: Int) {
+        self.n = n
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+object B {
+    val f: func() -> String
+    val g: func(D) -> Int
+    val h: func(Int?) -> Int
+    val k: func(String) -> Int
+}
+
+func mkB(c: String) -> B {
+    return B(func() -> String { return c },
+             func(d: D) -> Int { return d.n },
+             func(x: Int?) -> Int {
+                 if x != null {
+                     return 1
+                 }
+                 return 0
+             },
+             func(s: String) -> Int { return s.len() + c.len() })
+}
+
+func run() {
+    val c2 = "xyz"
+    var m = Map[String, B]()
+    m.put("k", mkB(c2))
+    println(m.get("k").f())
+    println("{m.get("k").g(D(5))}")
+    println(mkB("abc").f())
+    val b = mkB("q")
+    println("{b.g(D(4))} {b.h(3)} {b.h(null)}")
+    val s = "ab"
+    println("{b.k(s + "cd")}")
+    val sb: shared B = shared mkB("sh")
+    println(sb.f())
+    var xs = [mkB("r"), mkB("t")]
+    println(xs[0].f())
+    println(xs.pop().f())
+    println("{mkB(note("r")).k(note("ab"))} {order}")
+}
+
+func main() {
+    run()
+    println("live {made - dropped}")
+}
