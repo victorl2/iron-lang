@@ -31,6 +31,7 @@ void iron_cc_cache_disable(void) { s_disabled = true; }
 
 bool iron_cc_cache_enabled(void) {
 #ifdef _WIN32
+    (void)s_disabled;  /* the cache is not used on Windows */
     return false;
 #else
     if (s_disabled) return false;
