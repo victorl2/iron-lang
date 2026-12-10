@@ -9,7 +9,8 @@ fixtures under tests/integration/borrow_fixes is compared with the
 `.json` file beside each one (paths made relative).
 
 Usage: borrow_fixes.py IRONC TESTS_DIR [--update]
-Prints how many traps got at least one fix, and `borrow_fixes OK`.
+Prints how many traps got at least one fix, and `borrow_fixes OK`; fewer
+traps with a fix than FLOOR fails.
 """
 import collections
 import json
@@ -17,6 +18,10 @@ import os
 import subprocess
 import sys
 import tempfile
+
+# Traps with at least one verified fix (#1153: 82 before the candidates
+# from the path's events). Fewer is a regression of the fix finders.
+FLOOR = 139
 
 
 def check(ironc, path, cwd):
@@ -83,6 +88,8 @@ def main():
     print("traps: %d, with a verified fix: %d (%.0f%%), fixes offered: %d" %
           (len(traps), with_fix, 100.0 * with_fix / max(1, len(traps)), offered))
     print("by code: " + ", ".join("%s %d" % kv for kv in sorted(by_code.items())))
+    if with_fix < FLOOR:
+        failures.append("only %d traps get a verified fix; %d did (#1153)" % (with_fix, FLOOR))
     for f in failures:
         print("FAIL: " + f)
 

@@ -19,7 +19,8 @@ static size_t run(const char *src, int code, uint32_t line, uint32_t col, IronLs
 }
 
 /* B1: the arena is restored before a value allocated after the save point
- * is read. The restore moves after the read. */
+ * is read. The restore moves after the read (preferred), or the
+ * allocation after the restore, or the restore before the allocation. */
 static void test_restore_moves_after_the_use(void) {
     const char *src =
         "object Pt {\n"
@@ -40,8 +41,14 @@ static void test_restore_moves_after_the_use(void) {
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     IronLsp_Document *doc = NULL;
     size_t n = run(src, IRON_ERR_BORROW_OUTLIVES, 13, 24, out, &arena, &doc);
-    TEST_ASSERT_EQUAL_size_t(1, n);
+    /* The restore after the read first; then other orders of the
+     * statements on the loan path (at most three fixes are listed). */
+    TEST_ASSERT_EQUAL_size_t(3, n);
     TEST_ASSERT_EQUAL_STRING("Move `a.restore(mark)` after line 13", out[0].title);
+    TEST_ASSERT_EQUAL_STRING("Move `val late = heap(in: a) Pt(3, 4)` after line 12", out[1].title);
+    TEST_ASSERT_EQUAL_STRING("Move `a.restore(mark)` before line 11", out[2].title);
+    TEST_ASSERT_FALSE(out[1].is_preferred);
+    TEST_ASSERT_FALSE(out[2].is_preferred);
     TEST_ASSERT_EQUAL_STRING("quickfix", out[0].kind);
     TEST_ASSERT_TRUE(out[0].is_preferred);
     TEST_ASSERT_EQUAL_size_t(2, out[0].edit_text_edits_n);

@@ -2,6 +2,7 @@
  * JSON form of a diagnostic. See borrow_fix.h. */
 #include "analyzer/borrow_fix.h"
 #include "analyzer/borrow_alloc.h"
+#include "lexer/lexer.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -10,16 +11,20 @@
 
 /* ── The text of the file ────────────────────────────────────────────────── */
 
+struct Tree;
+
 typedef struct {
     const char *text;
     size_t      len;
     size_t     *starts;   /* offset of each line; starts[0] = 0 */
     int         lines;
+    const struct Tree *tree;   /* the function's blocks, once built */
 } Src;
 
 static bool src_init(Src *s, const char *text, size_t len, Iron_Arena *arena) {
     s->text = text;
     s->len = len;
+    s->tree = NULL;
     int lines = 1;
     for (size_t i = 0; i < len; i++)
         if (text[i] == '\n') lines++;
@@ -144,7 +149,7 @@ static uint64_t span_size(Iron_Span s) {
            (uint64_t)(s.line == end_line_of(s) ? s.col : 0);
 }
 
-typedef struct {
+typedef struct Tree {
     Iron_Block **blocks;     /* stb-style: grown by hand */
     int          count, cap;
     Iron_Node  **owners;     /* the statement whose body the block is, NULL for a bare one */
@@ -262,6 +267,15 @@ static int index_in(const Iron_Block *block, Iron_Span span) {
     return -1;
 }
 
+/* The statement of `block` that holds the point `at`: the last one whose
+ * span holds it, as a span can run into the next statement. */
+static int index_at(const Iron_Block *block, Iron_Span at) {
+    int found = -1;
+    for (int k = 0; k < block->stmt_count; k++)
+        if (block->stmts[k] && contains(block->stmts[k]->span, at)) found = k;
+    return found;
+}
+
 /* The block whose statements include `stmt` (as a direct child). */
 static bool parent_of(const Tree *t, const Iron_Node *stmt, Place *out) {
     for (int i = 0; i < t->count; i++) {
@@ -270,6 +284,35 @@ static bool parent_of(const Tree *t, const Iron_Node *stmt, Place *out) {
             if (b->stmts[k] == stmt) { *out = (Place){ (Iron_Node *)stmt, b, k }; return true; }
     }
     return false;
+}
+
+/* The span of a statement, its end kept before the next statement of its
+ * block (or the block's `}`): the span of a declaration whose value ends
+ * in a field access or an `await` can run into the next line. */
+static Iron_Span stmt_span(const Src *s, const Iron_Node *n) {
+    Iron_Span sp = n->span;
+    Place p;
+    if (!s->tree || !parent_of(s->tree, n, &p)) return sp;
+    uint32_t limit_line = 0, limit_col = 0;
+    const Iron_Node *next = NULL;
+    for (int k = p.index + 1; k < p.block->stmt_count && !next; k++) next = p.block->stmts[k];
+    if (next) {
+        limit_line = next->span.line;
+        limit_col = next->span.col;
+    } else {
+        limit_line = end_line_of(p.block->span);
+        limit_col = end_col_of(p.block->span);
+    }
+    uint32_t el = end_line_of(sp), ec = end_col_of(sp);
+    if (el < limit_line || (el == limit_line && ec < limit_col)) return sp;
+    if (limit_line <= sp.line) return sp;
+    /* The end of the line before the limit, less its line break. */
+    uint32_t l = limit_line - 1;
+    size_t a = line_start(s, l), e = line_next(s, l);
+    while (e > a && (s->text[e - 1] == '\n' || s->text[e - 1] == '\r')) e--;
+    sp.end_line = l;
+    sp.end_col = (uint32_t)(e - a ? e - a : 1);
+    return sp;
 }
 
 /* How many loops enclose `n` within the function. */
@@ -297,6 +340,15 @@ static const Iron_DiagStep *step_of(const Iron_Diagnostic *d, const char *role) 
     for (int i = 0; i < d->step_count; i++)
         if (strcmp(d->steps[i].role, role) == 0) return &d->steps[i];
     return NULL;
+}
+
+/* Where a span starts, as a span. The span of an expression can run past
+ * its end (into the next line for an `await` of a field), so a step is
+ * placed by its start. */
+static Iron_Span point_of(Iron_Span s) {
+    s.end_line = s.line;
+    s.end_col = s.col;
+    return s;
 }
 
 /* ── Candidates ──────────────────────────────────────────────────────────── */
@@ -351,7 +403,8 @@ static void add(Cands *c, const char *kind, const char *title, const char *effec
 /* A statement alone on its lines: from the start of its first line to the
  * start of the line after its last. */
 static bool whole_lines(const Src *s, const Iron_Node *n, size_t *a, size_t *b) {
-    uint32_t el = end_line_of(n->span), ec = end_col_of(n->span);
+    Iron_Span sp = stmt_span(s, n);
+    uint32_t el = end_line_of(sp), ec = end_col_of(sp);
     if (!blank_before(s, n->span.line, n->span.col) || !blank_after(s, el, ec)) return false;
     *a = line_start(s, n->span.line);
     *b = line_next(s, el);
@@ -521,8 +574,8 @@ static void gen_declare_first(Cands *c, const Tree *t, const Iron_Diagnostic *d)
     const Iron_DiagStep *made = step_of(d, "creation"), *origin = step_of(d, "origin");
     if (!made || !origin) return;
     Place pm, po;
-    if (!stmt_at(t, made->span, &pm) || !stmt_at(t, origin->span, &po) || pm.block != po.block ||
-        po.index <= pm.index)
+    if (!stmt_at(t, point_of(made->span), &pm) || !stmt_at(t, point_of(origin->span), &po) ||
+        pm.block != po.block || po.index <= pm.index)
         return;
     if (po.stmt->kind != IRON_NODE_VAL_DECL && po.stmt->kind != IRON_NODE_VAR_DECL) return;
     const char *name = po.stmt->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)po.stmt)->name
@@ -709,6 +762,9 @@ static bool word_in(const Src *s, const char *name) {
     return false;
 }
 
+static bool balanced(const char *p, size_t n);
+static const char *task_handle(const Iron_Node *s);
+
 /* B3: an element of a list lent to a call that changes the list. Take the
  * element into a local before the call and pass that. */
 static void gen_bind(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
@@ -722,6 +778,8 @@ static void gen_bind(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         !src_off(c->src, made->span.line, made->span.end_col + 1, &b) || b <= a)
         return;
     const char *expr = dup_range(c->arena, c->src->text + a, b - a);
+    /* An element, not a statement the path points at (an assignment). */
+    if (!balanced(expr, b - a) || strstr(expr, " = ")) return;
     char name[64];
     snprintf(name, sizeof(name), "item");
     for (int k = 2; word_in(c->src, name) && k < 100; k++) snprintf(name, sizeof(name), "item%d", k);
@@ -757,6 +815,672 @@ static void gen_vouch(Cands *c, Iron_Node *unit) {
     add(c, "vouch", "Mark the function `//iron:noborrow`",
         "the checker no longer checks the function: its author answers for the raw memory in "
         "it; keep such functions small", 10, &e, 1, c->next_group++);
+}
+
+/* ── Candidates from the events of the loan path (#1153) ─────────────────
+ *
+ * The generators above match one shape each. Those below take the events
+ * of the path (where the loan is made, where its storage ends, where it is
+ * used, and the related event), find the statements that hold them, and
+ * change the order in which those statements run: run the earlier one
+ * later, the later one earlier, an ending statement at the end of its
+ * block, or compute the expression that makes the use before the event that
+ * ends the loan. A task gets awaited before the code that races with it.
+ * None of them looks at the shape of a particular trap, and each candidate
+ * still has to pass the checker before it is offered. */
+
+typedef struct {
+    Iron_Node **items;
+    int         count, cap;
+    Iron_Arena *arena;
+} NodeList;
+
+static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
+    NodeList *l = (NodeList *)v->ctx;
+    push_node(&l->items, &l->count, &l->cap, n, l->arena);
+    return true;
+}
+
+/* Every node of the tree under `root`, `root` first. */
+static void collect(Iron_Node *root, NodeList *out, Iron_Arena *arena) {
+    memset(out, 0, sizeof(*out));
+    out->arena = arena;
+    if (!root) return;
+    Iron_Visitor v = { out, collect_visit, NULL };
+    iron_ast_walk(root, &v);
+}
+
+/* Does the text of `n`'s lines name `id` as a word? */
+static bool stmt_mentions(const Src *s, const Iron_Node *n, const char *id) {
+    size_t k = strlen(id), x, y;
+    Iron_Span sp = stmt_span(s, n);
+    if (!k || !src_off(s, sp.line, 1, &x)) return false;
+    y = line_next(s, end_line_of(sp));
+    for (size_t p = x; p + k <= y; p++) {
+        if (memcmp(s->text + p, id, k) != 0) continue;
+        bool left = p == 0 || !ident_char(s->text[p - 1]);
+        bool right = p + k >= s->len || !ident_char(s->text[p + k]);
+        if (left && right) return true;
+    }
+    return false;
+}
+
+/* The binding an expression is a place of: `x` for `x`, `x.f`, `x[i]`. */
+static const char *root_name(const Iron_Node *n) {
+    while (n) {
+        switch ((int)n->kind) {
+            case IRON_NODE_IDENT: return ((const Iron_Ident *)n)->name;
+            case IRON_NODE_FIELD_ACCESS: n = ((const Iron_FieldAccess *)n)->object; break;
+            case IRON_NODE_INDEX: n = ((const Iron_IndexExpr *)n)->object; break;
+            default: return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* The bindings a statement may write: what it declares or assigns, and the
+ * receiver and arguments of every call in it (a call can change what it is
+ * given). At most `max`; returns how many, or -1 when there are more. */
+static int written_by(const Iron_Node *stmt, const char **out, int max, bool calls,
+                      Iron_Arena *arena) {
+    int n = 0;
+#define PUT(name)                                      \
+    do {                                               \
+        const char *nm_ = (name);                      \
+        if (nm_) {                                     \
+            if (n == max) return -1;                   \
+            out[n++] = nm_;                            \
+        }                                              \
+    } while (0)
+    if (stmt->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *v = (const Iron_ValDecl *)stmt;
+        PUT(v->name);
+        for (int i = 0; i < v->binding_count; i++) PUT(v->binding_names[i]);
+    } else if (stmt->kind == IRON_NODE_VAR_DECL) {
+        PUT(((const Iron_VarDecl *)stmt)->name);
+    } else if (stmt->kind == IRON_NODE_SPAWN) {
+        PUT(((const Iron_SpawnStmt *)stmt)->handle_name);
+    }
+    NodeList all;
+    collect((Iron_Node *)stmt, &all, arena);
+    for (int i = 0; i < all.count; i++) {
+        const Iron_Node *x = all.items[i];
+        if (x->kind == IRON_NODE_ASSIGN) {
+            PUT(root_name(((const Iron_AssignStmt *)x)->target));
+        } else if (!calls) {
+            continue;
+        } else if (x->kind == IRON_NODE_CALL) {
+            const Iron_CallExpr *c = (const Iron_CallExpr *)x;
+            for (int k = 0; k < c->arg_count; k++) PUT(root_name(c->args[k]));
+        } else if (x->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)x;
+            /* `xs.len()` of a list or map reads it. */
+            if (!m->is_builtin_len) PUT(root_name(m->object));
+            for (int k = 0; k < m->arg_count; k++) PUT(root_name(m->args[k]));
+        } else if (x->kind == IRON_NODE_FREE || x->kind == IRON_NODE_LEAK) {
+            PUT(root_name(((const Iron_FreeStmt *)x)->expr));
+        } else if (x->kind == IRON_NODE_AWAIT) {
+            PUT(root_name(((const Iron_AwaitExpr *)x)->handle));
+        }
+    }
+#undef PUT
+    return n;
+}
+
+/* Can statement `from` of `b` run on the other side of statements lo..hi
+ * (which do not include it) without a binding it writes being read there
+ * or one they write being read by it? A textual test: a name that occurs
+ * at all counts as read. Against statement `event` (the other event of the
+ * loan path, whose order with `from` is what the fix changes; -1 for none)
+ * only what is declared or assigned counts, not what calls are given. */
+static bool independent(const Src *s, const Iron_Block *b, int from, int lo, int hi, int event,
+                        Iron_Arena *arena) {
+    const char *w[64], *ws[64];
+    int n = written_by(b->stmts[from], w, 64, true, arena);
+    int ns = written_by(b->stmts[from], ws, 64, false, arena);
+    if (n < 0 || ns < 0) return false;
+    for (int i = lo; i <= hi; i++) {
+        if (i == from || !b->stmts[i]) continue;
+        bool calls = i != event;
+        for (int k = 0; k < (calls ? n : ns); k++)
+            if (stmt_mentions(s, b->stmts[i], calls ? w[k] : ws[k])) return false;
+        const char *o[64];
+        int m = written_by(b->stmts[i], o, 64, calls, arena);
+        if (m < 0) return false;
+        for (int k = 0; k < m; k++)
+            if (stmt_mentions(s, b->stmts[from], o[k])) return false;
+    }
+    return true;
+}
+
+/* Does a statement lo..hi of `b` declare `name` or assign it (or a part
+ * of it) anywhere inside? True for a NULL name. */
+static bool rebinds(const Iron_Block *b, int lo, int hi, const char *name) {
+    if (!name) return true;
+    for (int i = lo; i <= hi; i++) {
+        const Iron_Node *s = b->stmts[i];
+        if (!s) continue;
+        if (s->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)s)->name &&
+            strcmp(((const Iron_ValDecl *)s)->name, name) == 0)
+            return true;
+        if (s->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)s)->name &&
+            strcmp(((const Iron_VarDecl *)s)->name, name) == 0)
+            return true;
+        if (s->kind == IRON_NODE_ASSIGN) {
+            const char *r = root_name(((const Iron_AssignStmt *)s)->target);
+            if (r && strcmp(r, name) == 0) return true;
+        }
+    }
+    return false;
+}
+
+/* A statement that changes where control goes, or what a block's exit
+ * does: it stays where it is. */
+static bool fixed_stmt(const Iron_Node *n) {
+    return !n || n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_BREAK ||
+           n->kind == IRON_NODE_CONTINUE || n->kind == IRON_NODE_DEFER;
+}
+
+/* Is the text balanced in its brackets and quotes? (A span that is a
+ * little off, as the span of a field access can be, is left alone.) */
+static bool balanced(const char *p, size_t n) {
+    int depth = 0;
+    bool quote = false;
+    for (size_t i = 0; i < n; i++) {
+        char ch = p[i];
+        if (quote) {
+            if (ch == '\\') i++;
+            else if (ch == '"') quote = false;
+            continue;
+        }
+        if (ch == '"') quote = true;
+        else if (ch == '(' || ch == '[' || ch == '{') depth++;
+        else if (ch == ')' || ch == ']' || ch == '}') {
+            if (--depth < 0) return false;
+        }
+    }
+    return depth == 0 && !quote;
+}
+
+/* A fresh local name: `base`, or `base2`, `base3`, ... */
+static const char *fresh_name(Cands *c, const char *base) {
+    char name[64];
+    snprintf(name, sizeof(name), "%s", base);
+    for (int k = 2; word_in(c->src, name) && k < 100; k++)
+        snprintf(name, sizeof(name), "%s%d", base, k);
+    return iron_arena_strdup(c->arena, name, strlen(name));
+}
+
+/* Two candidates that make the same edits are one. */
+static bool same_edits(const Iron_BorrowFix *a, const Iron_FixEdit *e, int n) {
+    if (a->edit_count != n) return false;
+    for (int i = 0; i < n; i++)
+        if (a->edits[i].start != e[i].start || a->edits[i].end != e[i].end ||
+            strcmp(a->edits[i].new_text, e[i].new_text) != 0)
+            return false;
+    return true;
+}
+
+static void add_new(Cands *c, const char *kind, const char *title, const char *effect, int cost,
+                    const Iron_FixEdit *edits, int n, int group) {
+    for (int i = 0; i < c->count; i++)
+        if (same_edits(&c->items[i].fix, edits, n)) return;
+    add(c, kind, title, effect, cost, edits, n, group);
+}
+
+/* Statement `from` moved to after statement `after` of one block (as
+ * move_after), or before `before` (as move_before), without a duplicate. */
+static void move_after_new(Cands *c, const Iron_Node *from, const Iron_Node *after,
+                           const char *kind, const char *title, const char *effect, int cost) {
+    int before = c->count;
+    Cands probe = *c;
+    move_after(&probe, from, after, kind, title, effect, c->next_group);
+    if (probe.count == before) return;
+    Candidate made = probe.items[probe.count - 1];
+    c->items = probe.items;
+    c->cap = probe.cap;
+    add_new(c, kind, title, effect, cost, made.fix.edits, made.fix.edit_count, c->next_group++);
+}
+
+static void move_before_new(Cands *c, const Iron_Node *from, const Iron_Node *before_stmt,
+                            const char *kind, const char *title, const char *effect, int cost) {
+    int before = c->count;
+    Cands probe = *c;
+    move_before(&probe, from, before_stmt, kind, title, effect, c->next_group);
+    if (probe.count == before) return;
+    Candidate made = probe.items[probe.count - 1];
+    c->items = probe.items;
+    c->cap = probe.cap;
+    add_new(c, kind, title, effect, cost, made.fix.edits, made.fix.edit_count, c->next_group++);
+}
+
+/* The last statement of `b` a statement can be moved after: the last one,
+ * or the one before a final `return`, `break` or `continue`. -1 if none. */
+static int last_movable_slot(const Iron_Block *b) {
+    int last = b->stmt_count - 1;
+    while (last >= 0 && !b->stmts[last]) last--;
+    if (last >= 0 && fixed_stmt(b->stmts[last]) && b->stmts[last]->kind != IRON_NODE_DEFER) last--;
+    return last;
+}
+
+/* Is `inner` inside a lambda, a task, a nested block or the right side of
+ * `and`/`or` under `stmt`? Then it may not run, or not run where `stmt`
+ * runs, and computing it earlier would change more than the order. */
+static bool conditional_in(const NodeList *all, const Iron_Node *stmt, const Iron_Node *inner) {
+    for (int i = 0; i < all->count; i++) {
+        const Iron_Node *x = all->items[i];
+        if (x == stmt || x == inner || !contains(x->span, inner->span)) continue;
+        if (x->kind == IRON_NODE_LAMBDA || x->kind == IRON_NODE_SPAWN || x->kind == IRON_NODE_BLOCK)
+            return true;
+        if (x->kind == IRON_NODE_BINARY) {
+            const Iron_BinaryExpr *bx = (const Iron_BinaryExpr *)x;
+            if ((bx->op == IRON_TOK_AND || bx->op == IRON_TOK_OR) && bx->right &&
+                contains(bx->right->span, inner->span))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* Compute `expr` (a part of statement `j` of `b`) into a local before
+ * statement `i`, and use the local where it was. */
+static void hoist_as(Cands *c, const Iron_Block *b, int i, int j, const Iron_Node *expr,
+                     const char *base, const char *kw, const char *kind, int cost,
+                     const char *why, int group) {
+    const Iron_Node *at = b->stmts[i];
+    if (expr->span.line != end_line_of(expr->span)) return;
+    size_t a, z, x, y;
+    if (!src_off(c->src, expr->span.line, expr->span.col, &a) ||
+        !src_off(c->src, expr->span.line, end_col_of(expr->span) + 1, &z) || z <= a)
+        return;
+    if (!balanced(c->src->text + a, z - a)) return;
+    if (!whole_lines(c->src, at, &x, &y)) return;
+    /* What the expression reads is not written between `i` and `j`. What
+     * `i` does to the value is the event the expression is moved ahead of;
+     * only what it declares counts. */
+    const char *text = dup_range(c->arena, c->src->text + a, z - a);
+    for (int k = i; k < j; k++) {
+        const char *w[64];
+        int n;
+        if (k == i) {
+            const Iron_Node *si = b->stmts[i];
+            n = 0;
+            if (si->kind == IRON_NODE_VAL_DECL || si->kind == IRON_NODE_VAR_DECL ||
+                si->kind == IRON_NODE_SPAWN) {
+                const char *nm = task_handle(si);
+                if (nm) w[n++] = nm;
+            }
+        } else {
+            n = written_by(b->stmts[k], w, 64, true, c->arena);
+        }
+        if (n < 0) return;
+        for (int m = 0; m < n; m++) {
+            size_t len = strlen(w[m]);
+            for (const char *p = text; (p = strstr(p, w[m])) != NULL; p += len) {
+                bool left = p == text || !ident_char(p[-1]);
+                bool right = !ident_char(p[len]);
+                if (left && right) return;
+            }
+        }
+    }
+    const char *name = fresh_name(c, base);
+    size_t ind = indent_of(c->src, at->span.line);
+    size_t len = ind + strlen(name) + (z - a) + 16;
+    char *line = (char *)iron_arena_alloc(c->arena, len, 1);
+    if (!line) return;
+    memcpy(line, c->src->text + x, ind);
+    snprintf(line + ind, len - ind, "%s %s = %s\n", kw, name, text);
+    Iron_FixEdit e[2] = { edit_at(c, x, x, line), edit_at(c, a, z, name) };
+    add_new(c, kind,
+            fmt(c->arena, "Compute `%s` before line %u", text, (unsigned)at->span.line),
+            fmt(c->arena, "`%s` runs before line %u instead of on line %u%s", text,
+                (unsigned)at->span.line, (unsigned)expr->span.line, why),
+            cost, e, 2, group);
+}
+
+static void hoist(Cands *c, const Iron_Block *b, int i, int j, const Iron_Node *expr,
+                  const char *base, const char *kind, int cost, const char *why) {
+    hoist_as(c, b, i, j, expr, base, "val", kind, cost, why, c->next_group++);
+}
+
+/* The calls and awaits of statement `j` that hold `span`, innermost first,
+ * that can be computed before the statement. */
+static int hoistable(const NodeList *all, const Iron_Node *stmt, Iron_Span span,
+                     const Iron_Node **out, int max) {
+    int n = 0;
+    const Iron_Node *init = NULL;
+    if (stmt->kind == IRON_NODE_VAL_DECL) init = ((const Iron_ValDecl *)stmt)->init;
+    if (stmt->kind == IRON_NODE_VAR_DECL) init = ((const Iron_VarDecl *)stmt)->init;
+    for (int i = 0; i < all->count; i++) {
+        const Iron_Node *x = all->items[i];
+        if (x->kind != IRON_NODE_CALL && x->kind != IRON_NODE_METHOD_CALL &&
+            x->kind != IRON_NODE_AWAIT)
+            continue;
+        if (x == stmt || x == init || !contains(x->span, span)) continue;
+        if (x->span.line == stmt->span.line && x->span.col == stmt->span.col &&
+            span_size(x->span) == span_size(stmt->span))
+            continue;
+        if (conditional_in(all, stmt, x)) continue;
+        /* Kept innermost first: the smallest spans. */
+        int k = n;
+        if (n < max) n++;
+        else if (span_size(out[max - 1]->span) <= span_size(x->span)) continue;
+        else k = max - 1;
+        out[k] = x;
+        for (; k > 0 && span_size(out[k - 1]->span) > span_size(out[k]->span); k--) {
+            const Iron_Node *tmp = out[k - 1];
+            out[k - 1] = out[k];
+            out[k] = tmp;
+        }
+    }
+    return n;
+}
+
+/* Every two events of the path that sit in different statements of one
+ * block: run the earlier statement after the later one, the later one
+ * before the earlier one, an ending statement at the end of the block, or
+ * compute the part of the later statement that makes the use first. */
+static void gen_reorder(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
+    int seen[32][3];
+    int nseen = 0;
+    for (int p = 0; p < d->step_count; p++) {
+        for (int q = 0; q < d->step_count; q++) {
+            if (p == q) continue;
+            Iron_Span sp = point_of(d->steps[p].span), sq = point_of(d->steps[q].span);
+            for (int bi = 0; bi < t->count; bi++) {
+                Iron_Block *b = t->blocks[bi];
+                int i = index_at(b, sp), j = index_at(b, sq);
+                if (i < 0 || j < 0 || i >= j) continue;
+                bool dup = false;
+                for (int k = 0; k < nseen; k++)
+                    if (seen[k][0] == bi && seen[k][1] == i && seen[k][2] == j) dup = true;
+                if (dup || nseen == 32) continue;
+                seen[nseen][0] = bi;
+                seen[nseen][1] = i;
+                seen[nseen][2] = j;
+                nseen++;
+                Iron_Node *si = b->stmts[i], *sj = b->stmts[j];
+                const char *ti = node_text(c->src, si, c->arena);
+                const char *tj = node_text(c->src, sj, c->arena);
+                /* The earlier statement after the later one. */
+                if (!fixed_stmt(si) && independent(c->src, b, i, i + 1, j, j, c->arena))
+                    move_after_new(c, si, sj, "move",
+                                   fmt(c->arena, "Move `%s` after line %u", ti,
+                                       (unsigned)end_line_of(sj->span)),
+                                   fmt(c->arena, "`%s` runs after line %u instead of before it",
+                                       ti, (unsigned)sj->span.line), 0);
+                /* The later statement before the earlier one. */
+                if (!fixed_stmt(sj) && independent(c->src, b, j, i, j - 1, i, c->arena))
+                    move_before_new(c, sj, si, "move",
+                                    fmt(c->arena, "Move `%s` before line %u", tj,
+                                        (unsigned)si->span.line),
+                                    fmt(c->arena, "`%s` runs before line %u instead of after it",
+                                        tj, (unsigned)si->span.line), 0);
+                /* An ending statement, or an assignment, at the end of
+                 * the block. */
+                int last = last_movable_slot(b);
+                for (int k = 0; k < 2; k++) {
+                    int e = k ? j : i;
+                    Iron_Node *se = b->stmts[e];
+                    if (last <= e || (!ending_stmt(se) && se->kind != IRON_NODE_ASSIGN)) continue;
+                    /* A call moved past code that reads what it changes
+                     * would change what that code sees. `free` and `leak`
+                     * only end the binding: the code after may use it, but
+                     * not give it another value. */
+                    if (se->kind == IRON_NODE_FREE || se->kind == IRON_NODE_LEAK) {
+                        if (rebinds(b, e + 1, last, root_name(((Iron_FreeStmt *)se)->expr)))
+                            continue;
+                    } else if (!independent(c->src, b, e, e + 1, last, -1, c->arena)) {
+                        continue;
+                    }
+                    const char *te = node_text(c->src, se, c->arena);
+                    move_after_new(c, se, b->stmts[last], "move",
+                                   fmt(c->arena, "Move `%s` to the end of the block", te),
+                                   fmt(c->arena, "`%s` runs when the block's other statements "
+                                                 "are done", te), 0);
+                }
+                /* The part of the later statement that makes the use,
+                 * computed before the earlier one. */
+                NodeList all;
+                collect(sj, &all, c->arena);
+                const Iron_Node *ex[2] = { NULL, NULL };
+                int nx = hoistable(&all, sj, sq, ex, 2);
+                for (int k = 0; k < nx; k++)
+                    hoist(c, b, i, j, ex[k], ex[k]->kind == IRON_NODE_AWAIT ? "done" : "early",
+                          ex[k]->kind == IRON_NODE_AWAIT ? "await" : "move", 1, "");
+            }
+        }
+    }
+}
+
+/* The handle of a statement that starts a task: `val h = spawn ...`, or
+ * `spawn ... ` with no handle (NULL). */
+static const char *task_handle(const Iron_Node *s) {
+    if (s->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)s)->name;
+    if (s->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)s)->name;
+    if (s->kind == IRON_NODE_SPAWN) return ((const Iron_SpawnStmt *)s)->handle_name;
+    return NULL;
+}
+
+/* The awaits of `name` under `root`. */
+static int awaits_of(const NodeList *all, const char *name, const Iron_Node **out, int max) {
+    int n = 0;
+    for (int i = 0; i < all->count && n < max; i++) {
+        const Iron_Node *x = all->items[i];
+        if (x->kind != IRON_NODE_AWAIT) continue;
+        const Iron_Node *h = ((const Iron_AwaitExpr *)x)->handle;
+        if (h && h->kind == IRON_NODE_IDENT && ((const Iron_Ident *)h)->name &&
+            strcmp(((const Iron_Ident *)h)->name, name) == 0)
+            out[n++] = x;
+    }
+    return n;
+}
+
+/* B7, and B2 for a task that may still run: a task started in the
+ * function and an event of the path after it. Await the task before that
+ * event (move the `await`, or compute it into a local there), or, for a
+ * task the function never awaits, await it at the end of its block. */
+static void gen_task(Cands *c, const Tree *t, Iron_Node *unit, const Iron_Diagnostic *d) {
+    NodeList fn;
+    collect(unit, &fn, c->arena);
+    for (int bi = 0; bi < t->count; bi++) {
+        Iron_Block *b = t->blocks[bi];
+        for (int k = 0; k < b->stmt_count; k++) {
+            Iron_Node *s = b->stmts[k];
+            if (!s || !starts_task(s)) continue;
+            bool on_path = false;
+            int first = -1;   /* the first event after the task starts */
+            for (int p = 0; p < d->step_count; p++) {
+                Iron_Span at = point_of(d->steps[p].span);
+                if (contains(s->span, at) && index_at(b, at) == k) on_path = true;
+                int j = index_at(b, at);
+                if (j > k && (first < 0 || j < first)) first = j;
+            }
+            if (!on_path && first < 0) continue;
+            const char *h = task_handle(s);
+            const Iron_Node *aw[8];
+            int na = h ? awaits_of(&fn, h, aw, 8) : 0;
+            if (na > 0 && first > 0) {
+                /* Await it before the first event after it starts. */
+                for (int a = 0; a < na; a++) {
+                    int w = index_at(b, point_of(aw[a]->span));
+                    if (w < first) continue;
+                    const Iron_Node *ws = b->stmts[w];
+                    if (awaited(ws) == aw[a]) continue;   /* gen_await_first moves it */
+                    NodeList all;
+                    collect((Iron_Node *)ws, &all, c->arena);
+                    if (conditional_in(&all, ws, aw[a])) continue;
+                    hoist(c, b, first, w, aw[a], "done", "await", 1,
+                          "; the task is finished before that line, and no longer runs alongside it");
+                    break;
+                }
+            }
+            if (na > 0 || !on_path) continue;
+            /* Never awaited: await it when the block is done. */
+            int last = b->stmt_count - 1;
+            while (last >= 0 && !b->stmts[last]) last--;
+            Iron_Node *tail = b->stmts[last];
+            size_t ind = indent_of(c->src, s->span.line);
+            size_t sa, sb;
+            if (!whole_lines(c->src, s, &sa, &sb)) continue;
+            const char *name = h;
+            Iron_FixEdit e[2];
+            int ne = 0;
+            if (!name) {
+                /* `spawn ...` becomes `val task = spawn ...`. */
+                size_t at;
+                if (s->kind != IRON_NODE_SPAWN || !src_off(c->src, s->span.line, s->span.col, &at))
+                    continue;
+                name = fresh_name(c, "task");
+                e[ne++] = edit_at(c, at, at, fmt(c->arena, "val %s = ", name));
+            }
+            /* At the end of the block, or else before the first event
+             * after the task starts: alternatives, the first that passes
+             * is offered. */
+            int group = c->next_group++;
+            for (int where = 0; where < 2; where++) {
+                size_t at, x, y;
+                if (where == 0) {
+                    if (fixed_stmt(tail) && tail->kind != IRON_NODE_DEFER) {
+                        if (tail == s || !whole_lines(c->src, tail, &x, &y)) continue;
+                        at = x;
+                    } else {
+                        if (!whole_lines(c->src, tail, &x, &y)) continue;
+                        at = y;
+                    }
+                } else {
+                    if (first <= k || !whole_lines(c->src, b->stmts[first], &x, &y)) continue;
+                    at = x;
+                }
+                char *line = (char *)iron_arena_alloc(c->arena, ind + strlen(name) + 16, 1);
+                if (!line) return;
+                memcpy(line, c->src->text + sa, ind);
+                snprintf(line + ind, strlen(name) + 16, "await %s\n", name);
+                e[ne] = edit_at(c, at, at, line);
+                if (where == 0)
+                    add_new(c, "await", fmt(c->arena, "Await the task started on line %u at the "
+                                                      "end of the block", (unsigned)s->span.line),
+                            "the task is finished before the block ends; the code before that "
+                            "still runs alongside it", 1, e, ne + 1, group);
+                else
+                    add_new(c, "await", fmt(c->arena, "Await the task started on line %u before "
+                                                      "line %u", (unsigned)s->span.line,
+                                            (unsigned)b->stmts[first]->span.line),
+                            fmt(c->arena, "the task is finished before line %u; it no longer "
+                                          "runs alongside that code",
+                                (unsigned)b->stmts[first]->span.line), 1, e, ne + 1, group);
+            }
+        }
+    }
+}
+
+/* B2: freed twice, one of the two a `defer free`. Remove the other. */
+static void gen_drop_plain(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
+    if (!d->message || !strstr(d->message, "freed twice")) return;
+    for (int s = 0; s < d->step_count; s++) {
+        Place p;
+        if (!stmt_at(t, point_of(d->steps[s].span), &p) || p.stmt->kind != IRON_NODE_FREE) continue;
+        bool deferred = false;
+        for (int o = 0; o < d->step_count; o++) {
+            Place q;
+            if (o != s && stmt_at(t, point_of(d->steps[o].span), &q) &&
+                q.stmt->kind == IRON_NODE_DEFER)
+                deferred = true;
+        }
+        if (!deferred) continue;
+        size_t a, b;
+        if (!whole_lines(c->src, p.stmt, &a, &b)) continue;
+        const char *what = node_text(c->src, p.stmt, c->arena);
+        Iron_FixEdit e = edit_at(c, a, b, "");
+        add_new(c, "remove", fmt(c->arena, "Remove `%s` on line %u", what,
+                                 (unsigned)p.stmt->span.line),
+                "the `defer` frees the value once, when the block ends", 0, &e, 1,
+                c->next_group++);
+    }
+}
+
+/* B1: the binding that takes the borrow is declared before what it
+ * borrows from, so it is destroyed after it. Declare the origin before
+ * that binding. */
+static void gen_declare_before_borrower(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
+    const Iron_DiagStep *made = step_of(d, "creation"), *origin = step_of(d, "origin");
+    if (!made || !origin) return;
+    Place pm, po;
+    if (!stmt_at(t, point_of(made->span), &pm) || !stmt_at(t, point_of(origin->span), &po)) return;
+    if (po.stmt->kind != IRON_NODE_VAL_DECL && po.stmt->kind != IRON_NODE_VAR_DECL) return;
+    const char *taker = NULL;
+    if (pm.stmt->kind == IRON_NODE_ASSIGN) taker = root_name(((Iron_AssignStmt *)pm.stmt)->target);
+    else if (pm.stmt->kind == IRON_NODE_METHOD_CALL)
+        taker = root_name(((Iron_MethodCallExpr *)pm.stmt)->object);
+    if (!taker) return;
+    for (int k = 0; k < po.index; k++) {
+        Iron_Node *s = po.block->stmts[k];
+        if (!s || (s->kind != IRON_NODE_VAL_DECL && s->kind != IRON_NODE_VAR_DECL)) continue;
+        const char *nm = s->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)s)->name
+                                                       : ((Iron_VarDecl *)s)->name;
+        if (!nm || strcmp(nm, taker) != 0) continue;
+        if (!independent(c->src, po.block, po.index, k, po.index - 1, -1, c->arena)) return;
+        const char *name = po.stmt->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)po.stmt)->name
+                                                               : ((Iron_VarDecl *)po.stmt)->name;
+        move_before_new(c, po.stmt, s, "move",
+                        fmt(c->arena, "Declare `%s` before line %u", name ? name : "?",
+                            (unsigned)s->span.line),
+                        fmt(c->arena, "`%s` is destroyed after `%s`, which borrows from it: locals "
+                                      "end in reverse order of declaration", name ? name : "?",
+                            taker), 0);
+        return;
+    }
+}
+
+/* B1: an element lent to a call only, and kept past it. Take the element
+ * into a local first: the borrow is then of the local. */
+static void gen_bind_element(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
+    for (int s = 0; s < d->step_count; s++) {
+        const Iron_DiagStep *st = &d->steps[s];
+        if (!st->label || !strstr(st->label, "borrowed for this call only")) continue;
+        Place p;
+        if (!stmt_at(t, point_of(st->span), &p)) continue;
+        NodeList all;
+        collect(p.stmt, &all, c->arena);
+        for (int i = 0; i < all.count; i++) {
+            const Iron_Node *x = all.items[i];
+            if (x->kind != IRON_NODE_INDEX || conditional_in(&all, p.stmt, x)) continue;
+            /* A `val`, or a `var` when a method called on it changes it. */
+            int group = c->next_group++;
+            static const char *const kw[] = { "val", "var" };
+            for (int k = 0; k < 2; k++)
+                hoist_as(c, p.block, p.index, p.index, x, "item", kw[k], "bind", 1,
+                         "; the borrow is of that copy, which lives to the end of the block",
+                         group);
+            return;
+        }
+    }
+}
+
+/* B5 in a function marked `//iron:borrow`: mark it `//iron:noborrow`
+ * instead. */
+static void gen_vouch_marked(Cands *c, Iron_Node *unit) {
+    uint8_t hints = unit->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)unit)->hints
+                                                      : ((Iron_MethodDecl *)unit)->hints;
+    if (!(hints & IRON_HINT_BORROW) || (hints & IRON_HINT_NOBORROW)) return;
+    /* The marker is on one of the comment lines just above. */
+    for (uint32_t l = unit->span.line; l > 1;) {
+        l--;
+        size_t a = line_start(c->src, l), e = line_next(c->src, l);
+        size_t i = a;
+        while (i < e && (c->src->text[i] == ' ' || c->src->text[i] == '\t')) i++;
+        static const char mark[] = "//iron:borrow";
+        size_t k = sizeof(mark) - 1;
+        if (i + k <= e && memcmp(c->src->text + i, mark, k) == 0 &&
+            (i + k == e || !ident_char(c->src->text[i + k]))) {
+            Iron_FixEdit ed = edit_at(c, i, i + k, "//iron:noborrow");
+            add_new(c, "vouch", "Mark the function `//iron:noborrow` instead of `//iron:borrow`",
+                    "the checker no longer checks the function: its author answers for the raw "
+                    "memory in it; keep such functions small", 10, &ed, 1, c->next_group++);
+            return;
+        }
+        if (i + 2 > e || c->src->text[i] != '/' || c->src->text[i + 1] != '/') return;
+    }
 }
 
 /* ── Checking a candidate ────────────────────────────────────────────────── */
@@ -886,41 +1610,75 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
     if (!src_init(&src, text, len, arena)) return 0;
     Tree tree;
     tree_build(&tree, unit, arena);
+    src.tree = &tree;
     Cands c = { NULL, 0, 0, arena, &src, target->span.filename, 0 };
     switch (target->code) {
         case IRON_ERR_BORROW_RAW_MEMORY:
             gen_vouch(&c, unit);
+            gen_vouch_marked(&c, unit);
             break;
         case IRON_ERR_BORROW_CONSUMED:
             gen_drop_second(&c, &tree, target);
+            gen_drop_plain(&c, &tree, target);
             gen_move_end(&c, &tree, target);
+            gen_reorder(&c, &tree, target);
+            gen_task(&c, &tree, unit, target);
             break;
         case IRON_ERR_BORROW_OUTLIVES:
             gen_move_end(&c, &tree, target);
             gen_declare_first(&c, &tree, target);
             gen_scope(&c, &tree, target);
+            gen_declare_before_borrower(&c, &tree, target);
+            gen_bind_element(&c, &tree, target);
+            gen_reorder(&c, &tree, target);
             break;
         case IRON_ERR_BORROW_NOT_SENDABLE:
         case IRON_ERR_BORROW_GLOBAL_RACE:
             gen_await_first(&c, &tree, target);
+            gen_task(&c, &tree, unit, target);
+            gen_reorder(&c, &tree, target);
             break;
         case IRON_ERR_BORROW_STRUCTURAL: {
             const Iron_DiagStep *made = step_of(target, "creation");
-            if (made && made->label && strstr(made->label, "iterated")) gen_copy(&c, &tree, target);
-            else if (made) gen_bind(&c, &tree, target);
+            /* The loan is a `for` loop over the list, in the function or
+             * in a callee it is given to. */
+            if (made && made->label &&
+                (strstr(made->label, "iterated") || strstr(made->label, "`for` loop over it")))
+                gen_copy(&c, &tree, target);
+            if (made) gen_bind(&c, &tree, target);
+            gen_reorder(&c, &tree, target);
             break;
         }
+        case IRON_ERR_BORROW_LONG_LIVED:
+            gen_reorder(&c, &tree, target);
+            break;
         default:
             break;
     }
     if (c.count == 0) return 0;
+    /* Cheapest first (stable, so a generator's order stands among equals),
+     * no more than IRON_BORROW_FIX_MAX_TRIED of them checked (each is an
+     * analysis of the whole program), and none once
+     * IRON_BORROW_FIX_MAX_OFFERED have passed. */
+    for (int i = 1; i < c.count; i++) {
+        Candidate x = c.items[i];
+        int j = i - 1;
+        while (j >= 0 && c.items[j].fix.cost > x.fix.cost) {
+            c.items[j + 1] = c.items[j];
+            j--;
+        }
+        c.items[j + 1] = x;
+    }
     Iron_BorrowFix *fixes = (Iron_BorrowFix *)iron_arena_alloc(
         arena, sizeof(Iron_BorrowFix) * (size_t)c.count, _Alignof(Iron_BorrowFix));
     if (!fixes) return 0;
-    int n = 0;
+    int n = 0, tried = 0;
     int done_group = -1;
-    for (int i = 0; i < c.count; i++) {
+    for (int i = 0; i < c.count && tried < IRON_BORROW_FIX_MAX_TRIED &&
+                    n < IRON_BORROW_FIX_MAX_OFFERED;
+         i++) {
         if (c.items[i].group == done_group) continue;
+        tried++;
         if (stats) stats->tried++;
         if (!verify(&c.items[i].fix, target, all, borrow, target->span.filename, text, len, recheck,
                     ctx))

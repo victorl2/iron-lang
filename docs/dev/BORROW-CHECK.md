@@ -1004,7 +1004,25 @@ the origin before the value that borrows it, lift a bare block's locals into
 the enclosing block, declare the origin before the `if` or `in` block it
 ends with, iterate or pass `xs.copy()`, bind a lent element to a local
 first, move an `await` before the code that races with the task, vouch for
-raw memory). It never offers one it has not checked: the edit is applied
+raw memory). Beyond those shapes, the path's events give candidates by
+where they sit (#1153): for two events in different statements of one
+block, `gen_reorder` moves the earlier statement after the later one, the
+later one before the earlier one, a `free`, call or assignment to the end
+of the block, and hoists the innermost call or `await` holding the later
+event into a local before the earlier one; `gen_task` awaits a task the
+path runs through before the first event after it starts (hoisting or
+moving its `await`), or, never awaited, at the end of its block or before
+that event. A statement moves only past statements that neither read what
+it writes nor write what it reads (`independent`: declared and assigned
+bindings, and the receiver and arguments of every call, against the names
+the other statement's text mentions; `len()` of a list or map only reads).
+A step is placed by where its span starts, and a statement's span is kept
+before the next statement (`stmt_span`), since the span of a declaration
+that ends in a field access or an `await` can run into the next line.
+Candidates are tried cheapest first, at most
+`IRON_BORROW_FIX_MAX_TRIED` (8) per error, stopping once
+`IRON_BORROW_FIX_MAX_OFFERED` (3) have passed, and a candidate whose edits
+equal an earlier one's is dropped. It never offers one it has not checked: the edit is applied
 to the file in memory and the program analyzed again through a callback,
 `ironc check`'s (`check.c`, which also rebuilds a packed package source)
 or the language server's (through the facade, CORE-22). The candidate
