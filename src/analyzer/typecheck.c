@@ -2063,6 +2063,81 @@ static void retype_int_constant(Iron_Node *node, Iron_Type *t, int depth) {
 
 /* ── Generic constraint helpers ──────────────────────────────────────────── */
 
+/* Whether interface type `have` satisfies constraint `want` (#1197): every
+ * member of `want` is a method of `have` with the same parameters (types
+ * and `var`), the same result and a tier at least as strict. A member
+ * without a receiver (a static function) or one whose parameters or result
+ * name the implementing type (`Self`) cannot be covered: a generic
+ * instantiated with an interface type calls its members through a value,
+ * which has no implementation of a static function and no single
+ * implementing type. On failure `why` names the member. */
+static bool iface_type_covers(TypeCtx *ctx, Iron_InterfaceDecl *have,
+                              Iron_InterfaceDecl *want, char *why, size_t why_n) {
+    for (int k = 0; k < want->method_count; k++) {
+        Iron_Node *wn = want->method_sigs[k];
+        if (!wn || wn->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *w = (Iron_FuncDecl *)wn;
+        if (!w->name) continue;
+        if (w->is_static) {
+            snprintf(why, why_n, "'%s.%s' is a static function, which an interface type "
+                     "has no implementation of", want->name, w->name);
+            return false;
+        }
+        bool self = iron_type_ann_mentions_self(w->return_type);
+        for (int i = 0; !self && i < w->param_count; i++) {
+            Iron_Param *p = (Iron_Param *)w->params[i];
+            self = p && p->kind == IRON_NODE_PARAM && iron_type_ann_mentions_self(p->type_ann);
+        }
+        if (self) {
+            snprintf(why, why_n, "'%s.%s' uses Self outside its receiver, and an "
+                     "interface type has no single implementing type", want->name, w->name);
+            return false;
+        }
+        if (have == want) continue;
+        Iron_FuncDecl *h = NULL;
+        for (int j = 0; j < have->method_count && !h; j++) {
+            Iron_Node *hn = have->method_sigs[j];
+            if (hn && hn->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)hn)->name &&
+                strcmp(((Iron_FuncDecl *)hn)->name, w->name) == 0)
+                h = (Iron_FuncDecl *)hn;
+        }
+        if (!h || h->is_static) {
+            snprintf(why, why_n, "'%s' has no method '%s'", have->name, w->name);
+            return false;
+        }
+        bool same = h->param_count == w->param_count && iron_iface_sig_dispatchable(h) &&
+                    !iron_type_ann_mentions_self(h->return_type);
+        for (int i = 0; same && i < w->param_count; i++) {
+            Iron_Param *wp = (Iron_Param *)w->params[i];
+            Iron_Param *hp = (Iron_Param *)h->params[i];
+            if (!wp || !hp || wp->kind != IRON_NODE_PARAM || hp->kind != IRON_NODE_PARAM) continue;
+            Iron_Type *wt = resolve_type_annotation(ctx, wp->type_ann);
+            Iron_Type *ht = resolve_type_annotation(ctx, hp->type_ann);
+            same = wp->is_var == hp->is_var && iron_type_equals(wt, ht);
+        }
+        if (same) {
+            Iron_Type *wr = w->return_type ? resolve_type_annotation(ctx, w->return_type)
+                                           : iron_type_make_primitive(IRON_TYPE_VOID);
+            Iron_Type *hr = h->return_type ? resolve_type_annotation(ctx, h->return_type)
+                                           : iron_type_make_primitive(IRON_TYPE_VOID);
+            same = iron_type_equals(wr, hr);
+        }
+        if (!same) {
+            snprintf(why, why_n, "'%s.%s' does not have the parameters and result of '%s.%s'",
+                     have->name, w->name, want->name, w->name);
+            return false;
+        }
+        if ((w->is_pure && !h->is_pure) ||
+            (w->is_readonly && !h->is_readonly && !h->is_pure)) {
+            snprintf(why, why_n, "'%s.%s' is %s but '%s.%s' is %s", have->name, w->name,
+                     h->is_pure ? "pure" : h->is_readonly ? "readonly" : "mutating",
+                     want->name, w->name, w->is_pure ? "pure" : "readonly");
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Check if concrete_type satisfies the named constraint.
  * A constraint is satisfied if:
  *   (a) The constraint name resolves to an interface, and the concrete type
@@ -2072,7 +2147,7 @@ static void retype_int_constant(Iron_Node *node, Iron_Type *t, int depth) {
  *       (structural check via program->decls scan).
  * Returns true if satisfied or if constraint cannot be resolved. */
 static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
-                                       const char *constraint_name) {
+                                       const char *constraint_name, char *why, size_t why_n) {
     if (!concrete_type || !constraint_name) return true;
     if (concrete_type->kind == IRON_TYPE_ERROR) return true;
     /* A type parameter of the generic being checked (`Map[K, Int]` in the
@@ -2105,7 +2180,15 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
             k == IRON_TYPE_BOOL   || k == IRON_TYPE_STRING) {
             return true;  /* built-in hashable primitive */
         }
-        /* else fall through to the object/interface satisfaction path */
+        /* Map and Set hash and compare their keys through the key type's
+         * own hash and equals, as one concrete type: a key of interface
+         * type, `Hashable` itself included, has none (#1197). */
+        if (k == IRON_TYPE_INTERFACE) {
+            snprintf(why, why_n, "an interface type is not a key type: Map and Set "
+                     "hash and compare keys of one concrete type");
+            return false;
+        }
+        /* else fall through to the object satisfaction path */
     }
 
     /* Look up the constraint as an interface */
@@ -2123,6 +2206,10 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
     IRON_NODE_ASSERT_KIND(csym->decl_node, IRON_NODE_INTERFACE_DECL);
     Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)csym->decl_node;
     if (!iface) return true;
+
+    /* An interface type satisfies it by its method set (#1197). */
+    if (concrete_type->kind == IRON_TYPE_INTERFACE && concrete_type->interface.decl)
+        return iface_type_covers(ctx, concrete_type->interface.decl, iface, why, why_n);
 
     /* Check (a): object explicitly implements the interface */
     if (concrete_type->kind == IRON_TYPE_OBJECT && concrete_type->object.decl) {
@@ -2198,14 +2285,15 @@ static void check_generic_constraints(TypeCtx *ctx,
             }
             continue;
         }
-        if (!type_satisfies_constraint(ctx, concrete, gp->constraint_name)) {
-            char msg[512];
+        char why[320] = "";
+        if (!type_satisfies_constraint(ctx, concrete, gp->constraint_name, why, sizeof(why))) {
+            char msg[768];
             const char *type_str = concrete
                 ? iron_type_to_string(concrete, ctx->arena)
                 : "unknown";
             snprintf(msg, sizeof(msg),
-                     "type '%s' does not satisfy constraint '%s'",
-                     type_str, gp->constraint_name);
+                     "type '%s' does not satisfy constraint '%s'%s%s",
+                     type_str, gp->constraint_name, why[0] ? ": " : "", why);
             emit_error(ctx, IRON_ERR_GENERIC_CONSTRAINT, span, msg, NULL);
         }
     }

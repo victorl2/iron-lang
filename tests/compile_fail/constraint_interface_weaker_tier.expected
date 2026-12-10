@@ -1,0 +1,1 @@
+type 'Counter' does not satisfy constraint 'Reader': 'Counter.take' is mutating but 'Reader.take' is readonly

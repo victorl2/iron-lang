@@ -1,0 +1,17 @@
+-- A method of the same name with other parameters or another result does
+-- not cover the constraint's (#1197).
+interface Taker {
+    readonly func take(n: Int) -> Int
+}
+interface Other {
+    readonly func take(n: Int) -> Float
+}
+object C impl Other {
+    val n: Int
+    readonly func take(n: Int) -> Float { return 1.5 }
+}
+func use_it[T: Taker](x: T) -> Int { return x.take(1) }
+func main() {
+    val o: Other = C(1)
+    println("{use_it(o)}")
+}

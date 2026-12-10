@@ -1,0 +1,1 @@
+type 'Same' does not satisfy constraint 'Same': 'Same.same' uses Self outside its receiver, and an interface type has no single implementing type

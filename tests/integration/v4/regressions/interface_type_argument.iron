@@ -1,0 +1,173 @@
+-- An interface type satisfies a constraint when its methods cover the
+-- constraint's (#1197): `one(t)` with `t: Taker` instantiates `one` with
+-- T = Taker, and calls on `x` inside it dispatch like any call through a
+-- Taker value. Covered: the constraint's own interface and another
+-- interface with the same methods, explicit type arguments, a default
+-- method, a mutating method through a `var` parameter, a stricter tier,
+-- generic lists (the same split list as [Taker], passed both ways),
+-- Map values, optionals, tuples, a generic object and a generic method,
+-- nested generics, and the same generics called with concrete values.
+interface Taker {
+    readonly func take() -> Int
+    readonly func label() -> String {
+        return "taker"
+    }
+    func bump()
+}
+
+object Cup impl Taker {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    readonly func take() -> Int { return self.n }
+    func bump() { self.n += 1 }
+}
+
+object Mug impl Taker {
+    var n: Int
+    val name: String
+    init(n: Int, name: String) {
+        self.n = n
+        self.name = name
+    }
+    readonly func take() -> Int { return self.n * 10 }
+    readonly func label() -> String { return self.name }
+    func bump() { self.n += 2 }
+}
+
+-- Covers Small with a stricter tier (pure for readonly) and more methods.
+interface Reader {
+    pure func take() -> Int
+    pure func id() -> Int
+}
+
+object Rd impl Reader {
+    val v: Int
+    pure func take() -> Int { return self.v }
+    pure func id() -> Int { return 7 }
+}
+
+interface Small {
+    readonly func take() -> Int
+}
+
+func one[T: Taker](x: T) -> Int { return x.take() }
+
+func small[T: Small](x: T) -> Int { return x.take() }
+
+func names[T: Taker](xs: [T]) -> String {
+    var s = ""
+    for x in xs {
+        s = s + x.label() + ","
+    }
+    return s
+}
+
+func total[T: Taker](xs: [T]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x.take()
+    }
+    return t
+}
+
+func keep[T: Taker](xs: [T]) -> [T] {
+    var out: [T] = []
+    for x in xs {
+        if x.take() > 5 {
+            out.push(x)
+        }
+    }
+    return out
+}
+
+func bump_all[T: Taker](var x: T) -> Int {
+    x.bump()
+    x.bump()
+    return x.take()
+}
+
+func by_name[T: Taker](xs: [T]) -> Map[String, T] {
+    var m = Map[String, T]()
+    for x in xs {
+        m.put(x.label(), x)
+    }
+    return m
+}
+
+func first_or[T: Taker](xs: [T]) -> T? {
+    if xs.len() == 0 {
+        return null
+    }
+    return xs[0]
+}
+
+func pair[T: Taker](x: T) -> (T, Int) {
+    return (x, x.take())
+}
+
+func outer[T: Taker](xs: [T]) -> Int {
+    return total(xs) + one(xs[0])
+}
+
+object Holder[T: Taker] {
+    val item: T
+    readonly func get() -> Int { return self.item.take() + 1 }
+}
+
+object Tool {
+    val k: Int
+    readonly func scaled[T: Small](x: T) -> Int { return x.take() * self.k }
+}
+
+-- A non-generic function taking the list a generic one returns.
+func plain_total(xs: [Taker]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x.take()
+    }
+    return t
+}
+
+func main() {
+    val t: Taker = Cup(3)
+    val u: Taker = Mug(4, "mug")
+    val xs: [Taker] = [t, u, Cup(9)]
+
+    println("{one(t)} {one(u)} {one[Taker](t)} {one(Cup(1))} {one(Mug(2, "m"))}")
+    println(names(xs))
+    println("{total(xs)} {total([Cup(1), Cup(2)])}")
+
+    val kept: [Taker] = keep(xs)
+    println("{kept.len()} {kept[0].label()} {plain_total(keep(xs))}")
+
+    var v: Taker = Cup(5)
+    println("{bump_all(v)}")
+
+    val r: Reader = Rd(2)
+    println("{small(r)} {small(t)} {small(Rd(8))}")
+
+    val m = by_name(xs)
+    println("{m.len()} {m.get("mug").take()}")
+
+    val f = first_or(xs)
+    if f != null {
+        println("first {f.take()}")
+    }
+    val empty: [Taker] = []
+    println("{first_or(empty) == null}")
+
+    val (pa, pb) = pair(u)
+    println("{pa.label()} {pb}")
+
+    println("{outer(xs)}")
+
+    val h = Holder(t)
+    val h2 = Holder[Taker](u)
+    val h3 = Holder(Cup(7))
+    println("{h.get()} {h2.get()} {h3.get()}")
+
+    val tool = Tool(3)
+    println("{tool.scaled(r)} {tool.scaled(t)}")
+}

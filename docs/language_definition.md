@@ -826,6 +826,83 @@ constraint also provides its static functions, called on the parameter
 itself: `T.parse(text)` in `func read[T: Parse](text: String) -> T?`
 (section 5.5).
 
+An object satisfies a constraint when it implements the interface. An
+interface type satisfies a constraint when its methods cover the
+constraint's: every method of the constraint is a method of the interface
+type with the same parameters (types and `var`), the same result and a
+tier at least as strict (`pure` covers `readonly`; a method without a tier
+covers only a method without one). The constraint's own interface covers
+itself. Then `f(t)` with `t: Taker` instantiates `f` with `T = Taker`, and
+calls on a `T` value inside it dispatch at run time like any call through
+a `Taker` value. `[T]` with `T = Taker` is the same type as `[Taker]`, so
+lists pass between generic and other code as they are; so are `T?`,
+`(T, Int)`, `Map[K, T]` and a field of type `T`. Each of the following
+keeps an interface type from satisfying a constraint, and `E0206` names
+the member:
+
+- a static function in the constraint (a member without a receiver): a
+  value has no implementation of it to call as `T.f()`;
+- a method of the constraint whose parameters or result use `Self`,
+  `-> Self` included: an interface value may hold any implementor, so
+  there is no single implementing type for `Self` to stand for;
+- a method of the constraint the interface type does not declare, or
+  declares with other parameters, another result or a weaker tier. A
+  default body in the constraint does not count: the interface type must
+  declare that method itself;
+- the constraint `Hashable`: `Map` and `Set` hash and compare their keys
+  as one concrete type, so a key is never of interface type, `Hashable`
+  itself included.
+
+Iron interfaces have no generic methods, do not extend other interfaces,
+and a type parameter takes at most one constraint, so there are no rules
+for those.
+
+```iron
+interface Taker {
+    readonly func take() -> Int
+    readonly func label() -> String {
+        return "taker"
+    }
+}
+
+interface Reader {
+    pure func take() -> Int
+    readonly func label() -> String
+    readonly func size() -> Int
+}
+
+object Cup impl Taker {
+    val n: Int
+    readonly func take() -> Int { return self.n }
+}
+
+object Page impl Reader {
+    val n: Int
+    pure func take() -> Int { return self.n }
+    readonly func label() -> String { return "page" }
+    readonly func size() -> Int { return 1 }
+}
+
+func total[T: Taker](xs: [T]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x.take()
+    }
+    return t
+}
+
+func main() {
+    val t: Taker = Cup(2)
+    val ts: [Taker] = [t, Cup(3)]
+    val rs: [Reader] = [Page(4)]
+    println("{total(ts)} {total(rs)} {total([Cup(5)])}")
+}
+```
+
+```output
+5 4 5
+```
+
 ```iron
 func largest[T](xs: [T], less: func(T, T) -> Bool) -> T {
     var best = xs[0]
@@ -2037,7 +2114,8 @@ method with a parameter of type `Self` (the value may hold a different
 implementor than the argument) and a method whose result is built from
 `Self` other than a plain `-> Self` are `E0354` there. They are callable on
 the concrete type or through a constrained type parameter, which is how
-such interfaces are meant to be used:
+such interfaces are meant to be used (for the same reason an interface
+type does not satisfy a constraint with such a member, section 2.8):
 
 ```iron
 interface Parse {

@@ -1,0 +1,23 @@
+-- A mutating method does not cover a readonly one: the generic may call it
+-- where it cannot change the value (#1197).
+interface Reader {
+    readonly func take() -> Int
+}
+interface Counter {
+    func take() -> Int
+}
+object C impl Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func take() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+func read[T: Reader](x: T) -> Int { return x.take() }
+func main() {
+    val c: Counter = C(1)
+    println("{read(c)}")
+}

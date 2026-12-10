@@ -1,0 +1,22 @@
+-- An interface type is not a Map or Set key, even one with hash and equals
+-- (#1197): the tables compare keys of one concrete type.
+interface Key {
+    pure func hash() -> Int
+    pure func equals(other: Hashable) -> Bool
+}
+object K impl Key, Hashable {
+    val v: Int
+    pure func hash() -> Int { return self.v }
+    pure func equals(other: Hashable) -> Bool { return true }
+}
+func distinct[T: Hashable](xs: [T]) -> Int {
+    var s = Set[T]()
+    for x in xs {
+        s.add(x)
+    }
+    return s.len()
+}
+func main() {
+    val xs: [Key] = [K(1), K(2)]
+    println("{distinct(xs)}")
+}

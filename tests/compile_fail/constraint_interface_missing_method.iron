@@ -1,0 +1,19 @@
+-- Another interface satisfies a constraint only when it has every method
+-- of it (#1197).
+interface Taker {
+    readonly func take() -> Int
+    readonly func name() -> String
+}
+interface Small {
+    readonly func take() -> Int
+}
+object C impl Taker, Small {
+    val n: Int
+    readonly func take() -> Int { return self.n }
+    readonly func name() -> String { return "c" }
+}
+func both[T: Taker](x: T) -> String { return "{x.take()} {x.name()}" }
+func main() {
+    val s: Small = C(1)
+    println(both(s))
+}

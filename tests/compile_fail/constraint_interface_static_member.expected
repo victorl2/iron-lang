@@ -1,0 +1,1 @@
+type 'Parse' does not satisfy constraint 'Parse': 'Parse.parse' is a static function, which an interface type has no implementation of
