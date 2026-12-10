@@ -140,13 +140,15 @@ jobs:
         # without it this job was named "with ASan/UBSan" while compiling with
         # no instrumentation at all, so sanitizer environment variables would
         # have been cosmetic rather than enforcing instrumented test coverage.
-        # -O1 is the optimization level the AddressSanitizer documentation
-        # asks for: the instrumentation and the checks are the same as at
-        # -O0, and an instrumented build runs about twice as fast.
+        # The compiler itself (IRON_COMPILER_OPT_FLAGS: iron, ironc, ironls
+        # and their libraries) is built at -O1, the level the AddressSanitizer
+        # documentation asks for: the instrumentation and the checks are the
+        # same as at -O0, and an instrumented iron build runs about twice as
+        # fast. The test executables stay at -O0.
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Debug \
-            "-DCMAKE_C_FLAGS_DEBUG=-g -O1 -fno-omit-frame-pointer" \
+            "-DIRON_COMPILER_OPT_FLAGS=-O1 -fno-omit-frame-pointer" \
             -DCMAKE_C_COMPILER=clang \
             -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-/usr}" \
             -DIRON_ENABLE_SANITIZERS=ON \

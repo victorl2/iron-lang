@@ -4156,3 +4156,20 @@ install(FILES src/debug/iron_simd_debug.py src/debug/iron_gdb.py src/debug/iron_
 # this rule, every fresh install fails to compile any program with
 # 'diagnostics/diagnostics.h: file not found' (issue #47).
 install(DIRECTORY src/diagnostics/ DESTINATION lib/diagnostics COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
+
+# Extra compile options for the compiler itself (iron, ironc, ironls and the
+# libraries they are built from), not for the unit-test and fuzz executables.
+# The sanitizer CI job passes -O1 here: the level the AddressSanitizer
+# documentation asks for, with the same instrumentation and checks as -O0,
+# and an instrumented iron build runs about twice as fast under it. Setting
+# it for every target instead tripled the job's build time on the hosted Mac.
+set(IRON_COMPILER_OPT_FLAGS "" CACHE STRING
+    "Extra compile options for iron, ironc, ironls and their libraries (e.g. -O1)")
+if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
+    separate_arguments(_iron_compiler_opt_flags UNIX_COMMAND "${IRON_COMPILER_OPT_FLAGS}")
+    foreach(_iron_target iron_compiler iron_runtime iron_stdlib ironc iron ironls)
+        if(TARGET ${_iron_target})
+            target_compile_options(${_iron_target} PRIVATE ${_iron_compiler_opt_flags})
+        endif()
+    endforeach()
+endif()
