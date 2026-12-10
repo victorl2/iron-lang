@@ -731,6 +731,9 @@ struct IronLIR_Func {
     bool               is_fusible_hint;
     Iron_Span          fusible_hint_span;
     const char        *fusible_hint_name;
+    /* IronHIR_Func.source_decl: the declaration the function was lowered
+     * from, NULL for lambdas, spawn bodies and glue (#1133). */
+    const struct Iron_Node *source_decl;
 
     /* PARM-02: see the block comment above web_frame_captures. */
     bool              *param_is_var;

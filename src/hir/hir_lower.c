@@ -3178,6 +3178,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                                                      ret_ty);
             f->is_extern    = fd->is_extern;
             f->extern_c_name = fd->extern_c_name;
+            f->source_decl = decl;
             if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
                 f->end_span = fd->body->span;
                 f->end_span.line = fd->body->span.end_line;
@@ -3473,6 +3474,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                                                      total_params, ret_ty);
             f->is_runtime_stub = is_stub;
             f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
+            f->source_decl = decl;
             if (md->is_fusible && !is_stub &&
                 iron_stdlib_origin_classify(md->span.filename) == 0) {
                 f->is_fusible_hint   = true;

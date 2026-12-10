@@ -76,6 +76,11 @@ typedef struct {
     /* Blocks of library types, stated by their stub: units count, count+1, … */
     Iron_BorrowFunc *stub_units;                             /* stb_ds */
     struct { const char *key; int *value; }      *key_blocks; /* type name -> hash, equals */
+    /* For dropping run-time checks (#1133): the unit starts a task (a
+     * `spawn`, a parallel `for`), or calls a built-in function whose
+     * signature can carry a pointer, a handle, a list or a function. */
+    bool *starts_task;   /* stb_ds, per unit */
+    bool *rough_builtin; /* stb_ds, per unit */
 } Reach;
 
 /* reason_message of a unit that stands for the blocks of a type whose stub
@@ -206,6 +211,119 @@ static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const 
     }
 }
 
+/* ── Dropping run-time checks (#1133) ─────────────────────────────────────
+ *
+ * A type is *plain* when a value of it cannot hold a checked pointer, a
+ * heap or arena handle, a `shared` or weak handle, a view, a function, an
+ * interface value, a list, a map or a set, or a value of a generic type:
+ * nothing a run-time pointer or container check could ever look at. A
+ * value of a plain type that crosses from code outside the claim into a
+ * function cannot make one of its checks fail. */
+static bool elide_type_plain(const Iron_Type *t, const Iron_Type ***seen, int depth) {
+    if (!t || depth > 32) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT: case IRON_TYPE_INT8: case IRON_TYPE_INT16: case IRON_TYPE_INT32:
+        case IRON_TYPE_INT64: case IRON_TYPE_UINT: case IRON_TYPE_UINT8: case IRON_TYPE_UINT16:
+        case IRON_TYPE_UINT32: case IRON_TYPE_UINT64: case IRON_TYPE_FLOAT: case IRON_TYPE_FLOAT32:
+        case IRON_TYPE_FLOAT64: case IRON_TYPE_BOOL: case IRON_TYPE_STRING: case IRON_TYPE_VOID:
+        case IRON_TYPE_NULL: case IRON_TYPE_SIMD:
+            return true;
+        case IRON_TYPE_NULLABLE:
+            return elide_type_plain(t->nullable.inner, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!elide_type_plain(t->tuple.elem_types[i], seen, depth + 1)) return false;
+            return true;
+        default:
+            break;
+    }
+    if (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_ENUM) return false;
+    /* A type met again on the way is judged where it was met first. */
+    for (int i = 0; i < (int)arrlen(*seen); i++)
+        if ((*seen)[i] == t) return true;
+    arrput(*seen, t);
+    if (t->kind == IRON_TYPE_ENUM) {
+        for (int i = 0; i < t->enu.type_arg_count; i++)
+            if (!elide_type_plain(t->enu.type_args[i], seen, depth + 1)) return false;
+        if (!t->enu.decl) return false;
+        for (int i = 0; i < t->enu.decl->variant_count; i++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+            if (!ev || ev->payload_count == 0) continue;
+            if (!t->enu.variant_payload_types || !t->enu.variant_payload_types[i]) return false;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (!elide_type_plain(t->enu.variant_payload_types[i][k], seen, depth + 1))
+                    return false;
+        }
+        return true;
+    }
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!od || !od->name || od->extends_name || t->object.elem || t->object.elem2) return false;
+    /* The collections and handles of the runtime keep what they hold
+     * out of sight of the field list. */
+    static const char *const runtime[] = { "Map", "Set", "Box", "Mutex", "RWLock", "Channel",
+                                           "Arena", "Ptr", NULL };
+    for (int i = 0; runtime[i]; i++)
+        if (strcmp(od->name, runtime[i]) == 0) return false;
+    if (od->generic_param_count > 0) return false;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+        if (!fd) return false;
+        const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+        if (!elide_type_plain(ft, seen, depth + 1)) return false;
+    }
+    return true;
+}
+
+static bool elide_plain(const Iron_Type *t) {
+    const Iron_Type **seen = NULL;
+    bool plain = elide_type_plain(t, &seen, 0);
+    arrfree(seen);
+    return plain;
+}
+
+/* A function type whose parameters and result are all plain. */
+static bool elide_func_type_plain(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_FUNC) return false;
+    for (int i = 0; i < t->func.param_count; i++)
+        if (!elide_plain(t->func.param_types[i])) return false;
+    return !t->func.return_type || elide_plain(t->func.return_type);
+}
+
+/* What a call hands to the declaration's body: its parameters (a `var`
+ * parameter is the caller's place, never plain) and, for a method that
+ * has one, the receiver. True when every one of them is plain, and the
+ * result too when `with_result`. */
+static bool elide_decl_plain(const Iron_Node *d, bool with_result) {
+    Iron_Node **params = NULL;
+    int count = 0;
+    const Iron_Type *ret = NULL;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+        params = fd->params;
+        count = fd->param_count;
+        ret = fd->resolved_return_type;
+    } else if (d->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        if (md->is_array_extension) return false;
+        params = md->params;
+        count = md->param_count;
+        ret = md->resolved_return_type;
+        if (!md->is_static && !md->is_receiver_form) {
+            /* `func T.m()`: an implicit receiver of the owning type. */
+            const Iron_Type *self = md->owner_sym ? md->owner_sym->type : NULL;
+            if (!elide_plain(self)) return false;
+        }
+    } else {
+        return d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL;
+    }
+    for (int i = 0; i < count; i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        if (!p || p->kind != IRON_NODE_PARAM || p->is_var || p->is_mut_receiver) return false;
+        if (!elide_plain(p->resolved_type)) return false;
+    }
+    return !with_result || !ret || elide_plain(ret);
+}
+
 /* An expression of the current unit: the blocks its value may run. One
  * site for each block, at the first expression that has it. */
 static void implicit_site(Reach *x, const Iron_Node *n) {
@@ -240,6 +358,9 @@ static void implicit_site(Reach *x, const Iron_Node *n) {
 static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
     Reach *x = (Reach *)v->ctx;
     if (x->blocks && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT) implicit_site(x, n);
+    if (n->kind == IRON_NODE_SPAWN ||
+        (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel))
+        x->starts_task[x->cur] = true;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
         Site s = { n, NULL, -1, false };
         const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
@@ -256,6 +377,7 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
                     for (int i = 0; i < (int)arrlen(list) && !known; i++)
                         known = strcmp(list[i], sym->name) == 0;
                     if (!known) arrput(x->builtins[x->cur], sym->name);
+                    if (!elide_func_type_plain(sym->type)) x->rough_builtin[x->cur] = true;
                 } else if (sym && sym->sym_kind == IRON_SYM_TYPE) {
                     /* `T(a, b)`: the type's `init`. */
                     callee = iron_borrow_init_decl(x->table, ((const Iron_Ident *)ce->callee)->name,
@@ -606,6 +728,198 @@ static const char *path_text(const Iron_BorrowFunc *funcs, int u, const int *nex
     return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
+/* Iron_BorrowFunc.elidable (#1133): the function conditions for dropping a
+ * function's run-time checks. A unit is *clean* when:
+ *
+ *   - it has an Iron body in this build: not a library function, not a
+ *     block a stub states, not a function without a body; except that a
+ *     function without a body is clean when it declares no summary (a
+ *     declared summary is trusted, not checked) and takes and returns only
+ *     plain values, and a built-in function is clean when its signature is
+ *     plain;
+ *   - it is verified, and its analysis finished;
+ *   - it starts no task (B7 has open gaps).
+ *
+ * A function is elidable when it is clean, a function or a method (not a
+ * test block, not a global initializer), every unit it can reach is clean,
+ * and nothing it is handed can come from code that is not:
+ *
+ *   - every unit that can call it (directly, through an interface, a
+ *     function value or an inserted call) is clean and reaches only clean
+ *     units, and is itself elidable in this sense; or it takes only plain
+ *     values, so that what a caller hands it cannot fail a check;
+ *   - its value is never taken, or it takes only plain values: code
+ *     outside the call graph (C given a function value) may call it;
+ *   - no global it reads, itself or through what it calls, may be written
+ *     by a unit that is not clean or that reaches one, and it touches no
+ *     global the summaries cannot name (one declared `globals(r)`, a
+ *     lock, a channel) while such a unit exists.
+ *
+ * Without following values through the program this is coarse: a program
+ * whose `main` calls one vouched function drops nothing in the functions
+ * that take pointers from main. It never lets a value from outside the
+ * claim reach a dropped check. */
+static bool global_in(const Iron_BorrowGlobal *g, const Iron_BorrowGlobal *set, int n) {
+    for (int i = 0; i < n; i++) {
+        if (g->decl && set[i].decl) {
+            if (g->decl == set[i].decl) return true;
+        } else if (g->name && set[i].name && strcmp(g->name, set[i].name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char *elide_why_unclean(const Iron_BorrowFunc *f, bool task, bool builtin) {
+    if (f->library) return "a library function";
+    if (f->stamp == IRON_BORROW_STAMP_FOREIGN)
+        return f->summary_declared ? "a function without a body that declares a summary"
+                                   : "a function without a body that handles pointers, handles, "
+                                     "lists or functions";
+    if (f->stamp == IRON_BORROW_STAMP_VOUCHED) return "vouched";
+    if (f->incomplete) return "its analysis did not finish";
+    if (f->stamp != IRON_BORROW_STAMP_VERIFIED) return "not verified";
+    if (task) return "starts a task";
+    if (builtin) return "calls a built-in function that handles pointers, handles, lists or functions";
+    return NULL;
+}
+
+static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_BorrowFunc *all,
+                             int real, int count, int **callers, Iron_Arena *arena) {
+    bool *bad = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
+    bool *fed = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
+    bool *plain_in = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
+    int *dist = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
+    int *next = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
+    int *from = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
+    if (!bad || !fed || !plain_in || !dist || !next || !from) return;
+    bool any_bad = false;
+    for (int u = 0; u < count; u++) {
+        const Iron_BorrowFunc *f = &all[u];
+        plain_in[u] = u < real && f->decl && elide_decl_plain(f->decl, false);
+        if (u >= real) {
+            bad[u] = true;
+        } else if (f->stamp == IRON_BORROW_STAMP_FOREIGN && !f->library) {
+            bad[u] = f->summary_declared || !f->decl || !elide_decl_plain(f->decl, true);
+        } else {
+            bad[u] = elide_why_unclean(f, x->starts_task[u], x->rough_builtin[u]) != NULL;
+        }
+        fed[u] = false;
+        from[u] = -1;
+    }
+    /* Every unit that reaches an unclean one (itself included). */
+    distances(count, callers, bad, NULL, dist, next);
+    for (int u = 0; u < count; u++) any_bad = any_bad || dist[u] != INT_MAX;
+
+    /* The globals such units may write: a global initializer writes its
+     * own global. */
+    Iron_BorrowGlobal *dirty = NULL;
+    bool dirty_unnamed = false;
+    for (int u = 0; u < real; u++) {
+        if (dist[u] == INT_MAX) continue;
+        const Iron_BorrowSummary *sm = iron_borrow_summary_of(x->table, all[u].decl);
+        if (sm) {
+            for (int i = 0; i < sm->written_global_count; i++) arrput(dirty, sm->written_globals[i]);
+            if (sm->writes_globals) dirty_unnamed = true;
+        } else if (all[u].decl && (all[u].decl->kind == IRON_NODE_FUNC_DECL ||
+                                   all[u].decl->kind == IRON_NODE_METHOD_DECL) &&
+                   all[u].stamp != IRON_BORROW_STAMP_FOREIGN) {
+            dirty_unnamed = true;
+        }
+        const Iron_Node *d = all[u].decl;
+        if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) {
+            Iron_BorrowGlobal g = { d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                                  : ((const Iron_VarDecl *)d)->name,
+                                    d, NULL };
+            arrput(dirty, g);
+        }
+    }
+
+    /* Fed from outside the claim: a unit that is called by one that
+     * reaches unclean code or is fed itself, whose value is taken, or that
+     * reads a dirty global; unless it takes only plain values (for the
+     * first two). */
+    int *queue = NULL;
+    for (int u = 0; u < real; u++) {
+        if (dist[u] != INT_MAX) continue;
+        const Iron_BorrowSummary *sm = iron_borrow_summary_of(x->table, all[u].decl);
+        bool reads_dirty = false;
+        if (sm && any_bad) {
+            reads_dirty = sm->reads_globals || sm->touches_guarded ||
+                          (dirty_unnamed && sm->read_global_count + sm->written_global_count > 0);
+            for (int i = 0; !reads_dirty && i < sm->read_global_count; i++)
+                reads_dirty = global_in(&sm->read_globals[i], dirty, (int)arrlen(dirty));
+            for (int i = 0; !reads_dirty && i < sm->written_global_count; i++)
+                reads_dirty = global_in(&sm->written_globals[i], dirty, (int)arrlen(dirty));
+        } else if (!sm && any_bad) {
+            reads_dirty = true;
+        }
+        bool taken = false;
+        for (int k = 0; k < (int)arrlen(x->sources) && !taken; k++) taken = x->sources[k].unit == u;
+        if (reads_dirty || (taken && !plain_in[u])) {
+            fed[u] = true;
+            arrput(queue, u);
+        }
+    }
+    for (int u = 0; u < count; u++)
+        if (dist[u] != INT_MAX) arrput(queue, u);
+    for (int head = 0; head < (int)arrlen(queue); head++) {
+        int at = queue[head];
+        for (int i = 0; i < (int)arrlen(x->sites[at]); i++) {
+            const Site *s = &x->sites[at][i];
+            for (int k = 0; k < (int)arrlen(s->targets); k++) {
+                int t = s->targets[k];
+                if (t >= real || fed[t] || dist[t] != INT_MAX || plain_in[t]) continue;
+                fed[t] = true;
+                from[t] = at;
+                arrput(queue, t);
+            }
+        }
+    }
+    arrfree(queue);
+    arrfree(dirty);
+
+    char buf[512];
+    for (int u = 0; u < real; u++) {
+        Iron_BorrowFunc *f = &funcs[u];
+        f->elidable = false;
+        f->elide_blocker = NULL;
+        const Iron_Node *d = f->decl;
+        bool callable = d && ((d->kind == IRON_NODE_FUNC_DECL && !((const Iron_FuncDecl *)d)->is_test) ||
+                              d->kind == IRON_NODE_METHOD_DECL);
+        const char *why = elide_why_unclean(f, x->starts_task[u], x->rough_builtin[u]);
+        if (f->stamp == IRON_BORROW_STAMP_FOREIGN && !f->library) continue;
+        if (!callable) {
+            f->elide_blocker = "not a function or a method";
+        } else if (why) {
+            f->elide_blocker = why;
+        } else if (dist[u] != INT_MAX) {
+            int end = u;
+            while (next[end] >= 0) end = next[end];
+            const char *what = elide_why_unclean(&all[end], end < real && x->starts_task[end],
+                                                 end < real && x->rough_builtin[end]);
+            if (!what && end < real && all[end].stamp == IRON_BORROW_STAMP_FOREIGN)
+                what = all[end].summary_declared
+                           ? "a function without a body that declares a summary"
+                           : "a function without a body that handles pointers, handles, lists or "
+                             "functions";
+            snprintf(buf, sizeof(buf), "reaches %s (%s)", all[end].name,
+                     what ? what : "outside the claim");
+            f->elide_blocker = iron_arena_strdup(arena, buf, strlen(buf));
+        } else if (fed[u]) {
+            if (from[u] >= 0)
+                snprintf(buf, sizeof(buf), "is handed values by %s, which can reach code outside "
+                                           "the claim", all[from[u]].name);
+            else
+                snprintf(buf, sizeof(buf), "its value is taken, or it reads globals that code "
+                                           "outside the claim may write");
+            f->elide_blocker = iron_arena_strdup(arena, buf, strlen(buf));
+        } else {
+            f->elidable = true;
+        }
+    }
+}
+
 static int cmp_names(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
@@ -633,6 +947,10 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     memset(x.sites, 0, sizeof(Site *) * (size_t)count);
     arrsetlen(x.builtins, (size_t)count);
     memset(x.builtins, 0, sizeof(const char **) * (size_t)count);
+    arrsetlen(x.starts_task, (size_t)count);
+    memset(x.starts_task, 0, sizeof(bool) * (size_t)count);
+    arrsetlen(x.rough_builtin, (size_t)count);
+    memset(x.rough_builtin, 0, sizeof(bool) * (size_t)count);
     collect_impls(&x, program);
     collect_blocks(&x);
     collect_stub_blocks(&x, program, arena);
@@ -650,6 +968,10 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         memset(x.sites + real, 0, sizeof(Site *) * (size_t)(count - real));
         arrsetlen(x.builtins, (size_t)count);
         memset(x.builtins + real, 0, sizeof(const char **) * (size_t)(count - real));
+        arrsetlen(x.starts_task, (size_t)count);
+        memset(x.starts_task + real, 0, sizeof(bool) * (size_t)(count - real));
+        arrsetlen(x.rough_builtin, (size_t)count);
+        memset(x.rough_builtin + real, 0, sizeof(bool) * (size_t)(count - real));
     }
 
     Iron_Visitor walk = { &x, reach_visit, NULL };
@@ -810,6 +1132,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                     funcs[u].foreign_calls[funcs[u].foreign_call_count++] = names[i];
         }
         arrfree(names);
+
+        compute_elidable(&x, funcs, all, real, count, callers, arena);
     }
 
     for (int u = 0; u < count; u++) {
@@ -820,6 +1144,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     }
     arrfree(x.sites);
     arrfree(x.builtins);
+    arrfree(x.starts_task);
+    arrfree(x.rough_builtin);
     arrfree(callers);
     arrfree(x.sources);
     for (int i = 0; i < (int)hmlen(x.impls); i++) arrfree(x.impls[i].value);

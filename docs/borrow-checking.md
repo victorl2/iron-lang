@@ -363,3 +363,11 @@ program built with `iron build --borrow-audit` or `iron run
 --borrow-audit`, together with the function and its stamp
 ([section 6.9.13](language_definition.md#6913-run-time-checks-in-verified-code)).
 Such a program is worth a bug report.
+
+The run-time checks stay. A release build can be asked to drop the ones
+the checker has proven cannot fail, with `elide_checks = "on"` in
+`iron.toml` or `--elide-checks`, but only for rules that have no known gap
+and have been checked against a reference model and a run-time oracle. No
+rule meets that yet, so the setting drops nothing today; `iron check
+--report-borrow` shows the table and what each rule still needs
+([section 6.9.16](language_definition.md#6916-dropping-run-time-checks-elidechecks)).

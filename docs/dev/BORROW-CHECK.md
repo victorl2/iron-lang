@@ -41,7 +41,9 @@ functions reached from the package, built-in functions included
 view or a function on the default summary is marked `assumed`
 (`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing. The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
-stamp says.
+stamp says. The one way a stamp can drop a check is `elide_checks` in a
+release build, for rules marked eligible, and none is (see "Dropping
+run-time checks" below).
 
 An enforced function also warns on an element read from a private local
 list known to be empty after `take()` or `clear()` (`W0619`). The join
@@ -847,6 +849,111 @@ Two decisions remain: unique `shared` handles and a `sendable` bound. The rest a
 what is there, and each can be judged the way the others were: write the
 program, see it fail at run time, add the rule, and let the trap and
 acceptance corpora say whether anything correct is now rejected.
+
+## Dropping run-time checks
+
+`elide_checks = "on"` (or `--elide-checks`) lets a release build drop the
+run-time checks that stand for borrow rules in fully verified code (manual
+6.9.16, #1133). Nothing is dropped today: no rule is eligible.
+
+**Where it happens.** `src/lir/elide_checks.c`, a LIR pass run once inside
+`iron_lir_optimize`, after the generation-check elision of
+`POINTER-SAFETY.md` I6 and before inlining info is gathered. It removes
+`GENCHECK` instructions, the `$iter_pin`/`$iter_unpin` pair of a `for`
+loop over a list, and the receiver and interface pins of a call
+(`pin_gen_recv`, `pin_iface_recv`). It does nothing else: bounds checks,
+element and `var` argument pins, `shared` retains and the pointer layout
+stay. A LIR function knows the declaration it was lowered from
+(`source_decl`), which maps it to its `Iron_BorrowFunc`. The CLI turns it on
+(`iron_lir_set_verified_elision`) only for a release build that is not a
+test, debug, unoptimized or library build, and a build that may drop
+checks disables the borrow cache, so every result it uses was computed by
+that build (`Iron_BorrowFunc.loaded` stays false; the pass refuses a
+loaded result anyway).
+
+**Function conditions** (`compute_elidable` in `borrow_reach.c`, stored as
+`Iron_BorrowFunc.elidable`, with `elide_blocker` saying why not). A unit is
+clean when it has an Iron body, is `verified`, its analysis is complete,
+it is not a library unit, it starts no task and calls no built-in function
+whose signature carries more than plain values; a bodiless function is
+clean only with plain types and no declared summary. A function or method
+is elidable when it and everything it can reach is clean, and it is not
+fed: neither called by a unit outside the claim (or one fed itself), nor
+its value taken, unless its inputs are all plain; and it reads no global
+that code outside the claim may write. Plain is `elide_type_plain`:
+numbers, `Bool`, `String`, SIMD values, and objects, enums, tuples and
+nullables of plain types. Lambdas, task bodies and global initializers
+are not elidable.
+
+**Rule conditions** (`src/analyzer/borrow_elide.c`, `k_rules`). Each rule
+has a flag, `eligible`, and a `blocked` text that `--report-borrow`
+prints. A check is dropped only when every rule it stands for is eligible:
+
+| Check | Rules |
+|-------|-------|
+| `pointer` (a `GENCHECK` on a `*T`) | B1 B2 B4 |
+| `heap` (a `GENCHECK` on a heap handle) | B1 B2 |
+| `arena` (a `GENCHECK` on an arena handle) | B1 |
+| `loop-pin` (`$iter_pin`/`$iter_unpin`) | B3 |
+| `receiver-pin` (`pin_gen_recv`) | B1 B2 |
+| `interface-pin` (`pin_iface_recv`) | B3 |
+
+A rule may be marked eligible only with all three of:
+
+1. **No open gap.** Nothing in "Not followed" or #1110 lets a program
+   that breaks the rule be stamped `verified`.
+2. **The reference model agrees** (#1130) with the checker on the fuzz
+   corpus for that rule.
+3. **The run-time oracle is silent** (#1124): no run-time check that
+   stands for the rule fired in a function stamped `verified`, over the
+   agreed fuzzing history.
+
+The change that flips a flag records that evidence next to it. A gap
+reopened later turns the flag off again.
+
+| Rule | Eligible | What it needs |
+|------|----------|---------------|
+| B1 a loan does not outlive its origin | no | close #1110's gaps: a closure read from a field, a parameter or a list; a `shared` object with more than one handle; a captured cell in aggregate storage; a pointer into a `shared` object kept in a list; a drop value in a generic container; a stored guard. Then #1130 and #1124 |
+| B2 a consumed binding is dead | no | close #1110's gaps: a task handle returned by a call or indexed by a general function; a lambda kept by a function value or a bodiless function. Then #1130 and #1124 |
+| B3 no structural change while borrowed | no | close #1110's gaps: an interface variable replaced during one of its methods; a list reached through a mutable pointer field, an opaque constructor or a function value. Then #1130 and #1124 |
+| B4 long-lived places hold only static loans | no | field-specific results of opaque constructors and callees; origins in a list with mixed elements; a lambda storing its own parameter in a global. Then #1130 and #1124 |
+| B5 raw memory stays in vouched functions | no | no open gap; #1130 and #1124. No check stands for it alone, so it gates nothing yet |
+| B6 initialization | no | no run-time check stands for it (E0314 is an error in every build), so it has nothing to drop |
+| B7 threads | no | close #1110's gaps: a second holder of a `shared` handle in storage; a global written through a stored pointer; undeclared fields and interfaces crossing tasks. Until then a function that can reach a task keeps every check whatever the flags say |
+
+**Differential oracle.** `tests/oracles/elide_parity.sh` (ctest
+`test_elide_parity`, label `oracle`) builds every runnable fixture of
+`tests/integration/{v4,algorithms,borrow_accept,composite}` as a release
+build with every check and with `--elide-checks`, and requires the same
+output and exit status. It runs `ironc_elide_measure`, a second binary of
+the same objects built with `IRON_ELIDE_MEASURE`, whose
+`IRON_ELIDE_FORCE=rules` takes every rule as eligible so the pass and the
+function conditions are exercised while no rule is. `ironc` and `iron`
+ignore that variable: the switch is compiled out of them. A fixture that
+differs for a checker gap goes into `tests/oracles/elide_parity_known.txt`
+with the gap named; the list is empty. With `ELIDE_FORCE=all` (every
+check dropped in every function) the oracle shows what the function
+conditions keep: 91 fixtures then behave differently (programs written
+to trip a run-time check), and every one of them behaves the same under
+`rules`, where the function conditions keep those checks.
+
+**Potential gain** (`scripts/bench_elide_checks.py`, the 142 problems of
+`tests/benchmarks/problems`, 9 interleaved runs each, December 2026):
+almost none. After the optimizer's own elision (`POINTER-SAFETY.md` I6)
+and the pruning of loop pins, the generated C of 141 problems has no
+check this pass could drop, even with every check dropped everywhere
+(`IRON_ELIDE_FORCE=all`): their C is byte for byte the same. The one left,
+`json_vector_dom`, keeps 7 checks; with every rule eligible 1 of them goes
+(the other 6 are in functions that fail the function conditions), and its
+best time moves from 22.79 ms to 22.44 ms (1.5%, inside the run-to-run
+noise); with all 7 gone, 22.68 ms. Geometric mean over the suite: 0.9999
+of the checked build with every rule eligible, 1.0000 with every check
+dropped. The suite is mostly value types and lists, whose bounds checks
+are not this pass's to drop. Pointer and heap heavy code gains more in
+check count: in the oracle's fixtures the C differs in 210 programs with
+every rule eligible, but none of those is a timed benchmark. Until a
+workload shows otherwise, the case for making a rule eligible is not
+speed on this suite.
 
 ## The editor
 

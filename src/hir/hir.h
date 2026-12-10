@@ -588,6 +588,11 @@ struct IronHIR_Func {
     bool               is_fusible_hint;
     Iron_Span          fusible_hint_span;
     const char        *fusible_hint_name;
+    /* The declaration this function was lowered from (an Iron_FuncDecl or
+     * Iron_MethodDecl), for the borrow checker's result: which checks of
+     * it a release build may drop (#1133). NULL for lifted lambdas, spawn
+     * bodies, generated glue and module initializers. */
+    const struct Iron_Node *source_decl;
     bool               is_runtime_stub;
     Iron_CaptureEntry *captures;       /* from capture analysis; NULL for non-capturing */
     int                capture_count;

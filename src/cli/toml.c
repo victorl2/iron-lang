@@ -379,6 +379,16 @@ IronProject *iron_toml_parse(const char *path) {
                              lineno);
                     proj->error = strdup(msg);
                 }
+            } else if (strcmp(key, "elide_checks") == 0) {
+                free(proj->elide_checks);
+                proj->elide_checks = extract_value(val_str);
+                const char *e = proj->elide_checks;
+                if (!proj->error && (!e || (strcmp(e, "off") != 0 && strcmp(e, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: elide_checks must be \"off\" or \"on\" (E0373)", lineno);
+                    proj->error = strdup(msg);
+                }
             }
         } else if (section == 5) {
             if (!strcmp(key, "target_cpu")) {
@@ -516,6 +526,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->description);
     free(proj->iron_constraint);   /* Phase 95 PIN-01 */
     free(proj->borrow_check);
+    free(proj->elide_checks);
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->legacy_dep_name);

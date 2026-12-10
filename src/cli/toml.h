@@ -23,6 +23,11 @@ typedef struct {
      * the package's borrow-check default. NULL when absent (off). A value
      * that is none of the three sets `error`. */
     char *borrow_check;
+    /* [package].elide_checks: "off" or "on" (#1133). "on" lets a release
+     * build drop the run-time checks that eligible rules prove cannot fail
+     * in fully verified code; ironc gets --elide-checks. NULL when absent
+     * (off). Another value sets `error`. */
+    char *elide_checks;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 

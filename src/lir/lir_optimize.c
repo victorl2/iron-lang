@@ -7767,6 +7767,12 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
         optimize_verify_or_die(module, arena, "bounds-check-elimination", verify_baseline);
     }
 
+    /* #1133: drop the run-time checks of fully verified code the build
+     * asked to (a release build with elide_checks on). Last of the passes
+     * that change checks, so every check it sees is one the other passes
+     * kept; before the inline info, which reads the bodies. */
+    iron_lir_run_requested_elision(module);
+
     /* Phase 16: compute module-wide function purity and set up inline info */
     if (!skip_new_passes && !lir_pass_skipped("emitinline")) {
         iron_lir_compute_inline_info(module, info);

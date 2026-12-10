@@ -105,6 +105,21 @@ typedef struct {
      * the door takes them and clears the list. */
     Iron_DiagStep          noted[IRON_BORROW_MAX_NOTED];
     int                    noted_count;
+    /* The result was replayed from the stored results (borrow_cache.h),
+     * not computed by the rules in this run. */
+    bool                   loaded;
+    /* The function conditions for dropping its run-time checks (#1133,
+     * borrow_elide.h): it has an Iron body in this build, it is verified,
+     * and nothing it can reach is not (vouched, unverified, a library, a
+     * function without a body that handles pointers, functions, lists or
+     * handles or declares a summary, a task); and no value it is given
+     * (arguments, the receiver, globals) can come from code that is not.
+     * Computed by borrow_reach.c on every build; whether the rules allow
+     * dropping a check is decided per check. `elide_blocker` says why not,
+     * NULL when it is elidable. Neither is cached or reported by
+     * `--report-borrow`. */
+    bool                   elidable;
+    const char            *elide_blocker;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {

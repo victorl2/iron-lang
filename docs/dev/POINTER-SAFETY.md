@@ -150,6 +150,16 @@ only when one of these holds:
 
 A deleted check would have passed, so (1) and (2) are unaffected.
 
+A second pass, `src/lir/elide_checks.c`, removes checks for another
+reason: the borrow checker has proven the function cannot trip them
+(`elide_checks`, manual 6.9.16, `BORROW-CHECK.md` "Dropping run-time
+checks"). It runs only in release builds that ask for it, only in fully
+verified functions, and only for checks whose rules are all marked
+eligible. No rule is, so in every build today this invariant reads as
+above. When one is, a check it drops is redundant by the checker's proof,
+not by the dominance arguments here, and (1) and (2) hold only as far as
+that proof does. The pointer layout does not change either way.
+
 ## I7. Storage a call is working on stays valid for the call
 
 - A shared receiver read from a field, a list, a global or a cell is retained

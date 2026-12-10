@@ -6550,6 +6550,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     lir_func->is_fusible_hint   = hir_func->is_fusible_hint;
     lir_func->fusible_hint_span = hir_func->fusible_hint_span;
     lir_func->fusible_hint_name = hir_func->fusible_hint_name;
+    lir_func->source_decl = hir_func->source_decl;
 
     /* Phase 80 MUT-07: propagate mut-receiver flag HIR→LIR so emit_c.c can
      * emit pointer-receiver signature + `->` field access for the body. */

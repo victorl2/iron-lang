@@ -1,6 +1,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_elide.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
@@ -219,6 +220,7 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
                                               found[i].hint);
             }
             result->loaded++;
+            fn->loaded = true;
             return;
         }
     }
@@ -560,6 +562,8 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                     result->foreign[i].assumed ? ", \"summary\": \"assumed\"" : "");
         }
         fputs("]}", out);
+        fputs(",\n  \"elision\": ", out);
+        iron_borrow_elide_report_rules(out, true);
         if (result && result->cached)
             fprintf(out, ",\n  \"cache\": {\"analyzed\": %d, \"loaded\": %d}",
                     result->analyzed, result->loaded);
@@ -629,6 +633,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         fprintf(out, "foreign boundary: %d of them take or return a pointer, a view or a function "
                      "and declare no summary: the checker assumes they keep nothing\n",
                 result->foreign_assumed);
+    iron_borrow_elide_report_rules(out, false);
     if (result && result->cached)
         fprintf(out, "cache: %d analyzed, %d loaded\n", result->analyzed, result->loaded);
     free(sorted);

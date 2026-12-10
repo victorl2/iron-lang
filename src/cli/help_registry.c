@@ -53,6 +53,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "test", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
+    { "test", "--elide-checks",      NULL, "off",    "Accepted for symmetry: a test build keeps every run-time check" },
+    { "test", "--no-elide-checks",   NULL, "off",    "Keep every run-time check (always the case in a test build)" },
     { "test", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
 
     /* ── iron build ─────────────────────────────────────────────────────── */
@@ -76,6 +78,9 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "build", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "build", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },
     { "build", "--report-bounds-checks", NULL, "off",   "List the bounds checks left after optimization" },
+    { "build", "--elide-checks",      NULL, "off",    "Release builds: drop run-time checks the borrow checker proves cannot fail (eligible rules only)" },
+    { "build", "--no-elide-checks",   NULL, "off",    "Keep every run-time check, whatever iron.toml says" },
+    { "build", "--report-elided",     NULL, "off",    "List the run-time checks dropped, by function and rule" },
     { "build", "--warn-fusion-break",  NULL, "off",    "Show where fusion chains are broken by non-fusible calls" },
     { "build", "--output",             "-o", NULL,     "Output binary path" },
 
@@ -107,6 +112,9 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "run", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "run", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },
     { "run", "--report-bounds-checks", NULL, "off",   "List the bounds checks left after optimization" },
+    { "run", "--elide-checks",      NULL, "off",    "Release builds: drop run-time checks the borrow checker proves cannot fail (eligible rules only)" },
+    { "run", "--no-elide-checks",   NULL, "off",    "Keep every run-time check, whatever iron.toml says" },
+    { "run", "--report-elided",     NULL, "off",    "List the run-time checks dropped, by function and rule" },
     { "run", "--warn-fusion-break",  NULL, "off",    "Show where fusion chains are broken by non-fusible calls" },
     { "run", "--output",             "-o", NULL,     "Keep the built binary at this path (default: temp file, removed on exit)" },
 

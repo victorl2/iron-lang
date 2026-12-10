@@ -65,6 +65,26 @@ if(NOT WIN32)
     endif()
 endif()
 
+# Differential oracle for dropping run-time checks (#1133): every runnable
+# fixture built as a release build with every check and with
+# --elide-checks must behave the same. Runs the measurement compiler with
+# every rule taken as eligible, so the elision pass is exercised while no
+# rule is eligible in ironc (tests/oracles/elide_parity.sh).
+if(NOT WIN32)
+    add_test(
+        NAME test_elide_parity
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/elide_parity.sh
+                ${CMAKE_BINARY_DIR}/ironc_elide_measure
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_elide_parity PROPERTIES
+        LABELS "oracle"
+        ENVIRONMENT "PARITY_JOBS=${IRON_TEST_JOBS}"
+        PROCESSORS ${IRON_TEST_JOBS}
+        RESOURCE_LOCK iron_exhaustive_corpus
+        TIMEOUT 3600)
+endif()
+
 # Generated C of byte scanning loops and constant tables (#658): inline
 # len() and String byte accessors, unsigned bounds checks, static const
 # tables.

@@ -263,6 +263,8 @@ phi_eliminate  ->  array_param_modes  ->  array_repr_optimize
 7. **Store/Load elimination**: Forward dataflow scan per basic block. Tracks last-stored value per alloca. Non-escaped allocas survive CALL instructions (escape analysis via address-taken tracking). SET_INDEX/SET_FIELD invalidate tracked entries.
 8. **Strength reduction**: Detects affine `a*i + b` patterns in loop bodies (where `i` is an induction variable and `a`, `b` are loop-invariant). Replaces multiply with an induction variable that increments by `a` each iteration. Uses dominator tree and natural loop analysis infrastructure (nested loop tree with parent references).
 
+**Verified check elision (`elide_checks.c`, #1133):** before the analyses below, a release build with `elide_checks` on removes the generation checks and loop, receiver and interface pins of functions the borrow checker found fully verified (`Iron_BorrowFunc.elidable`, matched through `IronLIR_Func.source_decl`), for checks whose rules are all eligible in `src/analyzer/borrow_elide.c`. No rule is, so the pass removes nothing in a real build; `ironc_elide_measure` with `IRON_ELIDE_FORCE` exercises it for the differential oracle and the benchmarks. See `docs/dev/BORROW-CHECK.md`, "Dropping run-time checks".
+
 **Post-optimization analysis (for C emission):**
 9. **Use-count analysis**: Counts references to each ValueId. Used by expression inlining.
 10. **Function purity analysis**: Transitively determines which functions are pure (no side effects). Enables call inlining in expressions.

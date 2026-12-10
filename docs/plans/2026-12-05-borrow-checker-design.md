@@ -73,7 +73,9 @@ Out of scope:
   layout and the check-elision pass stay exactly as they are, in every build
   mode and whatever a function's stamp. The checker only adds
   diagnostics; it never removes or weakens a runtime check and it does not
-  feed the optimizer.
+  feed the optimizer. The one exception came later (#1133): a release
+  build with `elide_checks = "on"` may drop the checks of fully verified
+  code for rules marked eligible, and none is (manual 6.9.16).
 - **Memory leaks.** `W0606` (heap value never freed) and `W0605` (arena skips
   `drop`) stay warnings, and `shared` cycles are not detected.
 - Deadlocks, out-of-bounds indexing (stays a runtime panic), stack overflow,
@@ -672,8 +674,9 @@ Stages, each of which ships on its own:
   fully-verified guarantee.
 - **Shared-or-mutable exclusivity.** Not needed for memory safety here (see
   Rules) and incompatible with `shared`.
-- **Using proofs to drop runtime checks.** Out of scope by decision; the
-  runtime is unchanged.
+- **Using proofs to drop runtime checks.** Out of scope for the checker
+  itself; added later behind `elide_checks`, off by default and with no
+  rule eligible (#1133, manual 6.9.16).
 - **A `checked` keyword on `func`.** Costs a keyword and a formatter and
   grammar change for what a hint expresses.
 
