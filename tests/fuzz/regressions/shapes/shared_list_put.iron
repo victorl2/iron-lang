@@ -1,0 +1,7 @@
+// #1209: `shared [..]` passed to Map.put did not take the value type.
+func main() {
+    var m = Map[String, shared [[Bool]]]()
+    m.put("j", shared [[]])
+    m.put("k", shared [[true], []])
+    println("{m.len()} {m.get("k").len()}")
+}

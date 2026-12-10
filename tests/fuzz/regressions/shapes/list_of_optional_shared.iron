@@ -1,0 +1,18 @@
+// #1229: list methods on [shared T?] and [Map[K, shared T]] named
+// functions that were never defined.
+object P {
+    val n: Int
+}
+
+func main() {
+    var xs: [shared P?] = []
+    xs.push(shared P(1))
+    xs.push(null)
+    val ys = xs.copy()
+    var ms: [Map[String, shared P]] = []
+    var m = Map[String, shared P]()
+    m.put("a", shared P(2))
+    ms.push(m.take())
+    val y = ms.pop()
+    println("{ys.len()} {xs.len()} {ms.len()} {y.get("a").n}")
+}

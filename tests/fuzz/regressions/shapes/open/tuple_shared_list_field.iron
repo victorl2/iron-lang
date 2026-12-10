@@ -1,0 +1,10 @@
+// #1215: a tuple holding shared [T] as an object field gets two C types.
+object H {
+    val f: (Int, shared [String])
+}
+
+func main() {
+    val o = H((1, shared ["xyz"]))
+    val (p, l) = o.f
+    println("{p} {l.len()}")
+}

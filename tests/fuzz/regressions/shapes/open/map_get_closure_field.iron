@@ -1,0 +1,12 @@
+// #1207: calling a capturing closure field on m.get(k) leaks its
+// environment.
+object B {
+    val f: func() -> String
+}
+
+func main() {
+    val c2 = "xyz"
+    var m = Map[String, B]()
+    m.put("k", B(func() -> String { return c2 }))
+    println(m.get("k").f())
+}

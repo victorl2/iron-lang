@@ -1,0 +1,20 @@
+// #1239: an implementor of I1 holding an I2 value is emitted after I1's union.
+
+interface I1 {
+    readonly func show() -> String
+}
+object A impl I1 {
+    val v: I2
+    readonly func show() -> String { return "A(" + self.v.show() + ")" }
+}
+interface I2 {
+    readonly func show() -> String
+}
+object B impl I2 {
+    val v: Bool
+    readonly func show() -> String { return "B" }
+}
+func main() {
+    val x: I1 = A(B(false))
+    println(x.show())
+}

@@ -1,0 +1,15 @@
+// #1230: an object field holding an enum with a shared [T] payload leaks
+// the shared list.
+enum E1 {
+    V0(Bool, shared [Int]),
+}
+
+object P1 {
+    val f0: E1
+}
+
+func main() {
+    val p = P1(E1.V0(true, shared [2]))
+    val x: shared P1 = shared P1(E1.V0(false, shared []))
+    println("ok")
+}

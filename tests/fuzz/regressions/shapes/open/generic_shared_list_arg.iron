@@ -1,0 +1,21 @@
+// #1232: a shared [..] argument of a generic function with an explicit
+// type argument keeps its element type.
+interface I1 {
+    readonly func show() -> String
+}
+
+object A impl I1 {
+    val n: Int
+    readonly func show() -> String {
+        return "A{self.n}"
+    }
+}
+
+func ident[T](x: T) -> T {
+    return x
+}
+
+func main() {
+    val q: shared [I1] = ident[shared [I1]](shared [A(3)])
+    println("{q.len()} {q[0].show()}")
+}
