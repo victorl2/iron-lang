@@ -1,0 +1,110 @@
+-- A list literal takes its type from the type it is checked against in
+-- every position, as an annotated binding does: `[a, b]` of plain values
+-- is a `[T?]` where one is expected, `[]` is empty of the expected element
+-- type, and a literal nested in another takes its element type from the
+-- outer one (#1166). Method arguments kept the type of their elements.
+object P {
+    val n: Int
+}
+object K {
+    val k: Int
+    readonly func take(xs: [Int?]) -> Int {
+        return len(xs)
+    }
+    readonly func take_objects(xs: [P?]) -> Int {
+        var n = 0
+        for x in xs {
+            if x != null {
+                n += x.n
+            }
+        }
+        return n
+    }
+    readonly func nested(xs: [[Int?]]) -> Int {
+        return len(xs)
+    }
+    static func stat(xs: [Int?]) -> Int {
+        return len(xs)
+    }
+    readonly func generic[T](xs: [T?], y: T) -> Int {
+        return len(xs)
+    }
+}
+object Bag[T] {
+    var items: [T?]
+    init() {
+        self.items = []
+    }
+    func add_all(xs: [T?]) {
+        for x in xs {
+            self.items.push(x)
+        }
+    }
+}
+object V {
+    val xs: [Int?]
+}
+object W {
+    var xs: [Int?]
+    init(xs: [Int?]) {
+        self.xs = xs.copy()
+    }
+    init named(a: [Int?], b: Int) {
+        self.xs = a.copy()
+    }
+}
+enum E {
+    A([Int?]),
+}
+func f(xs: [P?]) -> Int {
+    return len(xs)
+}
+func fi(xs: [Int?]) -> Int {
+    return len(xs)
+}
+func g[T](xs: [T?], y: T) -> Int {
+    return len(xs)
+}
+func r() -> [Int?] {
+    return [1, 2]
+}
+func tup() -> (Int, [Int?]) {
+    return (1, [2, 3])
+}
+func make() -> K {
+    return K(0)
+}
+func main() {
+    val k = K(1)
+    val p = P(2)
+    -- method arguments: instance, static, generic, chained receiver
+    println("{k.take([1, 2])} {k.take_objects([p, P(3)])} {k.nested([[1], [], [null]])}")
+    println("{K.stat([1])} {k.generic([1, 2], 3)} {k.take([])} {make().take([4, 5, 6])}")
+    var b = Bag[Int]()
+    b.add_all([1, null, 3])
+    println("{len(b.items)}")
+    -- function arguments, generic functions after inference
+    println("{f([p])} {fi([1, 2])} {fi([])} {g([1, 2], 3)}")
+    -- constructors, named inits, typed fields, enum payloads
+    val v = V([1, 2])
+    var w = W([1])
+    w.xs = [4, 5, 6]
+    val w2 = W.named([1, 2], 0)
+    println("{len(v.xs)} {len(w.xs)} {len(w2.xs)}")
+    val e = E.A([1, 2])
+    match e {
+        E.A(xs) -> println("{len(xs)}")
+    }
+    -- returns, assignments, library containers, elements of literals
+    var ys: [Int?] = [1]
+    ys = [2, 3]
+    var m: Map[String, [Int?]] = Map()
+    m.put("a", [1, 2])
+    var ls: [[Int?]] = []
+    ls.push([1])
+    val (a, c) = tup()
+    val q: [[Int?]] = [[1, 2], []]
+    println("{len(r())} {len(ys)} {len(ls)} {a} {len(c)} {len(q)}")
+    val fn = func(xs: [Int?]) -> Int { return len(xs) }
+    println("{fn([1, 2])}")
+}

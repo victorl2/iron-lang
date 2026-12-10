@@ -325,10 +325,7 @@ class Emitter:
                     self.cpp.append("    c10::List<std::optional<at::Tensor>> %s;" % var)
                     for cv in cvs:
                         self.cpp.append("    %s.push_back(%s);" % (var, "std::optional<at::Tensor>()" if cv == "std::nullopt" else "std::optional<at::Tensor>(%s)" % cv))
-                    # Through a typed binding: a list literal of plain
-                    # tensors is not converted to [Tensor?] as an argument.
-                    self.iron.append("    val %s: [Tensor?] = [%s]" % (var, ", ".join(ivs)))
-                    return var, var
+                    return "[" + ", ".join(ivs) + "]", var
                 self.cpp.append("    std::vector<at::Tensor> %s = {%s};" % (var, ", ".join(cvs)))
                 return "[" + ", ".join(ivs) + "]", var
             iv, cv = self.tensor(v, p.arg.name, var)
