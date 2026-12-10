@@ -15,6 +15,11 @@ so the limit follows the size of what a program imports and catches a
 lookup that is quadratic in it (#1165), not a loaded machine. The default
 files are the standard-library fixture that imports every module and a
 small program that imports only `ml`.
+
+--many-methods N adds a generated program: N objects with methods `a`,
+`b` and `c` (`c` calls `b`, `b` calls `a`) and a global initialized from
+every 50th object's `c`. A method call reaches every method of its name,
+so ordering the globals walked every method once per global (#1182).
 """
 import argparse
 import os
@@ -22,6 +27,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -29,6 +35,22 @@ REPO = Path(__file__).resolve().parent.parent
 TRACE = re.compile(r"borrow-check: [0-9.]+ ms \(summaries [0-9.]+ ms\), (\d+) analyzed")
 DEFAULT_FILES = [REPO / "tests/integration/borrow_stdlib/all_modules.iron",
                  REPO / "tests/integration/ml/check_only.iron"]
+
+
+def many_methods(n, path):
+    lines = []
+    for i in range(n):
+        lines.append(f"object O{i} {{\n    val x: Int\n"
+                     f"    readonly func a() -> Int {{ return self.x + {i} }}\n"
+                     f"    readonly func b() -> Int {{ return self.a() * 2 }}\n"
+                     f"    readonly func c(y: Int) -> Int {{ return self.b() + y }}\n}}\n")
+    for i in range(0, n, 50):
+        lines.append(f"val G{i} = O{i}({i}).c(1)\n")
+    lines.append("func main() {\n    var t = 0\n")
+    for i in range(0, n, 50):
+        lines.append(f"    t += G{i}\n")
+    lines.append('    println("{t}")\n}\n')
+    path.write_text("".join(lines))
 
 
 def functions(ironc, path):
@@ -54,10 +76,16 @@ def main():
                     help="fail if a check's median takes longer than this plus the per-function part")
     ap.add_argument("--ms-per-function", type=float, default=0.0,
                     help="raise --max-ms by this many milliseconds per function the program declares")
+    ap.add_argument("--many-methods", type=int, default=0, metavar="N",
+                    help="also check a generated program of N objects with three methods each")
     args = ap.parse_intermixed_args()
     ironc = os.path.abspath(args.ironc)
     scale = float(os.environ.get("IRON_TEST_TIME_SCALE", "1") or 1)
-    files = [Path(f) for f in args.files] or DEFAULT_FILES
+    files = [Path(f) for f in args.files] or list(DEFAULT_FILES)
+    tmp = tempfile.TemporaryDirectory()
+    if args.many_methods > 0:
+        files.append(Path(tmp.name) / "many_methods.iron")
+        many_methods(args.many_methods, files[-1])
     failed = False
     for f in files:
         n = functions(ironc, f)
