@@ -69,9 +69,21 @@ void tearDown(void) {
     "    set_level(7)\n"                                                     \
     "}\n"
 
+/* What only the standard library may declare (#1132) goes in a section
+ * of the source registered as a prepended stdlib file. */
+#define RUNTIME_FILE "stdlib/runtime.iron"
+#define RUNTIME_SECTION "-- @file: " RUNTIME_FILE "\n"
+#define MAIN_SECTION "-- @file: src/main.iron\n"
+
 static Iron_BorrowResult *analyze(const char *src) {
+    bool sections = strstr(src, RUNTIME_SECTION) != NULL;
+    if (sections) {
+        iron_stdlib_origin_add(RUNTIME_FILE);
+        iron_file_markers_set_test_mode(true);
+    }
     Iron_AnalyzeResult r = iron_analyze_buffer(src, strlen(src), "src/main.iron",
                                                IRON_ANALYSIS_MODE_CLI, &arena, &diags, NULL, 0);
+    if (sections) iron_file_markers_set_test_mode(false);
     TEST_ASSERT_NOT_NULL(r.borrow);
     return r.borrow;
 }
@@ -483,8 +495,10 @@ void test_calls_outside_a_task_are_not_this_rule(void) {
 
 /* ── A function that must run on the main thread ─────────────────────────── */
 
-#define PAINT "//iron:summary main-thread\n" \
-              "extern func paint(n: Int)\n" \
+#define PAINT RUNTIME_SECTION \
+              "//iron:summary main-thread\n" \
+              "pub extern func paint(n: Int)\n" \
+              MAIN_SECTION \
               "//iron:noborrow\n" \
               "func dab(n: Int) {\n" \
               "    paint(n)\n" \
@@ -542,6 +556,24 @@ void test_a_lambda_the_task_builds_is_not_a_call_by_the_task(void) {
                     "    val draw = await t\n"
                     "    draw()\n"
                     "}\n");
+}
+
+/* A summary that writes globals it does not name: only a declaration can
+ * say so, and the task may not call it. */
+void test_task_calls_a_function_that_writes_unnamed_globals(void) {
+    expect_b7(RUNTIME_SECTION
+              "//iron:summary globals(w)\n"
+              "pub func reseed(n: Int) {}\n"
+              MAIN_SECTION
+              "func f() -> Int {\n"
+              "    val t = spawn(\"seeder\") {\n"
+              "        reseed(7)\n"
+              "        return 0\n"
+              "    }\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "task `seeder` calls `reseed`, which writes mutable globals without a lock");
 }
 
 /* ── Another binding of the same handle ──────────────────────────────────── */
@@ -741,6 +773,7 @@ int main(void) {
     RUN_TEST(test_task_calls_what_calls_a_main_thread_function);
     RUN_TEST(test_main_thread_calls_beside_a_task_are_fine);
     RUN_TEST(test_a_lambda_the_task_builds_is_not_a_call_by_the_task);
+    RUN_TEST(test_task_calls_a_function_that_writes_unnamed_globals);
     RUN_TEST(test_rc_object_captured_through_the_second_binding);
     RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
     RUN_TEST(test_rc_parameter_and_reassigned_task_alias);

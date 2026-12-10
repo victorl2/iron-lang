@@ -8,6 +8,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
+#include "hir/stdlib_origin.h"
 
 #include "vendor/stb_ds.h"
 
@@ -1160,8 +1161,12 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
     h.summary = summary;
     if (place == HINT_ON_IFACE_SIG) sig_shape(d, &h.shape);
     else decl_shape(d, &h.shape);
+    bool is_instance = false;
     if (!h.shape.generic_count) {
         const Iron_Node *tmpl = iron_generics_instance_of(h.shape.name, NULL, NULL);
+        is_instance = (tmpl != NULL && tmpl != d) ||
+                      (h.shape.type_name &&
+                       iron_generics_instance_of(h.shape.type_name, NULL, NULL) != NULL);
         DeclShape original;
         if (tmpl && decl_shape(tmpl, &original)) {
             h.shape.generics = original.generics;
@@ -1177,6 +1182,24 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
         h.span = iron_span_make(d->span.filename, dirs[i].line, 1, dirs[i].line, 1);
         if (!any) first = h.span;
         any = true;
+        if (!iron_origin_may_declare_summary(d->span.filename)) {
+            /* User code (#1132). An instance of a generic template carries
+             * the template's lines, which are reported on the template. */
+            if (!is_instance) {
+                char label[256];
+                decl_label(&h.shape, label, sizeof(label));
+                const char *help =
+                    place == HINT_ON_IFACE_SIG
+                        ? "remove it; a call through the interface takes the summaries of "
+                          "the methods that implement it"
+                    : place == HINT_ON_IRON_BODY
+                        ? "remove it; the summary is inferred from the body"
+                        : IRON_SUMMARY_USER_HELP;
+                hint_error(&h, help, "`//iron:summary` on `%s`: " IRON_SUMMARY_USER_REASON,
+                           label);
+            }
+            return;
+        }
         if (place != HINT_ACCEPTED && !iron_borrow_is_library_stub(d->span.filename)) {
             char label[256];
             decl_label(&h.shape, label, sizeof(label));
@@ -1185,9 +1208,9 @@ static void read_decl_hints(const Iron_Node *d, Iron_BorrowSummary *summary, Hin
                                "methods that implement it",
                            "`//iron:summary` on the interface method `%s`", label);
             else
-                hint_error(&h, "a summary is declared only for an `extern func`, a runtime "
-                               "stub of the standard library and a library stub; this one "
-                               "is inferred from the body",
+                hint_error(&h, "a summary is declared only for a runtime function of the "
+                               "standard library and in a library stub; this one is "
+                               "inferred from the body",
                            "`//iron:summary` on `%s`, which has an Iron body", label);
             return;
         }

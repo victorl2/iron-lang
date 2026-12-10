@@ -1,1 +1,1 @@
-error[E0382]: `//iron:summary` applies to a function or method with no Iron body
+error[E0382]: `//iron:summary` outside the standard library: summaries are inferred for Iron code and declared only by the standard library

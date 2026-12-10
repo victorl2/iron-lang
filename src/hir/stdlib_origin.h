@@ -29,6 +29,14 @@ void iron_stdlib_origin_mark_unknown(void);
 /* An interface file emitted by a compiled Iron package. */
 bool iron_origin_is_library_stub(const char *filename);
 
+/* Whether a declaration from `filename` may carry `//iron:summary`: one of
+ * a prepended stdlib file or of a library stub (#1132). Decided by the
+ * registered origin, not by the name alone, so a user file named like a
+ * stdlib one is user code. When a stdlib file was prepended without a
+ * marker its declarations carry the user file's name and cannot be told
+ * apart, so everything is accepted, as every empty body is a stub then. */
+bool iron_origin_may_declare_summary(const char *filename);
+
 /* True when a declaration from `filename` with an empty body is a runtime
  * stub rather than a user function. Used by lowering (no C body, no self
  * for methods) and by the missing-return check. */

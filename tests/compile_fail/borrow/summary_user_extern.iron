@@ -1,0 +1,15 @@
+// A user `extern func` declares no summary: summaries are inferred for Iron
+// code and declared only by the standard library (#1132). The C function is
+// called from a `//iron:noborrow` function, whose summary is inferred with
+// the extern taken to keep nothing.
+//iron:summary name>result, globals(r)
+extern func getenv(name: String) -> String
+
+//iron:noborrow
+func home() -> String {
+    return getenv("HOME")
+}
+
+func main() {
+    println("{home().len() >= 0}")
+}

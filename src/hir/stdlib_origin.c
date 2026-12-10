@@ -103,6 +103,15 @@ bool iron_stdlib_origin_is_stub_file(const char *filename) {
     return false;
 }
 
+bool iron_origin_may_declare_summary(const char *filename) {
+    if (g_unknown) return true;
+    if (!filename) return false;
+    if (iron_origin_is_library_stub(filename)) return true;
+    for (int i = 0; i < g_count; i++)
+        if (strcmp(g_paths[i], filename) == 0) return true;
+    return false;
+}
+
 int iron_stdlib_origin_classify(const char *filename) {
     if (g_unknown || g_count == 0) return -1;
     if (!filename) return 0;

@@ -1,4 +1,5 @@
-// The hint describes a function, not a type.
+// The hint describes a function, not a type, and user code declares no
+// summary (#1132).
 //iron:summary none
 object Cell {
     val x: Int
