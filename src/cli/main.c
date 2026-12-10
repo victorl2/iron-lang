@@ -177,6 +177,8 @@ static int ironc_main(int argc, char **argv) {
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
     bool format_json = false; /* check --format=json */
+    const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
+    const char *why_summary_arg = NULL;  /* check --why-summary <func> */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -325,6 +327,17 @@ static int ironc_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--format") == 0) {
             fprintf(stderr, "error: --format takes a value: --format=json or --format=text\n");
             return 1;
+        } else if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: %s takes a value\n", argv[i]);
+                return 1;
+            }
+            if (argv[i][5] == '\0') why_arg = argv[++i];
+            else why_summary_arg = argv[++i];
+        } else if (strncmp(argv[i], "--why=", 6) == 0) {
+            why_arg = argv[i] + 6;
+        } else if (strncmp(argv[i], "--why-summary=", 14) == 0) {
+            why_summary_arg = argv[i] + 14;
         } else if (strncmp(argv[i], "--format=", 9) == 0) {
             if (strcmp(argv[i] + 9, "json") == 0) format_json = true;
             else if (strcmp(argv[i] + 9, "text") == 0) format_json = false;
@@ -453,6 +466,16 @@ static int ironc_main(int argc, char **argv) {
         return 1;
     }
 
+    if ((why_arg || why_summary_arg) && (strcmp(cmd, "check") != 0 || report_borrow)) {
+        fprintf(stderr, "error: --why and --why-summary belong to the check command, without "
+                        "--report-borrow: %s check --why main.iron:12\n", IRON_BINARY_NAME);
+        return 1;
+    }
+    if (why_arg && why_summary_arg) {
+        fprintf(stderr, "error: give --why or --why-summary, not both\n");
+        return 1;
+    }
+
     if (report_borrow && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-borrow belongs to the check command: "
                         "%s check --report-borrow\n", IRON_BINARY_NAME);
@@ -543,7 +566,34 @@ static int ironc_main(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json };
+        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
+                                     .why_summary = why_summary_arg };
+        char why_file[4096];
+        if (why_arg) {
+            /* <file>:<line>[:<col>], the numbers taken from the right. */
+            unsigned nums[2] = { 0, 0 };
+            int k = 0;
+            const char *end = why_arg + strlen(why_arg);
+            while (k < 2) {
+                const char *colon = end;
+                while (colon > why_arg && colon[-1] != ':') colon--;
+                if (colon == why_arg || colon == end) break;
+                char *stop = NULL;
+                unsigned long v = strtoul(colon, &stop, 10);
+                if (stop != end || v == 0) break;
+                nums[k++] = (unsigned)v;
+                end = colon - 1;
+            }
+            if (k == 0 || (size_t)(end - why_arg) >= sizeof(why_file) || end == why_arg) {
+                fprintf(stderr, "error: --why takes <file>:<line>[:<col>], not '%s'\n", why_arg);
+                return 1;
+            }
+            memcpy(why_file, why_arg, (size_t)(end - why_arg));
+            why_file[end - why_arg] = '\0';
+            check_opts.why_file = why_file;
+            check_opts.why_line = k == 2 ? nums[1] : nums[0];
+            check_opts.why_col = k == 2 ? nums[0] : 0;
+        }
         return iron_check(source_file, verbose, strict_v3, &check_opts, target);
     }
 

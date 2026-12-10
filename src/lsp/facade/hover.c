@@ -10,6 +10,7 @@
  */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_why.h"
 #include "lsp/facade/nav/nav_core.h"
 #include "lsp/facade/nav/node_at.h"
 #include "lsp/facade/nav/nav_common.h"
@@ -1015,6 +1016,114 @@ static const Iron_BorrowFunc *borrow_func_of(const struct Iron_BorrowResult *bor
     return NULL;
 }
 
+/* Hover on a borrow-check error: its loan path, and the loans live after
+ * its line with what keeps each one live (analyzer/borrow_why.h). NULL when
+ * the position is on no borrow-check error. */
+static const char *borrow_error_hover(Iron_Program *program, struct Iron_BorrowResult *borrow,
+                                      const Iron_DiagList *diags, uint32_t line, uint32_t col,
+                                      Iron_Arena *arena, Iron_Span *range) {
+    const Iron_Diagnostic *hit = NULL;
+    for (int i = 0; diags->items && i < diags->count && !hit; i++) {
+        const Iron_Diagnostic *d = &diags->items[i];
+        if (!iron_borrow_rule_of_code(d->code) || d->level != IRON_DIAG_ERROR) continue;
+        Iron_Span s = d->span;
+        uint32_t el = s.end_line ? s.end_line : s.line;
+        if (line < s.line || line > el) continue;
+        if (line == s.line && col < s.col) continue;
+        if (line == el && col > s.end_col + 1) continue;
+        hit = d;
+    }
+    if (!hit) return NULL;
+    *range = hit->span;
+    SB sb; sb_init(&sb, arena);
+    char buf[512];
+    snprintf(buf, sizeof(buf), "**E%04d** (%s): ", hit->code, iron_borrow_rule_of_code(hit->code));
+    sb_append(&sb, buf);
+    sb_append(&sb, hit->message ? hit->message : "");
+    if (hit->step_count > 0) {
+        sb_append(&sb, "\n\nLoan path:");
+        for (int k = 0; k < hit->step_count; k++) {
+            const Iron_DiagStep *st = &hit->steps[k];
+            snprintf(buf, sizeof(buf), "\n- %s, line %u%s%s", st->role, (unsigned)st->span.line,
+                     st->label ? ": " : "", st->label ? st->label : "");
+            sb_append(&sb, buf);
+        }
+    }
+    Iron_BorrowWhy w;
+    if (iron_borrow_why(program, borrow, hit->span.filename, hit->span.line, 0, arena, &w) &&
+        w.count > 0) {
+        snprintf(buf, sizeof(buf), "\n\nLive after line %u:", (unsigned)hit->span.line);
+        sb_append(&sb, buf);
+        for (int i = 0; i < w.count; i++) {
+            const Iron_WhyLoan *l = &w.loans[i];
+            snprintf(buf, sizeof(buf), "\n- %s `%s` borrows from", l->carrier, l->name);
+            sb_append(&sb, buf);
+            for (int k = 0; k < l->origin_count; k++) {
+                snprintf(buf, sizeof(buf), "%s %s `%s`", k ? "," : "", l->origins[k].kind,
+                         l->origins[k].name ? l->origins[k].name : "?");
+                sb_append(&sb, buf);
+            }
+            if (l->callee) {
+                snprintf(buf, sizeof(buf), " through `%s`", l->callee);
+                sb_append(&sb, buf);
+            }
+            snprintf(buf, sizeof(buf), "; %s line %u",
+                     strcmp(l->live, "use") == 0     ? "read again at"
+                     : strcmp(l->live, "defer") == 0 ? "read by a deferred statement at"
+                                                     : "its `drop` block runs at",
+                     (unsigned)l->live_at.line);
+            sb_append(&sb, buf);
+        }
+    }
+    return sb.buf;
+}
+
+/* The `iron.borrowWhy` and `iron.borrowWhySummary` commands: the JSON of
+ * `iron check --why` / `--why-summary` for the document, as a malloc'd
+ * string; NULL when the document does not compile or the function is not
+ * found. */
+char *ilsp_facade_borrow_why(struct IronLsp_Document *doc, uint32_t line, uint32_t col,
+                             const char *func) {
+    if (!doc) return NULL;
+    Iron_Arena walk_arena = iron_arena_create(64 * 1024);
+    Iron_DiagList diags = iron_diaglist_create();
+    struct Iron_BorrowResult *borrow = NULL;
+    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = NULL,
+                                   .borrow_out = &borrow };
+    Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req, &walk_arena, &diags);
+    char *json = NULL;
+    FILE *tmp = program && borrow ? tmpfile() : NULL;
+    if (tmp) {
+        bool ok;
+        if (func) {
+            Iron_BorrowWhySummary w;
+            ok = iron_borrow_why_summary(program, borrow, func, &walk_arena, &w);
+            if (ok) iron_borrow_why_summary_json(tmp, &w);
+        } else {
+            Iron_BorrowWhy w;
+            /* The document's own functions: the prelude's have lines too. */
+            iron_borrow_why(program, borrow, doc->uri, line, col, &walk_arena, &w);
+            w.at.filename = doc->uri;
+            iron_borrow_why_json(tmp, &w, &diags);
+            ok = true;
+        }
+        long len = ok ? ftell(tmp) : -1;
+        if (len > 0 && fseek(tmp, 0, SEEK_SET) == 0) {
+            json = (char *)malloc((size_t)len + 1);
+            if (json && fread(json, 1, (size_t)len, tmp) == (size_t)len) {
+                json[len] = '\0';
+            } else {
+                free(json);
+                json = NULL;
+            }
+        }
+        fclose(tmp);
+    }
+    iron_diaglist_free(&diags);
+    iron_arena_free(&walk_arena);
+    return json;
+}
+
 void ilsp_facade_hover(struct IronLsp_Server   *server,
                         struct IronLsp_Document *doc,
                         IronLsp_Position         pos,
@@ -1039,6 +1148,20 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
         doc, &req, &walk_arena, &diags);
     if (!program) goto done;
     if (cancel && atomic_load(cancel)) goto done;
+
+    {
+        uint32_t bl = 0, bc = 0;
+        Iron_Span range;
+        const char *md = hover_pos_to_line_col(doc, pos, enc, &bl, &bc)
+                             ? borrow_error_hover(program, borrow, &diags, bl, bc, arena, &range)
+                             : NULL;
+        if (md) {
+            out->markdown = md;
+            out->range = ilsp_span_to_lsp_range(range, doc, enc);
+            out->has_range = true;
+            goto done;
+        }
+    }
 
     Iron_Node *node = ilsp_nav_node_at(doc, program, pos, enc);
     if (!node) goto done;

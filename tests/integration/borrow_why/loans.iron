@@ -1,0 +1,27 @@
+-- --why: a loan that comes back through a call, and one taken directly.
+object P {
+    val hp: Int
+}
+
+func stronger(a: *P, b: *P) -> *P {
+    if a.hp > b.hp {
+        return a
+    }
+    return b
+}
+
+func pick(a: *P, b: *P) -> *P {
+    return stronger(b, a)
+}
+
+//iron:borrow
+func main() {
+    val base = P(1)
+    val other = P(9)
+    val best = pick(base, other)   -- why
+    val keep: *P = base            -- why
+    println("{best.hp}")
+    println("{keep.hp}")           -- why
+}
+-- why-summary: pick
+-- why-summary: stronger

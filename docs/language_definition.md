@@ -4412,6 +4412,57 @@ fixes were tried and how many passed.
 The language server offers the same fixes as quick fixes on the error,
 the cheapest one preferred.
 
+#### 6.9.15 Asking the checker why: `--why` and `--why-summary`
+
+`iron check --why=<file>:<line>[:<col>]` lists the loans live right after
+that line (up to that column when one is given), in the function that
+holds it. For each one it says what holds it, the carrier: a `binding`, a
+`field` of a local object (`h.p`), a `closure` that captured it or a `task`
+handle; what it borrows from, each origin with its kind (`local`, `heap`,
+`arena value`, `save point`, `parameter`, `caller` for what a parameter's
+caller passed, `element`, `shared`); the statement that last gave the
+carrier its loans; when the loan came back through a call, the callee and
+what its summary says, with the callee's line that makes it so; and why it
+is still live: a later read (`use`), a deferred statement that reads it
+(`defer`), or the `drop` block of its type, which runs when its block ends
+(`drop`). The diagnostics on that line follow, with their loan path. A
+loan that nothing reads after the line is over and is not listed.
+
+```
+$ iron check --why=src/loans.iron:21
+loans.iron:21, in `main`: 1 live loan after this line
+  binding `best` (line 21) borrows from local `base`, local `other`
+    since line 21, through `pick`: `pick` returns a value that borrows from `b`, loans.iron:14
+    live: read again at line 23
+```
+
+`iron check --why-summary=<func>` explains the summary of a function
+(`f`, `T.m`), fact by fact: for each one the statement of the body that
+adds it, and when that statement is a call that adds it through the
+callee's own summary, the same for the callee, indented one step further,
+down to the statement that does it. Here `pick(a, b)` returns
+`stronger(b, a)`, and `stronger` returns either of its parameters.
+
+```
+$ iron check --why-summary=pick
+`pick`: a>result, b>result
+  a>result: loans.iron:14
+    b>result in `stronger`: loans.iron:10
+  b>result: loans.iron:14
+    a>result in `stronger`: loans.iron:8
+```
+
+With `--format=json` both print one JSON object (`loans` with `carrier`,
+`name`, `decl`, `created`, `origins`, `live`, `live_at` and `through`;
+`items` with `param`, `fact`, `text`, `function`, `at` and `depth`). Both
+use the borrow results stored for the package (section 10.4): only the
+function asked about is analyzed again.
+
+In the editor, hovering a borrow-check error shows its loan path and the
+loans live after its line, and the language server answers the commands
+`iron.borrowWhy` (arguments: the document URI, the 0-based line) and
+`iron.borrowWhySummary` (the URI, the function name) with the same JSON.
+
 ## 7. Concurrency
 
 ### 7.1 `spawn` and `await`

@@ -1,0 +1,152 @@
+[
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 21,
+   "file": "carriers.iron",
+   "line": 21
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 12,
+     "end_line": 18,
+     "file": "carriers.iron",
+     "line": 18
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 17,
+     "file": "carriers.iron",
+     "line": 17
+    },
+    "live": "use",
+    "live_at": {
+     "col": 13,
+     "end_col": 14,
+     "end_line": 22,
+     "file": "carriers.iron",
+     "line": 22
+    },
+    "name": "h",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 16,
+       "file": "carriers.iron",
+       "line": 16
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": null
+   },
+   {
+    "carrier": "closure",
+    "created": {
+     "col": 5,
+     "end_col": 47,
+     "end_line": 20,
+     "file": "carriers.iron",
+     "line": 20
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 47,
+     "end_line": 20,
+     "file": "carriers.iron",
+     "line": 20
+    },
+    "live": "use",
+    "live_at": {
+     "col": 30,
+     "end_col": 34,
+     "end_line": 24,
+     "file": "carriers.iron",
+     "line": 24
+    },
+    "name": "read",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 16,
+       "file": "carriers.iron",
+       "line": 16
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": null
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 33,
+   "file": "carriers.iron",
+   "line": 33
+  },
+  "diagnostics": [],
+  "function": "tasks",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "task",
+    "created": {
+     "col": 13,
+     "end_col": 41,
+     "end_line": 32,
+     "file": "carriers.iron",
+     "line": 32
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 41,
+     "end_line": 32,
+     "file": "carriers.iron",
+     "line": 32
+    },
+    "live": "use",
+    "live_at": {
+     "col": 21,
+     "end_col": 22,
+     "end_line": 34,
+     "file": "carriers.iron",
+     "line": 34
+    },
+    "name": "t",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 30,
+       "file": "carriers.iron",
+       "line": 30
+      },
+      "kind": "local",
+      "name": "n"
+     }
+    ],
+    "through": null
+   }
+  ],
+  "version": 1
+ }
+]

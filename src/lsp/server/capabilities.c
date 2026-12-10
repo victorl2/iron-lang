@@ -103,6 +103,17 @@ static void caps_add(yyjson_mut_doc *d, yyjson_mut_val *caps,
         return;
     }
 
+    /* #1129: the borrow checker's explanations, as commands. */
+    if (strcmp(name, "executeCommandProvider") == 0) {
+        yyjson_mut_val *cap = yyjson_mut_obj(d);
+        yyjson_mut_val *cmds = yyjson_mut_arr(d);
+        yyjson_mut_arr_add_str(d, cmds, "iron.borrowWhy");
+        yyjson_mut_arr_add_str(d, cmds, "iron.borrowWhySummary");
+        yyjson_mut_obj_add_val(d, cap, "commands", cmds);
+        yyjson_mut_obj_add_val(d, caps, name, cap);
+        return;
+    }
+
     /* Phase 4 Plan 04-04 (D-07): codeActionProvider expects
      *   { resolveProvider: true,
      *     codeActionKinds: ["quickfix", "source.organizeImports"] }.

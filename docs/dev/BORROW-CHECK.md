@@ -809,3 +809,24 @@ covers callers whose results read the edited function's summary.
 `tests/integration/borrow_fixes.py` (`test_borrow_fixes`) applies every fix
 offered for the traps of `tests/compile_fail/borrow`, checks each edited
 program again, and pins the JSON of `tests/integration/borrow_fixes/`.
+
+## Why a loan is live: `--why`, `--why-summary`
+
+`iron_borrow_why` (`borrow_loans.c`, declared in `borrow_why.h`) analyzes
+one function again on a finished check, with a probe in the loan client:
+the state of the first event of the final pass after the line that is not
+in a block the line is outside of (the state right after the line), or
+failing that the last event before it, and where each row last got its
+loans (`probe_set`, on a declaration and an assignment). Rows with loans
+that are in scope and read later (an identifier after the line, a `defer`
+registered before it, a `drop` block at the end of the block) are the live
+loans; closures and tasks add the locals they capture by reference and the
+loans of what they copy. Every other function's summary and result come
+from the finished check, so on a warm package only that one function is
+analyzed again. `iron_borrow_why_summary` (`borrow_why.c`) walks a
+summary's facts to their `cause` statements and, when the statement is a
+call, to the callee's fact for the argument that carries the parameter.
+The language server uses both for the hover of a borrow error and for the
+`iron.borrowWhy` and `iron.borrowWhySummary` commands
+(`workspace/executeCommand`). `tests/integration/borrow_why.py` pins the
+JSON answers for the fixtures of `tests/integration/borrow_why/`.

@@ -152,3 +152,67 @@ async def test_hints_complete(client, tmp_path):
     uri2 = (tmp_path / "hints_prefix.iron").as_uri()
     await _open(client, uri2, text2)
     assert await _complete(client, uri2, 0, 10) == ["noborrow"]
+
+
+_LIVE = (
+    "object P {\n"
+    "    val hp: Int\n"
+    "}\n"
+    "\n"
+    "func pick(a: *P, b: *P) -> *P {\n"
+    "    if a.hp > b.hp {\n"
+    "        return a\n"
+    "    }\n"
+    "    return b\n"
+    "}\n"
+    "\n"
+    "//iron:borrow\n"
+    "func main() {\n"
+    "    val base = P(1)\n"
+    "    val other = P(9)\n"
+    "    val best = pick(base, other)\n"
+    "    println(\"{best.hp}\")\n"
+    "}\n"
+)
+
+
+async def _command(client, command, arguments):
+    return await asyncio.wait_for(
+        client.workspace_execute_command_async(
+            types.ExecuteCommandParams(command=command, arguments=arguments),
+        ),
+        timeout=10.0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_hover_on_error_shows_loan_path(client, tmp_path):
+    uri = (tmp_path / "use_after_free_hover.iron").as_uri()
+    await _open(client, uri, _USE_AFTER_FREE)
+    text = await _hover(client, uri, 8, 15)          # `buf` in `{buf.id}`
+    assert "E0375" in text, text
+    assert "Loan path:" in text, text
+    assert "end, line 8" in text, text
+
+
+@pytest.mark.asyncio
+async def test_borrow_why_command(client, tmp_path):
+    uri = (tmp_path / "live.iron").as_uri()
+    await _open(client, uri, _LIVE)
+    # after `val best = pick(base, other)`, line 16 (0-based 15)
+    res = await _command(client, "iron.borrowWhy", [uri, 15, 4])
+    assert res is not None
+    res = res if isinstance(res, dict) else vars(res)
+    assert res["function"] == "main", res
+    loans = {l["name"]: l for l in res["loans"]}
+    assert "best" in loans, res
+    best = loans["best"]
+    assert best["live"] == "use" and best["live_at"]["line"] == 17, best
+    assert {o["name"] for o in best["origins"]} == {"base", "other"}, best
+    assert best["through"]["callee"] == "pick", best
+
+    summary = await _command(client, "iron.borrowWhySummary", [uri, "pick"])
+    summary = summary if isinstance(summary, dict) else vars(summary)
+    assert summary["summary"] == "a>result, b>result", summary
+    lines = sorted(i["at"]["line"] for i in summary["items"])
+    assert lines == [7, 9], summary

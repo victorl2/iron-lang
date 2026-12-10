@@ -1,0 +1,37 @@
+-- --why: a loan kept live by a later `drop` block, and one by a deferred
+-- statement.
+object B {
+    var s: String
+    init(s: String) {
+        self.s = s
+    }
+}
+
+object A {
+    var p: ?*B
+    init() {
+        self.p = null
+    }
+    drop {
+        val q = self.p
+        if q != null {
+            println("drop sees {q.s}")
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    val b = B("a string")
+    var a = A()
+    a.p = b
+    println("set")                 -- why
+}
+
+//iron:borrow
+func later() {
+    val b = B("deferred")
+    val view: *B = b
+    defer println("{view.s}")
+    println("body")                -- why
+}
