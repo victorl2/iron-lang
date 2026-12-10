@@ -230,7 +230,8 @@ static void read_settings(const char *text, Setting *s, int ns) {
  * after the `[borrow]` header, or a `[borrow]` table at the end. */
 static char *rewrite(const char *text, const Setting *s, const long *values, int ns) {
     size_t tl = strlen(text);
-    char *out = (char *)malloc(tl + 256 + (size_t)ns * 64);
+    size_t cap = tl + 256 + (size_t)ns * 64;
+    char *out = (char *)malloc(cap);
     if (!out) return NULL;
     size_t o = 0;
     int lineno = 0;
@@ -242,7 +243,7 @@ static char *rewrite(const char *text, const Setting *s, const long *values, int
         bool replaced = false;
         for (int i = 0; i < ns; i++) {
             if (s[i].line != lineno) continue;
-            o += (size_t)sprintf(out + o, "%s = %ld", s[i].key, values[i]);
+            o += (size_t)snprintf(out + o, cap - o, "%s = %ld", s[i].key, values[i]);
             replaced = true;
         }
         if (!replaced) {
@@ -254,15 +255,15 @@ static char *rewrite(const char *text, const Setting *s, const long *values, int
             seen_header = true;
             if (!eol) out[o++] = '\n';
             for (int i = 0; i < ns; i++)
-                if (!s[i].line) o += (size_t)sprintf(out + o, "%s = %ld\n", s[i].key, values[i]);
+                if (!s[i].line) o += (size_t)snprintf(out + o, cap - o, "%s = %ld\n", s[i].key, values[i]);
         }
         if (!eol) break;
         p = eol + 1;
     }
     if (!seen_header) {
         if (o && out[o - 1] != '\n') out[o++] = '\n';
-        o += (size_t)sprintf(out + o, "\n[borrow]\n");
-        for (int i = 0; i < ns; i++) o += (size_t)sprintf(out + o, "%s = %ld\n", s[i].key, values[i]);
+        o += (size_t)snprintf(out + o, cap - o, "\n[borrow]\n");
+        for (int i = 0; i < ns; i++) o += (size_t)snprintf(out + o, cap - o, "%s = %ld\n", s[i].key, values[i]);
     }
     out[o] = '\0';
     return out;
