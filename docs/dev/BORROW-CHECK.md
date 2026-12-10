@@ -1066,6 +1066,27 @@ The language server uses both for the hover of a borrow error and for the
 (`workspace/executeCommand`). `tests/integration/borrow_why.py` pins the
 JSON answers for the fixtures of `tests/integration/borrow_why/`.
 
+The commands answer from one analysis the server keeps
+(`ilsp_facade_analysis_acquire`, `lsp/facade/compile.c`) with the text it
+was made from: the URI and the whole source analyzed, the package's other
+files and the stdlib prelude included, read again for each request and
+compared byte for byte. The editor's analysis reads nothing but that text
+(no stored results, no `iron.toml` settings, no comptime file reads), so
+the same text gets the same analysis and only the one function is
+analyzed again; any other text replaces it. From the command line `--why`
+runs the front end; what made a warm `iron check --why` slow on a package
+was the stdlib prelude, which prepended each module to the whole source
+and lexed all of it again for every module it asked about (about a third
+of the 125 ms a warm `--why` took on `apps/inventory`); it now lexes each
+part once and joins the parts once (`stdlib_prepend.c`). What is left is
+the front end (type checking runs twice in a package with generics, about
+20 ms each), the borrow pass on stored results (about 25 ms: summaries,
+keys, the functions analyzed again) and the passes after it; `--why`
+itself takes well under a millisecond. `tests/integration/borrow_why_time.py`
+(`test_borrow_why_time`) holds `iron check --why` on `apps/inventory` to
+100 ms and `iron.borrowWhy` on an unchanged document to 50 ms, the
+fastest of nine runs, four times that with sanitizers.
+
 ## Witnesses: `--emit-witness`
 
 `cli/borrow_witness.c` builds a single file with the hints that enable the

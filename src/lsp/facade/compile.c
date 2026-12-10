@@ -358,33 +358,39 @@ static void resolve_lib_dir(void) {
  * The buffer is analyzed with the same stdlib prelude `ironc check` uses
  * (iron_stdlib_prepend), so Map, String methods and imported modules
  * resolve in the editor as they do in the compiler. */
-static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
-                                      const IronLsp_CompileRequest *req,
-                                      Iron_Arena                   *arena,
-                                      Iron_DiagList                *diags) {
-    if (!doc || !arena || !diags) return NULL;
+/* The text a document is analyzed as: its package's other files and the
+ * stdlib prelude above it, malloc'd, with the number of lines the prelude
+ * added in *prepended. NULL when there is no stdlib: the buffer is then
+ * analyzed alone. */
+static char *facade_source(struct IronLsp_Document *doc, const char *doc_file, int *prepended) {
+    *prepended = 0;
+    pthread_once(&g_lib_dir_once, resolve_lib_dir);
+    if (!g_lib_dir) return NULL;
+    size_t len = doc->text ? doc->text_len : 0;
+    char *source = (char *)malloc(len + 1);
+    if (!source) return NULL;
+    if (len) memcpy(source, doc->text, len);
+    source[len] = '\0';
+    /* A stdlib file is analyzed as itself, whatever directory with
+     * an iron.toml lies above it. */
+    bool packed = !is_stdlib_file(doc_file, g_lib_dir) &&
+                  package_prepend(&source, doc_file);
+    /* With a package packed above the document, the prelude says
+     * so, and the markers between its files are honored. */
+    *prepended = iron_stdlib_prepend_packed(&source, doc_file, g_lib_dir, packed);
+    return source;
+}
+
+/* Analyze `source` (from facade_source; NULL or without a prelude: the
+ * document's own text) as `doc`. */
+static Iron_Program *facade_analyze_source(struct IronLsp_Document      *doc,
+                                           const char                   *source,
+                                           int                           prepended,
+                                           const IronLsp_CompileRequest *req,
+                                           Iron_Arena                   *arena,
+                                           Iron_DiagList                *diags) {
     const _Atomic bool *cancel = req ? req->cancel_flag : NULL;
     const char *doc_file = doc->uri ? doc->uri : "<buffer>";
-
-    char *source = NULL;
-    int prepended = 0;
-    pthread_once(&g_lib_dir_once, resolve_lib_dir);
-    if (g_lib_dir) {
-        size_t len = doc->text ? doc->text_len : 0;
-        source = (char *)malloc(len + 1);
-        if (source) {
-            if (len) memcpy(source, doc->text, len);
-            source[len] = '\0';
-            /* A stdlib file is analyzed as itself, whatever directory with
-             * an iron.toml lies above it. */
-            bool packed = !is_stdlib_file(doc_file, g_lib_dir) &&
-                          package_prepend(&source, doc_file);
-            /* With a package packed above the document, the prelude says
-             * so, and the markers between its files are honored. */
-            prepended = iron_stdlib_prepend_packed(&source, doc_file, g_lib_dir, packed);
-        }
-    }
-
     /* With no stdlib found, the buffer is analyzed alone. */
     bool with_prelude = source && prepended > 0;
     const char *text = with_prelude ? source : (doc->text ? doc->text : "");
@@ -392,9 +398,6 @@ static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
     Iron_AnalyzeResult r = iron_analyze_buffer(
         text, text_len, doc_file, IRON_ANALYSIS_MODE_LSP, arena, diags, cancel,
         with_prelude ? prepended + 1 : 0);
-    /* The arena keeps no pointers into the source text (tokens and the AST
-     * copy what they keep), so the prelude buffer can go now. */
-    free(source);
     if (req && req->borrow_out) *req->borrow_out = r.borrow;
     keep_document_diags(diags, doc_file);
     /* A stdlib file opened in the editor (go to definition lands there) is
@@ -405,6 +408,111 @@ static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
         keep_document_diags(diags, "");
     }
     return r.program;
+}
+
+/* Shared analyze primitive -- the SINGLE iron_analyze_buffer call site
+ * for the entire src/lsp tree (facade_analyze_source). Both
+ * ilsp_facade_compile_pure (discards the program pointer) and
+ * ilsp_facade_compile_for_nav (returns it) route through this helper, and
+ * the borrow-check commands through ilsp_facade_analysis_acquire, so the
+ * CORE-22 grep check stays at 1 hit.
+ *
+ * The buffer is analyzed with the same stdlib prelude `ironc check` uses
+ * (iron_stdlib_prepend), so Map, String methods and imported modules
+ * resolve in the editor as they do in the compiler. */
+static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
+                                      const IronLsp_CompileRequest *req,
+                                      Iron_Arena                   *arena,
+                                      Iron_DiagList                *diags) {
+    if (!doc || !arena || !diags) return NULL;
+    const char *doc_file = doc->uri ? doc->uri : "<buffer>";
+    int prepended = 0;
+    char *source = facade_source(doc, doc_file, &prepended);
+    Iron_Program *program = facade_analyze_source(doc, source, prepended, req, arena, diags);
+    /* The arena keeps no pointers into the source text (tokens and the AST
+     * copy what they keep), so the prelude buffer can go now. */
+    free(source);
+    return program;
+}
+
+/* ── The analysis kept for the borrow-check commands (#1154) ──────────────
+ * One analysis, the last one made for `iron.borrowWhy` or
+ * `iron.borrowWhySummary`, kept with the exact text it was made from: the
+ * document's URI and the whole source analyzed, its package's other files
+ * and the stdlib prelude included, as read for this request. A request
+ * whose text is the same byte for byte reuses it: the analysis reads
+ * nothing else (the editor keeps no borrow results on disk, reads no
+ * iron.toml settings and runs no comptime file reads), so it is the
+ * analysis this text would get again. Any other text replaces it. */
+static pthread_mutex_t g_kept_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    bool                      valid;
+    char                     *uri;
+    char                     *text;     /* the analyzed source, or the document's text */
+    size_t                    len;
+    Iron_Arena                arena;
+    Iron_DiagList             diags;
+    Iron_Program             *program;
+    struct Iron_BorrowResult *borrow;
+} g_kept;
+
+static void kept_clear(void) {
+    if (!g_kept.valid) return;
+    free(g_kept.uri);
+    free(g_kept.text);
+    iron_diaglist_free(&g_kept.diags);
+    iron_arena_free(&g_kept.arena);
+    memset(&g_kept, 0, sizeof(g_kept));
+}
+
+bool ilsp_facade_analysis_acquire(struct IronLsp_Document *doc, IronLsp_Analysis *out,
+                                  bool *reused) {
+    memset(out, 0, sizeof(*out));
+    if (reused) *reused = false;
+    if (!doc) return false;
+    const char *doc_file = doc->uri ? doc->uri : "<buffer>";
+    int prepended = 0;
+    char *source = facade_source(doc, doc_file, &prepended);
+    bool with_prelude = source && prepended > 0;
+    const char *text = with_prelude ? source : (doc->text ? doc->text : "");
+    size_t len = with_prelude ? strlen(source) : doc->text_len;
+    pthread_mutex_lock(&g_kept_lock);
+    bool hit = g_kept.valid && g_kept.uri && strcmp(g_kept.uri, doc_file) == 0 &&
+               g_kept.len == len && memcmp(g_kept.text, text, len) == 0;
+    if (!hit) {
+        kept_clear();
+        char *copy = (char *)malloc(len + 1);
+        char *uri = strdup(doc_file);
+        if (!copy || !uri) {
+            free(copy);
+            free(uri);
+            free(source);
+            pthread_mutex_unlock(&g_kept_lock);
+            return false;
+        }
+        memcpy(copy, text, len);
+        copy[len] = '\0';
+        g_kept.arena = iron_arena_create(64 * 1024);
+        g_kept.diags = iron_diaglist_create();
+        IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = NULL,
+                                       .borrow_out = &g_kept.borrow };
+        g_kept.program = facade_analyze_source(doc, source, prepended, &req, &g_kept.arena,
+                                               &g_kept.diags);
+        g_kept.uri = uri;
+        g_kept.text = copy;
+        g_kept.len = len;
+        g_kept.valid = true;
+    }
+    free(source);
+    out->program = g_kept.program;
+    out->borrow = g_kept.borrow;
+    out->diags = &g_kept.diags;
+    if (reused) *reused = hit;
+    return true;   /* held until ilsp_facade_analysis_release */
+}
+
+void ilsp_facade_analysis_release(void) {
+    pthread_mutex_unlock(&g_kept_lock);
 }
 
 bool ilsp_facade_is_stdlib_path(const char *uri_or_path) {

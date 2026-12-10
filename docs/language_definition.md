@@ -4650,6 +4650,12 @@ optionally, the 0-based character of the cursor in the position encoding
 the client negotiated, which picks the expression under it as a column
 does) and
 `iron.borrowWhySummary` (the URI, the function name) with the same JSON.
+The server keeps the analysis the last command was answered from, with
+the exact text it analyzed (the document, the other files of its package
+and the standard-library prelude): while that text is unchanged, a command
+analyzes again only the function asked about. On the 3,000-line
+`apps/inventory` package an answer takes about 5 ms that way, and `iron
+check --why` with the package's stored results about 70 ms.
 
 #### 6.9.16 Dropping run-time checks: `elide_checks`
 

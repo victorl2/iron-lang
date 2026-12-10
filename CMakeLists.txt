@@ -1993,6 +1993,20 @@ if(NOT WIN32)
         TIMEOUT ${_borrow_scale_timeout}
     )
     # Strict mode and the fully verified fact (#966).
+    # `--why` on a package with warm results: 100 ms from the command line,
+    # 50 ms from the language server on an unchanged document (#1154).
+    if(TARGET ironls)
+        add_test(
+            NAME test_borrow_why_time
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_why_time.py
+                    $<TARGET_FILE:iron> $<TARGET_FILE:ironls> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_borrow_why_time PROPERTIES
+            PASS_REGULAR_EXPRESSION "borrow_why_time OK"
+            ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
+            TIMEOUT 300
+        )
+    endif()
     add_test(
         NAME test_borrow_strict
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_strict.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests

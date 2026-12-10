@@ -12,7 +12,8 @@
 #include "analyzer/stdlib_prepend.h"
 #include "hir/stdlib_origin.h"
 #include "diagnostics/diagnostics.h"
-#include "cli/iron_import_detect.h"
+#include "lexer/lexer.h"
+#include "vendor/stb_ds.h"
 #include "util/arena.h"
 #include "util/os.h"
 #include <stdio.h>
@@ -197,11 +198,54 @@ static int check_prepend_user_line_marker(char **source_io, const char *source_p
     return 1;
 }
 
-/* Read base_dir/rel and prepend it (marker line first when `markers`) to
- * *source_io. Returns physical lines added (marker + content + separator),
- * or 0 on read/alloc failure (source left unchanged — legacy skip). */
-static int check_prepend_marked_file(char **source_io, const char *base_dir,
-                                     const char *rel, bool markers) {
+char *iron_stdlib_lib_dir(void) {
+    return get_iron_lib_dir();
+}
+
+/* The prelude being built: the stdlib files to put above the source, in
+ * the order they are added (each goes above the ones before it, as if
+ * prepended one by one), and the modules imported so far. Each part is
+ * lexed once, when it is added, for its imports: the import tokens of the
+ * whole are those of its parts, and the user's source is lexed once. This
+ * used to prepend each file to the whole source and lex all of it again
+ * for every module asked about, which took most of the time of a warm
+ * `iron check` on a package. */
+typedef struct {
+    char       **parts;   /* stb_ds, malloc'd: marker line, file, line break */
+    size_t      *lens;    /* stb_ds */
+    const char **names;   /* stb_ds; token values in `arena` */
+    Iron_Arena  *arena;
+    const char  *path;    /* the source's file name, for the lexer */
+} Prelude;
+
+static void prelude_scan(Prelude *pre, const char *text, size_t len) {
+    char *part = (char *)malloc(len + 1);
+    if (!part) return;
+    memcpy(part, text, len);
+    part[len] = '\0';
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(part, pre->path ? pre->path : "<import-detect>",
+                                         pre->arena, &diags);
+    Iron_Token *tokens = iron_lex_all(&lexer);
+    for (ptrdiff_t i = 0; tokens && i + 1 < arrlen(tokens); i++)
+        if (tokens[i].kind == IRON_TOK_IMPORT && tokens[i + 1].kind == IRON_TOK_IDENTIFIER &&
+            tokens[i + 1].value)
+            arrput(pre->names, tokens[i + 1].value);
+    arrfree(tokens);
+    iron_diaglist_free(&diags);
+    free(part);
+}
+
+static bool prelude_imports(const Prelude *pre, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(pre->names); i++)
+        if (strcmp(pre->names[i], name) == 0) return true;
+    return false;
+}
+
+/* Read base_dir/rel and add it above what the prelude holds (marker line
+ * first when `markers`). Returns physical lines added (marker + content +
+ * separator), or 0 on read/alloc failure (nothing added — legacy skip). */
+static int prelude_add(Prelude *pre, const char *base_dir, const char *rel, bool markers) {
     char *path = check_make_path(base_dir, rel);
     if (!path) return 0;
     long sz = 0;
@@ -219,16 +263,17 @@ static int check_prepend_marked_file(char **source_io, const char *base_dir,
     if (mlen > 0) iron_stdlib_origin_add(path);
     else iron_stdlib_origin_mark_unknown();
 
-    size_t combined_len = mlen + (size_t)sz + 1 + strlen(*source_io) + 1;
-    char *combined = (char *)malloc(combined_len);
+    size_t len = mlen + strlen(src) + 1;
+    char *part = (char *)malloc(len + 1);
     int added = 0;
-    if (combined) {
-        if (mlen > 0) memcpy(combined, marker, mlen);
-        memcpy(combined + mlen, src, (size_t)sz);
-        combined[mlen + (size_t)sz] = '\n';
-        strcpy(combined + mlen + (size_t)sz + 1, *source_io);
-        free(*source_io);
-        *source_io = combined;
+    if (part) {
+        if (mlen > 0) memcpy(part, marker, mlen);
+        memcpy(part + mlen, src, len - mlen - 1);
+        part[len - 1] = '\n';
+        part[len] = '\0';
+        arrput(pre->parts, part);
+        arrput(pre->lens, len);
+        prelude_scan(pre, part, len);
         added = (mlen > 0 ? 1 : 0) + check_count_newlines(src, (size_t)sz) + 1;
     }
     free(src);
@@ -236,8 +281,25 @@ static int check_prepend_marked_file(char **source_io, const char *base_dir,
     return added;
 }
 
-char *iron_stdlib_lib_dir(void) {
-    return get_iron_lib_dir();
+/* The parts above the source, the last added first. */
+static void prelude_join(Prelude *pre, char **source_io) {
+    size_t total = strlen(*source_io);
+    for (ptrdiff_t i = 0; i < arrlen(pre->parts); i++) total += pre->lens[i];
+    char *joined = arrlen(pre->parts) ? (char *)malloc(total + 1) : NULL;
+    if (joined) {
+        size_t at = 0;
+        for (ptrdiff_t i = arrlen(pre->parts) - 1; i >= 0; i--) {
+            memcpy(joined + at, pre->parts[i], pre->lens[i]);
+            at += pre->lens[i];
+        }
+        strcpy(joined + at, *source_io);
+        free(*source_io);
+        *source_io = joined;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(pre->parts); i++) free(pre->parts[i]);
+    arrfree(pre->parts);
+    arrfree(pre->lens);
+    arrfree(pre->names);
 }
 
 int iron_stdlib_prepend(char **source_io, const char *source_path, const char *base_dir) {
@@ -264,117 +326,118 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * build.c — see prepend_user_line_marker there). */
     bool line_markers = check_prepend_user_line_marker(source_io, source_path, packed) == 1;
     if (line_markers) stdlib_prepended_lines += 1;
+    Prelude pre = { NULL, NULL, NULL, &detect_arena, source_path };
+    prelude_scan(&pre, *source_io, strlen(*source_io));
 
-    if (iron_detect_import(*source_io, source_path, "raylib", &detect_arena)) {
+    if (prelude_imports(&pre, "raylib")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/raylib.iron",
+            prelude_add(&pre, base_dir, "stdlib/raylib.iron",
                                       line_markers);
     }
 
-    if (iron_detect_import(*source_io, source_path, "math", &detect_arena)) {
+    if (prelude_imports(&pre, "math")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/math.iron",
+            prelude_add(&pre, base_dir, "stdlib/math.iron",
                                       line_markers);
     }
 
-    if (iron_detect_import(*source_io, source_path, "io", &detect_arena)) {
+    if (prelude_imports(&pre, "io")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/io.iron",
+            prelude_add(&pre, base_dir, "stdlib/io.iron",
                                       line_markers);
     }
 
-    if (iron_detect_import(*source_io, source_path, "time", &detect_arena)) {
+    if (prelude_imports(&pre, "time")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/time.iron",
+            prelude_add(&pre, base_dir, "stdlib/time.iron",
                                       line_markers);
     }
 
-    if (iron_detect_import(*source_io, source_path, "log", &detect_arena)) {
+    if (prelude_imports(&pre, "log")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/log.iron",
+            prelude_add(&pre, base_dir, "stdlib/log.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import atomic` prepends atomic.iron. */
-    if (iron_detect_import(*source_io, source_path, "atomic", &detect_arena)) {
+    if (prelude_imports(&pre, "atomic")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/atomic.iron",
+            prelude_add(&pre, base_dir, "stdlib/atomic.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import os` prepends os.iron. */
-    if (iron_detect_import(*source_io, source_path, "os", &detect_arena)) {
+    if (prelude_imports(&pre, "os")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/os.iron",
+            prelude_add(&pre, base_dir, "stdlib/os.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import hint` prepends hint.iron. */
-    if (iron_detect_import(*source_io, source_path, "hint", &detect_arena)) {
+    if (prelude_imports(&pre, "hint")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/hint.iron",
+            prelude_add(&pre, base_dir, "stdlib/hint.iron",
                                       line_markers);
     }
 
     /* Phase 59 02: detect "import net" and prepend net.iron so `iron check`
      * sees the Net/TcpSocket/TcpListener/NetError decls that live in stdlib
      * rather than in user source. */
-    if (iron_detect_import(*source_io, source_path, "net", &detect_arena)) {
+    if (prelude_imports(&pre, "net")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/net.iron",
+            prelude_add(&pre, base_dir, "stdlib/net.iron",
                                       line_markers);
     }
 
-    bool imports_http = iron_detect_import(*source_io, source_path, "http", &detect_arena);
-    bool imports_websocket = iron_detect_import(
-        *source_io, source_path, "websocket", &detect_arena);
+    bool imports_http = prelude_imports(&pre, "http");
+    bool imports_websocket = prelude_imports(&pre, "websocket");
     if (imports_http || imports_websocket) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/http.iron",
+            prelude_add(&pre, base_dir, "stdlib/http.iron",
                                       line_markers);
     }
 
     if (imports_websocket) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/websocket.iron",
+            prelude_add(&pre, base_dir, "stdlib/websocket.iron",
                                       line_markers);
     }
 
     /* Hex and Base64 codecs, and the crypto module (OpenSSL backed). */
-    if (iron_detect_import(*source_io, source_path, "encoding", &detect_arena)) {
+    if (prelude_imports(&pre, "encoding")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/encoding.iron",
+            prelude_add(&pre, base_dir, "stdlib/encoding.iron",
                                       line_markers);
     }
-    if (iron_detect_import(*source_io, source_path, "crypto", &detect_arena)) {
+    if (prelude_imports(&pre, "crypto")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/crypto.iron",
+            prelude_add(&pre, base_dir, "stdlib/crypto.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import json` prepends json.iron. */
-    if (iron_detect_import(*source_io, source_path, "json", &detect_arena)) {
+    if (prelude_imports(&pre, "json")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/json.iron",
+            prelude_add(&pre, base_dir, "stdlib/json.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import mysql` prepends mysql.iron. */
-    if (iron_detect_import(*source_io, source_path, "mysql", &detect_arena)) {
+    if (prelude_imports(&pre, "mysql")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/mysql.iron",
+            prelude_add(&pre, base_dir, "stdlib/mysql.iron",
                                       line_markers);
     }
 
     /* Mirrors build.c: `import ml` prepends ml.iron. Checking needs no
      * backend package; only a build links one. */
-    if (iron_detect_import(*source_io, source_path, "ml", &detect_arena)) {
+    if (prelude_imports(&pre, "ml")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/ml.iron",
+            prelude_add(&pre, base_dir, "stdlib/ml.iron",
                                       line_markers);
         /* The generated operators (src/ml/gen/ml_ops.py). */
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/ml_ops.iron",
+            prelude_add(&pre, base_dir, "stdlib/ml_ops.iron",
                                       line_markers);
     }
 
@@ -382,17 +445,16 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * no C backing) so `iron check` sees the Url/Url_Builder/UrlError
      * decls. String primitives rindex_of / byte_at / from_byte used by
      * url.iron come from the unconditional string.iron prepend below. */
-    if (iron_detect_import(*source_io, source_path, "url", &detect_arena)) {
+    if (prelude_imports(&pre, "url")) {
         stdlib_prepended_lines +=
-            check_prepend_marked_file(source_io, base_dir, "stdlib/url.iron",
+            prelude_add(&pre, base_dir, "stdlib/url.iron",
                                       line_markers);
     }
 
-    iron_arena_free(&detect_arena);
 
     /* Always prepend string.iron — String methods are available without import */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/string.iron",
+        prelude_add(&pre, base_dir, "stdlib/string.iron",
                                   line_markers);
 
     /* Always prepend list.iron, as build.c does: without it `iron check`
@@ -400,19 +462,19 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * `iron build` (now an unknown-method error rather than a silent
      * mistyping). */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/list.iron",
+        prelude_add(&pre, base_dir, "stdlib/list.iron",
                                   line_markers);
 
     /* Phase 78 FMT: always prepend int.iron — Int.to_string / Int32.to_string
      * available without an explicit import. Mirror of build.c block 1j. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/int.iron",
+        prelude_add(&pre, base_dir, "stdlib/int.iron",
                                   line_markers);
 
     /* Phase 78 FMT: always prepend float.iron — Float.to_string available
      * without an explicit import. Mirror of build.c block 1k. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/float.iron",
+        prelude_add(&pre, base_dir, "stdlib/float.iron",
                                   line_markers);
 
     /* Phase 25 STDLIB-05: always prepend box.iron — Box[T] is available on
@@ -422,7 +484,7 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * iron_analyze_buffer (CORE-22 LSP facade) calls check.c path and would
      * fail to resolve Box[T] usage if this block is absent. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/box.iron",
+        prelude_add(&pre, base_dir, "stdlib/box.iron",
                                   line_markers);
 
     /* Phase 28 STDLIB-06 (Plan 28-03): always prepend arena.iron — Arena /
@@ -433,7 +495,7 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * arm; iron_analyze_buffer (CORE-22 LSP facade) routes through this path
      * and would fail to resolve Arena usage if this block is absent. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/arena.iron",
+        prelude_add(&pre, base_dir, "stdlib/arena.iron",
                                   line_markers);
 
     /* Phase 33 OQ-01 (Plan 33-02): always prepend hashable.iron — the Hashable
@@ -445,7 +507,7 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * misses the check.c arm; iron_analyze_buffer (CORE-22 LSP facade) routes
      * through this path and would fail to resolve the Hashable bound. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/hashable.iron",
+        prelude_add(&pre, base_dir, "stdlib/hashable.iron",
                                   line_markers);
 
     /* Phase 33 STDLIB-03/04 (Plan 33-02): always prepend map.iron + set.iron —
@@ -454,10 +516,10 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * hashable.iron above (the Hashable interface must resolve first). Mirror of
      * build.c arms 1o/1p. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/map.iron",
+        prelude_add(&pre, base_dir, "stdlib/map.iron",
                                   line_markers);
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/set.iron",
+        prelude_add(&pre, base_dir, "stdlib/set.iron",
                                   line_markers);
 
     /* Phase 33 STDLIB-07/08/09 (Plan 33-05): always prepend the nocopy resource
@@ -468,26 +530,27 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
      * ANTI-PATTERN (Pitfall 4): prepending ONLY in build.c misses the check.c arm;
      * iron_analyze_buffer (CORE-22 LSP facade) routes through this path. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/mutex.iron",
+        prelude_add(&pre, base_dir, "stdlib/mutex.iron",
                                   line_markers);
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/rwlock.iron",
+        prelude_add(&pre, base_dir, "stdlib/rwlock.iron",
                                   line_markers);
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/channel.iron",
+        prelude_add(&pre, base_dir, "stdlib/channel.iron",
                                   line_markers);
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/concurrency.iron",
+        prelude_add(&pre, base_dir, "stdlib/concurrency.iron",
                                   line_markers);
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/filehandle.iron",
+        prelude_add(&pre, base_dir, "stdlib/filehandle.iron",
                                   line_markers);
 
     /* Ptr.of declaration and borrow summary. */
     stdlib_prepended_lines +=
-        check_prepend_marked_file(source_io, base_dir, "stdlib/ptr.iron",
+        prelude_add(&pre, base_dir, "stdlib/ptr.iron",
                                   line_markers);
 
-
+    prelude_join(&pre, source_io);
+    iron_arena_free(&detect_arena);
     return stdlib_prepended_lines;
 }
