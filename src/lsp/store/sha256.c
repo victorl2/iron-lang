@@ -22,8 +22,10 @@
  *     the file compiles under -std=gnu17 -Wpedantic without touching
  *     project-wide headers.
  *   - Assembled the single-shot API `ilsp_sha256(data, len, out)` that
- *     callers want -- init + update + final -- so the streaming surface
- *     stays internal.
+ *     callers want -- init + update + final. The streaming surface
+ *     (ilsp_sha256_init/update/final) hashes files in pieces for the C
+ *     object cache (src/cli/cc_cache.c); update consumes whole 64-byte
+ *     blocks straight from the input.
  *
  * Test vectors (tests/lsp/unit/test_lsp_sync_integrity_hash.c):
  *   - ""    -> e3b0c442...
@@ -56,13 +58,8 @@ static const uint32_t k256[64] = {
 #define CH(x,y,z)  (((x) & (y)) ^ (~(x) & (z)))
 #define MAJ(x,y,z) (((x) & (y)) ^ ((x) & (z)) ^ ((y) & (z)))
 
-/* Internal streaming context. */
-typedef struct {
-    uint8_t  data[64];
-    uint32_t datalen;
-    uint64_t bitlen;
-    uint32_t state[8];
-} SHA256_CTX;
+/* The streaming context is IlspSha256Ctx in the header. */
+typedef IlspSha256Ctx SHA256_CTX;
 
 static void sha256_transform(SHA256_CTX *ctx, const uint8_t data[64]) {
     uint32_t a, b, c, d, e, f, g, h, i, j, t1, t2, m[64];
@@ -121,7 +118,20 @@ static void sha256_init(SHA256_CTX *ctx) {
 }
 
 static void sha256_update(SHA256_CTX *ctx, const uint8_t *data, size_t len) {
-    for (size_t i = 0; i < len; ++i) {
+    size_t i = 0;
+    while (i < len && ctx->datalen != 0) {
+        ctx->data[ctx->datalen++] = data[i++];
+        if (ctx->datalen == 64) {
+            sha256_transform(ctx, ctx->data);
+            ctx->bitlen += 512;
+            ctx->datalen = 0;
+        }
+    }
+    for (; i + 64 <= len; i += 64) {
+        sha256_transform(ctx, data + i);
+        ctx->bitlen += 512;
+    }
+    for (; i < len; ++i) {
         ctx->data[ctx->datalen] = data[i];
         ctx->datalen++;
         if (ctx->datalen == 64) {
@@ -182,6 +192,14 @@ void ilsp_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
     sha256_update(&ctx, data, len);
     sha256_final(&ctx, out);
 }
+
+void ilsp_sha256_init(IlspSha256Ctx *ctx) { sha256_init(ctx); }
+
+void ilsp_sha256_update(IlspSha256Ctx *ctx, const void *data, size_t len) {
+    sha256_update(ctx, (const uint8_t *)data, len);
+}
+
+void ilsp_sha256_final(IlspSha256Ctx *ctx, uint8_t out[32]) { sha256_final(ctx, out); }
 
 void ilsp_sha256_hex(const uint8_t digest[32], char out_hex[65]) {
     static const char lut[] = "0123456789abcdef";

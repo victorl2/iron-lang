@@ -5735,6 +5735,23 @@ program and of the runtime built into it, for example
 `IRON_CFLAGS="-g -fsanitize=address,undefined" iron build` for a sanitizer
 build.
 
+On Linux and macOS a native build that compiles the runtime from source
+keeps the objects it compiles: the runtime and standard library C sources
+and the program's generated C, under `~/.iron/cache/c/` (or
+`$IRON_CACHE_DIR/c/`). A later build with the same compiler, flags and
+environment variables, from sources and headers of the same content,
+links the stored objects instead of compiling again, so building an
+unchanged program only links it. Each object is keyed on the pinned
+clang, the host, every C compiler flag (`--release`, `--debug`,
+`--target-cpu`, `--debug-build`, `IRON_CFLAGS`, ...), the environment
+variables clang reads, and the content of every file its compilation
+read. Missing objects are compiled in parallel, and builds running at the
+same time share them. Objects unused for three days are removed. The
+build output is the same with and without the cache; `--no-c-cache`,
+accepted by `iron build`, `run` and `test`, or `IRON_NO_C_CACHE=1`
+compiles everything from source and leaves the cache alone. When the
+cache directory cannot be written, the build compiles from source.
+
 `--report-bounds-checks` prints the source line, function and access kind
 for each checked list, array or view access left after Iron optimization,
 then a total. It does not weaken a check and omits checks in the prepended

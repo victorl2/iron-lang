@@ -328,6 +328,22 @@ clang -std=c11 -Wall -Werror -O3 \
 
 The temporary C file is deleted after compilation unless `--debug-build` is specified.
 
+On Linux and macOS each C source of a native build (the generated program,
+the runtime and the standard library modules it uses) goes through the C
+object cache in `src/cli/cc_cache.c`: it is compiled on its own with the
+same flags plus `-MD`, the object is stored under `~/.iron/cache/c/`
+(`$IRON_CACHE_DIR/c/`), and the final clang command links the objects.
+The key covers the pinned clang, the host, every flag, the environment
+variables clang reads and the content of each file the compilation read
+(from the `-MD` output), so a lookup re-hashes those files and an edit to
+any of them is a miss. Entries are renamed into place and runtime misses
+are compiled under a per-directory `flock`, so parallel builds share one
+compilation. A `--debug` build compiles the program in the link command
+(the clang driver then writes the dSYM on macOS); only its runtime
+objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
+an unwritable cache directory, or a failed compilation) the single clang
+command compiles every source as before.
+
 ---
 
 ## Runtime Library

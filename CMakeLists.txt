@@ -610,6 +610,7 @@ add_subdirectory(bench/http)
 add_executable(ironc
     src/cli/main.c
     src/cli/build.c
+    src/cli/cc_cache.c
     src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
@@ -1730,6 +1731,18 @@ if(NOT WIN32)
     set_tests_properties(test_borrow_switches_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
         TIMEOUT 300
+    )
+    # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
+    # opting out, an unusable cache directory and parallel cold builds.
+    add_test(
+        NAME test_c_cache_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/c_cache_smoke.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_c_cache_smoke PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
+        TIMEOUT 600
     )
     add_test(
         NAME test_temporary_drops
