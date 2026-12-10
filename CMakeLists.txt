@@ -1778,6 +1778,27 @@ if(NOT WIN32)
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
     set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_gpu PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 1200 PROCESSORS 2)
+    # The generated operators (src/ml/gen): regenerating gives no diff, and
+    # the inventory lists exactly the pinned LibTorch's overloads; the
+    # parity cases compare generated operators with native C++ on the CPU,
+    # under ASan and on a CUDA device.
+    add_test(NAME test_ml_ops_generated
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_inventory.sh ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ml_inventory_pin
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_inventory.sh ${CMAKE_SOURCE_DIR} --pin)
+    set_tests_properties(test_ml_ops_generated test_ml_inventory_pin PROPERTIES
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "ml_ops check OK" TIMEOUT 300)
+    add_test(NAME test_ml_parity
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ml_parity_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
+    add_test(NAME test_ml_parity_gpu
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
+    set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu PROPERTIES
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 1800 PROCESSORS 4)
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(
         NAME test_borrow_stdlib_summaries
@@ -3741,7 +3762,9 @@ install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHI
 # ironc reads ml/libtorch.pin, and a missing backend is built from here.
 install(FILES src/ml/libtorch.pin DESTINATION lib/ml COMPONENT iron)
 install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
+file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
 install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp
+              src/ml/bridge/iron_ml_bridge_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP
 # client: build, breakpoints, stack, locals under Iron names, formatters.

@@ -5499,10 +5499,13 @@ LibTorch; it is documented in [docs/ml.md](ml.md). A `Tensor` owns a
 reference-counted LibTorch tensor: copying a `Tensor` shares it, and the
 native tensor is released when the last copy goes away. A view (such as
 `transpose`) keeps its storage alive after the tensor it came from is
-dropped. `Ml.from_floats(values, sizes, device)` copies a `[Float]` into a
-new tensor; operations are methods with one name per overload
-(`add_tensor`, `add_scalar`, `mul_tensor`, `mul_scalar`, `pow_scalar`,
-`matmul`, `sum`, `transpose`, `to(device)` and so on). Every operation that
+dropped. `Ml.from_floats(values, sizes, device)` (and `from_float32s`,
+`from_ints`, `from_bools`) copies a list into a new tensor. The operators
+are generated from LibTorch's schemas with one name per overload
+(`add_tensor`, `add_scalar`, `mul_tensor`, `pow_tensor_scalar`, `matmul`,
+`sum`, `transpose_int` and so on); an overload's defaulted arguments live in
+an options object taken by its `_with` form (`sum_dim_intlist_with(dims,
+MlSumDimIntlistOptions)`), and number arguments are `MlScalar`. Every operation that
 LibTorch can reject returns `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
 `MlError?` when it has no value; an `MlError` has a `kind` (`MlErrorKind`),
 the operation and LibTorch's message, and nothing panics. `MlDevice.cpu()`

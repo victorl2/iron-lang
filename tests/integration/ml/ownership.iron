@@ -12,7 +12,7 @@ func make(v: Float) -> Tensor? {
 
 func value(t: Tensor) -> Float {
     match t.item() {
-        MlResult.Ok(v) -> return v
+        MlResult.Ok(v) -> return v.to_float()
         MlResult.Err(e) -> println(e.to_string())
     }
     return -1.0

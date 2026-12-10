@@ -1,0 +1,20 @@
+float32 Float sizes [2]
+float32 values 1.25 -2.5
+int64 Long strides [2, 1]
+int64 values [3, -4, 5, 9000000000]
+bool Bool values true false true
+int64 as floats 3 9000000000
+size mismatch: true
+float view copied false len 4
+live tensors with only the view: 4
+float view 0.5 3.5
+int view copied false 3 9000000000 same storage true
+transposed int view copied true 5 same storage false
+float32 view -2.5
+bool view true false
+wrong element type: the tensor holds Long, not Double
+generator seed 7
+same seed, same numbers: true
+item kind int true value 9
+zeros Int sizes [2, 3] device cpu
+arange Long [1, 4, 7]

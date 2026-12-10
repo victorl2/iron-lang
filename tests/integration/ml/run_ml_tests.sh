@@ -22,9 +22,11 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/build" "$WORK/elsewhere"
 fails=0
 
+# The bridge ABI this tree builds; packages of other ABIs are ignored.
+ABI=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9]*\).*/\1/p' "$SRC/src/stdlib/iron_ml_abi.h")
 if [ "$MODE" = "--gpu" ] && [ -z "${IRON_ML_BACKEND:-}" ]; then
-    # The first CUDA package installed in the default place.
-    for d in "${HOME:-/nonexistent}"/.iron/ml/libtorch-*-cu*-abi*; do
+    # The first CUDA package of this ABI installed in the default place.
+    for d in "${HOME:-/nonexistent}"/.iron/ml/libtorch-*-cu*-abi"$ABI"; do
         if [ -f "$d/manifest.txt" ]; then
             IRON_ML_BACKEND=$d
             export IRON_ML_BACKEND
@@ -32,7 +34,7 @@ if [ "$MODE" = "--gpu" ] && [ -z "${IRON_ML_BACKEND:-}" ]; then
         fi
     done
     if [ -z "${IRON_ML_BACKEND:-}" ]; then
-        echo "ml SKIP: no CUDA backend package in ~/.iron/ml"
+        echo "ml SKIP: no CUDA backend package for bridge ABI $ABI in ~/.iron/ml"
         exit 77
     fi
 fi
@@ -82,7 +84,7 @@ check() {
 
 case "$MODE" in
 cpu)
-    for name in acceptance shape_error view_lifetime ownership loop; do
+    for name in acceptance shape_error view_lifetime ownership loop element_types; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     # `iron run` builds in a temporary directory and runs from there.
@@ -115,7 +117,7 @@ cpu)
     # every handle. The other programs match on a returned MlResult whose
     # payload is a list, and the compiler leaks such a temporary payload
     # (not an ml leak); they run with detect_leaks=0.
-    for name in acceptance shape_error view_lifetime ownership; do
+    for name in acceptance shape_error view_lifetime ownership element_types; do
         RUN_ASAN_OPTIONS=detect_leaks=0
         build "$name" "$HERE/$name.iron" && check "$name"
     done

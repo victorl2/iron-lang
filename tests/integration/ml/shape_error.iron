@@ -50,10 +50,10 @@ func main() {
     report(a.add_tensor(c))
     report(a.mul_tensor(c))
     // A dimension past the last one.
-    report(a.transpose(0, 5))
+    report(a.transpose_int(0, 5))
     // item() of a tensor with six elements.
     match a.item() {
-        MlResult.Ok(v) -> println("unexpected item {v}")
+        MlResult.Ok(v) -> println("unexpected item {v.to_string()}")
         MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
     }
     // backward() of a non-scalar that does not require a gradient.
@@ -77,11 +77,11 @@ func main() {
     match a.matmul(b) {
         MlResult.Ok(t) -> println("unexpected")
         MlResult.Err(e) -> {
-            match b.transpose(0, 1) {
+            match b.transpose_int(0, 1) {
                 MlResult.Ok(bt) -> {
                     match a.matmul(bt) {
                         MlResult.Ok(p) -> {
-                            match p.to_list() {
+                            match p.to_floats() {
                                 MlResult.Ok(vs) -> println("a @ b^T has {vs.len()} values, first {vs[0]}, last {vs[3]}")
                                 MlResult.Err(e2) -> println(e2.to_string())
                             }

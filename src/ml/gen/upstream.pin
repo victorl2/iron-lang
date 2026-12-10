@@ -1,0 +1,11 @@
+# The upstream schema sources of the ml operator inventory (#1100): the
+# files of the PyTorch release whose LibTorch build src/ml/libtorch.pin
+# names. One line per file:  path  url  sha256
+# LibTorch 2.15.0 is built from release/2.15 commit d0f2af8b (its
+# build-hash), one commit behind the v2.15.0 tag 31a77fc9; both have
+# these two files byte for byte. The third input of the inventory,
+# include/ATen/RegistrationDeclarations.h, ships in the pinned archive
+# itself and lists every registered overload after upstream's code
+# generation (the YAML entries plus their autogen variants).
+native_functions.yaml https://raw.githubusercontent.com/pytorch/pytorch/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/aten/src/ATen/native/native_functions.yaml dd78cc3d4095976ef4d2d25ae3507313a02e0b4fd073a49735b1380709896d73
+derivatives.yaml https://raw.githubusercontent.com/pytorch/pytorch/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/tools/autograd/derivatives.yaml 4a4d1ae1ddea605f57594de991da2c92e89ae11d6aa6edf348107589b548082c
