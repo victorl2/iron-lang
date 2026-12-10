@@ -262,8 +262,9 @@ typedef struct {
         /* maps call_vid -> position within its chain (0 = first, N-1 = terminal) */
 
     /* Monomorphic collection tracking (Phase 49) */
-    struct { IronLIR_ValueId key; const char *value; } *monomorphic_collections;
-        /* maps collection ValueId -> sole concrete type name (e.g., "Circle") */
+    struct { uint64_t key; const char *value; } *monomorphic_collections;
+        /* maps a collection (emit_mono_key: its function and ValueId) ->
+         * sole concrete type name (e.g., "Circle") */
         /* only populated when a split collection has exactly one type pushed */
 
     /* Specialization registry (Phase 49) */
@@ -545,6 +546,13 @@ void emit_program_main(EmitCtx *ctx);
 void emit_unbuilt_closure_envs(EmitCtx *ctx, IronLIR_Module *module);
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx);
+
+/* A value of one function in a module-wide map. ValueIds are numbered per
+ * function, so the monomorphic collection analysis, which spans functions,
+ * keys each value with its function's index (#1221). */
+static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
+    return ((uint64_t)(uint32_t)func_index << 32) | (uint64_t)vid;
+}
 
 #endif /* IRON_EMIT_HELPERS_H */
 
