@@ -1,0 +1,28 @@
+-- B7: the task takes a tuple apart and writes the object through its part
+-- (#1268).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val p = (cell, 1)
+    val t = spawn("w") {
+        val (a, b) = p
+        a.v = b
+        return 0
+    }
+    println("{cell.v}")
+    await t
+}

@@ -160,9 +160,33 @@ when measuring the task (`window_closure`) and in the holder sets
 object is matched as the task itself is. Fixtures:
 `thread_loop_*.iron`, `thread_await_child*.iron`,
 `thread_await_task_sends.iron`, `thread_publish_child.iron`, and
-`borrow_accept/thread_loop_new_objects.iron` for the near misses. Still
-open: a second holder reached through a field, an element, a tuple part,
-a weak upgrade or a channel receive (manual 6.9.12).
+`borrow_accept/thread_loop_new_objects.iron` for the near misses. A second
+holder reached through a field, an element, a tuple part, a weak upgrade
+or a channel receive was closed afterwards (#1268, below).
+
+### Second holders of unknown identity (#1268)
+
+B7 identifies an object only through direct local strong handles
+(`borrow_rc.c`) and by-name copies (`aliases_of`). When an access went
+through anything else, a field (`b.c.v`), an element, a tuple part, a
+weak upgrade, a received handle or a parameter, the identity was unknown
+and the access was accepted. `check_holders` now runs one more window per
+spawn. `holder_scan_visit` records each `x.f` in the task (nested tasks
+and closures included) where `x` is a `shared T`, with whether it writes
+(assignment target or method receiver) and, when `x` is not a binding from
+outside the task, how it was reached (`holder_how`). In the window,
+`window_node` matches the starter's `y.f`, `y.f = v` and `y.m()` on a
+`shared T` with `holder_match`: one side writes, and either the task's
+path is unknown, or the starter's is (`starter_how`: not a capture of the
+task, not a local whose value is a new object or a copy of one). A task
+path of unknown identity is let through against a starter local for which
+`binding_renews` holds (a new object, kept to itself). The matching is by
+the object's declaration, not by place, so it rejects correct programs
+where the starter's object of the same type comes from a parameter, an
+element or a field; manual 6.9.8 lists them. Measured before merging: no
+`.iron` file under tests/, examples/, apps/ or the stdlib changes result.
+Fixtures: `thread_holder_*.iron`, and
+`borrow_accept/thread_holder_near_misses.iron`.
 
 ### Publication through an atomic flag (#1169)
 

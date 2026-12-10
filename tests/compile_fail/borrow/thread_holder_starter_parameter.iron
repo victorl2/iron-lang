@@ -1,0 +1,30 @@
+-- B7: two parameters may be the same object: the caller passes `cell`
+-- twice (#1268).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func work(a: shared Cell, b: shared Cell) {
+    val t = spawn("w") {
+        a.v = 1
+        return 0
+    }
+    b.v = 2
+    await t
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    work(cell, cell)
+}

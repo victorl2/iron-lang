@@ -1,0 +1,86 @@
+-- B7 near misses of #1268: an object the task reaches through a field, a
+-- list element, a tuple part or a weak upgrade is used after the task is
+-- awaited; reads on both sides; and an object of the same type that is a
+-- new local no one else holds, which cannot be the one the task reaches,
+-- with the task on either side of the unknown path.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val b = shared Holder(cell)
+    val t1 = spawn("field") {
+        b.c.v = b.c.v + 1
+        return 0
+    }
+    await t1
+    println("{cell.v}")
+
+    val l = shared [cell]
+    val t2 = spawn("element") {
+        l[0].v = l[0].v + 1
+        return 0
+    }
+    await t2
+    println("{cell.v}")
+
+    val p = (cell, 1)
+    val t3 = spawn("tuple") {
+        val (a, k) = p
+        a.v = a.v + k
+        return 0
+    }
+    await t3
+    println("{cell.v}")
+
+    val weak_cell = cell.weak()
+    val t4 = spawn("weak") {
+        val s = weak_cell.shared()
+        if s != null {
+            s.v = s.v + 1
+        }
+        return 0
+    }
+    await t4
+    println("{cell.v}")
+
+    val t5 = spawn("reader") {
+        return b.c.v
+    }
+    println("{cell.v}")
+    println("{await t5}")
+
+    val other = shared Cell(10)
+    val t6 = spawn("writer") {
+        b.c.v = 100
+        return 0
+    }
+    other.v = other.v + 1
+    println("{other.v}")
+    await t6
+    println("{cell.v}")
+
+    -- The task writes `cell`; the code around it reads a copy of a new
+    -- local, and reads `cell` through the field only after the await.
+    val mine = shared Cell(20)
+    val again = mine
+    val t7 = spawn("own") {
+        cell.v = 5
+        return 0
+    }
+    println("{again.v}")
+    await t7
+    println("{b.c.v}")
+}
