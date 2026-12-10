@@ -1,5 +1,6 @@
--- `Self` in the constraint stands for the object (#1212): a parse that
--- returns another type does not cover `-> Self?`.
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object whose parse returns another type than `Self?`
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Parse {
     static func parse(text: String) -> Self?
 }

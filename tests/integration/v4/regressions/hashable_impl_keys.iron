@@ -1,0 +1,84 @@
+-- Map and Set keys of object type declare `impl Hashable` (#1224) and are
+-- hashed and compared through their own `hash` and `equals`: a plain
+-- object, a generic object, an object with a drop block, keys held in a
+-- Set that is a Map value, and keys in a list.
+
+object Pt impl Hashable {
+    val x: Int
+    val y: Int
+    pure func hash() -> Int { return self.x * 31 + self.y }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x and self.y == other.y
+        }
+        return false
+    }
+}
+
+object Tagged[T] impl Hashable {
+    val id: Int
+    val extra: T
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        return other.hash() == self.id
+    }
+}
+
+object Name impl Hashable {
+    val text: String
+    var parts: [String]
+    init(text: String) {
+        self.text = text
+        self.parts = [text, text]
+    }
+    pure func hash() -> Int { return self.text.len() }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Name {
+            return self.text == other.text
+        }
+        return false
+    }
+    drop {
+        self.parts.clear()
+    }
+}
+
+func main() {
+    var m = Map[Pt, Int]()
+    m.put(Pt(1, 2), 5)
+    m.put(Pt(1, 2), 6)
+    m.put(Pt(2, 1), 7)
+    println("{m.has(Pt(1, 2))} {m.has(Pt(3, 3))} {m.len()} {m.get(Pt(1, 2))}")
+
+    var s: Set[Pt] = Set()
+    s.add(Pt(0, 0))
+    s.add(Pt(0, 0))
+    println("{s.has(Pt(0, 0))} {s.len()}")
+
+    var g = Map[Tagged[String], Int]()
+    g.put(Tagged(1, "a"), 10)
+    g.put(Tagged(1, "b"), 11)
+    g.put(Tagged(2, "c"), 12)
+    println("{g.has(Tagged(1, "z"))} {g.len()} {g.get(Tagged(2, "q"))}")
+
+    var names: Set[Name] = Set()
+    names.add(Name("ann"))
+    names.add(Name("ann"))
+    names.add(Name("bo"))
+    println("{names.has(Name("bo"))} {names.has(Name("cy"))} {names.len()}")
+
+    var groups = Map[String, Set[Pt]]()
+    var inner: Set[Pt] = Set()
+    inner.add(Pt(4, 4))
+    groups.put("a", inner.copy())
+    println("{groups.get("a").has(Pt(4, 4))}")
+
+    val keys = [Pt(1, 2), Pt(9, 9)]
+    var found = 0
+    for k in keys {
+        if m.has(k) {
+            found += 1
+        }
+    }
+    println("{found}")
+}

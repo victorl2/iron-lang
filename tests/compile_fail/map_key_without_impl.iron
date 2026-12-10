@@ -1,0 +1,13 @@
+-- A Map key object with `hash` and `equals` but without `impl Hashable`
+-- is E0206 at the use (#1224). It used to compile, and no lookup ever
+-- found its keys: the generated key comparison was `false`.
+object Key {
+    val k: Int
+    pure func hash() -> Int { return self.k }
+    pure func equals(other: Hashable) -> Bool { return true }
+}
+func main() {
+    var m = Map[Key, Int]()
+    m.put(Key(1), 5)
+    println("{m.has(Key(1))} {m.len()}")
+}

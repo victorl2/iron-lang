@@ -2234,87 +2234,16 @@ static bool iface_type_covers(TypeCtx *ctx, Iron_InterfaceDecl *have,
     return true;
 }
 
-/* Whether object `od` satisfies constraint `want` by its own methods
- * (#1212), by the rule an interface type follows (iface_type_covers):
- * every member of `want` is a method of the object, static where the
- * member is static, with the same parameters (types and `var`), the same
- * result and a tier at least as strict. `Self` in the constraint stands
- * for the object. A default body in the constraint does not count: the
- * object declares the method itself (or has it from an interface it
- * implements). On failure `why` names the member. */
-static bool object_covers(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_InterfaceDecl *want,
-                          char *why, size_t why_n) {
-    const char *saved_enc = ctx->enclosing_type_name;
-    ctx->enclosing_type_name = od->name;
-    bool ok = true;
-    for (int k = 0; ok && k < want->method_count; k++) {
-        Iron_Node *wn = want->method_sigs[k];
-        if (!wn || wn->kind != IRON_NODE_FUNC_DECL) continue;
-        Iron_FuncDecl *w = (Iron_FuncDecl *)wn;
-        if (!w->name) continue;
-        Iron_MethodDecl *h = iron_method_index_find(tc_methods(ctx), od->name, w->name, NULL);
-        if (!h) {
-            snprintf(why, why_n, "'%s' has no %s '%s'", od->name,
-                     w->is_static ? "static function" : "method", w->name);
-            ok = false;
-            break;
-        }
-        if (h->is_static != w->is_static) {
-            snprintf(why, why_n, w->is_static
-                         ? "'%s.%s' is a method but '%s.%s' is a static function"
-                         : "'%s.%s' is a static function but '%s.%s' is a method",
-                     od->name, w->name, want->name, w->name);
-            ok = false;
-            break;
-        }
-        int off = iron_method_recv_count(h);
-        bool same = h->param_count - off == w->param_count;
-        for (int i = 0; same && i < w->param_count; i++) {
-            Iron_Param *wp = (Iron_Param *)w->params[i];
-            Iron_Param *hp = (Iron_Param *)h->params[i + off];
-            if (!wp || !hp || wp->kind != IRON_NODE_PARAM || hp->kind != IRON_NODE_PARAM) continue;
-            Iron_Type *wt = resolve_type_annotation(ctx, wp->type_ann);
-            Iron_Type *ht = resolve_type_annotation(ctx, hp->type_ann);
-            if (!wt || !ht || wt->kind == IRON_TYPE_ERROR || ht->kind == IRON_TYPE_ERROR) continue;
-            same = wp->is_var == hp->is_var && iron_type_equals(wt, ht);
-        }
-        if (same) {
-            Iron_Type *wr = w->return_type ? resolve_type_annotation(ctx, w->return_type)
-                                           : iron_type_make_primitive(IRON_TYPE_VOID);
-            Iron_Type *hr = h->return_type ? resolve_type_annotation(ctx, h->return_type)
-                                           : iron_type_make_primitive(IRON_TYPE_VOID);
-            if (wr && hr && wr->kind != IRON_TYPE_ERROR && hr->kind != IRON_TYPE_ERROR)
-                same = iron_type_equals(wr, hr);
-        }
-        if (!same) {
-            snprintf(why, why_n, "'%s.%s' does not have the parameters and result of '%s.%s'",
-                     od->name, w->name, want->name, w->name);
-            ok = false;
-            break;
-        }
-        if (!w->is_static && ((w->is_pure && !h->is_pure) ||
-                              (w->is_readonly && !h->is_readonly && !h->is_pure))) {
-            snprintf(why, why_n, "'%s.%s' is %s but '%s.%s' is %s", od->name, w->name,
-                     h->is_pure ? "pure" : h->is_readonly ? "readonly" : "mutating",
-                     want->name, w->name, w->is_pure ? "pure" : "readonly");
-            ok = false;
-            break;
-        }
-    }
-    ctx->enclosing_type_name = saved_enc;
-    return ok;
-}
-
 /* Check if concrete_type satisfies the named constraint.
  * A constraint is satisfied if:
  *   (a) The constraint name resolves to an interface, and the concrete type
  *       is an object that declares `impl ConstraintName` (its methods were
  *       checked against the interface at the declaration), OR
- *   (b) The constraint name resolves to an interface, and the concrete type
- *       is an object whose methods cover the interface's, signatures and
- *       tiers included (object_covers), OR
- *   (c) the concrete type is an interface type whose methods cover the
- *       constraint's (iface_type_covers).
+ *   (b) the concrete type is an interface type whose methods cover the
+ *       constraint's (iface_type_covers): an interface type cannot declare
+ *       `impl`.
+ * An object conforms to an interface only by declaring `impl` (#1224):
+ * methods of the same names and signatures are not enough.
  * Returns true if satisfied or if constraint cannot be resolved. */
 static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
                                        const char *constraint_name, char *why, size_t why_n) {
@@ -2328,7 +2257,7 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
 
     /* Phase 33 OQ-01 / GA1: primitive-key carve-out. The built-in hashable
      * primitives satisfy `Hashable` directly — without an explicit
-     * `implements Hashable` or a structural method match — because the hash
+     * `impl Hashable` — because the hash
      * container backing (IRON_MAP_IMPL / IRON_SET_IMPL) hashes them natively.
      * This is the "minimal built-in constraint set" decision in CONTEXT GA1;
      * it is scoped strictly to constraint_name == "Hashable" so it does NOT
@@ -2390,10 +2319,12 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
         }
     }
 
-    /* Check (b): structural -- the object's methods cover the interface's */
     if (concrete_type->kind == IRON_TYPE_OBJECT && concrete_type->object.decl &&
-        concrete_type->object.decl->name)
-        return object_covers(ctx, concrete_type->object.decl, iface, why, why_n);
+        concrete_type->object.decl->name) {
+        snprintf(why, why_n, "'%s' does not declare `impl %s`",
+                 iron_type_to_string(concrete_type, ctx->arena), constraint_name);
+        return false;
+    }
 
     /* Primitives and other non-object types do not satisfy interface constraints */
     return false;
@@ -2451,7 +2382,24 @@ static void check_generic_constraints(TypeCtx *ctx,
             snprintf(msg, sizeof(msg),
                      "type '%s' does not satisfy constraint '%s'%s%s",
                      type_str, gp->constraint_name, why[0] ? ": " : "", why);
-            emit_error(ctx, IRON_ERR_GENERIC_CONSTRAINT, span, msg, NULL);
+            /* An object conforms only by declaring `impl` (#1224). */
+            char help[512];
+            const char *hint = NULL;
+            if (concrete && concrete->kind == IRON_TYPE_OBJECT && concrete->object.decl &&
+                !object_implements(concrete->object.decl, gp->constraint_name)) {
+                Iron_Node *tmpl = NULL;
+                const char *oname = concrete->object.decl->name;
+                if (oname && (tmpl = iron_generics_instance_of(oname, NULL, NULL)) &&
+                    tmpl->kind == IRON_NODE_OBJECT_DECL)
+                    oname = ((Iron_ObjectDecl *)tmpl)->name;
+                snprintf(help, sizeof(help),
+                         "add `impl %s` to object '%s' (`object %s impl %s { ... }`) "
+                         "and define its methods",
+                         gp->constraint_name, oname ? oname : type_str,
+                         oname ? oname : type_str, gp->constraint_name);
+                hint = help;
+            }
+            emit_error(ctx, IRON_ERR_GENERIC_CONSTRAINT, span, msg, hint);
         }
     }
 }

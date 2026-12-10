@@ -1,5 +1,6 @@
--- A static function of the constraint is covered by a static function of
--- the object (#1212), not by a method of the same name.
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object with a method where the constraint has a static function
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Parse {
     static func parse(text: String) -> Self?
 }

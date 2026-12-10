@@ -1,0 +1,21 @@
+-- An object that implements Reader does not satisfy `[T: Small]`, even
+-- though Reader's methods cover Small's (#1224): it must declare
+-- `impl Small`. A Reader value does satisfy it (an interface type is
+-- compared by its methods, #1197).
+interface Reader {
+    pure func take() -> Int
+    pure func id() -> Int
+}
+object Rd impl Reader {
+    val v: Int
+    pure func take() -> Int { return self.v }
+    pure func id() -> Int { return 7 }
+}
+interface Small {
+    readonly func take() -> Int
+}
+func small[T: Small](x: T) -> Int { return x.take() }
+func main() {
+    val r: Reader = Rd(2)
+    println("{small(r)} {small(Rd(8))}")
+}

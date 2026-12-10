@@ -2926,16 +2926,21 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */
 
-/* `Iron_<type lowercased>`: the prefix of a user method's C name (the
- * method lowering in hir_to_lir.c lowercases the type portion). */
+/* `Iron_<type lowercased>`: the prefix of a user method's C name. The
+ * method lowering in hir_to_lir.c lowercases the type name up to its first
+ * `_`, so an instance of a generic key object keeps its type arguments as
+ * they are (`Iron_tagged__String_hash`; lowercasing them all named an
+ * undefined `Iron_tagged__string_hash`). */
 static const char *hash_method_prefix(EmitCtx *ctx, const char *type_name) {
     size_t n = strlen(type_name);
     char *buf = (char *)iron_arena_alloc(ctx->arena, n + 6, 1);
     if (!buf) iron_oom_abort("emit_helpers.c:hash_method_prefix");
     memcpy(buf, "Iron_", 5);
+    bool lower = true;
     for (size_t i = 0; i < n; i++) {
         char c = type_name[i];
-        buf[5 + i] = (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+        if (c == '_') lower = false;
+        buf[5 + i] = (lower && c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
     }
     buf[5 + n] = '\0';
     return buf;

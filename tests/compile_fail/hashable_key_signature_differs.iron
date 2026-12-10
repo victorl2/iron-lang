@@ -1,0 +1,13 @@
+-- A key object that declares `impl Hashable` must define `hash` and
+-- `equals` with Hashable's signatures (#1224): a `hash` returning String
+-- is rejected at the declaration.
+object Key impl Hashable {
+    val k: Int
+    pure func hash() -> String { return "k" }
+    pure func equals(other: Hashable) -> Bool { return true }
+}
+func main() {
+    var m = Map[Key, Int]()
+    m.put(Key(1), 5)
+    println("{m.len()}")
+}

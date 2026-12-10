@@ -1,0 +1,13 @@
+-- A Set element object with `hash` and `equals` but without
+-- `impl Hashable` is E0206 at the use, and the help says to add it
+-- (#1224).
+object Tag {
+    val name: String
+    pure func hash() -> Int { return self.name.len() }
+    pure func equals(other: Hashable) -> Bool { return false }
+}
+func main() {
+    var s: Set[Tag] = Set()
+    s.add(Tag("a"))
+    println("{s.len()}")
+}

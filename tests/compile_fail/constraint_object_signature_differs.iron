@@ -1,7 +1,6 @@
--- An object without `impl` satisfies a constraint only when its methods
--- have the constraint's parameters and result (#1212). A method of the
--- same name and another signature is E0206 at the call, not an error
--- inside the generic's body.
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object whose method has other parameters and another result
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Taker {
     readonly func take() -> Int
 }
