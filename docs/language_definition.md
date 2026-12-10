@@ -2707,6 +2707,12 @@ When tasks can write the same object, guard access as described in section
 `shared [a, b, c]` is a shared list: every copy of the handle reaches the same
 list, it can be grown and indexed through any copy, and it is freed with the
 last copy. It is the way to share a list with a closure or between fields.
+Like a plain list literal, it takes its element type from the type expected
+of it, wherever that comes from: a binding's annotation, a parameter, a
+field, an enum payload, a tuple component or an enclosing list
+(`Maybe.Just(shared [true])` where a `Maybe[shared [Bool?]]` is expected,
+`shared [Circle(1)]` where a `shared [Shape]` is), and an empty `shared []`
+needs such an expected type.
 
 ```iron
 object Player {

@@ -1117,6 +1117,11 @@ typedef struct {
     Iron_NodeKind      kind;   /* IRON_NODE_RC */
     struct Iron_Type  *resolved_type;  /* set by type checker */
     Iron_Node         *inner;
+    /* `shared [..]`: the list literal as written, once the type checker
+     * has wrapped `inner` into an `__RcList[T](literal)` construction. A
+     * later check against an expected shared list type unwraps it, so the
+     * literal takes the element type expected of it (#1256, #1257). */
+    Iron_Node         *list_literal;
 } Iron_RcExpr;
 
 /* Phase 27 POL-08 (Plan 27-02): `weak rc null` constructor expression.

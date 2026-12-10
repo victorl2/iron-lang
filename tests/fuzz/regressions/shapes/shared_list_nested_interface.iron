@@ -1,0 +1,12 @@
+// #1257: an inner shared list literal of implementors takes the
+// interface element type of the outer shared list.
+interface I2 {
+}
+object I2m0 impl I2 {
+    val v: Int
+}
+func main() {
+    var xs: [shared [shared [I2]]] = [shared [shared []], shared []]
+    xs[0] = shared [shared [], shared [I2m0(7), I2m0(0)], shared [I2m0(1)]]
+    println("{xs.len()}")
+}
