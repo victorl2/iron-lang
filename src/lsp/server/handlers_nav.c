@@ -469,8 +469,21 @@ void ilsp_handle_workspace_execute_command(IronLsp_Server *s, struct yyjson_doc 
 
     IronLsp_Document *d = uri ? lookup_doc(s, uri) : NULL;
     char *json = NULL;
-    if (d && command && strcmp(command, "iron.borrowWhy") == 0 && yyjson_is_uint(second))
-        json = ilsp_facade_borrow_why(d, (uint32_t)yyjson_get_uint(second) + 1, 0, NULL);
+    if (d && command && strcmp(command, "iron.borrowWhy") == 0 && yyjson_is_uint(second)) {
+        /* [uri, line, character]: the character, in the negotiated
+         * encoding, picks the expression under the cursor (1-based byte
+         * column, as `--why=file:line:col`); without it, the whole line. */
+        uint32_t line = (uint32_t)yyjson_get_uint(second);
+        yyjson_val *third = yyjson_arr_get(args, 2);
+        uint32_t col = 0;
+        if (yyjson_is_uint(third)) {
+            size_t start = ilsp_document_position_to_byte(d, line, 0, s->position_encoding);
+            size_t at = ilsp_document_position_to_byte(d, line, (uint32_t)yyjson_get_uint(third),
+                                                       s->position_encoding);
+            if (start < d->text_len && at >= start) col = (uint32_t)(at - start) + 1;
+        }
+        json = ilsp_facade_borrow_why(d, line + 1, col, NULL);
+    }
     else if (d && command && strcmp(command, "iron.borrowWhySummary") == 0 &&
              yyjson_is_str(second))
         json = ilsp_facade_borrow_why(d, 0, 0, yyjson_get_str(second));

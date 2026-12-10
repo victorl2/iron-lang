@@ -216,3 +216,56 @@ async def test_borrow_why_command(client, tmp_path):
     assert summary["summary"] == "a>result, b>result", summary
     lines = sorted(i["at"]["line"] for i in summary["items"])
     assert lines == [7, 9], summary
+
+
+_PLACES = (
+    "object P {\n"
+    "    val hp: Int\n"
+    "}\n"
+    "\n"
+    "object Holder {\n"
+    "    var p: ?*P\n"
+    "    init() {\n"
+    "        self.p = null\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "func keep(h: *Holder, a: *P) -> Int {\n"
+    "    h.p = a\n"
+    "    return 1\n"
+    "}\n"
+    "\n"
+    "func peek(a: *P) -> Int {\n"
+    "    return a.hp\n"
+    "}\n"
+    "\n"
+    "//iron:borrow\n"
+    "func main() {\n"
+    "    val a = P(1)\n"
+    "    var h = Holder()\n"
+    "    val n = peek(a) + keep(h, a)\n"
+    "    println(\"{n} {h.p != null}\")\n"
+    "}\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_borrow_why_command_column_and_field(client, tmp_path):
+    uri = (tmp_path / "places.iron").as_uri()
+    await _open(client, uri, _PLACES)
+
+    def names(res):
+        res = res if isinstance(res, dict) else vars(res)
+        return {l["name"]: l for l in res["loans"]}
+
+    # 0-based line 24: `    val n = peek(a) + keep(h, a)`; `peek` is at
+    # character 12, `keep` at 22. After `peek(a)` nothing holds `a` yet;
+    # after `keep(h, a)` the field `h.p` does.
+    before = names(await _command(client, "iron.borrowWhy", [uri, 24, 12]))
+    assert "h.p" not in before, before
+    after = names(await _command(client, "iron.borrowWhy", [uri, 24, 22]))
+    assert "h.p" in after, after
+    hp = after["h.p"]
+    assert hp["carrier"] == "field" and hp["whole"] is False, hp
+    assert hp["through"]["callee"] == "keep", hp
+    assert [o["name"] for o in hp["origins"]] == ["a"], hp

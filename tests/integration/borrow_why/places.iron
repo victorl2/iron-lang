@@ -1,0 +1,58 @@
+-- --why names the place that holds a loan as far as the checker tells it
+-- apart: a field of a local object (`t.p`), the one field of an object
+-- that can hold a pointer (`h.p`), or the binding as a whole when it holds
+-- pointers in more than one place the checker does not follow apart (the
+-- elements of a list). A column picks the call or statement under it.
+object P {
+    val hp: Int
+}
+
+object Holder {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+object Two {
+    var p: ?*P
+    var q: ?*P
+    init() {
+        self.p = null
+        self.q = null
+    }
+}
+
+func keep(h: *Holder, a: *P) -> Int {
+    h.p = a
+    return 1
+}
+
+func peek(a: *P) -> Int {
+    return a.hp
+}
+
+//iron:borrow
+func main() {
+    val a = P(1)
+    val b = P(2)
+    var h = Holder()
+    h.p = a
+    var t = Two()
+    t.p = a
+    t.q = b
+    var xs: [*P] = []
+    xs.push(a)                     -- why
+    println("{h.p != null} {t.p != null} {t.q != null} {xs.len()}")
+}
+
+//iron:borrow
+func columns() {
+    val a = P(1)
+    val b = P(2)
+    var h = Holder()
+    val ptr: *P = b
+    val n = peek(a) + keep(h, a)   -- why:13,23
+    val read = func() -> Int { return ptr.hp }   -- why:9
+    println("{n} {read()} {h.p != null}")
+}

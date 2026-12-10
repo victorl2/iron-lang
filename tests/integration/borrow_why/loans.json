@@ -70,7 +70,8 @@
       "line": 14
      },
      "says": "`pick` returns a value that borrows from `b`, loans.iron:14"
-    }
+    },
+    "whole": false
    }
   ],
   "version": 1
@@ -146,7 +147,8 @@
       "line": 14
      },
      "says": "`pick` returns a value that borrows from `b`, loans.iron:14"
-    }
+    },
+    "whole": false
    },
    {
     "carrier": "binding",
@@ -186,7 +188,8 @@
       "name": "base"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    }
   ],
   "version": 1

@@ -12,7 +12,7 @@
   "incomplete": false,
   "loans": [
    {
-    "carrier": "binding",
+    "carrier": "field",
     "created": {
      "col": 5,
      "end_col": 12,
@@ -35,7 +35,7 @@
      "file": "liveness.iron",
      "line": 29
     },
-    "name": "a",
+    "name": "a.p",
     "origins": [
      {
       "decl": {
@@ -49,7 +49,8 @@
       "name": "b"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    }
   ],
   "version": 1
@@ -104,7 +105,8 @@
       "name": "b"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    }
   ],
   "version": 1

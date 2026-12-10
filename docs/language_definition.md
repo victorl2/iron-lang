@@ -4501,7 +4501,9 @@ borrow-check error also has:
 
 - `rule`, the rule it breaks (`B1` to `B5`, `B7`), and `function`, the
   function it is in;
-- `path`, the loan path as spans: where the loan was taken (`creation`),
+- `path`, the loan path as spans: the binding that carries the loan
+  (`creation`, whose label names the place as `--why` does, `t.p`, or says
+  that the checker follows the binding as a whole),
   the storage it borrows from (`origin`), the event that ended that storage
   (`end`), and the later use (`use`), as far as they apply. For a list
   changed while it is iterated (6.9.7) the loan is the loop or the call that
@@ -4548,10 +4550,22 @@ the cheapest one preferred.
 #### 6.9.15 Asking the checker why: `--why` and `--why-summary`
 
 `iron check --why=<file>:<line>[:<col>]` lists the loans live right after
-that line (up to that column when one is given), in the function that
-holds it. For each one it says what holds it, the carrier: a `binding`, a
-`field` of a local object (`h.p`), a `closure` that captured it or a `task`
-handle; what it borrows from, each origin with its kind (`local`, `heap`,
+that line, in the function that holds it. With a column, the answer is for
+the expression under it: the loans live right after the innermost call
+(or construction) that holds the column, or failing that the innermost
+statement, in the function or closure the column is in; so on
+`val n = peek(a) + keep(h, a)` the column of `peek` asks about the state
+before `keep` runs and the column of `keep` the state after it. For each
+loan it says what holds it, the carrier: a `binding`, a `field` of a local
+object, a `closure` that captured it or a `task` handle, named by the
+place the checker follows: `t.p` for a field of a local object, and `h.p`
+too when `p` is the only field of `h` that can hold a pointer (a nested
+one is `h.inner.p`, a tuple's element `pair.1`). A value that can hold
+pointers in more than one place the checker does not tell apart (the
+elements of a list, an object with more fields of that kind than the
+checker gives rows to) is named by its binding and marked as followed as
+a whole (`whole` in JSON): the loan is in one of its fields or elements,
+not necessarily all. Then what it borrows from, each origin with its kind (`local`, `heap`,
 `arena value`, `save point`, `parameter`, `caller` for what a parameter's
 caller passed, `element`, `shared`); the statement that last gave the
 carrier its loans; when the loan came back through a call, the callee and
@@ -4586,14 +4600,19 @@ $ iron check --why-summary=pick
 ```
 
 With `--format=json` both print one JSON object (`loans` with `carrier`,
-`name`, `decl`, `created`, `origins`, `live`, `live_at` and `through`;
-`items` with `param`, `fact`, `text`, `function`, `at` and `depth`). Both
+`name`, `whole`, `decl`, `created`, `origins`, `live`, `live_at` and `through`;
+`items` with `param`, `fact`, `text`, `function`, `at` and `depth`). A summary
+is kept per parameter (6.9.9), so `--why-summary` names parameters, never
+their fields. Both
 use the borrow results stored for the package (section 10.4): only the
 function asked about is analyzed again.
 
 In the editor, hovering a borrow-check error shows its loan path and the
 loans live after its line, and the language server answers the commands
-`iron.borrowWhy` (arguments: the document URI, the 0-based line) and
+`iron.borrowWhy` (arguments: the document URI, the 0-based line and,
+optionally, the 0-based character of the cursor in the position encoding
+the client negotiated, which picks the expression under it as a column
+does) and
 `iron.borrowWhySummary` (the URI, the function name) with the same JSON.
 
 #### 6.9.16 Dropping run-time checks: `elide_checks`

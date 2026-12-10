@@ -1,0 +1,451 @@
+[
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 45,
+   "file": "places.iron",
+   "line": 45
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "field",
+    "created": {
+     "col": 5,
+     "end_col": 12,
+     "end_line": 40,
+     "file": "places.iron",
+     "line": 40
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 39,
+     "file": "places.iron",
+     "line": 39
+    },
+    "live": "use",
+    "live_at": {
+     "col": 15,
+     "end_col": 16,
+     "end_line": 46,
+     "file": "places.iron",
+     "line": 46
+    },
+    "name": "h.p",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 37,
+       "file": "places.iron",
+       "line": 37
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": null,
+    "whole": false
+   },
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 7,
+     "end_line": 45,
+     "file": "places.iron",
+     "line": 44
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 7,
+     "end_line": 45,
+     "file": "places.iron",
+     "line": 44
+    },
+    "live": "use",
+    "live_at": {
+     "col": 57,
+     "end_col": 59,
+     "end_line": 46,
+     "file": "places.iron",
+     "line": 46
+    },
+    "name": "xs",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 37,
+       "file": "places.iron",
+       "line": 37
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": null,
+    "whole": true
+   },
+   {
+    "carrier": "field",
+    "created": {
+     "col": 5,
+     "end_col": 12,
+     "end_line": 42,
+     "file": "places.iron",
+     "line": 42
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 18,
+     "end_line": 41,
+     "file": "places.iron",
+     "line": 41
+    },
+    "live": "use",
+    "live_at": {
+     "col": 29,
+     "end_col": 30,
+     "end_line": 46,
+     "file": "places.iron",
+     "line": 46
+    },
+    "name": "t.p",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 37,
+       "file": "places.iron",
+       "line": 37
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": null,
+    "whole": false
+   },
+   {
+    "carrier": "field",
+    "created": {
+     "col": 5,
+     "end_col": 12,
+     "end_line": 43,
+     "file": "places.iron",
+     "line": 43
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 18,
+     "end_line": 41,
+     "file": "places.iron",
+     "line": 41
+    },
+    "live": "use",
+    "live_at": {
+     "col": 29,
+     "end_col": 30,
+     "end_line": 46,
+     "file": "places.iron",
+     "line": 46
+    },
+    "name": "t.q",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 38,
+       "file": "places.iron",
+       "line": 38
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null,
+    "whole": false
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 13,
+   "end_col": 14,
+   "end_line": 55,
+   "file": "places.iron",
+   "line": 55
+  },
+  "diagnostics": [],
+  "function": "columns",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 20,
+     "end_line": 54,
+     "file": "places.iron",
+     "line": 54
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 20,
+     "end_line": 54,
+     "file": "places.iron",
+     "line": 54
+    },
+    "live": "use",
+    "live_at": {
+     "col": 39,
+     "end_col": 42,
+     "end_line": 56,
+     "file": "places.iron",
+     "line": 56
+    },
+    "name": "ptr",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 52,
+       "file": "places.iron",
+       "line": 52
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null,
+    "whole": false
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 23,
+   "end_col": 24,
+   "end_line": 55,
+   "file": "places.iron",
+   "line": 55
+  },
+  "diagnostics": [],
+  "function": "columns",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "field",
+    "created": {
+     "col": 23,
+     "end_col": 33,
+     "end_line": 55,
+     "file": "places.iron",
+     "line": 55
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 53,
+     "file": "places.iron",
+     "line": 53
+    },
+    "live": "use",
+    "live_at": {
+     "col": 28,
+     "end_col": 29,
+     "end_line": 57,
+     "file": "places.iron",
+     "line": 57
+    },
+    "name": "h.p",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 51,
+       "file": "places.iron",
+       "line": 51
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": {
+     "callee": "keep",
+     "cause": {
+      "col": 5,
+      "end_col": 12,
+      "end_line": 27,
+      "file": "places.iron",
+      "line": 27
+     },
+     "says": "`keep` keeps `a` in `h`, places.iron:27"
+    },
+    "whole": false
+   },
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 20,
+     "end_line": 54,
+     "file": "places.iron",
+     "line": 54
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 20,
+     "end_line": 54,
+     "file": "places.iron",
+     "line": 54
+    },
+    "live": "use",
+    "live_at": {
+     "col": 39,
+     "end_col": 42,
+     "end_line": 56,
+     "file": "places.iron",
+     "line": 56
+    },
+    "name": "ptr",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 52,
+       "file": "places.iron",
+       "line": 52
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null,
+    "whole": false
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 9,
+   "end_col": 10,
+   "end_line": 56,
+   "file": "places.iron",
+   "line": 56
+  },
+  "diagnostics": [],
+  "function": "columns",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "field",
+    "created": {
+     "col": 23,
+     "end_col": 33,
+     "end_line": 55,
+     "file": "places.iron",
+     "line": 55
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 53,
+     "file": "places.iron",
+     "line": 53
+    },
+    "live": "use",
+    "live_at": {
+     "col": 28,
+     "end_col": 29,
+     "end_line": 57,
+     "file": "places.iron",
+     "line": 57
+    },
+    "name": "h.p",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 51,
+       "file": "places.iron",
+       "line": 51
+      },
+      "kind": "local",
+      "name": "a"
+     }
+    ],
+    "through": {
+     "callee": "keep",
+     "cause": {
+      "col": 5,
+      "end_col": 12,
+      "end_line": 27,
+      "file": "places.iron",
+      "line": 27
+     },
+     "says": "`keep` keeps `a` in `h`, places.iron:27"
+    },
+    "whole": false
+   },
+   {
+    "carrier": "closure",
+    "created": {
+     "col": 5,
+     "end_col": 47,
+     "end_line": 56,
+     "file": "places.iron",
+     "line": 56
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 47,
+     "end_line": 56,
+     "file": "places.iron",
+     "line": 56
+    },
+    "live": "use",
+    "live_at": {
+     "col": 19,
+     "end_col": 23,
+     "end_line": 57,
+     "file": "places.iron",
+     "line": 57
+    },
+    "name": "read",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 17,
+       "end_line": 52,
+       "file": "places.iron",
+       "line": 52
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null,
+    "whole": false
+   }
+  ],
+  "version": 1
+ }
+]
