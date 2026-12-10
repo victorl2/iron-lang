@@ -356,6 +356,11 @@ void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * as stated. */
 bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
                             Iron_Arena *arena, bool symbolic);
+/* Is the task `spawn` starts, held by the `val` declared by `handle`,
+ * awaited on every way out of `root` (the function, lambda or task body
+ * the spawn is written in)? False when unsure: `detaches` (6.9.9). */
+bool iron_borrow_task_awaited(Iron_Node *root, const Iron_Node *spawn, const Iron_Node *handle,
+                              const _Atomic bool *cancel_flag);
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
                                  Iron_Arena *arena, const _Atomic bool *cancel_flag);
 
