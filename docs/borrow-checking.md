@@ -327,6 +327,26 @@ Because the stub carries them, a function's stamp and summary are part of a
 library's interface. A release that changes what a public function does
 with a pointer it is given can make a consumer's build fail.
 
+## Contracts
+
+Summaries are inferred, so an edit inside one function can make a caller
+somewhere else fail. To pin what a package's public functions promise,
+run
+
+```text
+iron check --update-contracts
+```
+
+and commit the `iron.borrow` it writes: one line per public function with
+its stamp and summary. From then on a call into those functions from
+another package is checked against that file, a body that does more than
+its line says is an error at the function itself (`E0390`), and `iron
+check` fails while the file is out of date (`E0391`). Rerun the command to
+accept a change; the diff of `iron.borrow` shows reviewers exactly what
+changed. `contracts = "files"` under `[borrow]` in `iron.toml` applies the
+contracts to calls between the files of the package too. See section
+6.9.17 of the manual.
+
 ## What a green build means
 
 A function that passes is `verified`: the rules found nothing in its body.

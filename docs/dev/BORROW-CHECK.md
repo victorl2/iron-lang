@@ -317,6 +317,25 @@ Inference runs the same loan analysis as B1 with the parameters as
 origins, callees before callers, recursion groups until nothing changes.
 Summaries only grow during that fixed point, which is why it terminates.
 
+A package that keeps `iron.borrow` (manual 6.9.17, `borrow_contract.c`)
+gives each public function a second entry: its contract, read with the
+same parser as a stub's `//iron:summary` (`iron_borrow_summary_parse`).
+`iron_borrow_summary_of` returns the contract instead of the inferred
+summary when the body being read, which `iron_borrow_summaries_set_caller`
+names (the rules in `check_unit`, each pass of inference), is in another
+package, or in another file with `contracts = "files"`. The facts a
+summary's text cannot state (`integer_function`, the list operations, the
+taken element, `incomplete`) are copied from the inferred summary when the
+contract is read, so a contract never loses what the body proves. This is
+sound because the contract is checked against the body after inference:
+every item of the inferred summary must be in the contract, and every
+`replaces(a>b)` of the contract in the inferred summary, since that item
+lets a caller forget loans (`E0390` otherwise). The comparison is by item
+text, which is canonical: both sides are printed by `summary_walk`. A
+callee's cache key mixes its contract with its inferred summary
+(`callee_sig`), so a stored result is right whichever one its caller
+read.
+
 A summary also carries the globals the function may read and may write, as
 two sets of declarations sorted by name (`read_globals`,
 `written_globals`), each entry with the function whose body touches the
@@ -363,6 +382,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_tsan.sh` (`test_borrow_tsan`, and a step of `tsan.yml`) | every thread fixture B7 accepts, built with the thread sanitizer and run: no report. Skipped where the C compiler has no usable libtsan |
 | `tests/integration/borrow_cache_corpus.sh` | I6 |
 | `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
+| `tests/integration/borrow_contracts.sh` (`test_borrow_contracts`) | `iron.borrow`: written sorted and deterministic, a widening is `E0390` at the function and not at the caller, the update moves it to the caller, narrowing, missing and extra contracts and another rules version make the file out of date (`E0391` under check, `W0625` under build), a vendored package's contract, a lower stamp, and the same stamps and summaries as the library's stub |
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict`, then each program run with a 20-second timeout and its expected output when supplied |
 

@@ -193,11 +193,13 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
 /* The summary of a function or method declaration of the program: the
  * declared one, else the default. NULL for anything else (a lambda, a
  * declaration of another program); every accessor below reads NULL as the
- * default. */
+ * default. While a caller is set (iron_borrow_summaries_set_caller), a
+ * callee with a contract that applies to that caller gives its contract. */
 const Iron_BorrowSummary *iron_borrow_summary_of(const Iron_BorrowSummaries *table,
                                                  const Iron_Node *callee_decl);
 
-/* The same, writable: inference (#964) joins what it finds into it. */
+/* The same, writable, and always the declaration's own summary, never a
+ * contract: inference (#964) joins what it finds into it. */
 Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
                                             const Iron_Node *callee_decl);
 
@@ -261,6 +263,38 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
 /* The summary in the syntax of the hint, in a fixed order, `none` for the
  * default: what `--report-borrow` prints. Arena-owned. */
 const char *iron_borrow_summary_text(const Iron_BorrowSummary *s, Iron_Arena *arena);
+
+/* The same items one by one, in the same order, each with where its fact
+ * comes from (line 0 when that is not recorded); their number, 0 for the
+ * default. Arena-owned. */
+int iron_borrow_summary_items(const Iron_BorrowSummary *s, Iron_Arena *arena,
+                              const char ***items, Iron_Span **spans);
+
+/* A summary in the syntax of the hint, read for `decl` as a library stub's
+ * `//iron:summary` is read: from a contract file (borrow_contract.h). Its
+ * facts come from the declaration's line. NULL, with `error` set, when the
+ * text is not one the compiler writes for that declaration. */
+Iron_BorrowSummary *iron_borrow_summary_parse(const Iron_Node *decl, const char *text,
+                                              Iron_Program *program, Iron_Arena *arena,
+                                              const char **error);
+
+/* ── Contracts (borrow_contract.h) ───────────────────────────────────────── */
+
+/* `contract` is what a call of `decl` reads when it is made from outside
+ * `package` (borrow_contract.h numbers them), or, with `files`, from
+ * another file than the declaration's. The facts the text of a summary
+ * cannot state are taken from the inferred summary when it is read. */
+void iron_borrow_summaries_set_contract(Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                        Iron_BorrowSummary *contract, int package, bool files);
+
+/* The contract of `decl`, or NULL when it has none. */
+const Iron_BorrowSummary *iron_borrow_summary_contract_of(const Iron_BorrowSummaries *table,
+                                                          const Iron_Node *decl);
+
+/* The function whose body is read next, by a rule or by inference: a call
+ * in it reads the callee's contract when the call is made from outside it.
+ * NULL: every call reads the inferred summary. */
+void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_Node *caller);
 
 /* ── Calls ───────────────────────────────────────────────────────────────── */
 

@@ -627,7 +627,7 @@ static bool is_borrow_flag(const char *arg) {
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
-           strcmp(arg, "--no-borrow-cache") == 0 ||
+           strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
            strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0;
 }
 
@@ -635,7 +635,8 @@ static bool is_borrow_flag(const char *arg) {
  * collect_vendor_dir reads them) that set borrow_check: one
  * `--borrow-check-path=<dir>/=<mode>` per package. Returns false, with the
  * error printed, when a vendored manifest gives an invalid value. */
-static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, PathList *args, bool colors) {
+static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contracts,
+                                PathList *args, bool colors) {
     char probe[4096];
     snprintf(probe, sizeof(probe), "%s/iron.toml", dir);
     if (is_file(probe)) {
@@ -659,6 +660,15 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, PathList *a
                     path_list_add(args, rule);
                 }
             }
+            /* Its contracts, when it keeps them (borrow_contract.h). */
+            char contract[4200];
+            snprintf(contract, sizeof(contract), "%s/iron.borrow", dir);
+            if (ok && contracts && is_file(contract)) {
+                char rule[8600];
+                snprintf(rule, sizeof(rule), "--borrow-contract-path=%s/=%s",
+                         dir + proj_prefix, contract);
+                path_list_add(args, rule);
+            }
             if (vp) iron_toml_free(vp);
             return ok;
         }
@@ -670,7 +680,7 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, PathList *a
         char child[4096];
         snprintf(child, sizeof(child), "%s/%s", dir, names.items[i]);
         if (is_dir(child) && !vendor_skip_dir(names.items[i]))
-            ok = vendor_borrow_rules(child, proj_prefix, args, colors);
+            ok = vendor_borrow_rules(child, proj_prefix, contracts, args, colors);
     }
     path_list_free(&names);
     return ok;
@@ -682,7 +692,7 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, PathList *a
  * takes the package default: it is off unless its own manifest says
  * otherwise. A hint on a declaration outranks all of this. */
 static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
-                            int argc, char **argv, bool forward_flags,
+                            int argc, char **argv, bool forward_flags, bool contracts,
                             PathList *args, bool colors) {
     if (proj->borrow_check) {
         char def[64];
@@ -699,6 +709,22 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     snprintf(cache_dir, sizeof(cache_dir), "--borrow-cache-dir=%s/target/.iron-cache/borrow",
              proj_dir);
     path_list_add(args, cache_dir);
+    /* The package's borrow-check contracts (manual 6.9.17): read when the
+     * file exists, written by `iron check --update-contracts`. */
+    char contract[4200];
+    snprintf(contract, sizeof(contract), "%s/iron.borrow", proj_dir);
+    bool updating = false;
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++)
+        if (strcmp(argv[i], "--update-contracts") == 0) updating = true;
+    /* A test run is not where a contract is kept up to date: standalone
+     * test programs hold only part of the package. */
+    if (contracts && (updating || is_file(contract))) {
+        char arg[4300];
+        snprintf(arg, sizeof(arg), "--borrow-contract=%s", contract);
+        path_list_add(args, arg);
+        if (proj->borrow_contracts && strcmp(proj->borrow_contracts, "files") == 0)
+            path_list_add(args, "--borrow-contract-files");
+    }
     /* cmd_build forwards its flags itself, after this default. */
     for (int i = 2; forward_flags && i < argc && strcmp(argv[i], "--") != 0; i++)
         if (is_borrow_flag(argv[i])) path_list_add(args, argv[i]);
@@ -706,7 +732,7 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     snprintf(vendor_dir, sizeof(vendor_dir), "%s/vendor", proj_dir);
     if (!is_dir(vendor_dir)) return true;
     path_list_add(args, "--borrow-check-path=vendor/=off");
-    return vendor_borrow_rules(vendor_dir, strlen(proj_dir) + 1, args, colors);
+    return vendor_borrow_rules(vendor_dir, strlen(proj_dir) + 1, contracts, args, colors);
 }
 
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
@@ -1617,7 +1643,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         path_list_add(&args, "--simd");
         path_list_add(&args, simd_mode);
     }
-    if (!add_borrow_args(proj, proj_dir, argc, argv, false, &args, colors)) {
+    if (!add_borrow_args(proj, proj_dir, argc, argv, false, true, &args, colors)) {
         path_list_free(&args);
         free(ironc); free(proj_dir); free(toml_path); iron_toml_free(proj);
         return 1;
@@ -1713,7 +1739,7 @@ static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
-        "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", NULL };
+        "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {
@@ -1780,7 +1806,7 @@ static int cmd_check(int argc, char **argv) {
     bool check_packed = strcmp(check_source, entry_path) != 0;
     PathList borrow_args = {0};
     int ret = 1;
-    if (add_borrow_args(proj, proj_dir, argc, argv, true, &borrow_args, colors)) {
+    if (add_borrow_args(proj, proj_dir, argc, argv, true, true, &borrow_args, colors)) {
         char *spawn_argv[8 + 80];
         int n = 0;
         spawn_argv[n++] = ironc;
@@ -1952,7 +1978,7 @@ static int cmd_test(int argc, char **argv) {
     if (ret == 0) {
         char *ironc = find_ironc();
         PathList borrow_args = {0};
-        if (!add_borrow_args(proj, proj_dir, argc, argv, true, &borrow_args, colors)) {
+        if (!add_borrow_args(proj, proj_dir, argc, argv, true, false, &borrow_args, colors)) {
             ret = 1;
         } else {
             /* Both test runners get the package policy, including every

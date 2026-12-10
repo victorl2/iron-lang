@@ -205,6 +205,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     int *order = NULL, *queue = NULL;
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (x.nodes[i].body && !x.nodes[i].symbolic) {
+            iron_borrow_summaries_set_caller(table, x.nodes[i].decl);
             Iron_BorrowSummary *s = iron_borrow_summary_mut(table, x.nodes[i].decl);
             iron_borrow_handle_replacement(x.nodes[i].decl, s);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
@@ -219,6 +220,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     for (int k = 0; k < (int)arrlen(order); k++) {
         InferNode *n = &x.nodes[order[k]];
         if (n->body && !n->symbolic) {
+            iron_borrow_summaries_set_caller(table, n->decl);
             Iron_BorrowSummary *s = iron_borrow_summary_mut(table, n->decl);
             s->integer_function = iron_borrow_integer_function(n->decl, table);
             iron_borrow_guard_setter(n->decl, s, table);
@@ -232,6 +234,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         changed = false;
         for (int k = 0; k < (int)arrlen(order); k++) {
             int i = order[k];
+            iron_borrow_summaries_set_caller(table, x.nodes[i].body ? x.nodes[i].decl : NULL);
             if (x.nodes[i].body && !x.nodes[i].symbolic &&
                 iron_borrow_call_order_infer(x.nodes[i].decl,
                                              iron_borrow_summary_mut(table, x.nodes[i].decl), table))
@@ -241,11 +244,13 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
 
     /* A setter that replaces all its receiver held: read off the body too. */
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
-        if (x.nodes[i].body && !x.nodes[i].symbolic)
+        if (x.nodes[i].body && !x.nodes[i].symbolic &&
+            (iron_borrow_summaries_set_caller(table, x.nodes[i].decl), true))
             iron_borrow_replaces_infer(x.nodes[i].decl,
                                        iron_borrow_summary_mut(table, x.nodes[i].decl), program);
 
     /* What is declared, or default, is known from the start. */
+    iron_borrow_summaries_set_caller(table, NULL);
     for (int i = 0; i < (int)arrlen(x.nodes); i++) join_sigs(&x, i, arena, NULL);
 
     /* Pop callees first on the initial walk. Only pending nodes occupy
@@ -256,6 +261,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         int at = arrpop(queue);
         x.nodes[at].queued = false;
         Iron_Arena scratch = iron_arena_create(32 * 1024);
+        iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
         if (x.nodes[at].template)
@@ -263,6 +269,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
         changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
         iron_arena_free(&scratch);
+        iron_borrow_summaries_set_caller(table, NULL);
         if (!changed) continue;
         join_sigs(&x, at, arena, &queue);
         for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++)
@@ -305,9 +312,10 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * implementation can leave its parameter live. */
     for (int k = 0; k < (int)arrlen(order); k++) {
         InferNode *n = &x.nodes[order[k]];
-        if (n->body && !n->symbolic)
+        if (n->body && !n->symbolic && (iron_borrow_summaries_set_caller(table, n->decl), true))
             iron_borrow_resource_exit(n->decl, iron_borrow_summary_mut(table, n->decl), table, cancel_flag);
     }
+    iron_borrow_summaries_set_caller(table, NULL);
     arrfree(order);
     arrfree(queue);
     for (int i = 0; i < (int)arrlen(x.nodes); i++) {

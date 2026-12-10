@@ -684,8 +684,12 @@ Stages, each of which ships on its own:
 
 - **Summaries act at a distance.** Editing a function body can produce an
   error in a caller. The mitigations are the callee line in the diagnostic
-  and `--report-borrow`; if this proves painful, an optional hint that pins
-  a function's summary is the next step.
+  and `--report-borrow`, and, since #1134, contracts: a package commits
+  the stamps and summaries of its public functions in `iron.borrow`,
+  written by the compiler, calls from another package (or, by a setting,
+  another file) are checked against them, and a body that goes beyond its
+  contract is an error at that function (manual 6.9.17). Within a package
+  summaries still act at a distance by default.
 - **Aggregate carriers.** One loan set per binding means storing a pointer
   in one field makes the whole object a carrier. Per-field tracking can be
   added if the acceptance corpus shows it is needed.

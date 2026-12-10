@@ -4082,7 +4082,10 @@ it does to globals, to shared lists and to tasks is in the summary of the
 function that passes it. A list of a global or behind a `shared` handle,
 passed to a function that `restructures` it, makes the caller
 `restructures-shared` of its element type. Nothing is written in the
-source; `--report-borrow` shows what was inferred.
+source; `--report-borrow` shows what was inferred. A package can commit the
+summaries of its public functions as contracts, so that a call from
+another package is checked against the contract rather than the body
+(6.9.17).
 
 A function with no Iron body (an `extern func`, a function of the runtime,
 a declaration of a library stub) cannot be analyzed, so the checker assumes
@@ -4252,7 +4255,9 @@ method or an object of a stub, or with another value, it is an error
 
 A change to a public function's stamp or summary changes the stub, so it is
 a change to the library's interface: code that the old stub let through may
-be rejected against the new one.
+be rejected against the new one. A library that keeps `iron.borrow` (6.9.17) sees
+such a change in the diff of that file, which states the same stamps and
+summaries as its stub.
 
 #### 6.9.12 What the checker does not follow
 
@@ -4626,6 +4631,89 @@ witness; their runnable programs are stored in its `witness/` directory.
 `DIR/witness/<name>.iron`, the program without the hints and with an
 `@expect-panic:` marker naming the check that stops it. The witness runs
 are made for a single file, not a package, and not on Windows.
+
+#### 6.9.17 Contracts
+
+Summaries are inferred for the whole program (6.9.9), so an edit inside
+one function can change its summary and make a caller elsewhere fail. A
+package can fix what its public functions promise instead: `iron check
+--update-contracts` writes `iron.borrow` next to `iron.toml`, the
+*contract* of every public function, method and `init` of the package,
+and the file is committed with the code. Nobody writes it by hand.
+
+```text
+# Borrow-check contracts of the public functions of this package (manual 6.9.17).
+# Written by `iron check --update-contracts`: commit it with the code, do not edit it.
+format 4
+rules 95
+
+Slot.init() verified full
+Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
+stronger(a: *P, b: *P) verified full: a>result, b>result
+```
+
+Each line is one function, named with its parameters after the receiver,
+then its stamp and, after `:`, its summary when it is not the default: the
+words of `//iron:stamp` and the items of `//iron:summary` in a library
+stub (6.9.11), sorted by name. `format` is the stub format whose syntax it
+uses and `rules` the version of the checker's rules that wrote it. A
+generic function, a `drop` or `copy` block, the accessors of a `pub`
+field and a private function have no contract: they stay inferred.
+
+With the file there:
+
+- A call into a public function from another package reads the
+  function's contract instead of its inferred summary. Another package is
+  a vendored package (section 10.3) that keeps its own `iron.borrow`, or
+  the package that vendors it. With `contracts = "files"` under `[borrow]`
+  in `iron.toml`, a call from another file of the same package reads the
+  contract too; by default calls within a package read the bodies, as
+  before. A call through an interface reads the join of the
+  implementations (6.9.9), as before.
+- A body whose inferred summary goes beyond its contract, or whose stamp
+  is below it (`unverified` where the contract says `verified`, no ` full`
+  where it says ` full`), is an error at that function (`E0390`), naming
+  what it now does more and the line it comes from, under every command.
+  Its callers are not reported: they are still checked against the
+  contract. A `replaces(a>b)` the contract states and the body no longer
+  does counts as going beyond it, since a caller relies on it to forget
+  what `b` held.
+
+  ```text
+  error[E0390]: `Slot.set` does more with what it is given than its contract says: writes(self), x>self
+    --> src/shapes.iron:10:9
+     |
+  10 |     pub func set(x: *P) {
+     |         ^ its contract is line 8 of `iron.borrow`
+  11 |         self.p = x
+     |         - `x>self` comes from here
+  ```
+
+  Running `iron check --update-contracts` accepts the change: the
+  contract grows, and the callers that no longer pass are reported where
+  they call it.
+- A contract that states more than the body does, a public function
+  without a contract, a contract for no public function, and a file
+  written by other rules or another format make the file out of date:
+  each difference is a note, and the file an error under `iron check`
+  (`E0391`) and a warning under `iron build`, `run` and `test` (`W0625`).
+  A file of other rules is not used at all: an update of the compiler
+  that changes the rules asks for `--update-contracts` once. A line the
+  compiler does not write is always `E0391`.
+
+Without the file nothing changes, and nothing requires one: a package
+opts in by writing it. The language server and `ironc` on a single file
+read no contract file, and `iron test` does not check it. The diff of
+`iron.borrow` in a review is the change to what the package's public
+functions promise: a new `x>self`, a stamp that lost ` full`, a function
+that became `vouched`.
+
+A contract fixes only what the text of a summary states. A few facts the
+checker reads off a body and cannot state in a summary, such as which
+element a function takes out of a list it is given, are still the body's;
+so is what B3 reads of the lists a callee changes (6.9.7). A library
+consumed through its stub is checked against the stub, which carries the
+same lines (6.9.11).
 
 ## 7. Concurrency
 
@@ -5990,6 +6078,11 @@ borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
 elide_checks = "off"    # optional: "off" (the default) or "on"
 ```
 
+The optional `[borrow]` table holds the package's borrow-check settings:
+`contracts = "packages"` (the default) or `"files"`, which calls read the
+contracts in `iron.borrow` (section 6.9.17). An unknown key or value stops
+the build.
+
 Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
 `\r`); a malformed string stops the build with its line. The `name` is the
 name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
@@ -6079,7 +6172,8 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16).
+build dropped and why the others stayed (section 6.9.16). `iron check --update-contracts` writes the package's `iron.borrow`
+(section 6.9.17).
 In a package the borrow checker keeps each function's result in
 `target/.iron-cache/borrow/` and analyzes again only the functions an edit
 can affect: the one that changed, and those that call it when its stamp or
@@ -6292,6 +6386,8 @@ codes cited in this manual:
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |
+| E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
+| E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
@@ -6309,6 +6405,7 @@ codes cited in this manual:
 | W0611, W0613, W0614 | unused import; `var` never reassigned; `var` parameter never reassigned |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
+| W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 
 `docs/dev/diagnostic-codes.md` lists every code with its message.

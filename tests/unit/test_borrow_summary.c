@@ -899,6 +899,57 @@ void test_stores_through_parameters(void) {
     expect_summary(res, "look", "none");
 }
 
+/* A contract (borrow_contract.h) is a summary written as text and read
+ * back: the items are the text's, and reading the text gives it again. */
+void test_items_and_text_round_trip(void) {
+    Iron_BorrowResult *res = infer(
+        "func pick(a: *Int, b: *Int, first: Bool) -> *Int {\n"
+        "    if first {\n"
+        "        return a\n"
+        "    }\n"
+        "    return b\n"
+        "}\n"
+        "func put(var s: Slot, x: *Int) {\n"
+        "    s.p = x\n"
+        "}\n"
+        "func main() {}\n");
+    int checked = 0;
+    for (int i = 0; i < res->count; i++) {
+        const Iron_BorrowFunc *fn = &res->funcs[i];
+        if (fn->group != IRON_BORROW_GROUP_PACKAGE || !fn->summary || !strcmp(fn->summary, "none"))
+            continue;
+        const char **items;
+        Iron_Span *spans;
+        int n = iron_borrow_summary_items(iron_borrow_summary_of(res->summaries, fn->decl), &arena,
+                                          &items, &spans);
+        char joined[1024] = "";
+        for (int k = 0; k < n; k++) {
+            if (k) strcat(joined, ", ");
+            strcat(joined, items[k]);
+        }
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(fn->summary, joined, fn->name);
+        const char *why = NULL;
+        Iron_BorrowSummary *back = iron_borrow_summary_parse(fn->decl, fn->summary, NULL, &arena, &why);
+        TEST_ASSERT_NOT_NULL_MESSAGE(back, why ? why : fn->name);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(fn->summary, iron_borrow_summary_text(back, &arena), fn->name);
+        checked++;
+    }
+    TEST_ASSERT_TRUE(checked >= 4);
+    /* Where each fact comes from: `pick` returns `a` on line 3 of the body. */
+    const char **items;
+    Iron_Span *spans;
+    int n = iron_borrow_summary_items(summary(res, "pick"), &arena, &items, &spans);
+    TEST_ASSERT_EQUAL_INT(2, n);
+    TEST_ASSERT_EQUAL_STRING("a>result", items[0]);
+    TEST_ASSERT_TRUE(spans[0].line > 0);
+    /* Text the compiler does not write is refused, with the reason. */
+    const char *why = NULL;
+    TEST_ASSERT_NULL(iron_borrow_summary_parse(find(res, "pick")->decl, "c>result", NULL, &arena, &why));
+    TEST_ASSERT_NOT_NULL(why);
+    TEST_ASSERT_NOT_NULL(strstr(why, "`c`"));
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+}
+
 void test_summaries_follow_calls(void) {
     Iron_BorrowResult *res = infer(
         "func wrap(x: *Int) -> *Int {\n"
@@ -1313,6 +1364,7 @@ int main(void) {
     RUN_TEST(test_the_receiver_and_what_it_keeps);
     RUN_TEST(test_stores_through_parameters);
     RUN_TEST(test_summaries_follow_calls);
+    RUN_TEST(test_items_and_text_round_trip);
     RUN_TEST(test_globals_and_long_lived_places);
     RUN_TEST(test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on);
     RUN_TEST(test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on);
