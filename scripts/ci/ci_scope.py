@@ -25,7 +25,7 @@ WORKFLOW_SUITES = {
 # These workflows select their own PR inputs and include their own file.
 SELF_TRIGGERED_WORKFLOWS = {
     "doc-test.yml", "docs-check.yml", "install-smoke.yml",
-    "soak.yml", "tsan.yml", "web.yml",
+    "ml.yml", "soak.yml", "tsan.yml", "web.yml",
 }
 # Performance measurements run after a release is published, or by hand.
 # Editing one selects no pull request suite.

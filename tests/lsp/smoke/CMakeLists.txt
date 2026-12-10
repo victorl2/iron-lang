@@ -36,6 +36,17 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         LABELS "smoke;lsp_smoke"
         TIMEOUT 300)
 
+    # The ml module (#1100) in the editor without LibTorch: import
+    # completion, diagnostics, member completion and hover.
+    add_test(
+        NAME lsp_ml_module
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ml_module.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_ml_module PROPERTIES
+        LABELS "smoke;lsp_smoke;ml"
+        PASS_REGULAR_EXPRESSION "ml_module OK"
+        TIMEOUT 300)
+
     # Probe whether pytest-lsp is importable. If not, register a SKIP
     # test that documents the missing dependency.
     execute_process(

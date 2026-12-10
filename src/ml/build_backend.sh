@@ -1,0 +1,131 @@
+#!/bin/sh
+# build_backend.sh -- build the ml backend package (issue #1100).
+#
+# Downloads the pinned LibTorch CPU distribution for this host (libtorch.pin,
+# checksum verified), builds the bridge (bridge/) against it with upstream's
+# CMake package, and installs a self-contained package:
+#
+#   <prefix>/manifest.txt              bridge ABI, LibTorch version, host,
+#                                      triple, C++ ABI, library paths
+#   <prefix>/lib/libiron_ml_bridge.*   the bridge (finds LibTorch relative
+#                                      to itself)
+#   <prefix>/libtorch/                 the LibTorch distribution
+#
+# The default prefix is where ironc looks: ~/.iron/ml/<package>, or
+# $IRON_ML_BACKEND when it names a directory. Python is not needed.
+#
+# Usage: build_backend.sh [--flavor cpu|cu132] [--prefix DIR] [--archive ZIP]
+#                         [--cache DIR] [--jobs N] [--print-prefix]
+# The flavor is cpu (the default) or a CUDA flavor listed for the host in
+# libtorch.pin; a CUDA flavor also needs the CUDA toolkit (nvcc), which
+# upstream's CMake package looks for at configure time.
+# Needs: cmake 3.18+, a C++20 compiler (CXX, else c++), curl unless
+# --archive is given, sha256sum or shasum.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+stdlib="$here/../stdlib"
+prefix=""
+flavor=cpu
+archive=""
+cache="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/iron-ml"
+jobs=4
+print_prefix=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --flavor) flavor="$2"; shift 2 ;;
+        --prefix) prefix="$2"; shift 2 ;;
+        --archive) archive="$2"; shift 2 ;;
+        --cache) cache="$2"; shift 2 ;;
+        --jobs) jobs="$2"; shift 2 ;;
+        --print-prefix) print_prefix=1; shift ;;
+        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        *) echo "build_backend.sh: unknown argument '$1'" >&2; exit 2 ;;
+    esac
+done
+
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) host=linux-x86_64; triple=x86_64-unknown-linux-gnu ;;
+    Darwin-arm64) host=macos-arm64; triple=arm64-apple-darwin ;;
+    *) echo "build_backend.sh: no LibTorch CPU pin for $(uname -s) $(uname -m); the first targets are linux-x86_64 and macos-arm64" >&2
+       exit 1 ;;
+esac
+
+abi=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9][0-9]*\).*/\1/p' "$stdlib/iron_ml_abi.h")
+pin=$(grep "^$host $flavor " "$here/libtorch.pin" || true)
+if [ -z "$abi" ] || [ -z "$pin" ]; then
+    echo "build_backend.sh: cannot read the ABI version, or libtorch.pin has no $flavor build for $host" >&2
+    exit 1
+fi
+version=$(echo "$pin" | awk '{print $3}')
+url=$(echo "$pin" | awk '{print $4}')
+sha=$(echo "$pin" | awk '{print $5}')
+package="libtorch-$version-$flavor-abi$abi"
+
+if [ -z "$prefix" ]; then
+    case "${IRON_ML_BACKEND:-}" in */*) env_dir="$IRON_ML_BACKEND" ;; *) env_dir="" ;; esac
+    if [ -n "$env_dir" ]; then
+        prefix="$IRON_ML_BACKEND"
+    else
+        prefix="${HOME:?HOME is not set}/.iron/ml/$package"
+    fi
+fi
+if [ "$print_prefix" = 1 ]; then
+    echo "$prefix"
+    exit 0
+fi
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+    else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+
+if [ -z "$archive" ]; then
+    mkdir -p "$cache"
+    archive="$cache/$(basename "$url" | sed 's/%2B/+/g')"
+    if [ ! -f "$archive" ] || [ "$(sha256_of "$archive")" != "$sha" ]; then
+        echo "Downloading LibTorch $version $flavor ($host) ..."
+        curl -fL --retry 3 -o "$archive.part" "$url"
+        mv "$archive.part" "$archive"
+    fi
+fi
+got=$(sha256_of "$archive")
+if [ "$got" != "$sha" ]; then
+    echo "build_backend.sh: $archive has SHA-256 $got, the pin is $sha" >&2
+    exit 1
+fi
+
+stage="$prefix.stage.$$"
+rm -rf "$stage"
+mkdir -p "$stage"
+trap 'rm -rf "$stage"' EXIT
+echo "Unpacking LibTorch $version ..."
+(cd "$stage" && cmake -E tar xf "$archive")
+if [ ! -f "$stage/libtorch/share/cmake/Torch/TorchConfig.cmake" ]; then
+    echo "build_backend.sh: $archive is not a LibTorch distribution" >&2
+    exit 1
+fi
+
+echo "Building the bridge (ABI $abi) ..."
+cmake -S "$here/bridge" -B "$stage/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$stage/libtorch" \
+    -DCMAKE_INSTALL_PREFIX="$stage" \
+    -DIRON_ML_STDLIB_DIR="$stdlib" \
+    -DIRON_ML_HOST="$host" \
+    -DIRON_ML_TRIPLE="$triple" \
+    -DIRON_ML_FLAVOR="$flavor" >"$stage/configure.log" 2>&1 || {
+        cat "$stage/configure.log" >&2
+        exit 1
+    }
+cmake --build "$stage/build" --parallel "$jobs"
+cmake --install "$stage/build" >/dev/null
+rm -rf "$stage/build" "$stage/configure.log"
+
+rm -rf "$prefix"
+mkdir -p "$(dirname "$prefix")"
+mv "$stage" "$prefix"
+trap - EXIT
+echo "Installed the ml backend in $prefix"
+cat "$prefix/manifest.txt"

@@ -1,0 +1,90 @@
+// Issue #1100, milestone 1: for a leaf tensor [1, 2, 3] that requires a
+// gradient, sum(x * x) reads 14 and backward() gives the gradient [2, 4, 6].
+import ml
+
+func floats(xs: [Float]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+func fail(e: MlError) {
+    println("error: {e.to_string()}")
+}
+
+func main() {
+    match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
+        MlResult.Ok(x) -> {
+            match x.set_requires_grad(true) {
+                MlResult.Ok(leaf) -> println("leaf requires grad: {leaf.requires_grad()}")
+                MlResult.Err(e1) -> fail(e1)
+            }
+            match x.mul_tensor(x) {
+                MlResult.Ok(squares) -> {
+                    match squares.sum() {
+                        MlResult.Ok(total) -> {
+                            match total.item() {
+                                MlResult.Ok(v) -> println("sum of squares: {v}")
+                                MlResult.Err(e2) -> fail(e2)
+                            }
+                            println("sum dim: {total.dim()}")
+                            val err = total.backward()
+                            if err != null {
+                                fail(err)
+                            }
+                        }
+                        MlResult.Err(e3) -> fail(e3)
+                    }
+                }
+                MlResult.Err(e4) -> fail(e4)
+            }
+            val g = x.grad()
+            if g == null {
+                println("no gradient")
+            } else {
+                match g.to_list() {
+                    MlResult.Ok(values) -> println("grad: {floats(values)}")
+                    MlResult.Err(e5) -> fail(e5)
+                }
+            }
+            // The same through pow_scalar and square.
+            match x.pow_scalar(2.0) {
+                MlResult.Ok(p) -> {
+                    match p.sum() {
+                        MlResult.Ok(s) -> {
+                            match s.item() {
+                                MlResult.Ok(v2) -> println("pow sum: {v2}")
+                                MlResult.Err(e6) -> fail(e6)
+                            }
+                        }
+                        MlResult.Err(e7) -> fail(e7)
+                    }
+                }
+                MlResult.Err(e8) -> fail(e8)
+            }
+            match x.square() {
+                MlResult.Ok(q) -> {
+                    match q.to_list() {
+                        MlResult.Ok(qs) -> println("square: {floats(qs)}")
+                        MlResult.Err(e9) -> fail(e9)
+                    }
+                }
+                MlResult.Err(e10) -> fail(e10)
+            }
+            println("dtype {x.dtype_name()} device {x.device().to_string()} sizes {ints(x.sizes())}")
+        }
+        MlResult.Err(e) -> fail(e)
+    }
+    println("bridge abi {Ml.abi_version()}")
+    println("live tensors at exit: {Ml.live_tensors()}")
+}

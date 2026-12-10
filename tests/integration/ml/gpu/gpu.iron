@@ -1,0 +1,279 @@
+// GPU acceptance for the CUDA backend package (issue #1100). Run by
+// tests/integration/ml/run_ml_tests.sh --gpu where a CUDA package and a
+// device are present; reported as skipped elsewhere.
+import ml
+import time
+
+func floats(xs: [Float]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+func fail(e: MlError) {
+    println("FAIL {e.to_string()}")
+}
+
+func scalar(r: MlResult[Tensor]) -> Float {
+    match r {
+        MlResult.Ok(t) -> {
+            match t.item() {
+                MlResult.Ok(v) -> return v
+                MlResult.Err(e) -> fail(e)
+            }
+        }
+        MlResult.Err(e2) -> fail(e2)
+    }
+    return -1.0
+}
+
+// The largest |a - b| of two tensors on the CPU.
+func max_abs_diff(a: Tensor, b: Tensor) -> Float {
+    match a.sub_tensor(b) {
+        MlResult.Ok(d) -> {
+            match d.abs() {
+                MlResult.Ok(ad) -> return scalar(ad.max())
+                MlResult.Err(e) -> fail(e)
+            }
+        }
+        MlResult.Err(e2) -> fail(e2)
+    }
+    return -1.0
+}
+
+func close(a: Tensor, b: Tensor, rtol: Float, atol: Float) -> Bool {
+    match a.allclose(b, rtol, atol) {
+        MlResult.Ok(same) -> return same
+        MlResult.Err(e) -> fail(e)
+    }
+    return false
+}
+
+func on(r: MlResult[Tensor], device: MlDevice) -> Tensor? {
+    match r {
+        MlResult.Ok(t) -> {
+            match t.to(device) {
+                MlResult.Ok(moved) -> return moved
+                MlResult.Err(e) -> fail(e)
+            }
+        }
+        MlResult.Err(e2) -> fail(e2)
+    }
+    return null
+}
+
+func ok(r: MlResult[Tensor]) -> Tensor? {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> fail(e)
+    }
+    return null
+}
+
+// 1. The device.
+func device_check() {
+    println("cuda available: {Ml.cuda_is_available()}")
+    println("cuda devices: {Ml.cuda_device_count()}")
+    match Ml.cuda_device_name(0) {
+        MlResult.Ok(name) -> println("device 0: {name}")
+        MlResult.Err(e) -> fail(e)
+    }
+    println("backend {Ml.backend_kind()} {Ml.backend_version()}")
+}
+
+// 2. sum(x * x) of [1, 2, 3] is 14 and the gradient [2, 4, 6], on the GPU.
+func autograd_on_gpu() {
+    val gpu = MlDevice.cuda(0)
+    match Ml.from_floats([1.0, 2.0, 3.0], [3], gpu) {
+        MlResult.Ok(x) -> {
+            println("x on {x.device().to_string()}")
+            val leaf = ok(x.set_requires_grad(true))
+            val sq = ok(x.mul_tensor(x))
+            if sq != null {
+                val total = ok(sq.sum())
+                if total != null {
+                    match total.item() {
+                        MlResult.Ok(v) -> println("gpu sum of squares: {v}")
+                        MlResult.Err(e) -> fail(e)
+                    }
+                    val err = total.backward()
+                    if err != null {
+                        fail(err)
+                    }
+                }
+            }
+            val g = x.grad()
+            if g != null {
+                println("gpu grad on {g.device().to_string()}")
+                match g.to_list() {
+                    MlResult.Ok(vs) -> println("gpu grad: {floats(vs)}")
+                    MlResult.Err(e2) -> fail(e2)
+                }
+            }
+        }
+        MlResult.Err(e) -> fail(e)
+    }
+}
+
+// 3. A matmul and a backward pass agree on the CPU and the GPU.
+func compare_cpu_gpu() {
+    val cpu = MlDevice.cpu()
+    val gpu = MlDevice.cuda(0)
+    Ml.manual_seed(1100)
+    val n = 2048
+    val a = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    val b = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    if a == null or b == null {
+        return
+    }
+    val c_cpu = ok(a.matmul(b))
+    val a_gpu = ok(a.to(gpu))
+    val b_gpu = ok(b.to(gpu))
+    if c_cpu == null or a_gpu == null or b_gpu == null {
+        return
+    }
+    val c_gpu = ok(a_gpu.matmul(b_gpu))
+    if c_gpu == null {
+        return
+    }
+    val back = ok(c_gpu.to(cpu))
+    if back == null {
+        return
+    }
+    println("matmul {n}x{n} float32: max |cpu - gpu| = {max_abs_diff(c_cpu, back)}, mean |c| = {scalar(c_cpu.mean())}")
+    println("matmul allclose(rtol 1e-4, atol 1e-3): {close(back, c_cpu, 0.0001, 0.001)}")
+
+    // A small backward pass in Float64: d/dx sum(x @ x).
+    val x64 = ok(Ml.rand([256, 256], MlDtype.Float64, cpu))
+    if x64 == null {
+        return
+    }
+    val xg = ok(x64.to(gpu))
+    val xc = ok(x64.clone())
+    if xg == null or xc == null {
+        return
+    }
+    var grad_list: [Tensor] = []
+    for x in [xc, xg] {
+        val leaf = ok(x.detach())
+        if leaf != null {
+            val l2 = ok(leaf.set_requires_grad(true))
+            val y = ok(leaf.matmul(leaf))
+            if y != null {
+                val s = ok(y.sum())
+                if s != null {
+                    val err = s.backward()
+                    if err != null {
+                        fail(err)
+                    }
+                }
+            }
+            val g = leaf.grad()
+            if g != null {
+                val gc = ok(g.to(cpu))
+                if gc != null {
+                    grad_list.push(gc)
+                }
+            }
+        }
+    }
+    if grad_list.len() == 2 {
+        println("backward 256x256 float64: max |cpu - gpu| = {max_abs_diff(grad_list[0], grad_list[1])}")
+        println("backward allclose(rtol 1e-9, atol 1e-9): {close(grad_list[1], grad_list[0], 0.000000001, 0.000000001)}")
+    }
+}
+
+// 4. A large matmul is faster on the GPU than on the CPU.
+func timing() {
+    val cpu = MlDevice.cpu()
+    val gpu = MlDevice.cuda(0)
+    val n = 4096
+    val a = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    val b = ok(Ml.rand([n, n], MlDtype.Float32, cpu))
+    if a == null or b == null {
+        return
+    }
+    val warm = ok(a.matmul(b))
+    val reps = 3
+    var t0 = Time.now_ns()
+    for i in range(reps) {
+        val c = ok(a.matmul(b))
+    }
+    val cpu_ms = Float(Time.now_ns() - t0) / 1000000.0 / Float(reps)
+
+    val ga = ok(a.to(gpu))
+    val gb = ok(b.to(gpu))
+    if ga == null or gb == null {
+        return
+    }
+    val gwarm = ok(ga.matmul(gb))
+    Ml.synchronize(gpu)
+    val greps = 20
+    t0 = Time.now_ns()
+    for i in range(greps) {
+        val gc = ok(ga.matmul(gb))
+    }
+    val err = Ml.synchronize(gpu)
+    if err != null {
+        fail(err)
+    }
+    val gpu_ms = Float(Time.now_ns() - t0) / 1000000.0 / Float(greps)
+    println("TIMING matmul {n}x{n} float32: cpu {cpu_ms} ms, gpu {gpu_ms} ms, speedup {cpu_ms / gpu_ms}")
+    println("gpu faster than cpu: {gpu_ms < cpu_ms}")
+}
+
+// 5. A tensor copied to the host is read after its GPU owner is gone.
+func copy_back() {
+    var host: Tensor? = null
+    {
+        val g = ok(Ml.from_floats([1.5, 2.5, 3.5, 4.5], [2, 2], MlDevice.cuda(0)))
+        if g != null {
+            host = ok(g.to(MlDevice.cpu()))
+        }
+    }
+    if host != null {
+        println("host copy on {host.device().to_string()}")
+        match host.to_list() {
+            MlResult.Ok(vs) -> println("host copy after the gpu owner is dropped: {floats(vs)}")
+            MlResult.Err(e) -> fail(e)
+        }
+    }
+}
+
+// 6. A device index that does not exist is a recoverable error.
+func bad_index() {
+    val count = Ml.cuda_device_count()
+    match Ml.from_floats([1.0], [1], MlDevice.cuda(count)) {
+        MlResult.Ok(t) -> println("FAIL made a tensor on a missing device")
+        MlResult.Err(e) -> println("missing device: {e.kind == MlErrorKind.DeviceUnavailable} {e.op}")
+    }
+    match Ml.from_floats([1.0], [1], MlDevice.cpu()) {
+        MlResult.Ok(t2) -> {
+            match t2.to(MlDevice.cuda(count + 5)) {
+                MlResult.Ok(t3) -> println("FAIL moved a tensor to a missing device")
+                MlResult.Err(e2) -> println("to missing device: {e2.kind == MlErrorKind.DeviceUnavailable} {e2.message}")
+            }
+        }
+        MlResult.Err(e3) -> fail(e3)
+    }
+    match Ml.cuda_device_name(count) {
+        MlResult.Ok(name) -> println("FAIL named a missing device")
+        MlResult.Err(e4) -> println("name of missing device: {e4.kind == MlErrorKind.DeviceUnavailable}")
+    }
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP no CUDA device (backend {Ml.backend_kind()})")
+        return
+    }
+    device_check()
+    autograd_on_gpu()
+    compare_cpu_gpu()
+    timing()
+    copy_back()
+    bad_index()
+    println("live tensors at exit: {Ml.live_tensors()}")
+}

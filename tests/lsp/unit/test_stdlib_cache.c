@@ -50,6 +50,10 @@ static void test_init_populates_known_modules(void) {
     const Iron_Program *io = ilsp_stdlib_cache_get(c, "io");
     TEST_ASSERT_NOT_NULL_MESSAGE(io, "io module should parse-cache");
 
+    /* ml (#1100) ships as declarations only: the editor needs no LibTorch. */
+    const Iron_Program *ml = ilsp_stdlib_cache_get(c, "ml");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ml, "ml module should parse-cache");
+
     /* Non-existent module returns NULL. */
     TEST_ASSERT_NULL(ilsp_stdlib_cache_get(c, "does_not_exist_xyz"));
 

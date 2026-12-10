@@ -366,6 +366,14 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* Mirrors build.c: `import ml` prepends ml.iron. Checking needs no
+     * backend package; only a build links one. */
+    if (iron_detect_import(*source_io, source_path, "ml", &detect_arena)) {
+        stdlib_prepended_lines +=
+            check_prepend_marked_file(source_io, base_dir, "stdlib/ml.iron",
+                                      line_markers);
+    }
+
     /* Phase 59 05: detect "import url" and prepend url.iron (pure Iron,
      * no C backing) so `iron check` sees the Url/Url_Builder/UrlError
      * decls. String primitives rindex_of / byte_at / from_byte used by

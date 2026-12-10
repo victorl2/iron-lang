@@ -2277,7 +2277,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql` and `raylib`; their functions are
+`encoding`, `mysql`, `ml` and `raylib`; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`). Everything else in section 9 (strings, lists, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
@@ -5491,6 +5491,28 @@ MysqlPoolOptions(min, max))` returns a `shared MysqlPool` that any number of
 tasks share (`query`, `exec`, `run`, `acquire`). Every operation reports a
 `MysqlError { code, sqlstate, message, server }` (code 0 on success) and
 none panics on a server or network failure.
+
+### 9.11.3 `ml` (import)
+
+`import ml` is a tensor and automatic differentiation library backed by
+LibTorch; it is documented in [docs/ml.md](ml.md). A `Tensor` owns a
+reference-counted LibTorch tensor: copying a `Tensor` shares it, and the
+native tensor is released when the last copy goes away. A view (such as
+`transpose`) keeps its storage alive after the tensor it came from is
+dropped. `Ml.from_floats(values, sizes, device)` copies a `[Float]` into a
+new tensor; operations are methods with one name per overload
+(`add_tensor`, `add_scalar`, `mul_tensor`, `mul_scalar`, `pow_scalar`,
+`matmul`, `sum`, `transpose`, `to(device)` and so on). Every operation that
+LibTorch can reject returns `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
+`MlError?` when it has no value; an `MlError` has a `kind` (`MlErrorKind`),
+the operation and LibTorch's message, and nothing panics. `MlDevice.cpu()`
+and `MlDevice.cuda(index)` choose a device; a CUDA request without a CUDA
+backend or device is an `MlErrorKind.DeviceUnavailable` error.
+
+`iron check` and the editor need nothing besides the compiler. Building a
+program that imports `ml` needs a backend package (the C++ bridge and its
+LibTorch), built once by `lib/ml/build_backend.sh`; without one the build
+stops with a diagnostic that says how to build it.
 
 ### 9.12 `crypto` and `encoding` (import)
 

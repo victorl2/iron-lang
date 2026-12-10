@@ -1,0 +1,85 @@
+name: ml
+
+# The ml module (#1100) against a real LibTorch, on Linux x86-64.
+#
+# The ordinary CI suites build and test without LibTorch: there the backend
+# tests of tests/integration/ml exit as skipped, and test_ml_check_without_backend
+# and lsp_ml_module check that `iron check` and the editor need no backend.
+# This job builds the pinned CPU backend package (src/ml/libtorch.pin) and
+# runs the label `ml` with it, plus the AddressSanitizer pass.
+#
+# GPU job (described, not enabled). On a self-hosted runner with an NVIDIA
+# GPU, a driver for CUDA 13.x and the CUDA 13.2 toolkit (labels
+# [self-hosted, linux, x64, gpu]), the steps would be:
+#   sh src/ml/build_backend.sh --flavor cu132 --archive <cached cu132 zip>
+#   IRON_ML_BACKEND=cu132 IRON_ML_EXPECT_GPU="<device name>" \
+#     ctest --test-dir build -R '^test_ml_gpu$' --output-on-failure
+# test_ml_gpu exits 77 (skipped) without a CUDA package or a visible device,
+# so it is safe in the ordinary suite; it was validated by hand on an
+# RTX 4080 (driver 580, CUDA 13.0) in podman with --device nvidia.com/gpu=all.
+
+on:
+  pull_request:
+    paths: &suite_paths
+      - 'src/stdlib/ml.iron'
+      - 'src/stdlib/iron_ml*'
+      - 'src/ml/**'
+      - 'src/cli/ml_backend.*'
+      - 'src/cli/build.c'
+      - 'tests/integration/ml/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ml.yml'
+  push:
+    branches: [main]
+    paths: *suite_paths
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ml-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+
+      - name: Install deps
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y ninja-build clang cmake g++
+
+      - name: LibTorch archive
+        id: pin
+        run: |
+          line=$(awk '$1 == "linux-x86_64" && $2 == "cpu"' src/ml/libtorch.pin)
+          echo "url=$(echo "$line" | awk '{print $4}')" >> "$GITHUB_OUTPUT"
+          echo "sha=$(echo "$line" | awk '{print $5}')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/libtorch-cache
+          key: libtorch-${{ steps.pin.outputs.sha }}
+
+      - name: Download LibTorch
+        run: |
+          mkdir -p ~/libtorch-cache
+          f=~/libtorch-cache/libtorch-cpu.zip
+          [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "${{ steps.pin.outputs.url }}"
+
+      - name: Build the CPU backend package
+        run: sh src/ml/build_backend.sh --flavor cpu --archive ~/libtorch-cache/libtorch-cpu.zip --jobs 4
+
+      - name: Build Iron
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
+          cmake --build build -j4
+
+      - name: ml tests
+        run: ctest --test-dir build -L ml --output-on-failure

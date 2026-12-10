@@ -627,10 +627,15 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
                           struct IronLsp_Server          *server,
                           ImportedSet                    *imported,
                           const char                     *query_prefix,
-                          _Atomic bool                   *cancel) {
+                          _Atomic bool                   *cancel,
+                          bool                            import_path) {
     if (!server || !server->workspace_index) return;
     IronLsp_StdlibCache *sl = server->workspace_index->stdlib;
-    if (!sl) return;
+    /* After `import` the list below is the answer: the module names the
+     * resolver accepts. The server does not load the parse cache, so
+     * import completion offered no module at all (#1100: `import ml`).
+     * Elsewhere the cache still gates the module candidates. */
+    if (!sl && !import_path) return;
 
     /* The stdlib module list is fixed in Iron v1; enumerate by name
      * since stdlib_cache's iteration API is GET-only. We walk the known
@@ -638,7 +643,7 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
      * introduce a true iteration API if the list grows. */
     static const char *const stdlib_modules[] = {
         "math", "io", "time", "log", "hint", "simd", "os", "atomic", "net", "http",
-        "websocket", "url", "json", "crypto", "encoding", "mysql", "string", "list", "raylib",
+        "websocket", "url", "json", "crypto", "encoding", "mysql", "ml", "string", "list", "raylib",
     };
     size_t n = sizeof(stdlib_modules) / sizeof(stdlib_modules[0]);
     for (size_t i = 0; i < n; i++) {
@@ -647,7 +652,7 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
         /* Skip if already imported so we don't re-surface via bucket 4. */
         if (imported && shgeti(imported, name) >= 0) continue;
         /* Only emit if the cache actually has it (defensive). */
-        if (!ilsp_stdlib_cache_get(sl, name)) continue;
+        if (sl && !ilsp_stdlib_cache_get(sl, name)) continue;
         maybe_push(out_arr, arena, name, LSP_CK_MODULE,
                     ILSP_COMPLETION_BUCKET_STDLIB,
                     "stdlib module", "",
@@ -1225,7 +1230,7 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
         if (canceled(cancel)) goto finish;
         ImportedSet *imported = NULL;
         collect_imports(&imported, program);
-        emit_stdlib(&cands, arena, server, imported, query_prefix, cancel);
+        emit_stdlib(&cands, arena, server, imported, query_prefix, cancel, true);
         if (imported) shfree(imported);
         goto finish;
     }
@@ -1297,7 +1302,7 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
 
     /* Bucket 4 (STDLIB). */
     if (canceled(cancel)) { if (imported) shfree(imported); goto finish; }
-    emit_stdlib(&cands, arena, server, imported, query_prefix, cancel);
+    emit_stdlib(&cands, arena, server, imported, query_prefix, cancel, false);
     if (imported) shfree(imported);
     emit_prelude(&cands, arena, program, false, query_prefix, cancel);
 

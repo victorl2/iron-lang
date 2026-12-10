@@ -1,0 +1,57 @@
+// A transpose is a view: it shares the storage, has its own sizes and
+// strides, and stays readable after the tensor it came from is dropped.
+import ml
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+func floats(xs: [Float]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+// Make a [2, 3] tensor, return only its transpose: the original's last
+// Tensor goes away when this function returns.
+func transposed() -> Tensor? {
+    match Ml.from_floats([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3], MlDevice.cpu()) {
+        MlResult.Ok(base) -> {
+            println("base sizes {ints(base.sizes())} strides {ints(base.strides())} contiguous {base.is_contiguous()}")
+            match base.transpose(0, 1) {
+                MlResult.Ok(view) -> {
+                    println("view sizes {ints(view.sizes())} strides {ints(view.strides())} contiguous {view.is_contiguous()}")
+                    println("view shares storage with base: {view.is_alias_of(base)}")
+                    println("live tensors before returning: {Ml.live_tensors()}")
+                    return view
+                }
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    return null
+}
+
+func main() {
+    val view = transposed()
+    println("live tensors after the base is dropped: {Ml.live_tensors()}")
+    if view != null {
+        println("view sizes {ints(view.sizes())} strides {ints(view.strides())} offset {view.storage_offset()}")
+        match view.to_list() {
+            MlResult.Ok(vs) -> println("view values {floats(vs)}")
+            MlResult.Err(e) -> println(e.to_string())
+        }
+        // A clone owns new storage; the view and its clone are not aliases.
+        match view.clone() {
+            MlResult.Ok(c) -> println("clone contiguous {c.is_contiguous()} alias {c.is_alias_of(view)}")
+            MlResult.Err(e) -> println(e.to_string())
+        }
+    }
+}

@@ -622,6 +622,7 @@ add_executable(ironc
     src/cli/prereqs.c
     src/cli/target.c
     src/cli/rtbundle.c
+    src/cli/ml_backend.c
     src/lsp/store/sha256.c
 )
 target_include_directories(ironc PRIVATE src)
@@ -1757,6 +1758,26 @@ if(NOT WIN32)
             TIMEOUT 600
         )
     endif()
+    # The ml module (#1100): `iron check` needs no backend package, and a
+    # build without one names it. The programs run against an installed
+    # backend package (skipped without one): on the CPU, under ASan, and on
+    # a CUDA device with a CUDA package (skipped without both).
+    add_test(NAME test_ml_check_without_backend
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_without_backend.sh
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_ml_check_without_backend PROPERTIES
+        LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_check OK" TIMEOUT 300)
+    add_test(NAME test_ml_backend
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ml_backend_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
+    add_test(NAME test_ml_gpu
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
+    set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_gpu PROPERTIES
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 1200 PROCESSORS 2)
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(
         NAME test_borrow_stdlib_summaries
@@ -3716,6 +3737,12 @@ install(DIRECTORY src/vendor/ DESTINATION lib/vendor COMPONENT iron)
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
 # Install stdlib .iron files
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.iron")
+# The ml backend's sources, LibTorch pin and build script (issue #1100):
+# ironc reads ml/libtorch.pin, and a missing backend is built from here.
+install(FILES src/ml/libtorch.pin DESTINATION lib/ml COMPONENT iron)
+install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
+install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp
+        DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP
 # client: build, breakpoints, stack, locals under Iron names, formatters.
 # Exit 77 (skipped) when neither lldb-dap nor gdb 14+ is installed.

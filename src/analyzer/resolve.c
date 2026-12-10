@@ -2004,7 +2004,7 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "box", "channel", "crypto", "encoding", "filehandle", "float",
     "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math",
-    "mutex", "mysql", "net", "os",
+    "ml", "mutex", "mysql", "net", "os",
     "ptr", "raylib", "rwlock", "set", "string", "time", "url",
     "websocket", NULL
 };

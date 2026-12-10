@@ -1,0 +1,9 @@
+start: 0
+one tensor, three names: 1 1
+after scope exit: 0
+list of 10 entries, 5 tensors: 5 sum 4
+after clear, one kept: 1 4
+after the list scope: 0
+tuple return: 2
+p * q = 6 live 3
+end: 0
