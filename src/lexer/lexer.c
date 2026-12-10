@@ -226,8 +226,6 @@ Iron_Lexer iron_lexer_create(const char *src, const char *filename,
     /* 2026-07 diagnostics remediation: physical line tracking + prepend
      * region state. See lexer.h field docs. */
     l.phys_line         = 1;
-    l.entry_filename    = filename;
-    l.in_stdlib_prepend = false;
     /* No prelude and not a packed source until the caller says so
      * (iron_lexer_set_user_start_line): only multi-file test mode honors a
      * file marker here. */
@@ -315,9 +313,6 @@ static Iron_Token iron_make_token(Iron_Lexer *l, Iron_TokenKind kind,
      * over its own. The lexer mutates `l->filename` when it sees a
      * `-- @file: <name>` directive in the comment-handling branch. */
     t.filename = l->filename;
-    /* 2026-07 diagnostics remediation: stamp the stdlib-prepend region bit
-     * (see Iron_Token doc in lexer.h). */
-    t.from_stdlib_prepend = l->in_stdlib_prepend;
     t.comment     = 0;
     t.offset      = (uint32_t)l->pos;  /* set from the token start by iron_lex_all */
     return t;
@@ -1060,13 +1055,8 @@ static bool iron_lex_comment_marker(Iron_Lexer *l, size_t text_start) {
          * carry per-file 1-based line numbers end-to-end (compile
          * diagnostics AND the runtime deref-site strings emit_c.c bakes
          * from LIR spans). The comment's trailing '\n' increments l->line,
-         * so seat it at n-1.
-         *
-         * A marker naming the entry file re-enters user code; any other
-         * name opens a synthetic stdlib prepend region. */
+         * so seat it at n-1. */
         l->line = m.line_reset - 1;
-        l->in_stdlib_prepend =
-            !(l->entry_filename && strcmp(l->filename, l->entry_filename) == 0);
     } else {
         /* A marker WITHOUT `@line:` (the multi-file test harness) re-tags
          * the filename only: line numbering is resynced to the physical
@@ -1075,7 +1065,6 @@ static bool iron_lex_comment_marker(Iron_Lexer *l, size_t text_start) {
          * preserves the resolver's line-threshold stdlib carve-out
          * (resolve.c:is_stdlib_decl) for harness-concatenated files. */
         l->line = l->phys_line;
-        l->in_stdlib_prepend = false;
     }
     return true;
 }

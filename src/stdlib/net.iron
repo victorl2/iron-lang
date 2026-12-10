@@ -31,19 +31,25 @@ object TcpListener {
 
 object Net {}
 
--- TCP client / server
-func Net.tcp_dial(host: String, port: Int, timeout: Int) -> (TcpSocket, NetError) {}
-func Net.tcp_listen(host: String, port: Int) -> (TcpListener, NetError) {}
+patch object Net {
+    -- TCP client / server
+    static func tcp_dial(host: String, port: Int, timeout: Int) -> (TcpSocket, NetError) {}
+    static func tcp_listen(host: String, port: Int) -> (TcpListener, NetError) {}
+}
 
--- Listener accept / close
-func TcpListener.accept(l: TcpListener, timeout: Int) -> (TcpSocket, NetError) {}
-func TcpListener.close(l: TcpListener) {}
+patch object TcpListener {
+    -- Listener accept / close
+    static func accept(l: TcpListener, timeout: Int) -> (TcpSocket, NetError) {}
+    static func close(l: TcpListener) {}
+}
 
--- Socket read / write / close. `read` returns up to `max_bytes` as an
--- immutable, binary-safe String; embedded zero bytes are preserved.
-func TcpSocket.read(s: TcpSocket, max_bytes: Int, timeout: Int) -> (String, NetError) {}
-func TcpSocket.write(s: TcpSocket, buf: String, timeout: Int) -> (Int, NetError) {}
-func TcpSocket.close(s: TcpSocket) {}
+patch object TcpSocket {
+    -- Socket read / write / close. `read` returns up to `max_bytes` as an
+    -- immutable, binary-safe String; embedded zero bytes are preserved.
+    static func read(s: TcpSocket, max_bytes: Int, timeout: Int) -> (String, NetError) {}
+    static func write(s: TcpSocket, buf: String, timeout: Int) -> (Int, NetError) {}
+    static func close(s: TcpSocket) {}
+}
 
 -- ── Phase 59 P03: UDP + IP address types ──────────────────────────────
 --
@@ -101,41 +107,51 @@ enum Address {
     V6(IPv6Addr),
 }
 
--- UDP bind on host:port. A port of 0 asks the OS to assign an ephemeral
--- port. When host is "::" the socket is dual-stack (IPV6_V6ONLY=0).
-func Net.udp_bind(host: String, port: Int) -> (UdpSocket, NetError) {}
+patch object Net {
+    -- UDP bind on host:port. A port of 0 asks the OS to assign an ephemeral
+    -- port. When host is "::" the socket is dual-stack (IPV6_V6ONLY=0).
+    static func udp_bind(host: String, port: Int) -> (UdpSocket, NetError) {}
 
--- Flat UDP sendto helpers. The Iron-side `UdpSocket.sendto(addr: Address,
--- ...)` stub pattern-matches and dispatches into one of these. Tests and
--- downstream code that already know the address family can call the flat
--- helpers directly.
-func Net.udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> (Int, NetError) {}
-func Net.udp_sendto_v6(s: UdpSocket, buf: String, addr: IPv6Addr, port: Int, timeout: Int) -> (Int, NetError) {}
+    -- Flat UDP sendto helpers. The Iron-side `UdpSocket.sendto(addr: Address,
+    -- ...)` stub pattern-matches and dispatches into one of these. Tests and
+    -- downstream code that already know the address family can call the flat
+    -- helpers directly.
+    static func udp_sendto_v4(s: UdpSocket, buf: String, addr: IPv4Addr, port: Int, timeout: Int) -> (Int, NetError) {}
+    static func udp_sendto_v6(s: UdpSocket, buf: String, addr: IPv6Addr, port: Int, timeout: Int) -> (Int, NetError) {}
+}
 
--- Receive one datagram. A successful zero-length datagram has empty `data`
--- and error.code == 0; a timeout has error.code == 1004. `max_bytes` must be
--- positive, and the timeout is a single deadline budget in milliseconds.
-func UdpSocket.recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
+patch object UdpSocket {
+    -- Receive one datagram. A successful zero-length datagram has empty `data`
+    -- and error.code == 0; a timeout has error.code == 1004. `max_bytes` must be
+    -- positive, and the timeout is a single deadline budget in milliseconds.
+    static func recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
 
--- UdpSocket.close — idempotent (safe to call on an already-closed fd).
-func UdpSocket.close(s: UdpSocket) {}
+    -- UdpSocket.close — idempotent (safe to call on an already-closed fd).
+    static func close(s: UdpSocket) {}
+}
 
--- ── IP address parse / format ──────────────────────────────────────────
-func IPv4Addr.parse(s: String) -> (IPv4Addr, NetError) {}
-func IPv4Addr.format(a: IPv4Addr) -> String {}
-func IPv6Addr.parse(s: String) -> (IPv6Addr, NetError) {}
-func IPv6Addr.format(a: IPv6Addr) -> String {}
+patch object IPv4Addr {
+    -- ── IP address parse / format ──────────────────────────────────────────
+    static func parse(s: String) -> (IPv4Addr, NetError) {}
+    static func format(a: IPv4Addr) -> String {}
+}
+patch object IPv6Addr {
+    static func parse(s: String) -> (IPv6Addr, NetError) {}
+    static func format(a: IPv6Addr) -> String {}
+}
 
--- ── Phase 59 P04: DNS ──────────────────────────────────────────────────
---
--- Resolves a hostname to a list of Address values. The resolver runs
--- asynchronously on Iron_io_pool (an elastic thread pool); on timeout
--- the worker is marked "leaked" (abandoned-flag variant) so a
--- replacement thread is spawned on demand and the caller returns
--- promptly with a typed IRON_ERR_NET_TIMEOUT instead of hanging.
---
--- Example:
---   val (addrs, err) = Net.lookup_host("example.com", 2000)
---   if err.code != 0 { ... handle error ... }
---   for a in addrs { match a { ... } }
-func Net.lookup_host(name: String, timeout: Int) -> ([Address], NetError) {}
+patch object Net {
+    -- ── Phase 59 P04: DNS ──────────────────────────────────────────────────
+    --
+    -- Resolves a hostname to a list of Address values. The resolver runs
+    -- asynchronously on Iron_io_pool (an elastic thread pool); on timeout
+    -- the worker is marked "leaked" (abandoned-flag variant) so a
+    -- replacement thread is spawned on demand and the caller returns
+    -- promptly with a typed IRON_ERR_NET_TIMEOUT instead of hanging.
+    --
+    -- Example:
+    --   val (addrs, err) = Net.lookup_host("example.com", 2000)
+    --   if err.code != 0 { ... handle error ... }
+    --   for a in addrs { match a { ... } }
+    static func lookup_host(name: String, timeout: Int) -> ([Address], NetError) {}
+}

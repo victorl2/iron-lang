@@ -8276,647 +8276,649 @@ patch object Ml {
 }
 
 // Native entry points (src/stdlib/iron_ml_ops_glue.h).
-func MlNative.op_abs(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_abs_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_abs_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_acos(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_acos_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_acos_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_acosh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_acosh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_acosh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_adaptive_avg_pool1d(self_: Int, output_size: [Int]) -> (Int, Int, String) {}
-func MlNative.op_adaptive_avg_pool1d_out(self_: Int, output_size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_add_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_add_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_add_tensor(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_add_out(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_add_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_add_tensor_(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_addmm(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_addmm_dtype(self_: Int, mat1: Int, mat2: Int, out_dtype: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_addmm_dtype_out(self_: Int, mat1: Int, mat2: Int, out_dtype: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_addmm_out(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_addmm_(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_alias(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_allclose(self_: Int, other: Int, rtol: Float, atol: Float, equal_nan: Bool) -> (Bool, Int, String) {}
-func MlNative.op_amax(self_: Int, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_amax_out(self_: Int, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_amin(self_: Int, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_amin_out(self_: Int, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_any(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_any_all_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_any_dim(self_: Int, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_any_dims(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_any_dims_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_any_out(self_: Int, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_arange(end_kind: Int, end_i: Int, end_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_arange_out(end_kind: Int, end_i: Int, end_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_arange_start(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_arange_start_out(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, step_kind: Int, step_i: Int, step_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_arange_start_step(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, step_kind: Int, step_i: Int, step_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_argmax(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_argmax_out(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_argmin(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_argmin_out(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_as_strided(self_: Int, size: [Int], stride: [Int], storage_offset_has: Bool, storage_offset: Int) -> (Int, Int, String) {}
-func MlNative.op_as_strided_(self_: Int, size: [Int], stride: [Int], storage_offset_has: Bool, storage_offset: Int) -> (Int, Int, String) {}
-func MlNative.op_asin(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_asin_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_asin_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_asinh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_asinh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_asinh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_atan(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_atan_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_atan2(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_atan2_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_atan2_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_atan_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_atanh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_atanh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_atanh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_avg_pool1d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool) -> (Int, Int, String) {}
-func MlNative.op_avg_pool1d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_avg_pool2d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int) -> (Int, Int, String) {}
-func MlNative.op_avg_pool2d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_avg_pool3d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int) -> (Int, Int, String) {}
-func MlNative.op_avg_pool3d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_batch_norm(input: Int, weight: Int, bias: Int, running_mean: Int, running_var: Int, training: Bool, momentum: Float, eps: Float, cudnn_enabled: Bool) -> (Int, Int, String) {}
-func MlNative.op_bernoulli(self_: Int, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_tensor(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_tensor_out(self_: Int, p: Int, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_float_out(self_: Int, p: Float, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_out(self_: Int, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_p(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_tensor_(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_bernoulli_float_(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_binary_cross_entropy(self_: Int, target: Int, weight: Int, reduction: Int) -> (Int, Int, String) {}
-func MlNative.op_binary_cross_entropy_out(self_: Int, target: Int, weight: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_binary_cross_entropy_with_logits(self_: Int, target: Int, weight: Int, pos_weight: Int, reduction: Int) -> (Int, Int, String) {}
-func MlNative.op_binary_cross_entropy_with_logits_out(self_: Int, target: Int, weight: Int, pos_weight: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_and_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_not(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_not_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_not_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_or_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_bitwise_xor_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_bmm(self_: Int, mat2: Int) -> (Int, Int, String) {}
-func MlNative.op_bmm_dtype(self_: Int, mat2: Int, out_dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_bmm_dtype_out(self_: Int, mat2: Int, out_dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_bmm_out(self_: Int, mat2: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_cat(tensors: [Int], dim: Int) -> (Int, Int, String) {}
-func MlNative.op_cat_out(tensors: [Int], dim: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ceil(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_ceil_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ceil_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_chunk(self_: Int, chunks: Int, dim: Int) -> ([Int], Int, String) {}
-func MlNative.op_clamp(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float) -> (Int, Int, String) {}
-func MlNative.op_clamp_tensor(self_: Int, min: Int, max: Int) -> (Int, Int, String) {}
-func MlNative.op_clamp_tensor_out(self_: Int, min: Int, max: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_clamp_out(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_clamp_(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float) -> (Int, Int, String) {}
-func MlNative.op_clamp_tensor_(self_: Int, min: Int, max: Int) -> (Int, Int, String) {}
-func MlNative.op_clone(self_: Int, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_clone_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_col2im(self_: Int, output_size: [Int], kernel_size: [Int], dilation: [Int], padding: [Int], stride: [Int]) -> (Int, Int, String) {}
-func MlNative.op_col2im_out(self_: Int, output_size: [Int], kernel_size: [Int], dilation: [Int], padding: [Int], stride: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_constant_pad_nd(self_: Int, pad: [Int], value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_constant_pad_nd_out(self_: Int, pad: [Int], value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_contiguous(self_: Int, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_conv2d(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], groups: Int) -> (Int, Int, String) {}
-func MlNative.op_conv2d_padding(input: Int, weight: Int, bias: Int, stride: [Int], padding: String, dilation: [Int], groups: Int) -> (Int, Int, String) {}
-func MlNative.op_convolution(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], transposed: Bool, output_padding: [Int], groups: Int) -> (Int, Int, String) {}
-func MlNative.op_convolution_out(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], transposed: Bool, output_padding: [Int], groups: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_copy_from(self_: Int, src: Int, non_blocking: Bool) -> (Int, Int, String) {}
-func MlNative.op_copy_out(self_: Int, src: Int, non_blocking: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_copy_(self_: Int, src: Int, non_blocking: Bool) -> (Int, Int, String) {}
-func MlNative.op_cos(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_cos_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_cos_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_cosh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_cosh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_cosh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_cross_entropy_loss(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int, label_smoothing: Float) -> (Int, Int, String) {}
-func MlNative.op_cumsum(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_cumsum_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_cumsum_(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_detach(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_detach_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_diagonal(self_: Int, offset: Int, dim1: Int, dim2: Int) -> (Int, Int, String) {}
-func MlNative.op_div_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_div_scalar_mode(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
-func MlNative.op_div_scalar_mode_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String, out: Int) -> (Int, Int, String) {}
-func MlNative.op_div_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_div_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_div_tensor_mode(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
-func MlNative.op_div_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_div_out_mode(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String, out: Int) -> (Int, Int, String) {}
-func MlNative.op_div_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_div_scalar_mode_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
-func MlNative.op_div_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_div_tensor_mode_(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
-func MlNative.op_dot(self_: Int, tensor: Int) -> (Int, Int, String) {}
-func MlNative.op_dot_out(self_: Int, tensor: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_dropout(input: Int, p: Float, train: Bool) -> (Int, Int, String) {}
-func MlNative.op_dropout_(self_: Int, p: Float, train: Bool) -> (Int, Int, String) {}
-func MlNative.op_einsum(equation: String, tensors: [Int], path_has: Bool, path: [Int]) -> (Int, Int, String) {}
-func MlNative.op_elu(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float) -> (Int, Int, String) {}
-func MlNative.op_elu_out(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_elu_(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float) -> (Int, Int, String) {}
-func MlNative.op_embedding(weight: Int, indices: Int, padding_idx: Int, scale_grad_by_freq: Bool, sparse: Bool) -> (Int, Int, String) {}
-func MlNative.op_embedding_out(weight: Int, indices: Int, padding_idx: Int, scale_grad_by_freq: Bool, sparse: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_empty_memory_format(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_empty_out(size: [Int], memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_empty_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_empty_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_empty_strided(size: [Int], stride: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_empty_strided_out(size: [Int], stride: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_eq_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_eq_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_eq_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_eq_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_eq_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_eq_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_equal(self_: Int, other: Int) -> (Bool, Int, String) {}
-func MlNative.op_erf(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_erf_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_erf_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_exp(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_exp_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_exp_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_expand(self_: Int, size: [Int], implicit: Bool) -> (Int, Int, String) {}
-func MlNative.op_expm1(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_expm1_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_expm1_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_eye(n: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_eye_m(n: Int, m: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_eye_m_out(n: Int, m: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_eye_out(n: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_fill_scalar(self_: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_fill_scalar_out(self_: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_fill_tensor(self_: Int, value: Int) -> (Int, Int, String) {}
-func MlNative.op_fill_tensor_out(self_: Int, value: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_fill_scalar_(self_: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_fill_tensor_(self_: Int, value: Int) -> (Int, Int, String) {}
-func MlNative.op_flatten_using_ints(self_: Int, start_dim: Int, end_dim: Int) -> (Int, Int, String) {}
-func MlNative.op_flip(self_: Int, dims: [Int]) -> (Int, Int, String) {}
-func MlNative.op_flip_out(self_: Int, dims: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_floor(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_floor_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_floor_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_fmod_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_fmod_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_fmod_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_fmod_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_fmod_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_fmod_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_full(size: [Int], fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_full_out(size: [Int], fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_full_like(self_: Int, fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_full_like_out(self_: Int, fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_gather(self_: Int, dim: Int, index: Int, sparse_grad: Bool) -> (Int, Int, String) {}
-func MlNative.op_gather_out(self_: Int, dim: Int, index: Int, sparse_grad: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ge_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_ge_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ge_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_ge_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ge_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_ge_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_gelu(self_: Int, approximate: String) -> (Int, Int, String) {}
-func MlNative.op_gelu_out(self_: Int, approximate: String, out: Int) -> (Int, Int, String) {}
-func MlNative.op_gelu_(self_: Int, approximate: String) -> (Int, Int, String) {}
-func MlNative.op_grid_sampler_2d(input: Int, grid: Int, interpolation_mode: Int, padding_mode: Int, align_corners: Bool) -> (Int, Int, String) {}
-func MlNative.op_grid_sampler_2d_out(input: Int, grid: Int, interpolation_mode: Int, padding_mode: Int, align_corners: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_group_norm(input: Int, num_groups: Int, weight: Int, bias: Int, eps: Float, cudnn_enabled: Bool) -> (Int, Int, String) {}
-func MlNative.op_gt_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_gt_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_gt_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_gt_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_gt_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_gt_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_hardtanh(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float) -> (Int, Int, String) {}
-func MlNative.op_hardtanh_out(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_hardtanh_(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float) -> (Int, Int, String) {}
-func MlNative.op_index_tensor(self_: Int, indices: [Int]) -> (Int, Int, String) {}
-func MlNative.op_index_tensor_out(self_: Int, indices: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_index_put(self_: Int, indices: [Int], values: Int, accumulate: Bool) -> (Int, Int, String) {}
-func MlNative.op_index_put_out(self_: Int, indices: [Int], values: Int, accumulate: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_index_put_(self_: Int, indices: [Int], values: Int, accumulate: Bool) -> (Int, Int, String) {}
-func MlNative.op_index_select(self_: Int, dim: Int, index: Int) -> (Int, Int, String) {}
-func MlNative.op_index_select_out(self_: Int, dim: Int, index: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_isinf(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_isinf_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_isnan(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_isnan_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_item(self_: Int) -> (Int, Int, Float, Int, String) {}
-func MlNative.op_layer_norm(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float, cudnn_enable: Bool) -> (Int, Int, String) {}
-func MlNative.op_le_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_le_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_le_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_le_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_le_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_le_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_leaky_relu(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float) -> (Int, Int, String) {}
-func MlNative.op_leaky_relu_out(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_leaky_relu_(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float) -> (Int, Int, String) {}
-func MlNative.op_linalg_cholesky(self_: Int, upper: Bool) -> (Int, Int, String) {}
-func MlNative.op_linalg_cholesky_out(self_: Int, upper: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_det(A: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_det_out(A: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_eigh(self_: Int, UPLO: String) -> ([Int], Int, String) {}
-func MlNative.op_linalg_eigh_eigvals(self_: Int, UPLO: String, eigvals: Int, eigvecs: Int) -> ([Int], Int, String) {}
-func MlNative.op_linalg_inv(A: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_inv_out(A: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_matrix_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_matrix_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_matrix_norm_str_ord(self_: Int, ord: String, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_matrix_norm_str_ord_out(self_: Int, ord: String, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_norm_ord_str(self_: Int, ord: String, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_norm_ord_str_out(self_: Int, ord: String, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_qr(A: Int, mode: String) -> ([Int], Int, String) {}
-func MlNative.op_linalg_qr_out(A: Int, mode: String, Q: Int, R: Int) -> ([Int], Int, String) {}
-func MlNative.op_linalg_solve(A: Int, B: Int, left: Bool) -> (Int, Int, String) {}
-func MlNative.op_linalg_solve_out(A: Int, B: Int, left: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_svd(A: Int, full_matrices: Bool, driver_has: Bool, driver: String) -> ([Int], Int, String) {}
-func MlNative.op_linalg_svd_u(A: Int, full_matrices: Bool, driver_has: Bool, driver: String, U: Int, S: Int, Vh: Int) -> ([Int], Int, String) {}
-func MlNative.op_linalg_vector_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_linalg_vector_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linear(input: Int, weight: Int, bias: Int) -> (Int, Int, String) {}
-func MlNative.op_linear_out(input: Int, weight: Int, bias: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linspace(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_linspace_scalar_tensor(start_kind: Int, start_i: Int, start_f: Float, end: Int, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_linspace_scalar_tensor_out(start_kind: Int, start_i: Int, start_f: Float, end: Int, steps: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linspace_tensor_scalar(start: Int, end_kind: Int, end_i: Int, end_f: Float, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_linspace_tensor_scalar_out(start: Int, end_kind: Int, end_i: Int, end_f: Float, steps: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linspace_tensor_tensor(start: Int, end: Int, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_linspace_tensor_tensor_out(start: Int, end: Int, steps: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_linspace_out(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, steps: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_log(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_log10(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log10_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_log10_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log1p(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log1p_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_log1p_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log2(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log2_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_log2_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_log_softmax_int(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_log_softmax_int_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_and(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_and_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_and_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_not(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_not_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_not_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_or(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_or_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_or_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_xor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_xor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_logical_xor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_lt_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_lt_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_lt_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_lt_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_lt_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_lt_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_scalar(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_scalar_out(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_tensor(self_: Int, mask: Int, value: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_tensor_out(self_: Int, mask: Int, value: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_scalar_(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_masked_fill_tensor_(self_: Int, mask: Int, value: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_scatter(self_: Int, mask: Int, source: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_scatter_out(self_: Int, mask: Int, source: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_masked_scatter_(self_: Int, mask: Int, source: Int) -> (Int, Int, String) {}
-func MlNative.op_matmul(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_matmul_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_max(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_max_dim(self_: Int, dim: Int, keepdim: Bool) -> ([Int], Int, String) {}
-func MlNative.op_max_dim_max(self_: Int, dim: Int, keepdim: Bool, max: Int, max_values: Int) -> ([Int], Int, String) {}
-func MlNative.op_max_other(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_max_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_max_unary_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_max_pool2d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> (Int, Int, String) {}
-func MlNative.op_max_pool2d_with_indices(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> ([Int], Int, String) {}
-func MlNative.op_max_pool2d_with_indices_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool, out: Int, indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_max_pool3d_with_indices(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> ([Int], Int, String) {}
-func MlNative.op_max_pool3d_with_indices_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool, out: Int, indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_maximum(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_maximum_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mean(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_mean_dim(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_mean_dtype_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mean_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_min(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_min_dim(self_: Int, dim: Int, keepdim: Bool) -> ([Int], Int, String) {}
-func MlNative.op_min_dim_min(self_: Int, dim: Int, keepdim: Bool, min: Int, min_indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_min_other(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_min_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_min_unary_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_minimum(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_minimum_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mm(self_: Int, mat2: Int) -> (Int, Int, String) {}
-func MlNative.op_mm_dtype(self_: Int, mat2: Int, out_dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_mm_dtype_out(self_: Int, mat2: Int, out_dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mm_out(self_: Int, mat2: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mse_loss(self_: Int, target: Int, reduction: Int) -> (Int, Int, String) {}
-func MlNative.op_mse_loss_out(self_: Int, target: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mul_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_mul_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mul_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_mul_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_mul_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_mul_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_multinomial(self_: Int, num_samples: Int, replacement: Bool, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_multinomial_out(self_: Int, num_samples: Int, replacement: Bool, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_narrow(self_: Int, dim: Int, start: Int, length: Int) -> (Int, Int, String) {}
-func MlNative.op_narrow_tensor(self_: Int, dim: Int, start: Int, length: Int) -> (Int, Int, String) {}
-func MlNative.op_native_dropout(input: Int, p: Float, train_has: Bool, train: Bool) -> ([Int], Int, String) {}
-func MlNative.op_native_dropout_out(input: Int, p: Float, train_has: Bool, train: Bool, out0: Int, out1: Int) -> ([Int], Int, String) {}
-func MlNative.op_native_group_norm(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float) -> ([Int], Int, String) {}
-func MlNative.op_native_group_norm_out(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
-func MlNative.op_native_layer_norm(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float) -> ([Int], Int, String) {}
-func MlNative.op_native_layer_norm_out(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
-func MlNative.op_ne_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_ne_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ne_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_ne_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_ne_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_ne_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_neg(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_neg_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_neg_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_nll_loss(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int) -> (Int, Int, String) {}
-func MlNative.op_nll_loss_out(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_nonzero(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_nonzero_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_scalar(self_: Int, p_kind: Int, p_i: Int, p_f: Float) -> (Int, Int, String) {}
-func MlNative.op_norm_scalaropt_dim(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_norm_scalaropt_dim_dtype(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_scalaropt_dtype(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_scalaropt_dtype_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_scalar_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_dtype_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_norm_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_tensor_tensor(mean: Int, std: Int, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_tensor_tensor_out(mean: Int, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_tensor_float(mean: Int, std: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_tensor_float_out(mean: Int, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_float_tensor(mean: Float, std: Int, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_float_tensor_out(mean: Float, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_float_float(mean: Float, std: Float, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_normal_float_float_out(mean: Float, std: Float, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_out(self_: Int, mean: Float, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_normal_(self_: Int, mean: Float, std: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_ones(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_ones_out(size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_ones_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_ones_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_outer(self_: Int, vec2: Int) -> (Int, Int, String) {}
-func MlNative.op_outer_out(self_: Int, vec2: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_permute(self_: Int, dims: [Int]) -> (Int, Int, String) {}
-func MlNative.op_pow_scalar(self__kind: Int, self__i: Int, self__f: Float, exponent: Int) -> (Int, Int, String) {}
-func MlNative.op_pow_scalar_out(self__kind: Int, self__i: Int, self__f: Float, exponent: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_pow_tensor_scalar(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float) -> (Int, Int, String) {}
-func MlNative.op_pow_tensor_scalar_out(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_pow_tensor_tensor(self_: Int, exponent: Int) -> (Int, Int, String) {}
-func MlNative.op_pow_tensor_tensor_out(self_: Int, exponent: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_pow_scalar_(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float) -> (Int, Int, String) {}
-func MlNative.op_pow_tensor_(self_: Int, exponent: Int) -> (Int, Int, String) {}
-func MlNative.op_prod(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_prod_dim_int(self_: Int, dim: Int, keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_prod_int_out(self_: Int, dim: Int, keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_prod_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_rand(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_rand_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_rand_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_rand_out(size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_rand_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_rand_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_rand_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_rand_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randint(high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randint_generator(high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randint_generator_out(high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randint_low(low: Int, high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randint_low_generator(low: Int, high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randint_low_generator_out(low: Int, high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randint_low_out(low: Int, high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_randint_out(high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_randn(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randn_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randn_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randn_out(size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_randn_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_randn_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_randn_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randn_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randperm(n: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randperm_generator(n: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_randperm_generator_out(n: Int, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_randperm_out(n: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_reciprocal(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_reciprocal_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_reciprocal_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad1d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad1d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad2d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad2d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad3d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
-func MlNative.op_reflection_pad3d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_relu(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_relu_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_relu_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_remainder_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_remainder_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_remainder_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_repeat(self_: Int, repeats: [Int]) -> (Int, Int, String) {}
-func MlNative.op_repeat_out(self_: Int, repeats: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_replication_pad2d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
-func MlNative.op_replication_pad2d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_replication_pad3d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
-func MlNative.op_replication_pad3d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_requires_grad_(self_: Int, requires_grad: Bool) -> (Int, Int, String) {}
-func MlNative.op_reshape(self_: Int, shape: [Int]) -> (Int, Int, String) {}
-func MlNative.op_resize(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_resize_out(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_resize_(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_round(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_round_decimals(self_: Int, decimals: Int) -> (Int, Int, String) {}
-func MlNative.op_round_decimals_out(self_: Int, decimals: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_round_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_round_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_round_decimals_(self_: Int, decimals: Int) -> (Int, Int, String) {}
-func MlNative.op_rsqrt(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_rsqrt_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_rsqrt_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_scalar_tensor(s_kind: Int, s_i: Int, s_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_scalar_tensor_out(s_kind: Int, s_i: Int, s_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce(self_: Int, dim: Int, index: Int, src: Int, reduce: String) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce_out(self_: Int, dim: Int, index: Int, src: Int, reduce: String, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_src(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_src_out(self_: Int, dim: Int, index: Int, src: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_value(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_scatter_value_out(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_value_reduce(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String) -> (Int, Int, String) {}
-func MlNative.op_scatter_value_reduce_out(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce_(self_: Int, dim: Int, index: Int, src: Int, reduce: String) -> (Int, Int, String) {}
-func MlNative.op_scatter_src_(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_value_(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
-func MlNative.op_scatter_value_reduce_(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String) -> (Int, Int, String) {}
-func MlNative.op_scatter_add(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_add_out(self_: Int, dim: Int, index: Int, src: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_add_(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce_two(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce_two_out(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_scatter_reduce_two_(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool) -> (Int, Int, String) {}
-func MlNative.op_select_int(self_: Int, dim: Int, index: Int) -> (Int, Int, String) {}
-func MlNative.op_select_scatter(self_: Int, src: Int, dim: Int, index: Int) -> (Int, Int, String) {}
-func MlNative.op_select_scatter_out(self_: Int, src: Int, dim: Int, index: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sigmoid(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sigmoid_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sigmoid_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sign(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sign_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sign_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_silu(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_silu_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_silu_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sin(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sin_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sin_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sinh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sinh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sinh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_slice_tensor(self_: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int) -> (Int, Int, String) {}
-func MlNative.op_slice_scatter(self_: Int, src: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int) -> (Int, Int, String) {}
-func MlNative.op_slice_scatter_out(self_: Int, src: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_smooth_l1_loss(self_: Int, target: Int, reduction: Int, beta: Float) -> (Int, Int, String) {}
-func MlNative.op_smooth_l1_loss_out(self_: Int, target: Int, reduction: Int, beta: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_softmax_int(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_softmax_int_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sort(self_: Int, dim: Int, descending: Bool) -> ([Int], Int, String) {}
-func MlNative.op_sort_stable(self_: Int, stable_has: Bool, stable: Bool, dim: Int, descending: Bool) -> ([Int], Int, String) {}
-func MlNative.op_sort_values(self_: Int, dim: Int, descending: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_sort_values_stable(self_: Int, stable_has: Bool, stable: Bool, dim: Int, descending: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_split_tensor(self_: Int, split_size: Int, dim: Int) -> ([Int], Int, String) {}
-func MlNative.op_split_sizes(self_: Int, split_size: [Int], dim: Int) -> ([Int], Int, String) {}
-func MlNative.op_split_with_sizes(self_: Int, split_sizes: [Int], dim: Int) -> ([Int], Int, String) {}
-func MlNative.op_sqrt(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sqrt_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sqrt_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_square(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_square_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_square_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_squeeze(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_squeeze_dim(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_squeeze_dims(self_: Int, dim: [Int]) -> (Int, Int, String) {}
-func MlNative.op_squeeze_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_squeeze_dim_(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_squeeze_dims_(self_: Int, dim: [Int]) -> (Int, Int, String) {}
-func MlNative.op_stack(tensors: [Int], dim: Int) -> (Int, Int, String) {}
-func MlNative.op_stack_out(tensors: [Int], dim: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_std(self_: Int, unbiased: Bool) -> (Int, Int, String) {}
-func MlNative.op_std_correction(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_std_correction_out(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_std_dim(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_std_out(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sub_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_sub_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sub_tensor(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_sub_out(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sub_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_sub_tensor_(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
-func MlNative.op_sum(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_sum_intlist_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sum_dim_intlist(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_sum_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_sym_numel(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sym_size_int(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_sym_storage_offset(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_sym_stride_int(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_t(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_t_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_tan(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_tan_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_tan_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_tanh(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_tanh_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_tanh_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_to_device(self_: Int, device_type: Int, device_index: Int, dtype: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_to_dtype(self_: Int, dtype: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_to_dtype_layout(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_to_other(self_: Int, other: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_topk(self_: Int, k: Int, dim: Int, largest: Bool, sorted: Bool) -> ([Int], Int, String) {}
-func MlNative.op_topk_values(self_: Int, k: Int, dim: Int, largest: Bool, sorted: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
-func MlNative.op_transpose_int(self_: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
-func MlNative.op_transpose_(self_: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
-func MlNative.op_trunc(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_trunc_out(self_: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_trunc_(self_: Int) -> (Int, Int, String) {}
-func MlNative.op_unbind_int(self_: Int, dim: Int) -> ([Int], Int, String) {}
-func MlNative.op_uniform(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_uniform_out(self_: Int, from: Float, to: Float, generator: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_uniform_(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
-func MlNative.op_unique_dim(self_: Int, dim: Int, sorted: Bool, return_inverse: Bool, return_counts: Bool) -> ([Int], Int, String) {}
-func MlNative.op_unique_dim_out(self_: Int, dim: Int, sorted: Bool, return_inverse: Bool, return_counts: Bool, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
-func MlNative.op_unsqueeze(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_unsqueeze_(self_: Int, dim: Int) -> (Int, Int, String) {}
-func MlNative.op_upsample_bilinear2d(self_: Int, output_size: [Int], align_corners: Bool, scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float) -> (Int, Int, String) {}
-func MlNative.op_upsample_bilinear2d_out(self_: Int, output_size: [Int], align_corners: Bool, scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_upsample_bilinear2d_vec(input: Int, output_size_has: Bool, output_size: [Int], align_corners: Bool, scale_factors_has: Bool, scale_factors: [Float]) -> (Int, Int, String) {}
-func MlNative.op_upsample_bilinear2d_vec_out(input: Int, output_size_has: Bool, output_size: [Int], align_corners: Bool, scale_factors_has: Bool, scale_factors: [Float], out: Int) -> (Int, Int, String) {}
-func MlNative.op_upsample_nearest2d(self_: Int, output_size: [Int], scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float) -> (Int, Int, String) {}
-func MlNative.op_upsample_nearest2d_out(self_: Int, output_size: [Int], scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float, out: Int) -> (Int, Int, String) {}
-func MlNative.op_upsample_nearest2d_vec(input: Int, output_size_has: Bool, output_size: [Int], scale_factors_has: Bool, scale_factors: [Float]) -> (Int, Int, String) {}
-func MlNative.op_upsample_nearest2d_vec_out(input: Int, output_size_has: Bool, output_size: [Int], scale_factors_has: Bool, scale_factors: [Float], out: Int) -> (Int, Int, String) {}
-func MlNative.op_variance(self_: Int, unbiased: Bool) -> (Int, Int, String) {}
-func MlNative.op_var_correction(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_var_correction_out(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_var_dim(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool) -> (Int, Int, String) {}
-func MlNative.op_var_out(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool, out: Int) -> (Int, Int, String) {}
-func MlNative.op_view(self_: Int, size: [Int]) -> (Int, Int, String) {}
-func MlNative.op_view_dtype(self_: Int, dtype: Int) -> (Int, Int, String) {}
-func MlNative.op_where(condition: Int) -> ([Int], Int, String) {}
-func MlNative.op_where_scalar(condition: Int, self__kind: Int, self__i: Int, self__f: Float, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_where_scalarother(condition: Int, self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
-func MlNative.op_where_scalarself(condition: Int, self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
-func MlNative.op_where_self(condition: Int, self_: Int, other: Int) -> (Int, Int, String) {}
-func MlNative.op_where_self_out(condition: Int, self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
-func MlNative.op_zeros(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
-func MlNative.op_zeros_out(size: [Int], out: Int) -> (Int, Int, String) {}
-func MlNative.op_zeros_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
-func MlNative.op_zeros_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+patch object MlNative {
+    static func op_abs(self_: Int) -> (Int, Int, String) {}
+    static func op_abs_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_abs_(self_: Int) -> (Int, Int, String) {}
+    static func op_acos(self_: Int) -> (Int, Int, String) {}
+    static func op_acos_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_acos_(self_: Int) -> (Int, Int, String) {}
+    static func op_acosh(self_: Int) -> (Int, Int, String) {}
+    static func op_acosh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_acosh_(self_: Int) -> (Int, Int, String) {}
+    static func op_adaptive_avg_pool1d(self_: Int, output_size: [Int]) -> (Int, Int, String) {}
+    static func op_adaptive_avg_pool1d_out(self_: Int, output_size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_add_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_add_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_add_tensor(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_add_out(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_add_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_add_tensor_(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_addmm(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_addmm_dtype(self_: Int, mat1: Int, mat2: Int, out_dtype: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_addmm_dtype_out(self_: Int, mat1: Int, mat2: Int, out_dtype: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_addmm_out(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_addmm_(self_: Int, mat1: Int, mat2: Int, beta_kind: Int, beta_i: Int, beta_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_alias(self_: Int) -> (Int, Int, String) {}
+    static func op_allclose(self_: Int, other: Int, rtol: Float, atol: Float, equal_nan: Bool) -> (Bool, Int, String) {}
+    static func op_amax(self_: Int, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
+    static func op_amax_out(self_: Int, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_amin(self_: Int, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
+    static func op_amin_out(self_: Int, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_any(self_: Int) -> (Int, Int, String) {}
+    static func op_any_all_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_any_dim(self_: Int, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_any_dims(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
+    static func op_any_dims_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_any_out(self_: Int, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_arange(end_kind: Int, end_i: Int, end_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_arange_out(end_kind: Int, end_i: Int, end_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_arange_start(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_arange_start_out(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, step_kind: Int, step_i: Int, step_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_arange_start_step(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, step_kind: Int, step_i: Int, step_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_argmax(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_argmax_out(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_argmin(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_argmin_out(self_: Int, dim_has: Bool, dim: Int, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_as_strided(self_: Int, size: [Int], stride: [Int], storage_offset_has: Bool, storage_offset: Int) -> (Int, Int, String) {}
+    static func op_as_strided_(self_: Int, size: [Int], stride: [Int], storage_offset_has: Bool, storage_offset: Int) -> (Int, Int, String) {}
+    static func op_asin(self_: Int) -> (Int, Int, String) {}
+    static func op_asin_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_asin_(self_: Int) -> (Int, Int, String) {}
+    static func op_asinh(self_: Int) -> (Int, Int, String) {}
+    static func op_asinh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_asinh_(self_: Int) -> (Int, Int, String) {}
+    static func op_atan(self_: Int) -> (Int, Int, String) {}
+    static func op_atan_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_atan2(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_atan2_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_atan2_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_atan_(self_: Int) -> (Int, Int, String) {}
+    static func op_atanh(self_: Int) -> (Int, Int, String) {}
+    static func op_atanh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_atanh_(self_: Int) -> (Int, Int, String) {}
+    static func op_avg_pool1d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool) -> (Int, Int, String) {}
+    static func op_avg_pool1d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_avg_pool2d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int) -> (Int, Int, String) {}
+    static func op_avg_pool2d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int, out: Int) -> (Int, Int, String) {}
+    static func op_avg_pool3d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int) -> (Int, Int, String) {}
+    static func op_avg_pool3d_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool, divisor_override_has: Bool, divisor_override: Int, out: Int) -> (Int, Int, String) {}
+    static func op_batch_norm(input: Int, weight: Int, bias: Int, running_mean: Int, running_var: Int, training: Bool, momentum: Float, eps: Float, cudnn_enabled: Bool) -> (Int, Int, String) {}
+    static func op_bernoulli(self_: Int, generator: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_tensor(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_tensor_out(self_: Int, p: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_float_out(self_: Int, p: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_out(self_: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_p(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_tensor_(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
+    static func op_bernoulli_float_(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_binary_cross_entropy(self_: Int, target: Int, weight: Int, reduction: Int) -> (Int, Int, String) {}
+    static func op_binary_cross_entropy_out(self_: Int, target: Int, weight: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
+    static func op_binary_cross_entropy_with_logits(self_: Int, target: Int, weight: Int, pos_weight: Int, reduction: Int) -> (Int, Int, String) {}
+    static func op_binary_cross_entropy_with_logits_out(self_: Int, target: Int, weight: Int, pos_weight: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_and_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_and_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_and_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_not(self_: Int) -> (Int, Int, String) {}
+    static func op_bitwise_not_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_not_(self_: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_or_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_or_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_or_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_xor_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bitwise_xor_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_bitwise_xor_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_bmm(self_: Int, mat2: Int) -> (Int, Int, String) {}
+    static func op_bmm_dtype(self_: Int, mat2: Int, out_dtype: Int) -> (Int, Int, String) {}
+    static func op_bmm_dtype_out(self_: Int, mat2: Int, out_dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_bmm_out(self_: Int, mat2: Int, out: Int) -> (Int, Int, String) {}
+    static func op_cat(tensors: [Int], dim: Int) -> (Int, Int, String) {}
+    static func op_cat_out(tensors: [Int], dim: Int, out: Int) -> (Int, Int, String) {}
+    static func op_ceil(self_: Int) -> (Int, Int, String) {}
+    static func op_ceil_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_ceil_(self_: Int) -> (Int, Int, String) {}
+    static func op_chunk(self_: Int, chunks: Int, dim: Int) -> ([Int], Int, String) {}
+    static func op_clamp(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float) -> (Int, Int, String) {}
+    static func op_clamp_tensor(self_: Int, min: Int, max: Int) -> (Int, Int, String) {}
+    static func op_clamp_tensor_out(self_: Int, min: Int, max: Int, out: Int) -> (Int, Int, String) {}
+    static func op_clamp_out(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_clamp_(self_: Int, min_kind: Int, min_i: Int, min_f: Float, max_kind: Int, max_i: Int, max_f: Float) -> (Int, Int, String) {}
+    static func op_clamp_tensor_(self_: Int, min: Int, max: Int) -> (Int, Int, String) {}
+    static func op_clone(self_: Int, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_clone_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_col2im(self_: Int, output_size: [Int], kernel_size: [Int], dilation: [Int], padding: [Int], stride: [Int]) -> (Int, Int, String) {}
+    static func op_col2im_out(self_: Int, output_size: [Int], kernel_size: [Int], dilation: [Int], padding: [Int], stride: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_constant_pad_nd(self_: Int, pad: [Int], value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_constant_pad_nd_out(self_: Int, pad: [Int], value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_contiguous(self_: Int, memory_format: Int) -> (Int, Int, String) {}
+    static func op_conv2d(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], groups: Int) -> (Int, Int, String) {}
+    static func op_conv2d_padding(input: Int, weight: Int, bias: Int, stride: [Int], padding: String, dilation: [Int], groups: Int) -> (Int, Int, String) {}
+    static func op_convolution(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], transposed: Bool, output_padding: [Int], groups: Int) -> (Int, Int, String) {}
+    static func op_convolution_out(input: Int, weight: Int, bias: Int, stride: [Int], padding: [Int], dilation: [Int], transposed: Bool, output_padding: [Int], groups: Int, out: Int) -> (Int, Int, String) {}
+    static func op_copy_from(self_: Int, src: Int, non_blocking: Bool) -> (Int, Int, String) {}
+    static func op_copy_out(self_: Int, src: Int, non_blocking: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_copy_(self_: Int, src: Int, non_blocking: Bool) -> (Int, Int, String) {}
+    static func op_cos(self_: Int) -> (Int, Int, String) {}
+    static func op_cos_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_cos_(self_: Int) -> (Int, Int, String) {}
+    static func op_cosh(self_: Int) -> (Int, Int, String) {}
+    static func op_cosh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_cosh_(self_: Int) -> (Int, Int, String) {}
+    static func op_cross_entropy_loss(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int, label_smoothing: Float) -> (Int, Int, String) {}
+    static func op_cumsum(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_cumsum_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_cumsum_(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_detach(self_: Int) -> (Int, Int, String) {}
+    static func op_detach_(self_: Int) -> (Int, Int, String) {}
+    static func op_diagonal(self_: Int, offset: Int, dim1: Int, dim2: Int) -> (Int, Int, String) {}
+    static func op_div_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_div_scalar_mode(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
+    static func op_div_scalar_mode_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String, out: Int) -> (Int, Int, String) {}
+    static func op_div_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_div_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_div_tensor_mode(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
+    static func op_div_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_div_out_mode(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String, out: Int) -> (Int, Int, String) {}
+    static func op_div_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_div_scalar_mode_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
+    static func op_div_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_div_tensor_mode_(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
+    static func op_dot(self_: Int, tensor: Int) -> (Int, Int, String) {}
+    static func op_dot_out(self_: Int, tensor: Int, out: Int) -> (Int, Int, String) {}
+    static func op_dropout(input: Int, p: Float, train: Bool) -> (Int, Int, String) {}
+    static func op_dropout_(self_: Int, p: Float, train: Bool) -> (Int, Int, String) {}
+    static func op_einsum(equation: String, tensors: [Int], path_has: Bool, path: [Int]) -> (Int, Int, String) {}
+    static func op_elu(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float) -> (Int, Int, String) {}
+    static func op_elu_out(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_elu_(self_: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, scale_kind: Int, scale_i: Int, scale_f: Float, input_scale_kind: Int, input_scale_i: Int, input_scale_f: Float) -> (Int, Int, String) {}
+    static func op_embedding(weight: Int, indices: Int, padding_idx: Int, scale_grad_by_freq: Bool, sparse: Bool) -> (Int, Int, String) {}
+    static func op_embedding_out(weight: Int, indices: Int, padding_idx: Int, scale_grad_by_freq: Bool, sparse: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_empty_memory_format(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_empty_out(size: [Int], memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_empty_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_empty_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_empty_strided(size: [Int], stride: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_empty_strided_out(size: [Int], stride: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_eq_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_eq_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_eq_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_eq_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_eq_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_eq_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_equal(self_: Int, other: Int) -> (Bool, Int, String) {}
+    static func op_erf(self_: Int) -> (Int, Int, String) {}
+    static func op_erf_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_erf_(self_: Int) -> (Int, Int, String) {}
+    static func op_exp(self_: Int) -> (Int, Int, String) {}
+    static func op_exp_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_exp_(self_: Int) -> (Int, Int, String) {}
+    static func op_expand(self_: Int, size: [Int], implicit: Bool) -> (Int, Int, String) {}
+    static func op_expm1(self_: Int) -> (Int, Int, String) {}
+    static func op_expm1_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_expm1_(self_: Int) -> (Int, Int, String) {}
+    static func op_eye(n: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_eye_m(n: Int, m: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_eye_m_out(n: Int, m: Int, out: Int) -> (Int, Int, String) {}
+    static func op_eye_out(n: Int, out: Int) -> (Int, Int, String) {}
+    static func op_fill_scalar(self_: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_fill_scalar_out(self_: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_fill_tensor(self_: Int, value: Int) -> (Int, Int, String) {}
+    static func op_fill_tensor_out(self_: Int, value: Int, out: Int) -> (Int, Int, String) {}
+    static func op_fill_scalar_(self_: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_fill_tensor_(self_: Int, value: Int) -> (Int, Int, String) {}
+    static func op_flatten_using_ints(self_: Int, start_dim: Int, end_dim: Int) -> (Int, Int, String) {}
+    static func op_flip(self_: Int, dims: [Int]) -> (Int, Int, String) {}
+    static func op_flip_out(self_: Int, dims: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_floor(self_: Int) -> (Int, Int, String) {}
+    static func op_floor_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_floor_(self_: Int) -> (Int, Int, String) {}
+    static func op_fmod_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_fmod_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_fmod_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_fmod_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_fmod_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_fmod_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_full(size: [Int], fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_full_out(size: [Int], fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_full_like(self_: Int, fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_full_like_out(self_: Int, fill_value_kind: Int, fill_value_i: Int, fill_value_f: Float, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_gather(self_: Int, dim: Int, index: Int, sparse_grad: Bool) -> (Int, Int, String) {}
+    static func op_gather_out(self_: Int, dim: Int, index: Int, sparse_grad: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_ge_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_ge_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_ge_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_ge_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_ge_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_ge_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_gelu(self_: Int, approximate: String) -> (Int, Int, String) {}
+    static func op_gelu_out(self_: Int, approximate: String, out: Int) -> (Int, Int, String) {}
+    static func op_gelu_(self_: Int, approximate: String) -> (Int, Int, String) {}
+    static func op_grid_sampler_2d(input: Int, grid: Int, interpolation_mode: Int, padding_mode: Int, align_corners: Bool) -> (Int, Int, String) {}
+    static func op_grid_sampler_2d_out(input: Int, grid: Int, interpolation_mode: Int, padding_mode: Int, align_corners: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_group_norm(input: Int, num_groups: Int, weight: Int, bias: Int, eps: Float, cudnn_enabled: Bool) -> (Int, Int, String) {}
+    static func op_gt_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_gt_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_gt_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_gt_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_gt_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_gt_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_hardtanh(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float) -> (Int, Int, String) {}
+    static func op_hardtanh_out(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_hardtanh_(self_: Int, min_val_kind: Int, min_val_i: Int, min_val_f: Float, max_val_kind: Int, max_val_i: Int, max_val_f: Float) -> (Int, Int, String) {}
+    static func op_index_tensor(self_: Int, indices: [Int]) -> (Int, Int, String) {}
+    static func op_index_tensor_out(self_: Int, indices: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_index_put(self_: Int, indices: [Int], values: Int, accumulate: Bool) -> (Int, Int, String) {}
+    static func op_index_put_out(self_: Int, indices: [Int], values: Int, accumulate: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_index_put_(self_: Int, indices: [Int], values: Int, accumulate: Bool) -> (Int, Int, String) {}
+    static func op_index_select(self_: Int, dim: Int, index: Int) -> (Int, Int, String) {}
+    static func op_index_select_out(self_: Int, dim: Int, index: Int, out: Int) -> (Int, Int, String) {}
+    static func op_isinf(self_: Int) -> (Int, Int, String) {}
+    static func op_isinf_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_isnan(self_: Int) -> (Int, Int, String) {}
+    static func op_isnan_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_item(self_: Int) -> (Int, Int, Float, Int, String) {}
+    static func op_layer_norm(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float, cudnn_enable: Bool) -> (Int, Int, String) {}
+    static func op_le_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_le_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_le_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_le_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_le_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_le_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_leaky_relu(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float) -> (Int, Int, String) {}
+    static func op_leaky_relu_out(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_leaky_relu_(self_: Int, negative_slope_kind: Int, negative_slope_i: Int, negative_slope_f: Float) -> (Int, Int, String) {}
+    static func op_linalg_cholesky(self_: Int, upper: Bool) -> (Int, Int, String) {}
+    static func op_linalg_cholesky_out(self_: Int, upper: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_det(A: Int) -> (Int, Int, String) {}
+    static func op_linalg_det_out(A: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_eigh(self_: Int, UPLO: String) -> ([Int], Int, String) {}
+    static func op_linalg_eigh_eigvals(self_: Int, UPLO: String, eigvals: Int, eigvecs: Int) -> ([Int], Int, String) {}
+    static func op_linalg_inv(A: Int) -> (Int, Int, String) {}
+    static func op_linalg_inv_out(A: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_matrix_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_linalg_matrix_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_matrix_norm_str_ord(self_: Int, ord: String, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_linalg_matrix_norm_str_ord_out(self_: Int, ord: String, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_linalg_norm_ord_str(self_: Int, ord: String, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_linalg_norm_ord_str_out(self_: Int, ord: String, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_qr(A: Int, mode: String) -> ([Int], Int, String) {}
+    static func op_linalg_qr_out(A: Int, mode: String, Q: Int, R: Int) -> ([Int], Int, String) {}
+    static func op_linalg_solve(A: Int, B: Int, left: Bool) -> (Int, Int, String) {}
+    static func op_linalg_solve_out(A: Int, B: Int, left: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_linalg_svd(A: Int, full_matrices: Bool, driver_has: Bool, driver: String) -> ([Int], Int, String) {}
+    static func op_linalg_svd_u(A: Int, full_matrices: Bool, driver_has: Bool, driver: String, U: Int, S: Int, Vh: Int) -> ([Int], Int, String) {}
+    static func op_linalg_vector_norm(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_linalg_vector_norm_out(self_: Int, ord_kind: Int, ord_i: Int, ord_f: Float, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linear(input: Int, weight: Int, bias: Int) -> (Int, Int, String) {}
+    static func op_linear_out(input: Int, weight: Int, bias: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linspace(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_linspace_scalar_tensor(start_kind: Int, start_i: Int, start_f: Float, end: Int, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_linspace_scalar_tensor_out(start_kind: Int, start_i: Int, start_f: Float, end: Int, steps: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linspace_tensor_scalar(start: Int, end_kind: Int, end_i: Int, end_f: Float, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_linspace_tensor_scalar_out(start: Int, end_kind: Int, end_i: Int, end_f: Float, steps: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linspace_tensor_tensor(start: Int, end: Int, steps: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_linspace_tensor_tensor_out(start: Int, end: Int, steps: Int, out: Int) -> (Int, Int, String) {}
+    static func op_linspace_out(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, steps: Int, out: Int) -> (Int, Int, String) {}
+    static func op_log(self_: Int) -> (Int, Int, String) {}
+    static func op_log_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_log10(self_: Int) -> (Int, Int, String) {}
+    static func op_log10_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_log10_(self_: Int) -> (Int, Int, String) {}
+    static func op_log1p(self_: Int) -> (Int, Int, String) {}
+    static func op_log1p_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_log1p_(self_: Int) -> (Int, Int, String) {}
+    static func op_log2(self_: Int) -> (Int, Int, String) {}
+    static func op_log2_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_log2_(self_: Int) -> (Int, Int, String) {}
+    static func op_log_(self_: Int) -> (Int, Int, String) {}
+    static func op_log_softmax_int(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_log_softmax_int_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_logical_and(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_logical_and_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_logical_and_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_logical_not(self_: Int) -> (Int, Int, String) {}
+    static func op_logical_not_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_logical_not_(self_: Int) -> (Int, Int, String) {}
+    static func op_logical_or(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_logical_or_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_logical_or_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_logical_xor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_logical_xor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_logical_xor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_lt_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_lt_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_lt_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_lt_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_lt_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_lt_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_masked_fill_scalar(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_masked_fill_scalar_out(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_masked_fill_tensor(self_: Int, mask: Int, value: Int) -> (Int, Int, String) {}
+    static func op_masked_fill_tensor_out(self_: Int, mask: Int, value: Int, out: Int) -> (Int, Int, String) {}
+    static func op_masked_fill_scalar_(self_: Int, mask: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_masked_fill_tensor_(self_: Int, mask: Int, value: Int) -> (Int, Int, String) {}
+    static func op_masked_scatter(self_: Int, mask: Int, source: Int) -> (Int, Int, String) {}
+    static func op_masked_scatter_out(self_: Int, mask: Int, source: Int, out: Int) -> (Int, Int, String) {}
+    static func op_masked_scatter_(self_: Int, mask: Int, source: Int) -> (Int, Int, String) {}
+    static func op_matmul(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_matmul_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_max(self_: Int) -> (Int, Int, String) {}
+    static func op_max_dim(self_: Int, dim: Int, keepdim: Bool) -> ([Int], Int, String) {}
+    static func op_max_dim_max(self_: Int, dim: Int, keepdim: Bool, max: Int, max_values: Int) -> ([Int], Int, String) {}
+    static func op_max_other(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_max_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_max_unary_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_max_pool2d(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> (Int, Int, String) {}
+    static func op_max_pool2d_with_indices(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> ([Int], Int, String) {}
+    static func op_max_pool2d_with_indices_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool, out: Int, indices: Int) -> ([Int], Int, String) {}
+    static func op_max_pool3d_with_indices(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) -> ([Int], Int, String) {}
+    static func op_max_pool3d_with_indices_out(self_: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool, out: Int, indices: Int) -> ([Int], Int, String) {}
+    static func op_maximum(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_maximum_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mean(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_mean_dim(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_mean_dtype_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mean_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_min(self_: Int) -> (Int, Int, String) {}
+    static func op_min_dim(self_: Int, dim: Int, keepdim: Bool) -> ([Int], Int, String) {}
+    static func op_min_dim_min(self_: Int, dim: Int, keepdim: Bool, min: Int, min_indices: Int) -> ([Int], Int, String) {}
+    static func op_min_other(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_min_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_min_unary_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_minimum(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_minimum_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mm(self_: Int, mat2: Int) -> (Int, Int, String) {}
+    static func op_mm_dtype(self_: Int, mat2: Int, out_dtype: Int) -> (Int, Int, String) {}
+    static func op_mm_dtype_out(self_: Int, mat2: Int, out_dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mm_out(self_: Int, mat2: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mse_loss(self_: Int, target: Int, reduction: Int) -> (Int, Int, String) {}
+    static func op_mse_loss_out(self_: Int, target: Int, reduction: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mul_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_mul_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_mul_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_mul_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_mul_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_mul_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_multinomial(self_: Int, num_samples: Int, replacement: Bool, generator: Int) -> (Int, Int, String) {}
+    static func op_multinomial_out(self_: Int, num_samples: Int, replacement: Bool, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_narrow(self_: Int, dim: Int, start: Int, length: Int) -> (Int, Int, String) {}
+    static func op_narrow_tensor(self_: Int, dim: Int, start: Int, length: Int) -> (Int, Int, String) {}
+    static func op_native_dropout(input: Int, p: Float, train_has: Bool, train: Bool) -> ([Int], Int, String) {}
+    static func op_native_dropout_out(input: Int, p: Float, train_has: Bool, train: Bool, out0: Int, out1: Int) -> ([Int], Int, String) {}
+    static func op_native_group_norm(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float) -> ([Int], Int, String) {}
+    static func op_native_group_norm_out(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
+    static func op_native_layer_norm(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float) -> ([Int], Int, String) {}
+    static func op_native_layer_norm_out(input: Int, normalized_shape: [Int], weight: Int, bias: Int, eps: Float, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
+    static func op_ne_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_ne_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_ne_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_ne_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_ne_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_ne_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_neg(self_: Int) -> (Int, Int, String) {}
+    static func op_neg_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_neg_(self_: Int) -> (Int, Int, String) {}
+    static func op_nll_loss(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int) -> (Int, Int, String) {}
+    static func op_nll_loss_out(self_: Int, target: Int, weight: Int, reduction: Int, ignore_index: Int, out: Int) -> (Int, Int, String) {}
+    static func op_nonzero(self_: Int) -> (Int, Int, String) {}
+    static func op_nonzero_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_norm_scalar(self_: Int, p_kind: Int, p_i: Int, p_f: Float) -> (Int, Int, String) {}
+    static func op_norm_scalaropt_dim(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool) -> (Int, Int, String) {}
+    static func op_norm_scalaropt_dim_dtype(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_norm_scalaropt_dtype(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dtype: Int) -> (Int, Int, String) {}
+    static func op_norm_scalaropt_dtype_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_norm_scalar_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_norm_dtype_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_norm_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_normal_tensor_tensor(mean: Int, std: Int, generator: Int) -> (Int, Int, String) {}
+    static func op_normal_tensor_tensor_out(mean: Int, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_normal_tensor_float(mean: Int, std: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_normal_tensor_float_out(mean: Int, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_normal_float_tensor(mean: Float, std: Int, generator: Int) -> (Int, Int, String) {}
+    static func op_normal_float_tensor_out(mean: Float, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_normal_float_float(mean: Float, std: Float, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_normal_float_float_out(mean: Float, std: Float, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_normal_out(self_: Int, mean: Float, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_normal_(self_: Int, mean: Float, std: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_ones(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_ones_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_ones_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_ones_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_outer(self_: Int, vec2: Int) -> (Int, Int, String) {}
+    static func op_outer_out(self_: Int, vec2: Int, out: Int) -> (Int, Int, String) {}
+    static func op_permute(self_: Int, dims: [Int]) -> (Int, Int, String) {}
+    static func op_pow_scalar(self__kind: Int, self__i: Int, self__f: Float, exponent: Int) -> (Int, Int, String) {}
+    static func op_pow_scalar_out(self__kind: Int, self__i: Int, self__f: Float, exponent: Int, out: Int) -> (Int, Int, String) {}
+    static func op_pow_tensor_scalar(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float) -> (Int, Int, String) {}
+    static func op_pow_tensor_scalar_out(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_pow_tensor_tensor(self_: Int, exponent: Int) -> (Int, Int, String) {}
+    static func op_pow_tensor_tensor_out(self_: Int, exponent: Int, out: Int) -> (Int, Int, String) {}
+    static func op_pow_scalar_(self_: Int, exponent_kind: Int, exponent_i: Int, exponent_f: Float) -> (Int, Int, String) {}
+    static func op_pow_tensor_(self_: Int, exponent: Int) -> (Int, Int, String) {}
+    static func op_prod(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_prod_dim_int(self_: Int, dim: Int, keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_prod_int_out(self_: Int, dim: Int, keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_prod_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_rand(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_rand_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_rand_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_rand_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_rand_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_rand_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_rand_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_rand_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randint(high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randint_generator(high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randint_generator_out(high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randint_low(low: Int, high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randint_low_generator(low: Int, high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randint_low_generator_out(low: Int, high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randint_low_out(low: Int, high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_randint_out(high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_randn(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randn_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randn_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randn_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_randn_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_randn_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_randn_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randn_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randperm(n: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randperm_generator(n: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_randperm_generator_out(n: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_randperm_out(n: Int, out: Int) -> (Int, Int, String) {}
+    static func op_reciprocal(self_: Int) -> (Int, Int, String) {}
+    static func op_reciprocal_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_reciprocal_(self_: Int) -> (Int, Int, String) {}
+    static func op_reflection_pad1d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
+    static func op_reflection_pad1d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_reflection_pad2d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
+    static func op_reflection_pad2d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_reflection_pad3d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
+    static func op_reflection_pad3d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_relu(self_: Int) -> (Int, Int, String) {}
+    static func op_relu_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_relu_(self_: Int) -> (Int, Int, String) {}
+    static func op_remainder_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_remainder_scalar_tensor(self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
+    static func op_remainder_scalar_tensor_out(self__kind: Int, self__i: Int, self__f: Float, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_remainder_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_remainder_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_remainder_tensor_out(self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_remainder_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_remainder_tensor_(self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_repeat(self_: Int, repeats: [Int]) -> (Int, Int, String) {}
+    static func op_repeat_out(self_: Int, repeats: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_replication_pad2d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
+    static func op_replication_pad2d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_replication_pad3d(self_: Int, padding: [Int]) -> (Int, Int, String) {}
+    static func op_replication_pad3d_out(self_: Int, padding: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_requires_grad_(self_: Int, requires_grad: Bool) -> (Int, Int, String) {}
+    static func op_reshape(self_: Int, shape: [Int]) -> (Int, Int, String) {}
+    static func op_resize(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_resize_out(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    static func op_resize_(self_: Int, size: [Int], memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_round(self_: Int) -> (Int, Int, String) {}
+    static func op_round_decimals(self_: Int, decimals: Int) -> (Int, Int, String) {}
+    static func op_round_decimals_out(self_: Int, decimals: Int, out: Int) -> (Int, Int, String) {}
+    static func op_round_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_round_(self_: Int) -> (Int, Int, String) {}
+    static func op_round_decimals_(self_: Int, decimals: Int) -> (Int, Int, String) {}
+    static func op_rsqrt(self_: Int) -> (Int, Int, String) {}
+    static func op_rsqrt_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_rsqrt_(self_: Int) -> (Int, Int, String) {}
+    static func op_scalar_tensor(s_kind: Int, s_i: Int, s_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_scalar_tensor_out(s_kind: Int, s_i: Int, s_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_reduce(self_: Int, dim: Int, index: Int, src: Int, reduce: String) -> (Int, Int, String) {}
+    static func op_scatter_reduce_out(self_: Int, dim: Int, index: Int, src: Int, reduce: String, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_src(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
+    static func op_scatter_src_out(self_: Int, dim: Int, index: Int, src: Int, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_value(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_scatter_value_out(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_value_reduce(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String) -> (Int, Int, String) {}
+    static func op_scatter_value_reduce_out(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_reduce_(self_: Int, dim: Int, index: Int, src: Int, reduce: String) -> (Int, Int, String) {}
+    static func op_scatter_src_(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
+    static func op_scatter_value_(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float) -> (Int, Int, String) {}
+    static func op_scatter_value_reduce_(self_: Int, dim: Int, index: Int, value_kind: Int, value_i: Int, value_f: Float, reduce: String) -> (Int, Int, String) {}
+    static func op_scatter_add(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
+    static func op_scatter_add_out(self_: Int, dim: Int, index: Int, src: Int, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_add_(self_: Int, dim: Int, index: Int, src: Int) -> (Int, Int, String) {}
+    static func op_scatter_reduce_two(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool) -> (Int, Int, String) {}
+    static func op_scatter_reduce_two_out(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_scatter_reduce_two_(self_: Int, dim: Int, index: Int, src: Int, reduce: String, include_self: Bool) -> (Int, Int, String) {}
+    static func op_select_int(self_: Int, dim: Int, index: Int) -> (Int, Int, String) {}
+    static func op_select_scatter(self_: Int, src: Int, dim: Int, index: Int) -> (Int, Int, String) {}
+    static func op_select_scatter_out(self_: Int, src: Int, dim: Int, index: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sigmoid(self_: Int) -> (Int, Int, String) {}
+    static func op_sigmoid_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sigmoid_(self_: Int) -> (Int, Int, String) {}
+    static func op_sign(self_: Int) -> (Int, Int, String) {}
+    static func op_sign_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sign_(self_: Int) -> (Int, Int, String) {}
+    static func op_silu(self_: Int) -> (Int, Int, String) {}
+    static func op_silu_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_silu_(self_: Int) -> (Int, Int, String) {}
+    static func op_sin(self_: Int) -> (Int, Int, String) {}
+    static func op_sin_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sin_(self_: Int) -> (Int, Int, String) {}
+    static func op_sinh(self_: Int) -> (Int, Int, String) {}
+    static func op_sinh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sinh_(self_: Int) -> (Int, Int, String) {}
+    static func op_slice_tensor(self_: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int) -> (Int, Int, String) {}
+    static func op_slice_scatter(self_: Int, src: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int) -> (Int, Int, String) {}
+    static func op_slice_scatter_out(self_: Int, src: Int, dim: Int, start_has: Bool, start: Int, end_has: Bool, end: Int, step: Int, out: Int) -> (Int, Int, String) {}
+    static func op_smooth_l1_loss(self_: Int, target: Int, reduction: Int, beta: Float) -> (Int, Int, String) {}
+    static func op_smooth_l1_loss_out(self_: Int, target: Int, reduction: Int, beta: Float, out: Int) -> (Int, Int, String) {}
+    static func op_softmax_int(self_: Int, dim: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_softmax_int_out(self_: Int, dim: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sort(self_: Int, dim: Int, descending: Bool) -> ([Int], Int, String) {}
+    static func op_sort_stable(self_: Int, stable_has: Bool, stable: Bool, dim: Int, descending: Bool) -> ([Int], Int, String) {}
+    static func op_sort_values(self_: Int, dim: Int, descending: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
+    static func op_sort_values_stable(self_: Int, stable_has: Bool, stable: Bool, dim: Int, descending: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
+    static func op_split_tensor(self_: Int, split_size: Int, dim: Int) -> ([Int], Int, String) {}
+    static func op_split_sizes(self_: Int, split_size: [Int], dim: Int) -> ([Int], Int, String) {}
+    static func op_split_with_sizes(self_: Int, split_sizes: [Int], dim: Int) -> ([Int], Int, String) {}
+    static func op_sqrt(self_: Int) -> (Int, Int, String) {}
+    static func op_sqrt_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sqrt_(self_: Int) -> (Int, Int, String) {}
+    static func op_square(self_: Int) -> (Int, Int, String) {}
+    static func op_square_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_square_(self_: Int) -> (Int, Int, String) {}
+    static func op_squeeze(self_: Int) -> (Int, Int, String) {}
+    static func op_squeeze_dim(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_squeeze_dims(self_: Int, dim: [Int]) -> (Int, Int, String) {}
+    static func op_squeeze_(self_: Int) -> (Int, Int, String) {}
+    static func op_squeeze_dim_(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_squeeze_dims_(self_: Int, dim: [Int]) -> (Int, Int, String) {}
+    static func op_stack(tensors: [Int], dim: Int) -> (Int, Int, String) {}
+    static func op_stack_out(tensors: [Int], dim: Int, out: Int) -> (Int, Int, String) {}
+    static func op_std(self_: Int, unbiased: Bool) -> (Int, Int, String) {}
+    static func op_std_correction(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_std_correction_out(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_std_dim(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_std_out(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_sub_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_sub_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_sub_tensor(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_sub_out(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float, out: Int) -> (Int, Int, String) {}
+    static func op_sub_scalar_(self_: Int, other_kind: Int, other_i: Int, other_f: Float, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_sub_tensor_(self_: Int, other: Int, alpha_kind: Int, alpha_i: Int, alpha_f: Float) -> (Int, Int, String) {}
+    static func op_sum(self_: Int, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_sum_intlist_out(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sum_dim_intlist(self_: Int, dim_has: Bool, dim: [Int], keepdim: Bool, dtype_has: Bool, dtype: Int) -> (Int, Int, String) {}
+    static func op_sum_out(self_: Int, dtype_has: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
+    static func op_sym_numel(self_: Int) -> (Int, Int, String) {}
+    static func op_sym_size_int(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_sym_storage_offset(self_: Int) -> (Int, Int, String) {}
+    static func op_sym_stride_int(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_t(self_: Int) -> (Int, Int, String) {}
+    static func op_t_(self_: Int) -> (Int, Int, String) {}
+    static func op_tan(self_: Int) -> (Int, Int, String) {}
+    static func op_tan_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_tan_(self_: Int) -> (Int, Int, String) {}
+    static func op_tanh(self_: Int) -> (Int, Int, String) {}
+    static func op_tanh_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_tanh_(self_: Int) -> (Int, Int, String) {}
+    static func op_to_device(self_: Int, device_type: Int, device_index: Int, dtype: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_to_dtype(self_: Int, dtype: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_to_dtype_layout(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_to_other(self_: Int, other: Int, non_blocking: Bool, copy_arg: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_topk(self_: Int, k: Int, dim: Int, largest: Bool, sorted: Bool) -> ([Int], Int, String) {}
+    static func op_topk_values(self_: Int, k: Int, dim: Int, largest: Bool, sorted: Bool, values: Int, indices: Int) -> ([Int], Int, String) {}
+    static func op_transpose_int(self_: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
+    static func op_transpose_(self_: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
+    static func op_trunc(self_: Int) -> (Int, Int, String) {}
+    static func op_trunc_out(self_: Int, out: Int) -> (Int, Int, String) {}
+    static func op_trunc_(self_: Int) -> (Int, Int, String) {}
+    static func op_unbind_int(self_: Int, dim: Int) -> ([Int], Int, String) {}
+    static func op_uniform(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_uniform_out(self_: Int, from: Float, to: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    static func op_uniform_(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
+    static func op_unique_dim(self_: Int, dim: Int, sorted: Bool, return_inverse: Bool, return_counts: Bool) -> ([Int], Int, String) {}
+    static func op_unique_dim_out(self_: Int, dim: Int, sorted: Bool, return_inverse: Bool, return_counts: Bool, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
+    static func op_unsqueeze(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_unsqueeze_(self_: Int, dim: Int) -> (Int, Int, String) {}
+    static func op_upsample_bilinear2d(self_: Int, output_size: [Int], align_corners: Bool, scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float) -> (Int, Int, String) {}
+    static func op_upsample_bilinear2d_out(self_: Int, output_size: [Int], align_corners: Bool, scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float, out: Int) -> (Int, Int, String) {}
+    static func op_upsample_bilinear2d_vec(input: Int, output_size_has: Bool, output_size: [Int], align_corners: Bool, scale_factors_has: Bool, scale_factors: [Float]) -> (Int, Int, String) {}
+    static func op_upsample_bilinear2d_vec_out(input: Int, output_size_has: Bool, output_size: [Int], align_corners: Bool, scale_factors_has: Bool, scale_factors: [Float], out: Int) -> (Int, Int, String) {}
+    static func op_upsample_nearest2d(self_: Int, output_size: [Int], scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float) -> (Int, Int, String) {}
+    static func op_upsample_nearest2d_out(self_: Int, output_size: [Int], scales_h_has: Bool, scales_h: Float, scales_w_has: Bool, scales_w: Float, out: Int) -> (Int, Int, String) {}
+    static func op_upsample_nearest2d_vec(input: Int, output_size_has: Bool, output_size: [Int], scale_factors_has: Bool, scale_factors: [Float]) -> (Int, Int, String) {}
+    static func op_upsample_nearest2d_vec_out(input: Int, output_size_has: Bool, output_size: [Int], scale_factors_has: Bool, scale_factors: [Float], out: Int) -> (Int, Int, String) {}
+    static func op_variance(self_: Int, unbiased: Bool) -> (Int, Int, String) {}
+    static func op_var_correction(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_var_correction_out(self_: Int, dim_has: Bool, dim: [Int], correction_kind: Int, correction_i: Int, correction_f: Float, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_var_dim(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool) -> (Int, Int, String) {}
+    static func op_var_out(self_: Int, dim_has: Bool, dim: [Int], unbiased: Bool, keepdim: Bool, out: Int) -> (Int, Int, String) {}
+    static func op_view(self_: Int, size: [Int]) -> (Int, Int, String) {}
+    static func op_view_dtype(self_: Int, dtype: Int) -> (Int, Int, String) {}
+    static func op_where(condition: Int) -> ([Int], Int, String) {}
+    static func op_where_scalar(condition: Int, self__kind: Int, self__i: Int, self__f: Float, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_where_scalarother(condition: Int, self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
+    static func op_where_scalarself(condition: Int, self__kind: Int, self__i: Int, self__f: Float, other: Int) -> (Int, Int, String) {}
+    static func op_where_self(condition: Int, self_: Int, other: Int) -> (Int, Int, String) {}
+    static func op_where_self_out(condition: Int, self_: Int, other: Int, out: Int) -> (Int, Int, String) {}
+    static func op_zeros(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    static func op_zeros_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    static func op_zeros_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    static func op_zeros_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+}

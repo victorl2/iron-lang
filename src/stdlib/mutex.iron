@@ -16,10 +16,9 @@
 -- held. The OS primitive lives inside emit_ensure_mutex's synthesized struct; the
 -- surface field is `val` opaque storage (the runtime constructs the handle directly).
 --
--- Standalone `func Mutex.method[T]` form (NOT `patch object`): generic patch targets
--- are v3.0-rejected (E0101), and Mutex[T] is inherently generic. The standalone-form
--- rejection (parser.c E0321) carves out stdlib-prepend lines, so the prepended
--- mutex.iron is exempt. Mirrors box.iron exactly.
+-- The functions live in non-generic `patch object Mutex { ... }` and
+-- `patch object MutexGuard { ... }` blocks, each carrying its own `[T]` (a patch
+-- cannot take type parameters). Mirrors box.iron.
 
 nocopy object Mutex[T] {
     val inner: Int  -- opaque storage; emit_ensure_mutex synthesizes Iron_Mutex_<T> internally
@@ -40,27 +39,31 @@ nocopy object MutexGuard[T] {
     }
 }
 
--- Mutex(value: T) -> Mutex[T]
--- Constructs a Mutex[T] owning `value`, with the OS primitive initialized.
-//iron:summary value>result
-func Mutex.new[T](value: T) -> Mutex[T] {}
+patch object Mutex {
+    -- Mutex(value: T) -> Mutex[T]
+    -- Constructs a Mutex[T] owning `value`, with the OS primitive initialized.
+    //iron:summary value>result
+    static func new[T](value: T) -> Mutex[T] {}
 
--- m.lock() -> MutexGuard[T]   (receiver-form)
--- Acquires the lock and returns a scoped guard whose drop releases it.
--- The guard carries what the lock holds, so a pointer read through it is
--- followed. It is not declared a borrow of the lock itself (`&self>result`):
--- a guard cannot be returned, stored or moved, so it never outlives its
--- lock, and that form would make every value read through the guard look
--- like a pointer into the lock.
-//iron:summary self>result, result>self
-func Mutex.lock[T]() -> MutexGuard[T] {}
+    -- m.lock() -> MutexGuard[T]   (receiver-form)
+    -- Acquires the lock and returns a scoped guard whose drop releases it.
+    -- The guard carries what the lock holds, so a pointer read through it is
+    -- followed. It is not declared a borrow of the lock itself (`&self>result`):
+    -- a guard cannot be returned, stored or moved, so it never outlives its
+    -- lock, and that form would make every value read through the guard look
+    -- like a pointer into the lock.
+    //iron:summary self>result, result>self
+    func lock[T]() -> MutexGuard[T] {}
+}
 
--- guard.get() -> T   (receiver-form)
--- Reads the guarded value while the lock is held.
-//iron:summary self>result
-func MutexGuard.get[T]() -> T {}
+patch object MutexGuard {
+    -- guard.get() -> T   (receiver-form)
+    -- Reads the guarded value while the lock is held.
+    //iron:summary self>result
+    func get[T]() -> T {}
 
--- guard.set(value: T)   (receiver-form)
--- Writes the guarded value while the lock is held.
-//iron:summary value>self, replaces(value>self)
-func MutexGuard.set[T](value: T) {}
+    -- guard.set(value: T)   (receiver-form)
+    -- Writes the guarded value while the lock is held.
+    //iron:summary value>self, replaces(value>self)
+    func set[T](value: T) {}
+}

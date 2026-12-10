@@ -327,9 +327,9 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             } else if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&
                        rt->object.decl->name) {
                 Iron_MethodDecl *md = find_method(f->ctx, rt->object.decl->name, m);
-                mutates = md && !md->is_readonly && !md->is_pure;
+                mutates = md && !md->is_static && !md->is_readonly && !md->is_pure;
                 if (md) {
-                    int first = md->is_receiver_form ? 1 : 0;
+                    int first = iron_method_recv_count(md);
                     var_arguments(f, n, md->params, md->param_count, first, mc->args, mc->arg_count);
                     collect_invocations(f, n, NULL, (Iron_Node *)md, mc->args, mc->arg_count, first);
                 }
@@ -765,7 +765,7 @@ void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
             case IRON_NODE_METHOD_DECL: {
                 Iron_MethodDecl *md = (Iron_MethodDecl *)d;
                 if (md->generic_param_count > 0) break;
-                int first = md->is_receiver_form ? 1 : 0;
+                int first = iron_method_recv_count(md);
                 check_function(&ctx, d, md->method_name, md->params, md->param_count, first,
                                md->resolved_return_type, md->return_type, md->body, md->span);
                 if (md->body) {

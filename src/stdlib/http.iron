@@ -103,81 +103,119 @@ object HttpResponse {
     val error_message: String
 }
 
--- Result/model strings are owned by the returned value and freed with it.
--- `release` is kept for source compatibility and does nothing.
-func HttpServerResult.release(result: HttpServerResult) {}
-func HttpConnectionResult.release(result: HttpConnectionResult) {}
-func HttpsServerResult.release(result: HttpsServerResult) {}
-func HttpsConnectionResult.release(result: HttpsConnectionResult) {}
-func HttpsPendingConnectionResult.release(result: HttpsPendingConnectionResult) {}
-func HttpClientResult.release(result: HttpClientResult) {}
-func HttpRequest.release(request: HttpRequest) {}
-func HttpResponse.release(response: HttpResponse) {}
+patch object HttpServerResult {
+    -- Result/model strings are owned by the returned value and freed with it.
+    -- `release` is kept for source compatibility and does nothing.
+    static func release(result: HttpServerResult) {}
+}
+patch object HttpConnectionResult {
+    static func release(result: HttpConnectionResult) {}
+}
+patch object HttpsServerResult {
+    static func release(result: HttpsServerResult) {}
+}
+patch object HttpsConnectionResult {
+    static func release(result: HttpsConnectionResult) {}
+}
+patch object HttpsPendingConnectionResult {
+    static func release(result: HttpsPendingConnectionResult) {}
+}
+patch object HttpClientResult {
+    static func release(result: HttpClientResult) {}
+}
+patch object HttpRequest {
+    static func release(request: HttpRequest) {}
+}
+patch object HttpResponse {
+    static func release(response: HttpResponse) {}
+}
 
 object Http {}
 
--- Server lifecycle and connection I/O.
-func Http.listen(host: String, port: Int) -> HttpServerResult {}
-func HttpServer.accept(server: HttpServer, timeout: Int) -> HttpConnectionResult {}
-func HttpServer.port(server: HttpServer) -> Int {}
-func HttpServer.close(server: HttpServer) {}
-func HttpConnection.read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
-func HttpConnection.send_response(connection: HttpConnection, response: HttpResponse, timeout: Int) -> Int {}
-func HttpConnection.send_response_keep_alive(connection: HttpConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
-func HttpConnection.close(connection: HttpConnection) {}
+patch object Http {
+    -- Server lifecycle and connection I/O.
+    static func listen(host: String, port: Int) -> HttpServerResult {}
+}
+patch object HttpServer {
+    static func accept(server: HttpServer, timeout: Int) -> HttpConnectionResult {}
+    static func port(server: HttpServer) -> Int {}
+    static func close(server: HttpServer) {}
+}
+patch object HttpConnection {
+    static func read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
+    static func send_response(connection: HttpConnection, response: HttpResponse, timeout: Int) -> Int {}
+    static func send_response_keep_alive(connection: HttpConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
+    static func close(connection: HttpConnection) {}
+}
 
--- HTTPS server lifecycle. The certificate file may contain the leaf plus
--- intermediates in PEM order. The private key must match the leaf certificate.
-func Http.listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> HttpsServerResult {}
-func HttpsServer.accept(server: HttpsServer, timeout: Int) -> HttpsConnectionResult {}
--- Resilient admission model: accept_tcp is bounded only by the listener
--- deadline. Move the returned pending connection into a handler task and give
--- handshake its own shorter deadline. Both handshake and close consume it.
-func HttpsServer.accept_tcp(server: HttpsServer, timeout: Int) -> HttpsPendingConnectionResult {}
-func HttpsPendingConnection.handshake(connection: HttpsPendingConnection, timeout: Int) -> HttpsConnectionResult {}
-func HttpsPendingConnection.close(connection: HttpsPendingConnection) {}
-func HttpsServer.port(server: HttpsServer) -> Int {}
-func HttpsServer.close(server: HttpsServer) {}
-func HttpsConnection.read_request(connection: HttpsConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
-func HttpsConnection.send_response(connection: HttpsConnection, response: HttpResponse, timeout: Int) -> Int {}
-func HttpsConnection.send_response_keep_alive(connection: HttpsConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
-func HttpsConnection.close(connection: HttpsConnection) {}
+patch object Http {
+    -- HTTPS server lifecycle. The certificate file may contain the leaf plus
+    -- intermediates in PEM order. The private key must match the leaf certificate.
+    static func listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> HttpsServerResult {}
+}
+patch object HttpsServer {
+    static func accept(server: HttpsServer, timeout: Int) -> HttpsConnectionResult {}
+    -- Resilient admission model: accept_tcp is bounded only by the listener
+    -- deadline. Move the returned pending connection into a handler task and give
+    -- handshake its own shorter deadline. Both handshake and close consume it.
+    static func accept_tcp(server: HttpsServer, timeout: Int) -> HttpsPendingConnectionResult {}
+}
+patch object HttpsPendingConnection {
+    static func handshake(connection: HttpsPendingConnection, timeout: Int) -> HttpsConnectionResult {}
+    static func close(connection: HttpsPendingConnection) {}
+}
+patch object HttpsServer {
+    static func port(server: HttpsServer) -> Int {}
+    static func close(server: HttpsServer) {}
+}
+patch object HttpsConnection {
+    static func read_request(connection: HttpsConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> HttpRequest {}
+    static func send_response(connection: HttpsConnection, response: HttpResponse, timeout: Int) -> Int {}
+    static func send_response_keep_alive(connection: HttpsConnection, response: HttpResponse, keep_alive: Bool, timeout: Int) -> Int {}
+    static func close(connection: HttpsConnection) {}
+}
 
--- Client requests transparently support http:// and verified https:// URLs.
--- `max_body_bytes` bounds the decoded response body, including chunked
--- responses. HEAD responses never consume the declared representation body.
-func Http.request(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
-func Http.get(url: String, timeout: Int) -> HttpResponse {}
-func Http.post_json(url: String, body: String, timeout: Int) -> HttpResponse {}
+patch object Http {
+    -- Client requests transparently support http:// and verified https:// URLs.
+    -- `max_body_bytes` bounds the decoded response body, including chunked
+    -- responses. HEAD responses never consume the declared representation body.
+    static func request(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    static func get(url: String, timeout: Int) -> HttpResponse {}
+    static func post_json(url: String, body: String, timeout: Int) -> HttpResponse {}
 
--- Certificate verification and hostname/IP matching are enabled by default.
--- `get_with_ca` is for private PKI/test roots. The explicitly named insecure
--- variant is development-only and must never be used for production secrets.
-func Http.request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> HttpResponse {}
-func Http.request_insecure(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
-func Http.get_with_ca(url: String, ca_file: String, timeout: Int) -> HttpResponse {}
-func Http.get_insecure(url: String, timeout: Int) -> HttpResponse {}
+    -- Certificate verification and hostname/IP matching are enabled by default.
+    -- `get_with_ca` is for private PKI/test roots. The explicitly named insecure
+    -- variant is development-only and must never be used for production secrets.
+    static func request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> HttpResponse {}
+    static func request_insecure(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    static func get_with_ca(url: String, ca_file: String, timeout: Int) -> HttpResponse {}
+    static func get_insecure(url: String, timeout: Int) -> HttpResponse {}
+}
 
--- Open an explicit same-origin connection pool. `origin` supplies scheme,
--- host, and port only (an optional trailing slash is accepted); request
--- targets must be origin-form paths beginning with /. CA and insecure options
--- are rejected for plain HTTP instead of being silently ignored.
--- max_connections bounds concurrent sockets. Idle connections older than
--- idle_timeout milliseconds are closed before reuse. For HTTPS, ca_file=""
--- uses system roots; insecure=true is development-only.
-func HttpClient.open(origin: String, ca_file: String, insecure: Bool, max_connections: Int, idle_timeout: Int) -> HttpClientResult {}
-func HttpClient.request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
-func HttpClient.close(client: HttpClient) {}
+patch object HttpClient {
+    -- Open an explicit same-origin connection pool. `origin` supplies scheme,
+    -- host, and port only (an optional trailing slash is accepted); request
+    -- targets must be origin-form paths beginning with /. CA and insecure options
+    -- are rejected for plain HTTP instead of being silently ignored.
+    -- max_connections bounds concurrent sockets. Idle connections older than
+    -- idle_timeout milliseconds are closed before reuse. For HTTPS, ca_file=""
+    -- uses system roots; insecure=true is development-only.
+    static func open(origin: String, ca_file: String, insecure: Bool, max_connections: Int, idle_timeout: Int) -> HttpClientResult {}
+    static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    static func close(client: HttpClient) {}
+}
 
--- Response constructors for REST endpoints and webpages.
-func Http.response(status: Int, headers: String, body: String) -> HttpResponse {}
-func Http.json_response(status: Int, body: String) -> HttpResponse {}
-func Http.html_response(status: Int, body: String) -> HttpResponse {}
-func Http.text_response(status: Int, body: String) -> HttpResponse {}
-func Http.file_response(status: Int, path: String, content_type: String, max_body_bytes: Int) -> HttpResponse {}
+patch object Http {
+    -- Response constructors for REST endpoints and webpages.
+    static func response(status: Int, headers: String, body: String) -> HttpResponse {}
+    static func json_response(status: Int, body: String) -> HttpResponse {}
+    static func html_response(status: Int, body: String) -> HttpResponse {}
+    static func text_response(status: Int, body: String) -> HttpResponse {}
+    static func file_response(status: Int, path: String, content_type: String, max_body_bytes: Int) -> HttpResponse {}
 
--- Case-insensitive lookup in the raw `headers` field. Returns "" when absent.
-func Http.header(headers: String, name: String) -> String {}
+    -- Case-insensitive lookup in the raw `headers` field. Returns "" when absent.
+    static func header(headers: String, name: String) -> String {}
+}
 
 -- ── Readiness-driven serving: HttpPoller ─────────────────────────────────
 --
@@ -223,22 +261,26 @@ object HttpPoller {
 
 -- Native entry points (iron_http.c). Not part of the public API.
 object HttpPollerNative {}
-func HttpPollerNative.open(listen_fd: Int, idle_timeout: Int) -> Int {}
-func HttpPollerNative.next(h: Int, timeout: Int) -> Int {}
-func HttpPollerNative.park(h: Int, fd: Int) {}
-func HttpPollerNative.discard(h: Int, fd: Int) {}
-func HttpPollerNative.close(h: Int) {}
-func HttpPollerNative.free(h: Int) {}
-func HttpPollerNative.count(h: Int, what: Int) -> Int {}
-func HttpPollerNative.error_message(code: Int) -> String {}
-func HttpPollerNative.closed(h: Int) -> Bool {}
+patch object HttpPollerNative {
+    static func open(listen_fd: Int, idle_timeout: Int) -> Int {}
+    static func next(h: Int, timeout: Int) -> Int {}
+    static func park(h: Int, fd: Int) {}
+    static func discard(h: Int, fd: Int) {}
+    static func close(h: Int) {}
+    static func free(h: Int) {}
+    static func count(h: Int, what: Int) -> Int {}
+    static func error_message(code: Int) -> String {}
+    static func closed(h: Int) -> Bool {}
+}
 
-func Http.poller(server: HttpServer, idle_timeout: Int) -> HttpPoller {
-    val h = HttpPollerNative.open(server.fd, idle_timeout)
-    if h < 0 {
-        return HttpPoller(shared HttpPollerCore(0), 0 - h, HttpPollerNative.error_message(0 - h))
+patch object Http {
+    static func poller(server: HttpServer, idle_timeout: Int) -> HttpPoller {
+        val h = HttpPollerNative.open(server.fd, idle_timeout)
+        if h < 0 {
+            return HttpPoller(shared HttpPollerCore(0), 0 - h, HttpPollerNative.error_message(0 - h))
+        }
+        return HttpPoller(shared HttpPollerCore(h), 0, "")
     }
-    return HttpPoller(shared HttpPollerCore(h), 0, "")
 }
 
 patch object HttpPoller {

@@ -26,24 +26,30 @@ object AtomicBool {
 
 -- Native entry points (iron_threads.c). Not part of the public API.
 object AtomicNative {}
-func AtomicNative.new(v: Int) -> Int {}
-func AtomicNative.free(h: Int) {}
-func AtomicNative.load(h: Int) -> Int {}
-func AtomicNative.store(h: Int, v: Int) {}
-func AtomicNative.add(h: Int, d: Int) -> Int {}
-func AtomicNative.swap(h: Int, v: Int) -> Int {}
-func AtomicNative.cas(h: Int, expected: Int, desired: Int) -> Bool {}
-
-func AtomicInt.new(v: Int) -> AtomicInt {
-    return AtomicInt(shared AtomicCell(AtomicNative.new(v)))
+patch object AtomicNative {
+    static func new(v: Int) -> Int {}
+    static func free(h: Int) {}
+    static func load(h: Int) -> Int {}
+    static func store(h: Int, v: Int) {}
+    static func add(h: Int, d: Int) -> Int {}
+    static func swap(h: Int, v: Int) -> Int {}
+    static func cas(h: Int, expected: Int, desired: Int) -> Bool {}
 }
 
-func AtomicBool.new(v: Bool) -> AtomicBool {
-    var n = 0
-    if v {
-        n = 1
+patch object AtomicInt {
+    static func new(v: Int) -> AtomicInt {
+        return AtomicInt(shared AtomicCell(AtomicNative.new(v)))
     }
-    return AtomicBool(shared AtomicCell(AtomicNative.new(n)))
+}
+
+patch object AtomicBool {
+    static func new(v: Bool) -> AtomicBool {
+        var n = 0
+        if v {
+            n = 1
+        }
+        return AtomicBool(shared AtomicCell(AtomicNative.new(n)))
+    }
 }
 
 patch object AtomicInt {

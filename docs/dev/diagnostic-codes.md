@@ -139,7 +139,7 @@ the invalid internal state being reported.
 | E0313 | `IRON_ERR_INVALID_SLICE_BOUNDS` | Constant slice bounds are invalid. | Slice `xs[3..1]`. | emitted |
 | E0314 | `IRON_ERR_POSSIBLY_UNINITIALIZED` | `var` may be read before assignment. | `var n: Int` then print `n`. | emitted |
 | E0320 | `IRON_ERR_CROSS_MODULE_PRIVATE` | Another file uses a non-public declaration. | Call a private function from a sibling file. | emitted |
-| E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used in program code. | `func Point.move() {}` | emitted |
+| E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
 | E0323 | `IRON_ERR_MATCH_SUBJECT_UNSUPPORTED` | Match subject type is unsupported. | Match on `String`. | emitted |
 | E0324 | `IRON_ERR_LAMBDA_PARAM_TYPE` | Lambda parameter type cannot be inferred here. | Store `func(x) {}` without an expected function type. | emitted |

@@ -62,4 +62,6 @@ nocopy object StringBuilder {
     }
 }
 
-func StringBuilder._release(data: Int) {}
+patch object StringBuilder {
+    static func _release(data: Int) {}
+}

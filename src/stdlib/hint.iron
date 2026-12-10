@@ -7,4 +7,6 @@
 -- Matches the shape of Rust's std::hint::black_box.
 object Hint {}
 
-func Hint.black_box(x: Int) -> Int {}
+patch object Hint {
+    static func black_box(x: Int) -> Int {}
+}

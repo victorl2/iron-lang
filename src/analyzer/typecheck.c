@@ -4320,6 +4320,19 @@ static Iron_Type *check_generated_fields_call(TypeCtx *ctx, Iron_MethodCallExpr 
     return ts->type;
 }
 
+/* A declaration of the prepended standard library. By its file when the
+ * prepends carry `@file` markers; without them (a source path that cannot
+ * be quoted in a marker) every prepended line is in the user's file, below
+ * user_source_start_line. The standard library's static functions of its
+ * generic objects (Box.new, Mutex.new, ...) are compiler builtins. */
+static bool decl_in_stdlib_prelude(const Iron_Program *program, const Iron_Node *d) {
+    int origin = iron_stdlib_origin_classify(d->span.filename);
+    if (origin == 1) return true;
+    if (origin == 0 && iron_source_marker_get(0)) return false;
+    return program && program->user_source_start_line > 0 && d->span.line > 0 &&
+           d->span.line < (uint32_t)program->user_source_start_line;
+}
+
 /* Argument check for a call that resolved to method `md`.
  * via_type: the call names the type (`T.m(...)`). Lowering then treats
  * `T.m(x, ...)` as `x.m(...)` when the argument count covers the receiver
@@ -14914,7 +14927,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 /* A static function of a generic object has no value to
                  * fix the type arguments, and `Box[Int].f()` is not an
                  * expression. */
-                Iron_Symbol *ots = tmd->is_static && tmd->type_name
+                Iron_Symbol *ots = tmd->is_static && tmd->type_name &&
+                                   !decl_in_stdlib_prelude(program, decl)
                     ? iron_scope_lookup(ctx.global_scope, tmd->type_name) : NULL;
                 if (ots && ots->decl_node && ots->decl_node->kind == IRON_NODE_OBJECT_DECL &&
                     ((Iron_ObjectDecl *)ots->decl_node)->generic_param_count > 0) {

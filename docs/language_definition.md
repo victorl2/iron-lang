@@ -1914,7 +1914,10 @@ object declared in the same package or in the standard library. A patch may
 declare `impl Interface` to make the type conform; it may not add fields
 (`E0253`), patch an unknown type (`E0254`), redefine an existing method
 (`E0255`) or take type parameters. Methods added by a patch have the same
-tiers and visibility rules as methods declared in the object body.
+tiers and visibility rules as methods declared in the object body, and a
+`static func` in a patch is a function of the type with no receiver
+(`Type.f(args)`). The removed standalone form `func Type.method()` is an
+error (`E0321`) in every source, the standard library included.
 
 ```iron
 object Celsius {
@@ -6143,8 +6146,7 @@ decl           ::= import_decl
                  | val_decl
                  | var_decl
                  | [ 'pub' ] [ 'threadsafe' ] [ 'nocopy' ] object_decl
-                 | [ 'pub' ] ( func_decl | extern_decl | patch_decl | interface_decl | enum_decl | array_ext_decl
-                             | type_method_decl )
+                 | [ 'pub' ] ( func_decl | extern_decl | patch_decl | interface_decl | enum_decl | array_ext_decl )
                  | test_decl
 
 import_decl    ::= 'import' IDENT { '.' IDENT }
@@ -6152,7 +6154,6 @@ func_decl      ::= [ '@' 'fusible' ] 'func' IDENT [ generic_params ] param_list 
 test_decl      ::= 'test' STRING block
 extern_decl    ::= 'extern' 'func' IDENT param_list [ '->' type ]
 array_ext_decl ::= [ '@' 'fusible' ] 'func' '[' IDENT ']' '.' NAME [ generic_params ] param_list [ '->' type ] block
-type_method_decl ::= [ '@' 'fusible' ] 'func' IDENT '.' NAME [ generic_params ] param_list [ '->' type ] block
 generic_params ::= '[' generic_param { ',' generic_param } [ ',' ] ']'
 generic_param  ::= IDENT [ ':' IDENT ]
 param_list     ::= '(' [ param { ',' param } [ ',' ] ] ')'
@@ -6292,8 +6293,9 @@ Every other element is an `expr`; one that names a type (`Int`,
 a type argument is expected. In `pattern`,
 the first alternative is used when the arm starts with `IDENT '.'` or with
 an uppercase identifier followed by `(`, and `expr` otherwise. The
-standalone form `func (r: T) method()` is recognized only to report
-`E0260`. `type_method_decl` (`func Type.method()`) and `array_ext_decl`
-(`func [T].method()`) declare the standard library's methods; in a program
-they are errors (`E0321`, and `E0331` for a list extension with a body),
-and `patch object` is how a program adds methods to a type.
+standalone forms `func (r: T) method()` and `func Type.method()` are
+recognized only to report `E0260` and `E0321`; the standard library is held
+to the same rule. `array_ext_decl` (`func [T].method()`) declares the
+standard library's list methods; in a program one with a body is an error
+(`E0331`). `patch object` is how a program adds methods and `static`
+functions to a type.

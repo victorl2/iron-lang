@@ -25,47 +25,55 @@ object FileInfo {
     val error_message: String
 }
 
--- Kept for source compatibility: result strings are freed with the value
--- that holds them, so these do nothing.
-func FileReadResult.release(result: FileReadResult) {}
-func FileWriteResult.release(result: FileWriteResult) {}
-func FileInfo.release(info: FileInfo) {}
+patch object FileReadResult {
+    -- Kept for source compatibility: result strings are freed with the value
+    -- that holds them, so these do nothing.
+    static func release(result: FileReadResult) {}
+}
+patch object FileWriteResult {
+    static func release(result: FileWriteResult) {}
+}
+patch object FileInfo {
+    static func release(info: FileInfo) {}
+}
 
-func IO.read_file(path: String) -> String {}
-func IO.write_file(path: String, content: String) {}
-func IO.file_exists(path: String) -> Bool {}
-func IO.create_dir(path: String) {}
-func IO.delete_file(path: String) {}
-func IO.list_files(dir_path: String) -> String {}
-func IO.read_line() -> String {}
-func IO.append_file(path: String, content: String) {}
-func IO.basename(path: String) -> String {}
-func IO.dirname(path: String) -> String {}
-func IO.join_path(a: String, b: String) -> String {}
-func IO.extension(path: String) -> String {}
-func IO.is_dir(path: String) -> Bool {}
-func IO.read_lines(path: String) -> [String] {}
+patch object IO {
+    static func read_file(path: String) -> String {}
+    static func write_file(path: String, content: String) {}
+    static func file_exists(path: String) -> Bool {}
+    static func create_dir(path: String) {}
+    static func delete_file(path: String) {}
+    static func list_files(dir_path: String) -> String {}
+    static func read_line() -> String {}
+    static func append_file(path: String, content: String) {}
+    static func basename(path: String) -> String {}
+    static func dirname(path: String) -> String {}
+    static func join_path(a: String, b: String) -> String {}
+    static func extension(path: String) -> String {}
+    static func is_dir(path: String) -> Bool {}
+    static func read_lines(path: String) -> [String] {}
 
--- Write all of `s` to standard output or standard error at once, without
--- buffering (one write(2) for a line up to the pipe buffer size, so lines
--- from several threads do not interleave). Anything println left in the
--- stdout buffer is flushed first, keeping the two in order. Returns the
--- bytes written, or -1 when the stream is closed or broken.
-func IO.write_stdout(s: String) -> Int {}
-func IO.write_stderr(s: String) -> Int {}
+    -- Write all of `s` to standard output or standard error at once, without
+    -- buffering (one write(2) for a line up to the pipe buffer size, so lines
+    -- from several threads do not interleave). Anything println left in the
+    -- stdout buffer is flushed first, keeping the two in order. Returns the
+    -- bytes written, or -1 when the stream is closed or broken.
+    static func write_stdout(s: String) -> Int {}
+    static func write_stderr(s: String) -> Int {}
 
--- Explicit result-returning file API. Reads are bounded before allocation;
--- text and byte variants both preserve exact bytes. Write/append report the
--- committed byte count and surface open, permission, flush, and close errors.
-func IO.read_text(path: String, max_bytes: Int) -> FileReadResult {}
-func IO.read_bytes(path: String, max_bytes: Int) -> FileReadResult {}
-func IO.write_text(path: String, content: String) -> FileWriteResult {}
-func IO.write_bytes(path: String, content: String) -> FileWriteResult {}
-func IO.append_text(path: String, content: String) -> FileWriteResult {}
-func IO.append_bytes(path: String, content: String) -> FileWriteResult {}
-func IO.file_info(path: String) -> FileInfo {}
-func IO.copy_file(source: String, destination: String, overwrite: Bool) -> FileWriteResult {}
--- With overwrite=false, destination creation is atomic: a concurrently
--- created destination is never replaced. Cross-device moves publish only a
--- complete copy before removing the source.
-func IO.move_file(source: String, destination: String, overwrite: Bool) -> FileWriteResult {}
+    -- Explicit result-returning file API. Reads are bounded before allocation;
+    -- text and byte variants both preserve exact bytes. Write/append report the
+    -- committed byte count and surface open, permission, flush, and close errors.
+    static func read_text(path: String, max_bytes: Int) -> FileReadResult {}
+    static func read_bytes(path: String, max_bytes: Int) -> FileReadResult {}
+    static func write_text(path: String, content: String) -> FileWriteResult {}
+    static func write_bytes(path: String, content: String) -> FileWriteResult {}
+    static func append_text(path: String, content: String) -> FileWriteResult {}
+    static func append_bytes(path: String, content: String) -> FileWriteResult {}
+    static func file_info(path: String) -> FileInfo {}
+    static func copy_file(source: String, destination: String, overwrite: Bool) -> FileWriteResult {}
+    -- With overwrite=false, destination creation is atomic: a concurrently
+    -- created destination is never replaced. Cross-device moves publish only a
+    -- complete copy before removing the source.
+    static func move_file(source: String, destination: String, overwrite: Bool) -> FileWriteResult {}
+}

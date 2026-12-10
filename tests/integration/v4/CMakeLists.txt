@@ -85,6 +85,17 @@ if(NOT WIN32)
     set_tests_properties(test_dead_functions_smoke PROPERTIES LABELS "integration")
 endif()
 
+# Static calls into the standard library pass no receiver (#1122).
+if(NOT WIN32)
+    add_test(
+        NAME test_stdlib_static_calls_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_static_calls_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_stdlib_static_calls_smoke PROPERTIES LABELS "integration")
+endif()
+
 # Phase 35 MIG-09: migrated-from-v3/ subdir hosts the hand-migrated v3 corpus.
 add_subdirectory(migrated-from-v3)
 

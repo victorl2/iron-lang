@@ -2165,6 +2165,29 @@ void test_v98_compile_fail_standalone_method_form(void) {
         "(locks the migration-hint help text)");
 }
 
+/* #1122: the standard library gets no exemption. The parser used to let
+ * `func Type.m()` through in stdlib-prepended lines (below
+ * user_source_start_line, or inside a stdlib `@file` marker region), and
+ * a static call to such a function then got a dummy receiver. */
+void test_standalone_method_form_rejected_in_stdlib_lines(void) {
+    const char *src =
+        "object OS {}\n"
+        "func OS.pid() -> Int {}\n"
+        "func main() {}\n";
+    Iron_Lexer   l      = iron_lexer_create(src, "src/stdlib/os.iron", &arena, &diags);
+    Iron_Token  *tokens = iron_lex_all(&l);
+    int          count  = 0;
+    while (tokens[count].kind != IRON_TOK_EOF) count++;
+    count++;
+    Iron_Parser  p = iron_parser_create(tokens, count, src, "src/stdlib/os.iron",
+                                        &arena, &diags);
+    p.user_source_start_line = 100;   /* every line is prelude */
+    (void)iron_parse(&p);
+    TEST_ASSERT_TRUE_MESSAGE(
+        has_diag_code(IRON_ERR_STANDALONE_METHOD_FORM),
+        "expected E0321 for `func OS.pid()` in a stdlib prelude line");
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -2263,6 +2286,7 @@ int main(void) {
 
     /* Phase 98 PATCH-03 / TEST-02: standalone-form rejection lock. */
     RUN_TEST(test_v98_compile_fail_standalone_method_form);
+    RUN_TEST(test_standalone_method_form_rejected_in_stdlib_lines);
 
     RUN_TEST(test_parse_enum_decl);
     RUN_TEST(test_parse_import);

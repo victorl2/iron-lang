@@ -23,22 +23,16 @@
 --
 --   (2) The `null`/`free` method names are KEYWORD tokens (IRON_TOK_NULL_KW /
 --       IRON_TOK_FREE). The decl-only parser predicate iron_check_method_name_decl
---       (parser.c) accepts them at the standalone decl site + the patch-body site
+--       (parser.c) accepts them at the patch-body method-name site
 --       ONLY (NOT at expression-level field/method access, which has user-code
 --       blast-radius). The keyword token carries its lexeme as `value`, so the
 --       by-name typecheck dispatch (strcmp(method,"null"/"free"/...)) +
 --       emit_ensure_box synthesis fire unchanged.
 --
--- box.iron DELIBERATELY stays on the standalone `func Box.method[T](...)` form
--- rather than `patch object`: the standalone-form rejection (parser.c E0321
--- IRON_ERR_STANDALONE_METHOD_FORM) carves out stdlib-prepend lines
--- (name_tok->line < user_source_start_line), so the prepended box.iron is
--- exempt. `patch object Box[T]` is NOT viable — generic patch TARGETS are
--- locked-rejected in v3.0 (E0101 "generic patch targets not supported",
--- deferred to v3.1+), and Box[T] is inherently generic. The standalone form
--- carries the per-method `[T]` and the explicit `self: *Box[T]` receiver,
--- which is exactly what the by-name dispatch + emit_ensure_box expect. Clean
--- break: no v2/v3 back-compat shim beyond the two fixes above.
+-- The functions live in a non-generic `patch object Box { ... }`: a patch
+-- cannot take type parameters, so each function carries its own `[T]`.
+-- Box.new / Box.null are `static func`s; unwrap / free / is_null take the
+-- receiver. The by-name dispatch and emit_ensure_box synthesis do the rest.
 
 nocopy object Box[T] {
     val inner: Int  -- opaque storage; emit_ensure_box synthesizes Iron_FatPtr internally
@@ -51,39 +45,38 @@ nocopy object Box[T] {
     }
 }
 
--- Box(value: T) -> Box[T]
--- Allocates value on the heap and returns an owning Box[T].
--- Wraps iron_heap_alloc (Phase 19 substrate) via Iron_Box_<T>_new generated helper.
--- Emit: compiler-builtin dispatch in typecheck.c; Iron_Box_<T>_new in emit_ensure_box.
-//iron:summary value>result
-func Box.new[T](value: T) -> Box[T] {}
+patch object Box {
+    -- Box(value: T) -> Box[T]
+    -- Allocates value on the heap and returns an owning Box[T].
+    -- Wraps iron_heap_alloc (Phase 19 substrate) via Iron_Box_<T>_new generated helper.
+    -- Emit: compiler-builtin dispatch in typecheck.c; Iron_Box_<T>_new in emit_ensure_box.
+    //iron:summary value>result
+    static func new[T](value: T) -> Box[T] {}
 
--- Box.null() -> Box[T]
--- Constructs a null (empty) Box[T] with no heap allocation.
--- Box.is_null() can be used to test before calling unwrap().
--- Calling unwrap() on a null Box panics deterministically.
-func Box.null[T]() -> Box[T] {}
+    -- Box.null() -> Box[T]
+    -- Constructs a null (empty) Box[T] with no heap allocation.
+    -- Box.is_null() can be used to test before calling unwrap().
+    -- Calling unwrap() on a null Box panics deterministically.
+    static func null[T]() -> Box[T] {}
 
--- Box.unwrap() -> *unchecked T   (receiver-form: boxed.unwrap())
--- Returns a bare C T* (8B, no generation tracking, zero runtime check on deref).
--- Box[T] remains alive and will drop at scope exit unless freed via Box.free().
--- DO NOT use the returned *unchecked T after the Box is dropped or freed (UB).
--- Panics if the Box was constructed via Box.null() (null Box).
--- NO explicit `self` parameter: `self` is a reserved token rejected in the
--- param-name slot (raylib.iron:1070); the standalone `func Box.m[T]()` form
--- binds the receiver implicitly through the `boxed.m()` call site + the by-name
--- dispatch / emit_ensure_box synthesis. The compiler intercepts the method by
--- name (unwrap/free/is_null) on Box[T] values, so no surface self is needed.
-//iron:summary &self>result
-func Box.unwrap[T]() -> *unchecked T {}
+    -- Box.unwrap() -> *unchecked T   (receiver-form: boxed.unwrap())
+    -- Returns a bare C T* (8B, no generation tracking, zero runtime check on deref).
+    -- Box[T] remains alive and will drop at scope exit unless freed via Box.free().
+    -- DO NOT use the returned *unchecked T after the Box is dropped or freed (UB).
+    -- Panics if the Box was constructed via Box.null() (null Box).
+    -- The compiler intercepts the method by name (unwrap/free/is_null) on
+    -- Box[T] values and emit_ensure_box synthesizes it.
+    //iron:summary &self>result
+    func unwrap[T]() -> *unchecked T {}
 
--- Box.free()   (receiver-form: boxed.free(), or associated Box.free(b))
--- Explicitly releases the heap allocation. Faster than relying on the implicit
--- drop block. After Box.free(), the *unchecked T previously returned by unwrap()
--- is a dangling pointer — any use is UNDEFINED BEHAVIOR.
-func Box.free[T]() {}
+    -- Box.free()   (receiver-form: boxed.free(), or associated Box.free(b))
+    -- Explicitly releases the heap allocation. Faster than relying on the implicit
+    -- drop block. After Box.free(), the *unchecked T previously returned by unwrap()
+    -- is a dangling pointer — any use is UNDEFINED BEHAVIOR.
+    func free[T]() {}
 
--- Box.is_null() -> Bool   (receiver-form: boxed.is_null())
--- Returns true if the Box was constructed via Box.null() (no allocation).
--- Safe to call on any Box[T]; does not dereference the inner pointer.
-func Box.is_null[T]() -> Bool {}
+    -- Box.is_null() -> Bool   (receiver-form: boxed.is_null())
+    -- Returns true if the Box was constructed via Box.null() (no allocation).
+    -- Safe to call on any Box[T]; does not dereference the inner pointer.
+    readonly func is_null[T]() -> Bool {}
+}
