@@ -539,6 +539,8 @@ arbitrary vendored C library.
 | `FORCE_COLOR` | Force colored output when not writing to a terminal |
 | `IRON_TOOLCHAIN` | Use the C toolchain bundle at this path (developer override) |
 | `IRON_LIB_DIR` | Use the standard library at this path (developer override) |
+| `IRON_CACHE_DIR` | Keep the C object cache under this directory instead of `~/.iron/cache` |
+| `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
 
 ## Errors
 

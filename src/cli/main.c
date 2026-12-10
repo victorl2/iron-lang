@@ -16,6 +16,7 @@
 #include "cli/check.h"
 #include "cli/fmt.h"
 #include "cli/test_runner.h"
+#include "cli/cc_cache.h"
 #include "cli/version.h"
 #include "cli/help_registry.h"
 #include "cli/toolchain.h"
@@ -334,6 +335,9 @@ static int ironc_main(int argc, char **argv) {
             iron_borrow_cache_config_set_dir(argv[i] + 19);
         } else if (strcmp(argv[i], "--no-borrow-cache") == 0) {
             iron_borrow_cache_config_disable();
+        } else if (strcmp(argv[i], "--no-c-cache") == 0) {
+            /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
+            iron_cc_cache_disable();
         } else if (strncmp(argv[i], "--borrow-check-path=", 20) == 0) {
             /* Written by `iron` for vendored code: <path prefix>=<mode>. */
             if (!iron_borrow_config_add_path_arg(argv[i] + 20)) {

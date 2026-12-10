@@ -1,0 +1,689 @@
+/* cc_cache.c: the C object cache of native builds (see cc_cache.h).
+ *
+ * Layout under the cache root (~/.iron/cache/c or $IRON_CACHE_DIR/c):
+ *
+ *   <flags>/                one directory per compiler + flags + environment
+ *     lock                  held while runtime objects are compiled
+ *     <unit>.m              manifest: the files the last compilation read
+ *     <unit>-<deps>.o       the object compiled from those file contents
+ *     <unit>-<deps>.e       its compiler messages, when there were any
+ *   .last-prune             when entries were last expired
+ *
+ * <flags> hashes the compiler identity, the flags and the environment;
+ * <unit> adds the source (its path, or for the generated program its
+ * content); <deps> hashes the path and content of every file clang read,
+ * from its -MD output. A lookup reads the manifest, hashes the files it
+ * lists as they are now and takes the object of that digest if there is
+ * one, so a changed header or source is a miss even when the manifest
+ * still names the old object. Every file is written under a temporary name
+ * and renamed into place. */
+#include "cli/cc_cache.h"
+
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool s_disabled = false;
+
+void iron_cc_cache_disable(void) { s_disabled = true; }
+
+bool iron_cc_cache_enabled(void) {
+#ifdef _WIN32
+    return false;
+#else
+    if (s_disabled) return false;
+    const char *e = getenv("IRON_NO_C_CACHE");
+    return !(e && *e && strcmp(e, "0") != 0);
+#endif
+}
+
+#ifdef _WIN32
+
+int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflags,
+                          IronCcUnit *units, int n, bool verbose) {
+    (void)clang; (void)flags; (void)nflags; (void)units; (void)n; (void)verbose;
+    return -1;
+}
+
+void iron_cc_cache_done(IronCcUnit *units, int n) { (void)units; (void)n; }
+
+#else
+
+#include "cli/toolchain.h"
+#include "lsp/store/sha256.h"
+#include "vendor/stb_ds.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern char **environ;
+
+#ifdef __APPLE__
+#define CC_MTIME_NS(st) ((long long)(st).st_mtimespec.tv_nsec)
+#else
+#define CC_MTIME_NS(st) ((long long)(st).st_mtim.tv_nsec)
+#endif
+
+#define CC_PATH 4400
+#define CC_RETAIN_SECONDS (3 * 24 * 3600)   /* entries unused this long are removed */
+#define CC_PRUNE_INTERVAL 3600              /* at most one expiry pass per hour */
+#define CC_MANIFEST_MAGIC "iron-c-cache 1"
+
+/* Environment variables clang reads that can change an object. */
+static const char *const k_env[] = {
+    "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET",
+    "CPATH", "C_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "CCC_OVERRIDE_OPTIONS",
+    "SOURCE_DATE_EPOCH", NULL
+};
+
+/* ── Hashing ──────────────────────────────────────────────────────────── */
+
+typedef struct { uint8_t d[32]; bool ok; } CcDigest;
+/* File digests of this build, so a header many sources include is read once. */
+static struct { char *key; CcDigest value; } *s_memo = NULL;
+
+static void h_str(IlspSha256Ctx *c, const char *s) {
+    if (!s) s = "\x01(unset)";
+    ilsp_sha256_update(c, s, strlen(s) + 1);
+}
+
+static void h_i64(IlspSha256Ctx *c, long long v) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", v);
+    h_str(c, buf);
+}
+
+static void hex32(const uint8_t d[32], char out[33]) {
+    static const char lut[] = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) {
+        out[i * 2] = lut[d[i] >> 4];
+        out[i * 2 + 1] = lut[d[i] & 15];
+    }
+    out[32] = '\0';
+}
+
+static bool file_digest(const char *path, uint8_t out[32]) {
+    ptrdiff_t i = shgeti(s_memo, path);
+    if (i < 0) {
+        CcDigest dg;
+        memset(&dg, 0, sizeof(dg));
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            IlspSha256Ctx c;
+            ilsp_sha256_init(&c);
+            static unsigned char buf[1 << 16];
+            size_t got;
+            while ((got = fread(buf, 1, sizeof(buf), f)) > 0) ilsp_sha256_update(&c, buf, got);
+            dg.ok = !ferror(f);
+            fclose(f);
+            ilsp_sha256_final(&c, dg.d);
+        }
+        shput(s_memo, path, dg);
+        i = shgeti(s_memo, path);
+    }
+    if (!s_memo[i].value.ok) return false;
+    memcpy(out, s_memo[i].value.d, 32);
+    return true;
+}
+
+/* The directory key: compiler, host, flags and environment. */
+static void flags_key(const char *clang, const char *const *flags, int nflags, char out[33]) {
+    IlspSha256Ctx c;
+    ilsp_sha256_init(&c);
+    h_str(&c, CC_MANIFEST_MAGIC);
+    h_str(&c, IRON_TOOLCHAIN_VERSION);
+    h_str(&c, iron_toolchain_host());
+    h_str(&c, clang);
+    struct stat st;
+    if (stat(clang, &st) == 0) {
+        h_i64(&c, (long long)st.st_size);
+        h_i64(&c, (long long)st.st_mtime);
+        h_i64(&c, CC_MTIME_NS(st));
+        h_i64(&c, (long long)st.st_ino);
+    }
+    h_str(&c, "--flags--");
+    for (int i = 0; i < nflags; i++) h_str(&c, flags[i]);
+    h_str(&c, "--env--");
+    for (int i = 0; k_env[i]; i++) {
+        h_str(&c, k_env[i]);
+        h_str(&c, getenv(k_env[i]));
+    }
+    uint8_t d[32];
+    ilsp_sha256_final(&c, d);
+    hex32(d, out);
+}
+
+/* The unit key inside the directory. False when the source is unreadable. */
+static bool unit_key(const char *fkey, const IronCcUnit *u, char out[33]) {
+    IlspSha256Ctx c;
+    ilsp_sha256_init(&c);
+    h_str(&c, fkey);
+    if (u->program) {
+        uint8_t d[32];
+        if (!file_digest(u->src, d)) return false;
+        h_str(&c, "program");
+        ilsp_sha256_update(&c, d, 32);
+        h_str(&c, u->key_path ? u->src : "");
+    } else {
+        h_str(&c, "source");
+        h_str(&c, u->src);
+    }
+    uint8_t d[32];
+    ilsp_sha256_final(&c, d);
+    hex32(d, out);
+    return true;
+}
+
+/* Digest of the dependency list as the files are now; false when one of
+ * them cannot be read. */
+static bool deps_key(char **deps, char out[33]) {
+    IlspSha256Ctx c;
+    ilsp_sha256_init(&c);
+    for (ptrdiff_t i = 0; i < arrlen(deps); i++) {
+        uint8_t d[32];
+        if (!file_digest(deps[i], d)) return false;
+        h_str(&c, deps[i]);
+        ilsp_sha256_update(&c, d, 32);
+    }
+    uint8_t d[32];
+    ilsp_sha256_final(&c, d);
+    hex32(d, out);
+    return true;
+}
+
+/* ── Files ────────────────────────────────────────────────────────────── */
+
+static int mkdir_p(const char *path) {
+    char buf[CC_PATH];
+    if (snprintf(buf, sizeof(buf), "%s", path) >= (int)sizeof(buf)) return -1;
+    for (char *p = buf + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+    struct stat st;
+    return stat(buf, &st) == 0 && S_ISDIR(st.st_mode) ? 0 : -1;
+}
+
+static int cache_root(char *out, size_t cap) {
+    const char *dir = getenv("IRON_CACHE_DIR");
+    int w;
+    if (dir && *dir) {
+        w = snprintf(out, cap, "%s/c", dir);
+    } else {
+        const char *home = iron_toolchain_home_dir();
+        if (!home) return -1;
+        w = snprintf(out, cap, "%s/.iron/cache/c", home);
+    }
+    return w > 0 && (size_t)w < cap ? 0 : -1;
+}
+
+static void free_list(char **list) {
+    for (ptrdiff_t i = 0; i < arrlen(list); i++) free(list[i]);
+    arrfree(list);
+}
+
+/* Reads a manifest: its object digest and dependency list. */
+static bool read_manifest(const char *path, char obj[33], char ***deps_out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    bool ok = false;
+    char **deps = NULL;
+    obj[0] = '\0';
+    int lineno = 0;
+    while ((len = getline(&line, &cap, f)) > 0) {
+        if (line[len - 1] == '\n') line[--len] = '\0';
+        if (lineno++ == 0) {
+            if (strcmp(line, CC_MANIFEST_MAGIC) != 0) break;
+            ok = true;
+        } else if (strncmp(line, "obj ", 4) == 0 && len == 36) {
+            memcpy(obj, line + 4, 33);
+        } else if (strncmp(line, "dep ", 4) == 0) {
+            arrput(deps, strdup(line + 4));
+        } else {
+            ok = false;
+            break;
+        }
+    }
+    free(line);
+    fclose(f);
+    if (!ok || !obj[0]) {
+        free_list(deps);
+        return false;
+    }
+    if (deps_out) *deps_out = deps;
+    else free_list(deps);
+    return true;
+}
+
+static bool write_manifest(const char *dir, const char *ukey, const char *dkey, char **deps) {
+    char tmp[CC_PATH], path[CC_PATH];
+    static unsigned seq = 0;
+    snprintf(tmp, sizeof(tmp), "%s/tmp-%ld-%u.m", dir, (long)getpid(), seq++);
+    snprintf(path, sizeof(path), "%s/%s.m", dir, ukey);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return false;
+    fprintf(f, "%s\nobj %s\n", CC_MANIFEST_MAGIC, dkey);
+    for (ptrdiff_t i = 0; i < arrlen(deps); i++) fprintf(f, "dep %s\n", deps[i]);
+    bool ok = fclose(f) == 0;
+    if (ok) ok = rename(tmp, path) == 0;
+    if (!ok) unlink(tmp);
+    return ok;
+}
+
+static bool nonempty_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size > 0;
+}
+
+/* Looks the unit up; on a hit fills u->obj / u->err and marks the entry used. */
+static bool lookup(const char *dir, const char *ukey, IronCcUnit *u) {
+    char mpath[CC_PATH], recorded[33], dkey[33];
+    char **deps = NULL;
+    snprintf(mpath, sizeof(mpath), "%s/%s.m", dir, ukey);
+    if (!read_manifest(mpath, recorded, &deps)) return false;
+    bool hit = deps_key(deps, dkey);
+    if (hit) {
+        snprintf(u->obj, sizeof(u->obj), "%s/%s-%s.o", dir, ukey, dkey);
+        hit = access(u->obj, R_OK) == 0;
+    }
+    if (hit) {
+        snprintf(u->err, sizeof(u->err), "%s/%s-%s.e", dir, ukey, dkey);
+        if (access(u->err, R_OK) != 0) u->err[0] = '\0';
+        /* The manifest's time is the entry's last use (see prune); the
+         * object keeps its own, which a macOS debug map records. */
+        if (strcmp(recorded, dkey) != 0) write_manifest(dir, ukey, dkey, deps);
+        else utimes(mpath, NULL);
+    } else {
+        u->obj[0] = '\0';
+    }
+    free_list(deps);
+    return hit;
+}
+
+/* The prerequisites of the one rule in a clang -MD file. */
+static bool parse_depfile(const char *path, char ***out) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    char *text = NULL;
+    size_t len = 0, cap = 0;
+    char buf[8192];
+    size_t got;
+    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (len + got + 1 > cap) {
+            cap = (len + got + 1) * 2;
+            char *grown = realloc(text, cap);
+            if (!grown) { free(text); fclose(f); return false; }
+            text = grown;
+        }
+        memcpy(text + len, buf, got);
+        len += got;
+    }
+    fclose(f);
+    if (!text) return false;
+    text[len] = '\0';
+    /* The target is our own temporary object path, which has no colon. */
+    char *p = strchr(text, ':');
+    if (!p) { free(text); return false; }
+    p++;
+    char **deps = NULL;
+    char *tok = malloc(len + 1);
+    size_t tl = 0;
+    for (;;) {
+        char c = *p;
+        bool end = c == '\0';
+        if (!end && c == '\\' && (p[1] == '\n' || (p[1] == '\r' && p[2] == '\n'))) {
+            p += p[1] == '\n' ? 2 : 3;
+            c = ' ';
+        } else if (!end && c == '\\' && (p[1] == ' ' || p[1] == '#' || p[1] == '\\')) {
+            tok[tl++] = p[1];
+            p += 2;
+            continue;
+        } else if (!end && c == '$' && p[1] == '$') {
+            tok[tl++] = '$';
+            p += 2;
+            continue;
+        } else if (!end) {
+            p++;
+        }
+        if (end || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (tl > 0) {
+                tok[tl] = '\0';
+                arrput(deps, strdup(tok));
+                tl = 0;
+            }
+            if (end) break;
+            continue;
+        }
+        tok[tl++] = c;
+    }
+    free(tok);
+    free(text);
+    *out = deps;
+    return true;
+}
+
+/* ── Expiry ───────────────────────────────────────────────────────────── */
+
+/* At most hourly: removes manifests unused for CC_RETAIN_SECONDS, objects
+ * and messages older than that which their manifest no longer names, and
+ * temporary files left by a build that was killed. */
+static void prune(const char *root) {
+    char stamp[CC_PATH];
+    snprintf(stamp, sizeof(stamp), "%s/.last-prune", root);
+    time_t now = time(NULL);
+    struct stat st;
+    if (stat(stamp, &st) == 0 && st.st_mtime <= now && now - st.st_mtime < CC_PRUNE_INTERVAL) return;
+    int fd = open(stamp, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return;
+    close(fd);
+    utimes(stamp, NULL);
+
+    DIR *r = opendir(root);
+    if (!r) return;
+    struct dirent *de;
+    while ((de = readdir(r)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char dir[CC_PATH];
+        snprintf(dir, sizeof(dir), "%s/%s", root, de->d_name);
+        if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        char **names = NULL;
+        struct dirent *fe;
+        while ((fe = readdir(d)) != NULL)
+            if (fe->d_name[0] != '.') arrput(names, strdup(fe->d_name));
+        closedir(d);
+        /* Manifests first, so their entries' objects go in the same pass. */
+        for (int pass = 0; pass < 2; pass++) {
+            for (ptrdiff_t i = 0; i < arrlen(names); i++) {
+                const char *name = names[i];
+                size_t nl = strlen(name);
+                char path[CC_PATH];
+                snprintf(path, sizeof(path), "%s/%s", dir, name);
+                if (stat(path, &st) != 0) continue;
+                bool old = now - st.st_mtime > CC_RETAIN_SECONDS;
+                if (pass == 0) {
+                    if (strncmp(name, "tmp-", 4) == 0 && now - st.st_mtime > 24 * 3600) unlink(path);
+                    else if (nl == 34 && strcmp(name + 32, ".m") == 0 && old) unlink(path);
+                } else if (nl == 67 && name[32] == '-' && (strcmp(name + 65, ".o") == 0 ||
+                                                         strcmp(name + 65, ".e") == 0) && old) {
+                    char mpath[CC_PATH], recorded[33];
+                    snprintf(mpath, sizeof(mpath), "%s/%.32s.m", dir, name);
+                    if (!read_manifest(mpath, recorded, NULL) || strncmp(recorded, name + 33, 32) != 0)
+                        unlink(path);
+                }
+            }
+        }
+        free_list(names);
+    }
+    closedir(r);
+}
+
+/* ── Compilation ──────────────────────────────────────────────────────── */
+
+typedef struct {
+    int unit;
+    pid_t pid;
+    bool started, done, failed;
+    char base[CC_PATH];   /* <dir>/tmp-<pid>-<n>; + .o .d .e */
+} CcJob;
+
+static bool start_job(CcJob *j, const char *clang, const char *const *flags, int nflags,
+                      const IronCcUnit *u) {
+    char obj[CC_PATH], dep[CC_PATH], err[CC_PATH];
+    snprintf(obj, sizeof(obj), "%s.o", j->base);
+    snprintf(dep, sizeof(dep), "%s.d", j->base);
+    snprintf(err, sizeof(err), "%s.e", j->base);
+    const char **argv = malloc(sizeof(*argv) * (size_t)(nflags + 12));
+    if (!argv) return false;
+    int a = 0;
+    argv[a++] = clang;
+    for (int i = 0; i < nflags; i++) argv[a++] = flags[i];
+    argv[a++] = "-MD";
+    argv[a++] = "-MF";
+    argv[a++] = dep;
+    argv[a++] = "-c";
+    argv[a++] = u->src;
+    argv[a++] = "-o";
+    argv[a++] = obj;
+    argv[a] = NULL;
+    int efd = open(err, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (efd < 0) { free(argv); return false; }
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, efd, STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&fa, efd);
+    int rc = posix_spawnp(&j->pid, clang, &fa, NULL, (char *const *)argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(efd);
+    free(argv);
+    j->started = true;
+    if (rc != 0) {
+        j->done = j->failed = true;
+        return false;
+    }
+    return true;
+}
+
+static void remove_job_files(const CcJob *j) {
+    static const char *const ext[] = { ".o", ".d", ".e" };
+    for (int k = 0; k < 3; k++) {
+        char p[CC_PATH];
+        snprintf(p, sizeof(p), "%s%s", j->base, ext[k]);
+        unlink(p);
+    }
+}
+
+/* Moves a finished compilation into the cache, or keeps it as this build's
+ * own object when its dependencies cannot be recorded. */
+static void publish(const char *dir, const char *ukey, const CcJob *j, IronCcUnit *u) {
+    char obj[CC_PATH], dep[CC_PATH], err[CC_PATH];
+    snprintf(obj, sizeof(obj), "%s.o", j->base);
+    snprintf(dep, sizeof(dep), "%s.d", j->base);
+    snprintf(err, sizeof(err), "%s.e", j->base);
+    bool has_err = nonempty_file(err);
+    char **all = NULL, **deps = NULL;
+    bool ok = parse_depfile(dep, &all);
+    unlink(dep);
+    for (ptrdiff_t i = 0; ok && i < arrlen(all); i++) {
+        /* The program's own path is a fresh temporary name: its content is
+         * already in the unit key. */
+        if (u->program && strcmp(all[i], u->src) == 0) continue;
+        if (all[i][0] != '/' || strchr(all[i], '\n')) ok = false;
+        else arrput(deps, strdup(all[i]));
+    }
+    free_list(all);
+    char dkey[33];
+    if (ok) ok = deps_key(deps, dkey);
+    if (ok) {
+        char fobj[CC_PATH], ferr[CC_PATH];
+        snprintf(fobj, sizeof(fobj), "%s/%s-%s.o", dir, ukey, dkey);
+        snprintf(ferr, sizeof(ferr), "%s/%s-%s.e", dir, ukey, dkey);
+        /* Messages first: an object in place implies its messages are. */
+        if (has_err ? rename(err, ferr) == 0 : (unlink(err), true)) {
+            if (rename(obj, fobj) == 0) {
+                snprintf(u->obj, sizeof(u->obj), "%s", fobj);
+                snprintf(u->err, sizeof(u->err), "%s", has_err ? ferr : "");
+                u->temporary = false;
+                write_manifest(dir, ukey, dkey, deps);
+                free_list(deps);
+                return;
+            }
+            if (has_err) unlink(ferr);
+            has_err = false;
+        }
+    }
+    free_list(deps);
+    snprintf(u->obj, sizeof(u->obj), "%s", obj);
+    snprintf(u->err, sizeof(u->err), "%s", has_err ? err : "");
+    if (!has_err) unlink(err);
+    u->temporary = true;
+}
+
+static int job_cap(void) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) n = 1;
+    if (n > 32) n = 32;
+    return (int)n;
+}
+
+/* Starts queued jobs while fewer than `cap` run; returns the number running. */
+static int fill(CcJob *jobs, int njobs, int *running, int cap, const char *clang,
+                const char *const *flags, int nflags, IronCcUnit *units, bool *failed) {
+    for (int i = 0; i < njobs && *running < cap && !*failed; i++) {
+        if (jobs[i].started) continue;
+        if (start_job(&jobs[i], clang, flags, nflags, &units[jobs[i].unit])) (*running)++;
+        else *failed = true;
+    }
+    return *running;
+}
+
+static void wait_one(CcJob *jobs, int njobs, int *running, bool *failed) {
+    int status;
+    pid_t pid = waitpid(-1, &status, 0);
+    if (pid < 0) {
+        if (errno == EINTR) return;
+        /* No children left: whatever is still marked running is lost. */
+        for (int i = 0; i < njobs; i++)
+            if (jobs[i].started && !jobs[i].done) jobs[i].done = jobs[i].failed = true;
+        *running = 0;
+        *failed = true;
+        return;
+    }
+    for (int i = 0; i < njobs; i++) {
+        if (!jobs[i].started || jobs[i].done || jobs[i].pid != pid) continue;
+        jobs[i].done = true;
+        jobs[i].failed = !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+        if (jobs[i].failed) *failed = true;
+        (*running)--;
+        return;
+    }
+}
+
+static void replay(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char buf[8192];
+    size_t got;
+    fflush(stderr);
+    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) fwrite(buf, 1, got, stderr);
+    fclose(f);
+    fflush(stderr);
+}
+
+int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflags,
+                          IronCcUnit *units, int n, bool verbose) {
+    if (!iron_cc_cache_enabled() || n <= 0) return -1;
+    char root[CC_PATH], fkey[33], dir[CC_PATH];
+    if (cache_root(root, sizeof(root)) != 0) return -1;
+    flags_key(clang, flags, nflags, fkey);
+    if (snprintf(dir, sizeof(dir), "%s/%s", root, fkey) >= (int)sizeof(dir) || mkdir_p(dir) != 0) {
+        if (verbose) fprintf(stderr, "note: C object cache unavailable at %s; compiling every source\n", root);
+        return -1;
+    }
+    shfree(s_memo);
+    sh_new_strdup(s_memo);
+    prune(root);
+
+    char (*ukeys)[33] = calloc((size_t)n, sizeof(*ukeys));
+    CcJob *jobs = calloc((size_t)n, sizeof(*jobs));
+    if (!ukeys || !jobs) { free(ukeys); free(jobs); return -1; }
+    int hits = 0, njobs = 0, running = 0, cap = job_cap(), lock_fd = -1;
+    bool failed = false, shared_miss = false;
+    static unsigned seq = 0;
+
+    for (int i = 0; i < n; i++) {
+        units[i].obj[0] = units[i].err[0] = '\0';
+        units[i].temporary = false;
+        if (!unit_key(fkey, &units[i], ukeys[i])) failed = true;
+    }
+    bool writable = access(dir, W_OK) == 0;
+    /* The program's own object first and without the lock: it is this
+     * build's alone, and compiles while other builds hold the lock. */
+    for (int pass = 0; pass < 2 && !failed; pass++) {
+        for (int i = 0; i < n; i++) {
+            if (units[i].program != (pass == 0) || units[i].obj[0]) continue;
+            if (lookup(dir, ukeys[i], &units[i])) { hits++; continue; }
+            if (pass == 1) { shared_miss = true; continue; }
+            if (!writable) { failed = true; break; }
+            CcJob *j = &jobs[njobs++];
+            j->unit = i;
+            snprintf(j->base, sizeof(j->base), "%s/tmp-%ld-%u", dir, (long)getpid(), seq++);
+        }
+        if (pass == 0) fill(jobs, njobs, &running, cap, clang, flags, nflags, units, &failed);
+    }
+    if (shared_miss && !failed) {
+        if (!writable) failed = true;
+        char lpath[CC_PATH];
+        snprintf(lpath, sizeof(lpath), "%s/lock", dir);
+        if (!failed) lock_fd = open(lpath, O_RDWR | O_CREAT, 0644);
+        if (lock_fd >= 0) {
+            while (flock(lock_fd, LOCK_EX) != 0 && errno == EINTR) {}
+        }
+        /* A build that held the lock may have compiled them meanwhile. */
+        for (int i = 0; i < n && !failed; i++) {
+            if (units[i].program || units[i].obj[0]) continue;
+            if (lookup(dir, ukeys[i], &units[i])) { hits++; continue; }
+            CcJob *j = &jobs[njobs++];
+            j->unit = i;
+            snprintf(j->base, sizeof(j->base), "%s/tmp-%ld-%u", dir, (long)getpid(), seq++);
+        }
+    }
+    for (;;) {
+        fill(jobs, njobs, &running, cap, clang, flags, nflags, units, &failed);
+        if (running == 0) break;
+        wait_one(jobs, njobs, &running, &failed);
+    }
+    if (!failed) {
+        for (int k = 0; k < njobs; k++) publish(dir, ukeys[jobs[k].unit], &jobs[k], &units[jobs[k].unit]);
+    } else {
+        for (int k = 0; k < njobs; k++) remove_job_files(&jobs[k]);
+    }
+    if (lock_fd >= 0) {
+        flock(lock_fd, LOCK_UN);
+        close(lock_fd);
+    }
+    shfree(s_memo);
+    s_memo = NULL;
+    int compiled = njobs;
+    free(ukeys);
+    free(jobs);
+    if (failed) {
+        iron_cc_cache_done(units, n);
+        if (verbose) fprintf(stderr, "note: C object cache: a compilation failed; compiling every source\n");
+        return -1;
+    }
+    for (int i = 0; i < n; i++)
+        if (units[i].err[0]) replay(units[i].err);
+    if (verbose)
+        fprintf(stderr, "note: C object cache: %d reused, %d compiled (%s)\n", hits, compiled, dir);
+    return 0;
+}
+
+void iron_cc_cache_done(IronCcUnit *units, int n) {
+    for (int i = 0; i < n; i++) {
+        if (units[i].temporary && units[i].obj[0]) unlink(units[i].obj);
+        const char *slash = strrchr(units[i].err, '/');
+        if (slash && strncmp(slash + 1, "tmp-", 4) == 0) unlink(units[i].err);
+        units[i].obj[0] = units[i].err[0] = '\0';
+        units[i].temporary = false;
+    }
+}
+
+#endif /* !_WIN32 */

@@ -217,6 +217,14 @@ ctest --test-dir build --output-on-failure
 ./tests/integration/run_integration.sh ./build/iron
 ```
 
+The suite builds over a thousand Iron programs. Each build keeps the
+compiled runtime, standard library and program objects in the C object
+cache (`~/.iron/cache/c/`), so the runtime is compiled once per set of
+flags and a program built again by another test only links. Set
+`IRON_CACHE_DIR` to keep a run's cache apart, or `IRON_NO_C_CACHE=1` to
+compile every source on every build; `tests/integration/c_cache_smoke.sh`
+checks both paths.
+
 ## Build Options
 
 | Option | Default | Description |
@@ -252,6 +260,9 @@ against the pins in `src/cli/toolchain_pins.h`. It never uses the clang
 on `PATH`. `iron --version` prints the toolchain in use and
 `iron toolchain install` fetches it ahead of time. The resulting binaries
 are self-contained and can be distributed without any Iron or C toolchain.
+On Linux and macOS the runtime objects compiled by the first build are
+kept under `~/.iron/cache/c/` and reused by later builds with the same
+compiler and flags (`--no-c-cache` or `IRON_NO_C_CACHE=1` turns this off).
 
 Until the runtime ships precompiled, macOS still needs the Xcode command
 line tools (for the SDK headers the runtime sources are compiled against),

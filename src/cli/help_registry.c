@@ -50,6 +50,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "test", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
+    { "test", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
 
     /* ── iron build ─────────────────────────────────────────────────────── */
     { "build", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
@@ -66,6 +67,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "build", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "build", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "build", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
+    { "build", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
     { "build", "--force-comptime",     NULL, "off",    "Skip comptime evaluation cache" },
     { "build", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "build", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },
@@ -95,6 +97,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "run", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "run", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "run", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
+    { "run", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
     { "run", "--force-comptime",     NULL, "off",    "Skip comptime evaluation cache" },
     { "run", "--dump-ir-passes",     NULL, "off",    "Print IR after each optimization pass" },
     { "run", "--report-compression", NULL, "off",    "Show fields narrowed for value range compression" },

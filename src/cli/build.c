@@ -6,6 +6,7 @@
 #include "cli/prereqs.h"
 #include "cli/toml.h"
 #include "cli/ml_backend.h"
+#include "cli/cc_cache.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdio.h>
@@ -1505,6 +1506,24 @@ static int link_macos(const IronToolchain *tc, const IronRtBundle *rt, const cha
     return 0;
 }
 
+/* Copies a file (an object out of the cache); false, with nothing left at
+ * `dst`, when it cannot. */
+static bool copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return false;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return false; }
+    char buf[65536];
+    size_t got;
+    bool ok = true;
+    while (ok && (got = fread(buf, 1, sizeof(buf), in)) > 0) ok = fwrite(buf, 1, got, out) == got;
+    ok = ok && !ferror(in);
+    fclose(in);
+    ok = fclose(out) == 0 && ok;
+    if (!ok) unlink(dst);
+    return ok;
+}
+
 /* On Windows and macOS a native build links against the precompiled
  * runtime when a bundle for the host is installed (IRON_RT_DIR, next to
  * ironc or under ~/.iron/rt), so programs build without the Visual Studio
@@ -1609,6 +1628,24 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         input = *debug_ir;
     }
 #endif
+    /* The program's object comes from the object cache (cc_cache.h) when
+     * it is not a debug build: an unchanged program only links. */
+    bool cached = false;
+    if (!source_debug && input == c_file && iron_cc_cache_enabled()) {
+        bool g = false;
+        for (int i = 1; i < ci; i++) g |= strncmp(cc[i], "-g", 2) == 0;
+        IronCcUnit unit;
+        memset(&unit, 0, sizeof(unit));
+        unit.src = input;
+        unit.program = true;
+        unit.key_path = opts.debug_build;
+        if (!g && iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, &unit, 1,
+                                        opts.verbose) == 0) {
+            unlink(obj);
+            cached = copy_file(unit.obj, obj);
+            iron_cc_cache_done(&unit, 1);
+        }
+    }
     cc[ci++] = "-c";
     cc[ci++] = (char *)input;
     cc[ci++] = "-o";
@@ -1619,7 +1656,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         for (int i = 0; cc[i]; i++) fprintf(stderr, " %s", cc[i]);
         fprintf(stderr, "\n");
     }
-    int rc = iron_toolchain_run(cc);
+    int rc = cached ? 0 : iron_toolchain_run(cc);
     if (rc != 0) {
         fprintf(stderr, "error: %s\n", rc < 0 ? "failed to start clang" : "clang failed to compile the generated C");
         iron_prereqs_compiler_runs(tc);   /* explains a compiler this system cannot run */
@@ -1902,6 +1939,49 @@ static int invoke_clang(const char *c_file, const char *output,
         argv_buf[ai] = NULL;
     }
 
+    /* The runtime, stdlib and program C go through the object cache
+     * (cc_cache.h): each source is compiled with the flags before "-o",
+     * exactly as the single clang command below would, and the command
+     * links the objects instead. Without the cache, or when a compilation
+     * through it fails, the command compiles every source as before. */
+    IronCcUnit *cc_units = NULL;
+    int cc_n = 0;
+    if (iron_cc_cache_enabled()) {
+        int o = -1;
+        for (int i = 1; i + 1 < ai; i++)
+            if (strcmp(argv_buf[i], "-o") == 0 && argv_buf[i + 1] == output) { o = i; break; }
+        /* With debug info the program is compiled in this command, so the
+         * clang driver writes its dSYM on macOS as before. */
+        bool program_debug = opts.debug_info || (debug_ir && *debug_ir);
+        for (int i = 1; i < o; i++)
+            if (strncmp(argv_buf[i], "-g", 2) == 0) program_debug = true;
+        int cc_idx[176];
+        if (o > 0 && ai + 1 < (int)(sizeof(argv_buf) / sizeof(argv_buf[0])))
+            cc_units = (IronCcUnit *)calloc((size_t)ai, sizeof(*cc_units));
+        for (int i = o + 2; cc_units && i < ai; i++) {
+            size_t len = strlen(argv_buf[i]);
+            if (len < 3 || strcmp(argv_buf[i] + len - 2, ".c") != 0) continue;
+            bool program = i == o + 2;
+            if (program && program_debug) continue;
+            cc_units[cc_n].src = argv_buf[i];
+            cc_units[cc_n].program = program;
+            cc_units[cc_n].key_path = opts.debug_build;  /* .iron-build/<name>.c, not a fresh name */
+            cc_idx[cc_n++] = i;
+        }
+        if (cc_n > 0 && iron_cc_cache_objects(clang_path, argv_buf + 1, o - 1, cc_units, cc_n,
+                                              opts.verbose) == 0) {
+            for (int k = 0; k < cc_n; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
+            /* Compile flags on a command that only links are expected. */
+            memmove(&argv_buf[o + 1], &argv_buf[o], sizeof(argv_buf[0]) * (size_t)(ai - o + 1));
+            argv_buf[o] = "-Wno-unused-command-line-argument";
+            ai++;
+        } else {
+            free(cc_units);
+            cc_units = NULL;
+            cc_n = 0;
+        }
+    }
+
     /* The compiler's stderr is captured so a missing SDK or C library can
      * be recognized and explained (prereqs.c). */
     IronCcCapture cap;
@@ -1932,9 +2012,14 @@ static int invoke_clang(const char *c_file, const char *output,
         fprintf(stderr, "error: failed to spawn clang: %s\n",
                 strerror(status));
         if (captured) iron_cc_capture_finish(&cap, false);
+        iron_cc_cache_done(cc_units, cc_n);
+        free(cc_units);
         return 1;
     }
-    if (waitpid(pid, &status, 0) < 0) {
+    int wait_rc = waitpid(pid, &status, 0);
+    iron_cc_cache_done(cc_units, cc_n);
+    free(cc_units);
+    if (wait_rc < 0) {
         fprintf(stderr, "error: waitpid failed: %s\n", strerror(errno));
         if (captured) iron_cc_capture_finish(&cap, false);
         return 1;

@@ -1307,13 +1307,13 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
                             g_debug_session ? allowed_debug : run_after ? allowed_run : allowed_build,
@@ -1821,7 +1821,7 @@ static bool defines_main(const char *path) {
  */
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -1981,6 +1981,16 @@ static int cmd_test(int argc, char **argv) {
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
 int cmd_project(const char *cmd, int argc, char **argv) {
+    /* --no-c-cache reaches every ironc this command starts through the
+     * environment (cc_cache.h); build and run also forward the flag. */
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (strcmp(argv[i], "--no-c-cache") != 0) continue;
+#ifdef _WIN32
+        _putenv_s("IRON_NO_C_CACHE", "1");
+#else
+        setenv("IRON_NO_C_CACHE", "1", 1);
+#endif
+    }
     if (strcmp(cmd, "build") == 0) return cmd_build(false, argc, argv);
     if (strcmp(cmd, "run") == 0)   return cmd_build(true, argc, argv);
     if (strcmp(cmd, "debug") == 0) {
