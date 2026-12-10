@@ -1,6 +1,5 @@
 -- A list literal passed to an interface method takes the parameter's type
--- (#1166). Check only: a list parameter of an interface method does not
--- build yet (#1171).
+-- (#1166), and the implementor receives it (#1171).
 interface Taker {
     readonly func take(xs: [Int?]) -> Int
 }
