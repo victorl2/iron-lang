@@ -1,0 +1,68 @@
+// #1254: the methods of a list of Map[K, weak T] were named without the
+// weak_ the map's struct name carries, and were never defined.
+object P2 {
+    val n: Int
+}
+
+func count(xs: [Map[String, weak P2]]) -> Int {
+    var total = 0
+    for m in xs {
+        total += m.len()
+    }
+    return total
+}
+
+func alive(m: Map[String, weak P2], k: String) -> String {
+    val w = m.get(k)
+    val s = w.shared()
+    if s != null {
+        return "P2({s.n})"
+    }
+    return "gone"
+}
+
+func main() {
+    val h = shared P2(7)
+    var xs: [Map[String, weak P2]] = []
+    var m = Map[String, weak P2]()
+    m.put("a", h.weak())
+    xs.push(m.take())
+    var m2 = Map[String, weak P2]()
+    m2.put("b", h.weak())
+    m2.put("c", weak null)
+    xs.push(m2.copy())
+    xs.insert(0, Map[String, weak P2]())
+    println("{xs.len()} {count(xs)}")
+    println(alive(xs[2], "b") + " " + alive(xs[2], "c"))
+    val r = xs.remove(0)
+    println("{r.len()} {xs.len()}")
+    var ys = xs.copy()
+    val last = ys.pop()
+    println("{last.len()} {ys.len()}")
+    xs.reverse()
+    println(alive(xs[1], "a"))
+    var zs = xs.take()
+    println("{zs.len()} {xs.len()}")
+    zs.clear()
+    println("{zs.len()}")
+
+    // A literal of maps, a set of them, and a map of them.
+    var lit: [Map[String, weak P2]] = [m2.copy(), Map[String, weak P2](), m2.copy()]
+    println("{count(lit)}")
+    var nested = Map[Int, [Map[String, weak P2]]]()
+    nested.put(1, lit.take())
+    println("{nested.len()}")
+
+    // Optional and list values of weak handles inside the map.
+    var os: [Map[String, weak P2?]] = []
+    var om = Map[String, weak P2?]()
+    om.put("x", null)
+    os.push(om.take())
+    println("{os.len()} {os[0].len()}")
+    var ls: [Map[String, [weak P2]]] = []
+    var lm = Map[String, [weak P2]]()
+    lm.put("y", [h.weak(), weak null])
+    ls.push(lm.take())
+    val got = ls.pop()
+    println("{got.len()} {ls.len()}")
+}

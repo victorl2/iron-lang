@@ -1,0 +1,22 @@
+// #1255: a Map field whose values are a generic enum over shared [String]
+// named the field's map and the value's map differently.
+object G14 {
+    val f: Map[String, Mb[shared [String]]]
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    var m = Map[String, Mb[shared [String]]]()
+    m.put("a", Mb.So(shared ["x", "y"]))
+    m.put("b", Mb.No)
+    val g = G14(m.take())
+    println("{g.f.len()} {m.len()}")
+    match g.f.get("a") {
+        Mb.So(l) -> println("{l.len()}")
+        Mb.No -> println("none")
+    }
+}

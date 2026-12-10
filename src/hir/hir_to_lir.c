@@ -1051,19 +1051,35 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem);
 
 /* The name part of a `shared T` or `weak T` inside an optional or a map,
  * whose struct names take the handle's C type (`Iron_T*` as Iron_T_,
- * Iron_Optional_Iron_T_); a list of handles alone is Iron_List_rc_Iron_T. */
+ * Iron_Optional_Iron_T_, a `weak T?` as Iron_Optional_Iron_T_); a list of
+ * handles alone is Iron_List_rc_Iron_T. */
 static const char *component_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) {
-        const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
-        if (in && in->kind == IRON_TYPE_OBJECT && in->object.decl && in->object.decl->name) {
-            size_t slen = 7 + strlen(in->object.decl->name);
+        Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+        if (in) {
+            const char *is = list_elem_suffix(ctx, in);
+            size_t slen = strlen(is) + 2;
             char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
             if (!s) iron_oom_abort("hir_to_lir.c:component_suffix");
-            snprintf(s, slen, "Iron_%s_", in->object.decl->name);
+            snprintf(s, slen, "%s_", is);
             return s;
         }
     }
     return list_elem_suffix(ctx, t);
+}
+
+/* The name part of a map's key or value or a set's element: the table's
+ * struct name spells a `weak T` as weak_Iron_T_, apart from `shared T`
+ * (emit_elem_c_escaped), since the two release differently; inside an
+ * optional the handle has no such prefix. */
+static const char *table_component_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
+    const char *s = component_suffix(ctx, t);
+    if (!t || t->kind != IRON_TYPE_WEAK_RC) return s;
+    size_t slen = 6 + strlen(s);
+    char *w = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
+    if (!w) iron_oom_abort("hir_to_lir.c:table_component_suffix");
+    snprintf(w, slen, "weak_%s", s);
+    return w;
 }
 
 static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
@@ -1145,8 +1161,8 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
                      strcmp(elem->object.decl->name, "Set") == 0) &&
                     (strcmp(elem->object.decl->name, "Set") == 0 || elem->object.elem2)) {
                     bool is_map = strcmp(elem->object.decl->name, "Map") == 0;
-                    const char *k = component_suffix(ctx, elem->object.elem);
-                    const char *v = is_map ? component_suffix(ctx, elem->object.elem2) : "";
+                    const char *k = table_component_suffix(ctx, elem->object.elem);
+                    const char *v = is_map ? table_component_suffix(ctx, elem->object.elem2) : "";
                     size_t slen = 10 + strlen(k) + 1 + strlen(v) + 1;
                     char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
                     if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix table");
@@ -1238,6 +1254,11 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
                     snprintf(s, slen, "Iron_%s", elem->enu.decl->name);
                     elem_suffix = s;
                 }
+                break;
+            /* A tuple (a map's value in `[Map[String, (Int, Int)]]`):
+             * its struct, named when the type was made. */
+            case IRON_TYPE_TUPLE:
+                if (elem->tuple.mangled_name) elem_suffix = elem->tuple.mangled_name;
                 break;
             /* -Wswitch-enum opt-out: composite types (ARRAY,
              * NULLABLE, FUNC, TUPLE) and meta kinds (VOID,
