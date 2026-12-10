@@ -76,9 +76,11 @@ def mutate(src, rng):
             out.append(' ' * rng.randint(0, 8) + comment(rng))
             continue
         # A line that already ends in a comment, or has a string, keeps its
-        # end: the comment would land inside the string or comment text.
+        # end: the comment would land inside the string or comment text. So
+        # does an `@fusible` line, which the migration refuses to rewrite
+        # with a comment after it (src/fmt/migrate.c).
         if stripped and '"' not in line and '--' not in line and '//' not in line \
-                and rng.random() < 0.3:
+                and not stripped.startswith('@fusible') and rng.random() < 0.3:
             line = line + ' ' * rng.randint(0, 3) + comment(rng)
         out.append(line)
     return '\n'.join(out)

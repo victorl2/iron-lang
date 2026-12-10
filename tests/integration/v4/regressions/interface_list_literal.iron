@@ -1,0 +1,84 @@
+-- A list literal of interface values holds its elements (#1178): in a
+-- binding, as an argument, a return, a field, nested, in a map, a shared
+-- list, a generic container, mixed with concrete implementors, and in a
+-- for loop. Lists of closures take their elements the same way.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Circ impl Shape {
+    val r: Int
+    val name: String
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Holder {
+    var shapes: [Shape]
+    init(shapes: [Shape]) { self.shapes = shapes.copy() }
+}
+object Bag[T] {
+    var items: [T]
+    init(items: [T]) { self.items = items.copy() }
+}
+
+func total(xs: [Shape]) -> Int {
+    var t = 0
+    for x in xs { t += x.area() }
+    return t
+}
+
+func from_param(t: Shape) -> Int {
+    val xs: [Shape] = [t, t]
+    return total(xs)
+}
+
+func ret_lit(a: Shape, b: Shape) -> [Shape] {
+    return [a, b]
+}
+
+func mixed(a: Shape) -> [Shape] {
+    return [a, Sq(1)]
+}
+
+func main() {
+    val t: Shape = Sq(2)
+    val c: Shape = Circ(5, "five")
+    val xs: [Shape] = [t, c]
+    println("local {xs.len()} {total(xs)}")
+    println("param {from_param(Sq(3))}")
+    println("direct arg {total([t, c, t])}")
+    println("ret {total(ret_lit(t, c))}")
+    println("mixed {total(mixed(c))} {mixed(c).len()}")
+    val m: [Shape] = [c, Sq(4), t]
+    println("mixed local {m.len()} {total(m)}")
+    var h = Holder([t, c])
+    println("field {h.shapes.len()} {total(h.shapes)}")
+    h.shapes = [c]
+    println("field assign {total(h.shapes)}")
+    val nested: [[Shape]] = [[t, c], [c], []]
+    var nt = 0
+    for row in nested { nt += total(row) }
+    println("nested {nested.len()} {nt}")
+    var mp = Map[String, [Shape]]()
+    mp.put("a", [t, c])
+    val got: [Shape] = mp.get("a")
+    println("map {total(got)}")
+    var lol: [[Shape]] = []
+    lol.push([c, c])
+    println("push list {total(lol[0])}")
+    val sh: shared [Shape] = shared [t, c]
+    println("shared {sh.len()}")
+    val bx = Bag[Shape]([t, c])
+    println("generic {bx.items.len()} {total(bx.items)}")
+    val fs: [func() -> Int] = [func() -> Int { return t.area() }, func() -> Int { return c.area() }]
+    var ft = 0
+    for f in fs { ft += f() }
+    println("closures {fs.len()} {ft}")
+    var ys: [Shape] = [t]
+    ys.push(c)
+    ys = [c, t, c]
+    println("reassign {ys.len()} {total(ys)}")
+    for s in [t, c] { println("loop {s.area()}") }
+}
