@@ -495,6 +495,26 @@ function(set_tests_properties)
     cmake_language(EVAL CODE "${_iron_call}")
 endfunction()
 
+# The corpus oracles whose subject is the generated program or a result
+# parity, not the compiler's own memory safety (leak_check, freestanding,
+# opt_parity and the borrow result-cache parity over the corpora), run the
+# iron/ironc found in IRON_ORACLE_BIN_DIR when it is set: a build of the
+# same sources without sanitizers. The macOS sanitizer job uses it because a
+# sanitized compiler process costs ten to twenty times more there than on
+# Linux; the Linux sanitizer job leaves it empty, so these oracles still run
+# a sanitized compiler in CI, and every other row (the v4 acceptance shards,
+# the per-fixture rows, the fuzzers) keeps the compiler of this build.
+set(IRON_ORACLE_BIN_DIR "" CACHE PATH
+    "Directory holding the iron and ironc the corpus oracles run (default: this build)")
+if(IRON_ORACLE_BIN_DIR STREQUAL "")
+    set(IRON_ORACLE_IRON "${CMAKE_BINARY_DIR}/iron")
+    set(IRON_ORACLE_IRONC "$<TARGET_FILE:ironc>")
+else()
+    set(IRON_ORACLE_IRON "${IRON_ORACLE_BIN_DIR}/iron")
+    set(IRON_ORACLE_IRONC "${IRON_ORACLE_BIN_DIR}/ironc")
+    message(STATUS "Iron: corpus oracles run the compiler in ${IRON_ORACLE_BIN_DIR}")
+endif()
+
 # ── /tmp interpreter-hijack canary (2026-07 remediation) ────────────────────
 # ROOT CAUSE (reproduced + proven): ctest resolves a bare `add_test` COMMAND
 # name against the test's WORKING_DIRECTORY *before* falling back to PATH
@@ -2019,7 +2039,7 @@ if(NOT WIN32)
     math(EXPR _borrow_whole_corpus_timeout "900 * ${_borrow_time_scale}")
     add_test(
         NAME test_borrow_cache_corpus
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_corpus.sh ${IRON_ORACLE_IRONC} ${CMAKE_SOURCE_DIR}/tests
     )
     set_tests_properties(test_borrow_cache_corpus PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
@@ -2215,7 +2235,7 @@ if(UNIX)
     add_test(NAME test_borrow_cache_whole_corpus
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
-            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} --cache-parity)
+            ${IRON_ORACLE_IRONC} ${CMAKE_SOURCE_DIR} --cache-parity)
     set_tests_properties(test_borrow_cache_whole_corpus PROPERTIES
         LABELS "integration;borrow" TIMEOUT ${_borrow_whole_corpus_timeout} PROCESSORS 8
         PASS_REGULAR_EXPRESSION "borrow_cache_parity OK")

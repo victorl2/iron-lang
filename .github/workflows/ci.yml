@@ -113,18 +113,44 @@ jobs:
         # Ubuntu 24.04's PEP 668 externally-managed environment.
         run: python3 -m pip install --pre 'pytest-lsp>=1.0.0b1' 'pytest>=7' || python3 -m pip install --pre --break-system-packages 'pytest-lsp>=1.0.0b1' 'pytest>=7'
 
+      - name: Build the corpus oracle compiler (macOS)
+        if: needs.changes.outputs.ci == 'true' && runner.os == 'macOS'
+        # A sanitized iron or ironc process costs 10 to 25 times a plain one
+        # on the 3-core hosted Mac (about 70 ms of sanitizer start-up alone,
+        # against 35 ms on Linux), and the corpus oracles start several
+        # thousand of them. leak_check, freestanding, opt_parity and the
+        # borrow result-cache parity check the generated programs or a
+        # result parity, so here they run this unsanitized build of the same
+        # sources (IRON_ORACLE_BIN_DIR in CMakeLists.txt). The sanitized
+        # compiler still builds the whole corpus on macOS in the v4
+        # acceptance shards, and the Linux leg of this job runs these
+        # oracles with the sanitized compiler.
+        run: |
+          cmake -S . -B build-oracle \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-/usr}" \
+            -G Ninja
+          cmake --build build-oracle --target iron ironc
+          echo "IRON_ORACLE_BIN_DIR=$PWD/build-oracle" >> "$GITHUB_ENV"
+
       - name: Configure (Debug with ASan/UBSan)
         if: needs.changes.outputs.ci == 'true'
         # IRON_ENABLE_SANITIZERS actually injects -fsanitize=address,undefined;
         # without it this job was named "with ASan/UBSan" while compiling with
         # no instrumentation at all, so sanitizer environment variables would
         # have been cosmetic rather than enforcing instrumented test coverage.
+        # -O1 is the optimization level the AddressSanitizer documentation
+        # asks for: the instrumentation and the checks are the same as at
+        # -O0, and an instrumented build runs about twice as fast.
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Debug \
+            "-DCMAKE_C_FLAGS_DEBUG=-g -O1 -fno-omit-frame-pointer" \
             -DCMAKE_C_COMPILER=clang \
             -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-/usr}" \
             -DIRON_ENABLE_SANITIZERS=ON \
+            -DIRON_ORACLE_BIN_DIR="${IRON_ORACLE_BIN_DIR:-}" \
             -G Ninja
 
       - name: Build
