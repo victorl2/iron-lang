@@ -1,0 +1,11 @@
+// #1267: weak null as a generic enum payload takes the list's element type.
+enum Mb[T] {
+    So(T),
+}
+object P1 {
+}
+func main() {
+    var xs: [Mb[weak P1]] = []
+    xs.insert(0, Mb.So(weak null))
+    println("{xs.len()}")
+}

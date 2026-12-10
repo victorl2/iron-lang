@@ -1,0 +1,14 @@
+// #1272: xs.insert(i, x) gives x the list's element type, as push does.
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    var xs: [Mb[Int]] = []
+    xs.push(Mb.No)
+    xs.insert(0, Mb.No)
+    var ys: [Mb[Int?]] = []
+    ys.insert(0, Mb.So(1))
+    println("{xs.len()} {ys.len()}")
+}
