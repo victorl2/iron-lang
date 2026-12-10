@@ -1,0 +1,42 @@
+// `weak null` and `Mb.No` inside a shared [..] literal take the element type
+// expected of the list (#1240): the shared list was instantiated as
+// __RcList[weak Null] and failed with "unknown type 'Null'".
+object P {
+    val n: Int
+}
+
+object Holder {
+    val xs: shared [weak P]
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func count(xs: shared [weak P]) -> Int {
+    return xs.len()
+}
+
+func make() -> shared [weak P] {
+    return shared [weak null, weak null]
+}
+
+func main() {
+    val a: shared [weak P] = shared [weak null]
+    println("{a.len()}")
+    val p = shared P(1)
+    val b = shared [weak null, p.weak()]
+    println("{b.len()} {b[1].shared() != null}")
+    println("{count(shared [weak null])}")
+    println("{make().len()}")
+    val h = Holder(shared [weak null])
+    println("{h.xs.len()}")
+    val m = shared [Mb.No, Mb.So(2)]
+    println("{m.len()}")
+    val n: shared [Mb[Int]] = shared [Mb.No]
+    println("{n.len()}")
+    var c: shared [weak P] = shared [weak null]
+    c = shared [weak null, weak null]
+    println("{c.len()}")
+}

@@ -1,0 +1,5 @@
+// An unannotated shared list of `weak null` has no element type (#1240, #1208).
+func main() {
+    val w = shared [weak null]
+    println("{w.len()}")
+}
