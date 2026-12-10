@@ -4138,7 +4138,16 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
         return result;
     }
     for (int i = 0; i < nwant; i++) {
-        Iron_Type *at = mc->args[i] ? ((Iron_ExprNode *)mc->args[i])->resolved_type : NULL;
+        /* Each argument is checked against the type it is wanted as: an
+         * element argument takes the element type as its expected type, as
+         * push's does. Reading the type an earlier check left kept what a
+         * check without expected type gave it: `xs.insert(0, Mb.No)` was
+         * an Mb[<null>] and `xs.insert(0, Mb.So(A(1)))` an Mb[A] for an
+         * [Mb[I]] (#1272). */
+        Iron_Type *at = !mc->args[i] ? NULL
+                      : want[i] && want[i]->kind != IRON_TYPE_ERROR
+                          ? check_expected(ctx, &mc->args[i], want[i], "the element", false)
+                          : ((Iron_ExprNode *)mc->args[i])->resolved_type;
         if (!want[i] || !at || at->kind == IRON_TYPE_ERROR ||
             want[i]->kind == IRON_TYPE_ERROR) continue;
         if (is_int_literal_narrowing(want[i], at, mc->args[i])) {
@@ -4221,7 +4230,10 @@ static void check_unchecked_index_intrinsic(TypeCtx *ctx,
     }
 
     if (is_set && arr_type->array.elem) {
-        Iron_Type *val_t = check_expr(ctx, mc->args[1]);
+        /* The value takes the element type as its expected type, as push's
+         * does (`xs.set_unchecked(i, Mb.No)` on a [Mb[Int]], #1272). */
+        Iron_Type *val_t = check_expected(ctx, &mc->args[1], arr_type->array.elem,
+                                          "the element", false);
         if (val_t && val_t->kind != IRON_TYPE_ERROR &&
             !push_type_compatible(arr_type->array.elem, val_t)) {
             const char *expected_s = type_display_name(
@@ -9619,7 +9631,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 /* Phase 56 Plan 02: Mirror push arg validation for chained receivers. */
                 if (ext_result == NULL && strcmp(mc->method, "push") == 0 &&
                     mc->arg_count == 1 && obj_type_mc->array.elem) {
-                    Iron_Type *arg_type = check_expr(ctx, mc->args[0]);
+                    Iron_Type *arg_type = check_expected(ctx, &mc->args[0],
+                                                         obj_type_mc->array.elem,
+                                                         "the element", false);
                     if (arg_type && is_int_literal_narrowing(
                             obj_type_mc->array.elem, arg_type, mc->args[0])) {
                         ((Iron_ExprNode *)mc->args[0])->resolved_type = obj_type_mc->array.elem;

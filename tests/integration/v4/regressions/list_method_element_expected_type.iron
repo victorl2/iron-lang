@@ -1,0 +1,93 @@
+// #1272: an element argument of a list method takes the list's element
+// type, as push's does: insert, set, set_unchecked and contains, on a
+// list binding, a field, and a shared list. `weak null` as the payload
+// takes the element type too (#1267).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+interface I1 {
+    readonly func n() -> Int
+}
+
+object A impl I1 {
+    val v: Int
+    readonly func n() -> Int { return self.v }
+}
+
+object P {
+    val n: Int
+}
+
+object H {
+    var xs: [Mb[Int?]]
+    init() { self.xs = [] }
+}
+
+func show(m: Mb[Int?]) -> String {
+    match m {
+        Mb.No -> return "No"
+        Mb.So(v) -> {
+            if v == null { return "So(null)" }
+            return "So({v})"
+        }
+    }
+}
+
+func showi(m: Mb[I1]) -> String {
+    match m {
+        Mb.No -> return "No"
+        Mb.So(v) -> return "So({v.n()})"
+    }
+}
+
+func main() {
+    var xs: [Mb[Int?]] = []
+    xs.push(Mb.No)
+    xs.insert(0, Mb.So(1))
+    xs.insert(1, Mb.No)
+    xs.set(2, Mb.So(null))
+    xs.set_unchecked(1, Mb.So(2))
+    var s = ""
+    for m in xs { s = s + show(m) + " " }
+    println(s)
+
+    var h = H()
+    h.xs.push(Mb.So(3))
+    h.xs.push(Mb.No)
+    h.xs.insert(0, Mb.So(4))
+    h.xs.set(2, Mb.So(5))
+    s = ""
+    for m in h.xs { s = s + show(m) + " " }
+    println(s)
+
+    val sh: shared [Mb[Int?]] = shared []
+    sh.push(Mb.No)
+    sh.insert(0, Mb.So(6))
+    sh.set(1, Mb.So(7))
+    s = ""
+    for m in sh { s = s + show(m) + " " }
+    println(s)
+
+    var ys: [Mb[I1]] = []
+    ys.insert(0, Mb.So(A(1)))
+    ys.push(Mb.So(A(2)))
+    ys.insert(1, Mb.No)
+    ys.set(0, Mb.So(A(3)))
+    s = ""
+    for m in ys { s = s + showi(m) + " " }
+    println(s)
+
+    val p = shared P(8)
+    var ws: [Mb[weak P]] = []
+    ws.insert(0, Mb.So(weak null))
+    ws.push(Mb.So(p.weak()))
+    ws.set(0, Mb.So(weak null))
+    ws.insert(1, Mb.So(weak null))
+    println("{ws.len()}")
+
+    var zs: [String?] = ["a"]
+    zs.insert(0, null)
+    println("{zs.len()} {zs.contains(null)}")
+}
