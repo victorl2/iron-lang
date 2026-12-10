@@ -403,6 +403,38 @@ void iron_debug_alloc_init(void);
 void iron_debug_quarantine_drain(void);
 #endif
 
+/* Borrow audit (docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle").
+ * A build with the audit on (`--borrow-audit`, `IRON_BORROW_AUDIT=1`, every
+ * test build, never `--release`) carries a table of its Iron functions with
+ * the line range and stamp of each, and installs it before main runs. A
+ * run-time check that stops the program then names the function it fired
+ * in, with its stamp, and says when the check broke a rule in code that is
+ * verified all the way down: a checker bug, or a gap the manual lists
+ * (6.9.12). Without a table the panics print what they always printed.
+ * iron_test_current is the test a test build is running (-1 otherwise). */
+typedef struct {
+    const char *file;
+    uint32_t    first;      /* first and last line of the function */
+    uint32_t    last;
+    const char *name;
+    uint8_t     stamp;      /* 0 verified, 1 vouched, 2 unverified, 3 foreign */
+    uint8_t     full;       /* fully verified */
+} IronBorrowAuditFn;
+typedef struct {
+    const IronBorrowAuditFn *fns;
+    uint32_t                 count;
+    /* main and every global initializer fully verified; in a test build,
+     * every test as well */
+    uint8_t                  main_full;
+    const uint8_t           *test_full;  /* each test fully verified, in order */
+    uint32_t                 test_count;
+} IronBorrowAudit;
+void iron_borrow_audit_install(const IronBorrowAudit *audit);
+/* The lines a check adds to its panic; rule is "B1" to "B7". Nothing
+ * without a table. */
+void iron_borrow_audit_note(const char *site_file, int site_line, const char *rule);
+extern int iron_test_current;
+
 /* Phase 31 DBG-04: double-free panic — reports BOTH the first free-site (held
  * in the header) and the second/current free-site, plus the alloc-site. noreturn
  * (abort). Definition in src/runtime/iron_panic.c (Plan 31-01 Task 3). Mirrors

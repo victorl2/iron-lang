@@ -180,6 +180,7 @@ static int ironc_main(int argc, char **argv) {
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
     bool release = false;
+    bool borrow_audit = false;
     bool emit_archive = false;
     const char *pkg_name_arg = NULL;
     const char *pkg_version_arg = NULL;
@@ -318,6 +319,8 @@ static int ironc_main(int argc, char **argv) {
                         argv[i] + 16);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--borrow-audit") == 0) {
+            borrow_audit = true;
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
         } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
@@ -465,7 +468,8 @@ static int ironc_main(int argc, char **argv) {
             .pkg_version    = pkg_version_arg,
             .extra_link_flags = extra_link_flag_count > 0 ? extra_link_flags_buf : NULL,
             .extra_link_flag_count = extra_link_flag_count,
-            .test_mode      = test_build
+            .test_mode      = test_build,
+            .borrow_audit   = borrow_audit
         };
         return iron_build(source_file, output_file, opts);
     }
@@ -506,7 +510,8 @@ static int ironc_main(int argc, char **argv) {
             .pkg_name       = NULL,
             .pkg_version    = NULL,
             .extra_link_flags = extra_link_flag_count > 0 ? extra_link_flags_buf : NULL,
-            .extra_link_flag_count = extra_link_flag_count
+            .extra_link_flag_count = extra_link_flag_count,
+            .borrow_audit   = borrow_audit
         };
         return iron_build(source_file, output_file, opts);
     }

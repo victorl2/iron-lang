@@ -921,6 +921,8 @@ static Iron_Handle *claim_ticket(Iron_IronTaskTicket *ticket) {
     Iron_Handle *h = ticket ? atomic_exchange(&ticket->handle, NULL) : NULL;
     if (!h) {
         fputs("panic: task has already been moved or awaited\n", stderr);
+        iron_borrow_audit_note(NULL, 0, "B2");
+        fflush(stderr);
         abort();
     }
     return h;

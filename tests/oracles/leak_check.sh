@@ -17,6 +17,11 @@ if [ "${1:-}" != "--one" ]; then
     if [ ! -x "$IRON" ]; then echo "leak_check: compiler not found: $IRON" >&2; exit 2; fi
 fi
 
+# The borrow audit (docs/dev/BORROW-CHECK.md, "Run-time checks as an
+# oracle"): a run that stops at a run-time check in verified code is a
+# checker bug, reported as such rather than as a leak.
+export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
+
 detector=""
 if [ "$(uname -s)" = Darwin ] && command -v leaks >/dev/null 2>&1; then
     detector=leaks
@@ -41,7 +46,10 @@ check_one() {
     bin="$d/$name"
     if [ "$detector" = leaks ]; then
         out=$(leaks --atExit -- "$bin" 2>&1)
-        if echo "$out" | grep -qE 'Process [0-9]+: 0 leaks for 0 total leaked bytes'; then
+        if echo "$out" | grep -qF "borrow audit:"; then
+            echo "[FAIL] ${dir%/}/$name (borrow audit: a run-time check stopped verified code: a checker bug)"
+            echo "$out" | grep -B4 "borrow audit:" | head -8 | sed 's/^/    /'
+        elif echo "$out" | grep -qE 'Process [0-9]+: 0 leaks for 0 total leaked bytes'; then
             echo "[PASS] ${dir%/}/$name"
         else
             echo "[FAIL] ${dir%/}/$name (leaks)"; echo "$out" | grep -E 'leaks for|ROOT LEAK|Iron_' | head -20 | sed 's/^/    /'
@@ -50,6 +58,9 @@ check_one() {
         if valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,indirect \
                     --error-exitcode=9 "$bin" >/dev/null 2>"$d/vg.log"; then
             echo "[PASS] ${dir%/}/$name"
+        elif grep -qF "borrow audit:" "$d/vg.log"; then
+            echo "[FAIL] ${dir%/}/$name (borrow audit: a run-time check stopped verified code: a checker bug)"
+            grep -B4 "borrow audit:" "$d/vg.log" | head -8 | sed 's/^/    /'
         else
             echo "[FAIL] ${dir%/}/$name (valgrind)"; head -40 "$d/vg.log" | sed 's/^/    /'
         fi

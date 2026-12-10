@@ -41,6 +41,10 @@ echo "=== Iron Integration Tests ==="
 echo "Using: ${IRON_BIN}"
 echo ""
 
+# The borrow audit (docs/dev/BORROW-CHECK.md, "Run-time checks as an
+# oracle"): a run-time check that fires in verified code is a checker bug.
+export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
+
 # Create a per-run temp directory for compiled binaries
 WORK_DIR=$(mktemp -d /tmp/iron_integration_XXXXXX)
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -121,6 +125,12 @@ for test_file in "${SCRIPT_DIR}"/*.iron; do
 
     # Run and capture stdout+stderr
     actual=$("${output_bin}" 2>&1) || true
+    if grep -qF "borrow audit:" <<< "${actual}"; then
+        echo "[FAIL] (borrow audit: a run-time check stopped verified code: a checker bug)"
+        printf '%s\n' "${actual}" | tail -8
+        FAIL=$((FAIL + 1))
+        continue
+    fi
 
     # Compare output (trim trailing newline for robustness)
     expected=$(cat "${expected_file}")

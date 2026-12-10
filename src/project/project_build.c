@@ -1307,13 +1307,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-audit", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-audit", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
                             g_debug_session ? allowed_debug : run_after ? allowed_run : allowed_build,

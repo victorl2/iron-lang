@@ -685,9 +685,58 @@ def _borrow_job(a):
     res = pf_borrow_areas.classify(g, ironc, d, name, build=build)
     res.pop('stamps', None)
     res['tags'] = [g.family] + g.tags
+    # what the generator knows, for the over-rejection metric
+    res['safe'] = bool(g.safe)
+    res['must'] = bool(getattr(g, 'must', False))
     if res['status'] == 'disagree' and pf_borrow.known_gap(g.tags):
         res['status'] = 'known_gap'
     return seed, res
+
+
+RULES = ('B1', 'B2', 'B3', 'B4', 'B5', 'B7', 'unfinished')
+
+
+def borrow_rejections(results):
+    """The precision of the rules (#1124): of the programs that ran with a
+    function the rule left unverified, how many never stopped at a run-time
+    check. Such a run is split by what the generator knows: `false` (no path
+    breaks a rule: a false rejection), `unseen` (a rule is broken on every
+    run where no run-time check looks: a race, a pointer to a local left in
+    a global) and `untaken` (a path breaks a rule, but not this run's).
+    Returns {rule: {'rejected', 'aborted', 'no_abort', 'false', 'unseen',
+    'untaken'}}."""
+    out = {r: {'rejected': 0, 'aborted': 0, 'no_abort': 0, 'false': 0, 'unseen': 0,
+               'untaken': 0} for r in RULES}
+    for res in results:
+        if not res.get('executed') or res.get('status') == 'timeout':
+            continue
+        for r in res.get('rules') or ():
+            row = out.setdefault(r, {'rejected': 0, 'aborted': 0, 'no_abort': 0, 'false': 0,
+                                     'unseen': 0, 'untaken': 0})
+            row['rejected'] += 1
+            if res.get('panic'):
+                row['aborted'] += 1
+                continue
+            row['no_abort'] += 1
+            row['false' if res.get('safe') else 'unseen' if res.get('must') else 'untaken'] += 1
+    return out
+
+
+def rejection_lines(metric):
+    """The metric as text lines and as a markdown table."""
+    text, md = [], ['| Rule | Rejected and ran | Stopped at a check | Never stopped | '
+                    'of which no rule broken | rule broken unseen | path not taken |',
+                    '|---|---|---|---|---|---|---|']
+    for r, row in metric.items():
+        n = row['rejected']
+        if not n:
+            continue
+        rate = 100.0 * row['no_abort'] / n
+        text.append(f'{r} {row["no_abort"]}/{n} ({rate:.1f}%; false {row["false"]}, '
+                    f'unseen {row["unseen"]}, untaken {row["untaken"]})')
+        md.append(f'| {r} | {n} | {row["aborted"]} | {row["no_abort"]} ({rate:.1f}%) | '
+                  f'{row["false"]} | {row["unseen"]} | {row["untaken"]} |')
+    return text, md
 
 
 def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
@@ -698,6 +747,10 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     OUTDIR/fail/, OUTDIR/false_reject/ and OUTDIR/site_verified/."""
     import pf_borrow
     os.makedirs(outdir, exist_ok=True)
+    # Every program carries the borrow audit's stamp table: its panic says
+    # whether the check fired in code verified all the way down from main
+    # (pf_borrow.classify compares that with the stamps).
+    os.environ['IRON_BORROW_AUDIT'] = '1'
     work = [(ironc, outdir, s, rtlib) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -708,9 +761,16 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     tot = {'generated': 0, 'compiled': 0, 'all_verified': 0, 'executed': 0,
            'functions': 0, 'verified_functions': 0}
     log = open(os.path.join(outdir, 'borrow_results.jsonl'), 'a', encoding='utf-8')
+    kept, gaps, mismatch = [], {}, 0
     for seed, res in results:
         st = res['status']
         counts[st] = counts.get(st, 0) + 1
+        kept.append({k: res.get(k) for k in ('status', 'rules', 'panic', 'executed', 'safe',
+                                             'must')})
+        if st == 'known_gap':
+            g = res.get('gap') or pf_borrow.known_gap(res.get('tags', [])) or '?'
+            gaps[g] = gaps.get(g, 0) + 1
+        mismatch += bool(res.get('audit_mismatch'))
         tot['generated'] += 1
         if 'stamps' in res or 'functions' in res:
             tot['compiled'] += 1
@@ -738,6 +798,24 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     log.close()
     print('borrow: ' + ', '.join(f'{k} {v}' for k, v in tot.items()), flush=True)
     print('borrow: ' + ', '.join(f'{k} {v}' for k, v in sorted(counts.items())), flush=True)
+    metric = borrow_rejections(kept)
+    text, md = rejection_lines(metric)
+    print('borrow: rejected without a run-time stop, by rule: ' + '; '.join(text), flush=True)
+    if mismatch:
+        print(f'borrow: {mismatch} disagreements the run\'s own audit did not report', flush=True)
+    summary = {'seeds': [min(seeds), max(seeds)] if len(seeds) else [], 'totals': tot,
+               'outcomes': counts, 'known_gaps': gaps, 'audit_mismatch': mismatch,
+               'rejections': metric}
+    with open(os.path.join(outdir, 'borrow_summary.json'), 'w', encoding='utf-8') as f:
+        json.dump(summary, f, indent=1, sort_keys=True)
+    step = os.environ.get('GITHUB_STEP_SUMMARY')
+    if step:
+        with open(step, 'a', encoding='utf-8') as f:
+            f.write(f'### Borrow checker against the run time (seeds {min(seeds)} to {max(seeds)})\n\n'
+                    + ', '.join(f'{k} {v}' for k, v in sorted(counts.items())) + '\n\n'
+                    + 'Programs a rule rejects that never stopped at a run-time check '
+                    '(docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle"):\n\n'
+                    + '\n'.join(md) + '\n\n')
     return bad
 
 
@@ -746,6 +824,7 @@ def reduce_borrow(ironc, outdir, seed, path=None, rtlib=None):
     the program still stops at the same pointer check with every function
     stamped verified. Writes OUTDIR/reduced_borrow_SEED.iron."""
     import pf_borrow
+    os.environ['IRON_BORROW_AUDIT'] = '1'
     src = open(path).read() if path else make_gen('borrow', seed).render()
     d = os.path.join(outdir, f'reduce_borrow_{seed}')
     build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \

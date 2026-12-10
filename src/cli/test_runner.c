@@ -219,7 +219,8 @@ int iron_test(const char *dir_path) {
             .run_after    = false,
             .run_args     = NULL,
             .run_arg_count = 0,
-            .quiet        = true
+            .quiet        = true,
+            .borrow_audit = true
         };
         int build_ret = iron_build(file_path, tmp_binary, opts);
 
@@ -432,7 +433,7 @@ int iron_test_file(const char *source, const char *filter) {
         for (int k = 0; k < n; k++) codes[base + k] = finish_capture(&procs[k]);
     }
 
-    int passed = 0, failed = 0;
+    int passed = 0, failed = 0, audited = 0;
     for (int s = 0; s < nsel; s++) {
         const char *name = names.items[selected[s]];
         if (codes[s] == 0) {
@@ -441,6 +442,7 @@ int iron_test_file(const char *source, const char *filter) {
         } else {
             printf("test %s ... %sFAILED%s\n", name, color(COL_RED), color(COL_RESET));
             char *out = slurp_file(outs[s]);
+            if (out && strstr(out, "borrow audit:")) audited++;
             if (out && *out) {
                 for (char *line = out; *line; ) {
                     char *nl = strchr(line, '\n');
@@ -458,6 +460,11 @@ int iron_test_file(const char *source, const char *filter) {
     printf("\n%d passed, %d failed", passed, failed);
     if (nsel < total) printf(", %d filtered out", total - nsel);
     printf("\n");
+    /* docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle" */
+    if (audited > 0)
+        printf("%d of the failed tests stopped at a run-time check in code the borrow checker "
+               "verified (\"borrow audit\" above): a checker bug, unless manual 6.9.12 lists "
+               "the case\n", audited);
     fflush(stdout);
 
     free(codes);

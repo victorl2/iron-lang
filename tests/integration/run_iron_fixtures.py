@@ -22,7 +22,10 @@ def run_command(command, source, phase, timeout):
             reason = f"timed out after {timeout} seconds"
         else:
             reason = None
-            if proc.returncode:
+            if b"borrow audit:" in stderr:
+                # docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle"
+                reason = "stopped at a run-time check in verified code (a borrow checker bug)"
+            elif proc.returncode:
                 reason = f"exited with status {proc.returncode}"
             elif SANITIZER.search(stderr) or SANITIZER.search(stdout):
                 reason = "sanitizer report"
@@ -44,6 +47,8 @@ def run(compiler, source):
 
 
 if __name__ == "__main__":
+    # Every build carries the borrow audit's stamp table.
+    os.environ.setdefault("IRON_BORROW_AUDIT", "1")
     sources = sorted(Path(sys.argv[2]).glob("*.iron"))
     if not sources:
         raise SystemExit(f"No Iron programs in {sys.argv[2]}")

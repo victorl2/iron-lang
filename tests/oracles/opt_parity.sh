@@ -57,6 +57,10 @@ run_with_timeout() {
         echo "watchdog-error-$rc"
     fi
 }
+# The borrow audit (docs/dev/BORROW-CHECK.md, "Run-time checks as an
+# oracle"): both builds carry the stamp table, and a run that stops at a
+# run-time check in verified code is a checker bug even when both agree.
+export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
 export -f run_with_timeout
 export IRON_BIN WORK TIMEOUT TIMEOUT_SCALE REPO WATCHDOG JOBS
 
@@ -102,6 +106,11 @@ check_one() {
     rn=$(run_with_timeout "$fixture_timeout" "$dir/n.out" "$dir/n/$name")
     if [[ "$ro:$rn" == *timeout* || "$ro:$rn" == *watchdog-error* ]]; then
         echo "DIFF $((SECONDS - started))s $f (optimized=$ro, --no-optimize=$rn, deadline=${fixture_timeout}s)"
+        return 0
+    fi
+    if grep -qF "borrow audit:" "$dir/o.out" "$dir/n.out"; then
+        echo "DIFF $((SECONDS - started))s $f (borrow audit: a run-time check stopped verified code: a checker bug)"
+        grep -h -B4 "borrow audit:" "$dir/o.out" "$dir/n.out" | head -8 | sed 's/^/    /'
         return 0
     fi
     if [ "$ro" != "$rn" ] || ! cmp -s "$dir/o.out" "$dir/n.out"; then

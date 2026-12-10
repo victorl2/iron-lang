@@ -53,6 +53,14 @@ merging; it does not run on pull requests otherwise.
   on) a `fuzz-crash` issue keyed by the top three stack frames, and the job
   fails.
 
+A second job, `borrow`, builds `ironc` and runs 4,000 programs of the
+borrow checker's differential test (`prog_fuzz.py borrow`, seeds from
+1,000,000 plus 4,000 times the run number). Its job summary has the
+outcomes and, by rule, the rejected programs that never stopped at a
+run-time check; `borrow_summary.json`, `borrow_results.jsonl` and any
+failing program are uploaded as `fuzz-borrow-<run>`, and a disagreement
+fails the job (docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle").
+
 ## Running locally
 
 Fuzzing needs clang with libFuzzer. Run it on Linux in a container with a

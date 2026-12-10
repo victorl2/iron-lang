@@ -610,6 +610,7 @@ add_subdirectory(bench/http)
 add_executable(ironc
     src/cli/main.c
     src/cli/build.c
+    src/cli/borrow_audit.c
     src/cli/cc_cache.c
     src/cli/debug_locations.c
     src/cli/build_web.c
@@ -1730,6 +1731,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_switches_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
+        TIMEOUT 300
+    )
+    # The borrow audit (#1124): a run-time check names its function and
+    # stamp, and says when it fired in code verified all the way down.
+    add_test(
+        NAME test_borrow_audit
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_audit.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_audit PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_audit OK"
+        LABELS "borrow"
         TIMEOUT 300
     )
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
