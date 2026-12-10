@@ -1,0 +1,23 @@
+-- B7: the tasks of one spawn in a loop are never awaited; each writes the
+-- object they share, so the tasks of two turns race with each other
+-- (#1199).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    for i in range(4) {
+        spawn("w") {
+            for k in range(10000) {
+                cell.v = cell.v + 1
+            }
+            return 0
+        }
+    }
+    println("started")
+}

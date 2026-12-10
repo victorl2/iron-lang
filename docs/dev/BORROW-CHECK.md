@@ -128,6 +128,15 @@ next turn clears both, since the earlier task holds the old one.
 `thread_await_earlier_turn*.iron` in `tests/compile_fail/borrow` hold
 both shapes.
 
+The same window never looked at the spawn itself reached again: two
+tasks of one spawn in a loop that write a captured `var` or a `shared`
+object they share ran at once, unchecked (#1199). When the spawn runs
+while its window is still open and the task may write the binding (on
+some path through its body), B7 now reports the spawn as the other
+access. Tasks that only read may overlap. The fixtures are
+`thread_spawn_loop_overlap*.iron`, and
+`borrow_accept/thread_spawn_loop_readers.iron` the near misses.
+
 ### Regressions found by the randomized differential test
 
 The borrow area of `tests/fuzz/prog_fuzz.py` ("The randomized differential

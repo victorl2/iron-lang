@@ -401,6 +401,9 @@ typedef struct Window {
     bool writes_only, outstanding, active_on_entry;
     const Iron_Node *found;
     bool local_handles, measuring;
+    /* The task may write the binding: two of its tasks that overlap race
+     * with each other (#1199). */
+    bool task_writes;
     unsigned access;    /* object accesses common to every task exit */
     Iron_RcLocals *rc;
 } Window;
@@ -533,6 +536,8 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         iron_rc_bind(w->rc, s->holders, iron_flow_ident_binding(a->target).decl, a->value);
     }
     if (n == w->start) {
+        /* Reached again while the task of an earlier turn may still run. */
+        if (s->active && w->task_writes && w->sym && !w->found && iron_flow_final(f)) w->found = n;
         if (s->active) s->lost = true;
         s->active = true;
         if (w->rc) s->captured = iron_rc_identity(w->rc, s->holders, w->sym->decl_node);
@@ -627,6 +632,11 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
     Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
                  .active_on_entry = !start };
     return run_window(w, root);
+}
+
+/* Does the task write what `sym` holds, on some path through its body? */
+static bool task_may_write(Ctx *c, Iron_Node *task, const Iron_Symbol *sym) {
+    return task->kind == IRON_NODE_SPAWN && window(c, task, NULL, sym, true).found;
 }
 
 /* ── Other bindings of one handle ────────────────────────────────────────── */
@@ -729,14 +739,18 @@ static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_Capture
     task_name((const Iron_Node *)spawn, who, sizeof(who));
     const Iron_Node *inside = window(c, (Iron_Node *)spawn, NULL, cap->sym, true).found;
     if (inside) {
-        const Iron_Node *outside = window(c, NULL, (Iron_Node *)spawn, cap->sym, false).found;
+        Window ow = { .c = c, .start = (Iron_Node *)spawn, .sym = cap->sym, .task_writes = true };
+        const Iron_Node *outside = run_window(ow, NULL).found;
         if (!outside || !report_once(c, inside)) return;
         snprintf(msg, sizeof(msg),
                  "%s writes the `var` `%s` while the code that started it may use it", who,
                  cap->name);
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, inside->span, msg,
-            "written by the task", outside->span, "used here while the task may run",
+            "written by the task", outside->span,
+            outside == (const Iron_Node *)spawn
+                ? "started again here while the task of an earlier turn may still run"
+                : "used here while the task may run",
             "return the value from the task and `await` it, or share it as a `Mutex` or an "
             "atomic");
         return;
@@ -774,13 +788,16 @@ static const char *use_label(Ctx *c, const Iron_Node *use, const Iron_Symbol *sy
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
     if (cap->type && cap->type->kind == IRON_TYPE_RC) {
-        Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true };
+        Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
+                     .task_writes = task_may_write(c, task, cap->sym) };
         Window measure = { .c = c, .sym = cap->sym, .measuring = true };
         w.access = run_window(measure, task).access;
         return run_window(w, NULL).found;
     }
     c->also = aliases_of(c, cap->sym);
-    const Iron_Node *use = window(c, NULL, task, cap->sym, false).found;
+    Window w = { .c = c, .start = task, .sym = cap->sym,
+                 .task_writes = task_may_write(c, task, cap->sym) };
+    const Iron_Node *use = run_window(w, NULL).found;
     arrfree(c->also);
     c->also = NULL;
     return use;
@@ -819,8 +836,10 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                     iron_borrow_violation_labeled(
                         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
                         "used by the task here", other->span,
-                        use_label(c, other, cap->sym, "used here while the task may run",
-                                  "while the task may run"),
+                        other == task
+                            ? "started again here while the task of an earlier turn may still run"
+                            : use_label(c, other, cap->sym, "used here while the task may run",
+                                        "while the task may run"),
                         part_hint(&part));
                 else
                     iron_borrow_violation_labeled(

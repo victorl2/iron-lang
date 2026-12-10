@@ -1,0 +1,34 @@
+-- B7: tasks of one spawn in a loop that only read the object they share
+-- may overlap; tasks that write it are awaited before the next turn.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(5)
+    var ts: [Task[Int]] = []
+    for i in range(4) {
+        val t = spawn("reader") {
+            return cell.v + i
+        }
+        ts.push(t.take())
+    }
+    var sum = 0
+    for i in range(4) {
+        sum += await ts[i]
+    }
+    println("{sum}")
+    val other = shared Cell(0)
+    for i in range(3) {
+        val w = spawn("writer") {
+            other.v = other.v + i
+            return 0
+        }
+        await w
+    }
+    println("{other.v}")
+}
