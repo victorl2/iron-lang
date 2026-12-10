@@ -1658,28 +1658,64 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
  * that could not be resolved then (`-> Cell[T]` of a generic method whose
  * Cell instance did not exist yet): the call was typed with it in the
  * final round and emitted as `int`. */
-static bool stale_signature_type(const Iron_Type *t, int depth) {
+typedef struct {
+    const Iron_Type *seen[64];
+    int count;
+} StaleSeen;
+
+static bool stale_type_rec(const Iron_Type *t, int depth, StaleSeen *seen) {
     if (!t) return true;
     if (depth > 16) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_ERROR:    return true;
-        case IRON_TYPE_ARRAY:    return stale_signature_type(t->array.elem, depth + 1);
-        case IRON_TYPE_NULLABLE: return stale_signature_type(t->nullable.inner, depth + 1);
-        case IRON_TYPE_RC:       return stale_signature_type(t->rc.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return stale_type_rec(t->array.elem, depth + 1, seen);
+        case IRON_TYPE_NULLABLE: return stale_type_rec(t->nullable.inner, depth + 1, seen);
+        case IRON_TYPE_RC:       return stale_type_rec(t->rc.inner, depth + 1, seen);
+        case IRON_TYPE_WEAK_RC:  return stale_type_rec(t->weak_rc.inner, depth + 1, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stale_signature_type(t->tuple.elem_types[i], depth + 1)) return true;
+                if (stale_type_rec(t->tuple.elem_types[i], depth + 1, seen)) return true;
             return false;
+        case IRON_TYPE_FUNC:
+            for (int i = 0; t->func.param_types && i < t->func.param_count; i++)
+                if (stale_type_rec(t->func.param_types[i], depth + 1, seen)) return true;
+            return t->func.return_type && stale_type_rec(t->func.return_type, depth + 1, seen);
         case IRON_TYPE_OBJECT:
             /* Map / Set element types */
-            return (t->object.elem && stale_signature_type(t->object.elem, depth + 1)) ||
-                   (t->object.elem2 && stale_signature_type(t->object.elem2, depth + 1));
-        case IRON_TYPE_ENUM:
+            return (t->object.elem && stale_type_rec(t->object.elem, depth + 1, seen)) ||
+                   (t->object.elem2 && stale_type_rec(t->object.elem2, depth + 1, seen));
+        case IRON_TYPE_ENUM: {
             for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
-                if (stale_signature_type(t->enu.type_args[i], depth + 1)) return true;
+                if (stale_type_rec(t->enu.type_args[i], depth + 1, seen)) return true;
+            /* Each round's resolver makes new enum types and fills their
+             * payload types; an enum type kept from an earlier round holds
+             * the payloads as they resolved then. A payload naming a
+             * generic instance that did not exist yet (`shared [Int]`, a
+             * `Box[String]`) is an ERROR there, and the drop and copy glue
+             * of every holder of the enum skipped it. */
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int i = 0; i < seen->count; i++)
+                if (seen->seen[i] == t) return false;
+            if (seen->count < (int)(sizeof(seen->seen) / sizeof(seen->seen[0])))
+                seen->seen[seen->count++] = t;
+            const Iron_EnumDecl *ed = t->enu.decl;
+            for (int v = 0; v < ed->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (stale_type_rec(t->enu.variant_payload_types[v][k], depth + 1, seen))
+                        return true;
+            }
             return false;
+        }
         default:                 return false;
     }
+}
+
+static bool stale_signature_type(const Iron_Type *t, int depth) {
+    StaleSeen seen;
+    seen.count = 0;
+    return stale_type_rec(t, depth, &seen);
 }
 
 /* Context-directed generic enum completion:
