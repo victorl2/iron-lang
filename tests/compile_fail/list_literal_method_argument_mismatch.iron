@@ -1,0 +1,13 @@
+-- A list literal argument is checked against the parameter's element type:
+-- an element that does not fit it is still a mismatch (#1166).
+object K {
+    val k: Int
+    readonly func take(xs: [Int?]) -> Int {
+        return len(xs)
+    }
+}
+
+func main() {
+    val k = K(1)
+    println("{k.take(["a"])}")
+}

@@ -1291,11 +1291,10 @@ func case_71(dev: MlDevice) {
     P.begin(71, "index_put", "index_put")
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val a_indices_0 = P.t("x64", [2], 2, false, false, dev)
-    val a_indices: [Tensor?] = [a_indices_0, null]
     val a_values = P.t("f64", [1], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_indices_0, a_values]
     val names: [String] = ["self", "indices.0", "values"]
-    match a_self.index_put(a_indices, a_values) {
+    match a_self.index_put([a_indices_0, null], a_values) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -13955,10 +13954,9 @@ func case_885(dev: MlDevice) {
     P.begin(885, "auto_index_Tensor", "index.Tensor")
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val a_indices_0 = P.t("x64", [3], 2, false, false, dev)
-    val a_indices: [Tensor?] = [a_indices_0]
     val ins: [Tensor] = [a_self, a_indices_0]
     val names: [String] = ["self", "indices.0"]
-    match a_self.index_tensor(a_indices) {
+    match a_self.index_tensor([a_indices_0]) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -13971,11 +13969,10 @@ func case_886(dev: MlDevice) {
     P.begin(886, "auto_index_Tensor_out", "index.Tensor_out")
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val a_indices_0 = P.t("x64", [3], 2, false, false, dev)
-    val a_indices: [Tensor?] = [a_indices_0]
     val a_out = P.t("f64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_indices_0, a_out]
     val names: [String] = ["self", "indices.0", "out"]
-    match Ml.index_tensor_out(a_self, a_indices, a_out) {
+    match Ml.index_tensor_out(a_self, [a_indices_0], a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -14190,12 +14187,11 @@ func case_899(dev: MlDevice) {
     P.begin(899, "auto_index_put_out", "index_put.out")
     val a_self = P.t("u64", [3, 3], 1, false, false, dev)
     val a_indices_0 = P.t("x64", [3], 2, false, false, dev)
-    val a_indices: [Tensor?] = [a_indices_0]
     val a_values = P.t("u64", [3, 3], 3, false, false, dev)
     val a_out = P.t("f64", [3, 3], 4, false, false, dev)
     val ins: [Tensor] = [a_self, a_indices_0, a_values, a_out]
     val names: [String] = ["self", "indices.0", "values", "out"]
-    match Ml.index_put_out(a_self, a_indices, a_values, a_out) {
+    match Ml.index_put_out(a_self, [a_indices_0], a_values, a_out) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)
@@ -14209,11 +14205,10 @@ func case_900(dev: MlDevice) {
     P.begin(900, "auto_index_put_", "index_put_")
     val a_self = P.t("f64", [3, 3], 1, false, false, dev)
     val a_indices_0 = P.t("x64", [3], 2, false, false, dev)
-    val a_indices: [Tensor?] = [a_indices_0]
     val a_values = P.t("u64", [3, 3], 3, false, false, dev)
     val ins: [Tensor] = [a_self, a_indices_0, a_values]
     val names: [String] = ["self", "indices.0", "values"]
-    match a_self.index_put_(a_indices, a_values) {
+    match a_self.index_put_([a_indices_0], a_values) {
         MlResult.Ok(v) -> {
             val r0 = v
             P.tensor("r0", r0, ins, names)

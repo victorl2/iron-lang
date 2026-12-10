@@ -512,9 +512,20 @@ inline. All three are indexed with `xs[i]` from 0, checked at run time
 (an out-of-range index panics; a constant out-of-range index on a fixed
 array is a compile error, `E0312`), and iterated with `for`.
 
-A list literal `[a, b, c]` has the type of its elements; an empty literal
-`[]` needs a type annotation on the binding (`E0229`). `fill(n, v)` builds a
-list of `n` copies of `v`.
+A list literal `[a, b, c]` takes the type it is checked against, when
+there is one: the annotation of a `val` or `var`, the target of an
+assignment, the parameter at a call (functions, methods, static functions,
+interface methods, constructors and inits, generic ones after their type
+arguments are inferred), the field in an object construction, an enum
+payload, the return type of the enclosing function, or the element or
+component of an enclosing list or tuple whose type is known. Each element
+is checked against the expected element type, so plain values fill a list
+of an optional type (`[1, 2]` where an `[Int?]` is expected, `[t]` for a
+`[Tensor?]` parameter), a nested literal takes the inner element type
+(`[[1], []]` as an `[[Int?]]`), and `[]` is an empty list of the expected
+type. Without an expected type a literal has the type of its elements,
+and an empty literal `[]` needs a type annotation on the binding (`E0229`).
+`fill(n, v)` builds a list of `n` copies of `v`.
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an

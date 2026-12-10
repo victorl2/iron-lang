@@ -4111,6 +4111,7 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
  * and then failed in the C compiler, and a Float argument to an Int
  * parameter was silently truncated. */
 static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *param_t);
+static bool is_plain_list_literal(const Iron_Node *n);
 static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                               Iron_Node **params, int count, int first,
                               const char *owner, const char *name) {
@@ -4140,13 +4141,14 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         note_integer_argument(mc->args[i], mp, pt);
         ctx->enclosing_type_name = saved_enc;
         Iron_Type *arg_resolved = ((Iron_ExprNode *)mc->args[i])->resolved_type;
-        /* A tuple literal or an enum value takes its shape from the
-         * parameter as it does in a function call: `null` and a plain T
-         * fill a `T?` component, a variant takes the type arguments its
-         * payload leaves open (`o.f((null, 1))`, `o.g(Opt.None)`). */
-        bool shaped = false;
+        /* A list or tuple literal or an enum value takes its shape from
+         * the parameter as it does in a function call: `null` and a plain
+         * T fill a `T?` element or component, a variant takes the type
+         * arguments its payload leaves open (`o.f([1, 2])` for an [Int?],
+         * `o.f((null, 1))`, `o.g(Opt.None)`). */
+        bool shaped = is_plain_list_literal(mc->args[i]);
         if (mc->args[i]->kind == IRON_NODE_ENUM_CONSTRUCT) shaped = true;
-        if (mc->args[i]->kind == IRON_NODE_ARRAY_LIT) {
+        if (mc->args[i]->kind == IRON_NODE_ARRAY_LIT && !shaped) {
             Iron_Node *ta = ((Iron_ArrayLit *)mc->args[i])->type_ann;
             shaped = ta && ta->kind == IRON_NODE_TYPE_ANNOTATION &&
                      ((Iron_TypeAnnotation *)ta)->is_tuple;
@@ -5926,6 +5928,16 @@ static bool is_open_generic_construct(TypeCtx *ctx, Iron_Node *n) {
     return false;
 }
 
+/* A list literal with no written type (`[a, b]`, not `[T; n]` or a
+ * tuple): its type comes from the type it is checked against, as a
+ * binding's annotation gives it (`[1, 2]` is an `[Int?]` where one is
+ * expected, `[[1], []]` an `[[Int?]]`). */
+static bool is_plain_list_literal(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_ARRAY_LIT) return false;
+    const Iron_ArrayLit *al = (const Iron_ArrayLit *)n;
+    return !al->type_ann && !al->size;
+}
+
 /* A method argument that waits for the parameter type: an open generic
  * construction or call, alone or inside a tuple literal, an enum payload
  * or an `rc` (`b.put((Map(), null))`, `b.set(Opt.Some(Set()))`). */
@@ -5957,9 +5969,7 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
         for (int i = 0; i < mc->arg_count; i++) {
             Iron_Node *a = mc->args[i];
-            if (a && a->kind == IRON_NODE_ARRAY_LIT &&
-                ((Iron_ArrayLit *)a)->element_count == 0 &&
-                !((Iron_ArrayLit *)a)->type_ann && !((Iron_ArrayLit *)a)->resolved_type)
+            if (is_plain_list_literal(a) && !((Iron_ArrayLit *)a)->resolved_type)
                 check_expr_impl(ctx, a);
             else if (a && !((Iron_ExprNode *)a)->resolved_type &&
                      arg_waits_for_param(ctx, a))
@@ -7881,16 +7891,14 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Type *it = check_intrinsic_method(ctx, mc, obj_type_mc);
                 if (it) { result = it; break; }
             }
-            /* An empty list literal argument waits for the parameter type
-             * (`m.get_or(k, [])` against V, `",".join([])` against [String]):
-             * checked here first, it failed E0229 with no type to infer
-             * from. check_expr checks any that no path typed. */
+            /* A list literal argument waits for the parameter type
+             * (`m.get_or(k, [])` against V, `",".join([])` against
+             * [String], `o.f([1, 2])` against [Int?]): checked here first,
+             * an empty one failed E0229 with no type to infer from and the
+             * others kept the type of their elements. check_expr checks
+             * any that no path typed. */
             for (int i = 0; i < mc->arg_count; i++) {
-                if (mc->args[i] &&
-                    mc->args[i]->kind == IRON_NODE_ARRAY_LIT &&
-                    ((Iron_ArrayLit *)mc->args[i])->element_count == 0 &&
-                    !((Iron_ArrayLit *)mc->args[i])->type_ann)
-                    continue;
+                if (is_plain_list_literal(mc->args[i])) continue;
                 /* `b.add(Set())` likewise waits for the parameter type. */
                 if (arg_waits_for_param(ctx, mc->args[i])) continue;
                 check_expr(ctx, mc->args[i]);
