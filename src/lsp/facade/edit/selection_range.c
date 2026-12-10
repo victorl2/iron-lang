@@ -100,6 +100,24 @@ static IronLsp_SelectionRange *descend_chain(const RungCtx          *rc,
     IronLsp_SelectionRange *cur = alloc_rung(arena, rc, node->span);
     if (!cur) return parent;
     cur->parent = parent;
+    /* After parser recovery a node can reach past its parent (a body
+     * running to the end of the file inside a declaration that stopped
+     * earlier). Both cover the cursor, so their intersection is not
+     * empty: keep the rung inside its parent, as the protocol requires. */
+    if (parent) {
+        if (cur->range_start_line < parent->range_start_line ||
+            (cur->range_start_line == parent->range_start_line &&
+             cur->range_start_char < parent->range_start_char)) {
+            cur->range_start_line = parent->range_start_line;
+            cur->range_start_char = parent->range_start_char;
+        }
+        if (cur->range_end_line > parent->range_end_line ||
+            (cur->range_end_line == parent->range_end_line &&
+             cur->range_end_char > parent->range_end_char)) {
+            cur->range_end_line = parent->range_end_line;
+            cur->range_end_char = parent->range_end_char;
+        }
+    }
 
     /* Try each child class. Stop at first child whose span covers. */
     Iron_Node *child = NULL;
