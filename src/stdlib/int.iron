@@ -3,10 +3,12 @@
 
 patch object Int {
     -- Int (signed 64-bit): full Int64 range including INT64_MIN.
+    //iron:caps none
     readonly func to_string() -> String {}
 }
 
 patch object Int32 {
     -- Int32: distinct from Int — type-first design, no implicit widening.
+    //iron:caps none
     readonly func to_string() -> String {}
 }

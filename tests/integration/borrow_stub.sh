@@ -128,14 +128,16 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 [ -f "${STUB}" ] || fail "no stub written"
 [ "$(sed -n 1p "${STUB}")" = "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit." ] \
     || fail "the first line of the stub changed"
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 4" ] || fail "no format version on line 2"
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 5" ] || fail "no format version on line 2"
 expect_above() {   # $1: signature line, $2...: the lines directly above it, top first
     local sig="$1"; shift
-    local n; n="$(grep -nF -- "${sig}" "${STUB}" | head -1 | cut -d: -f1)"
+    # The capability lines (caps_smoke.sh) are not this test's.
+    local view; view="$(grep -v '^ *//iron:caps ' "${STUB}")"
+    local n; n="$(grep -nF -- "${sig}" <<< "${view}" | head -1 | cut -d: -f1)"
     [ -n "${n}" ] || fail "stub has no \`${sig}\`"
     local k=$#
     for want in "$@"; do
-        local got; got="$(sed -n "$((n - k))p" "${STUB}" | sed 's/^ *//')"
+        local got; got="$(sed -n "$((n - k))p" <<< "${view}" | sed 's/^ *//')"
         [ "${got}" = "${want}" ] || { cat "${STUB}"; fail "above \`${sig}\`: want \`${want}\`, got \`${got}\`"; }
         k=$((k - 1))
     done
@@ -420,7 +422,7 @@ grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
 
 # A stub of format 1 has stamps but says nothing of the blocks of its
 # types: they are not taken as verified.
-sed -E -e 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
+sed -E -e 's/^-- iron-stub-borrow: 5$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
     lib/target/shapes.iron-stub > older.stub
 pack older.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "format 1: a library type is taken as verified"; }
@@ -432,7 +434,7 @@ out="$(check)" && { echo "${out}"; fail "format 1: its summaries are not used"; 
 grep -q 'error\[E0376\]' <<< "${out}" || { echo "${out}"; fail "format 1: no E0376"; }
 
 # ── A stub without the hints ─────────────────────────────────────────────
-grep -v -e '^ *//iron:stamp' -e '^ *//iron:summary' -e '^-- iron-stub-borrow' \
+grep -v -e '^ *//iron:stamp' -e '^ *//iron:summary' -e '^ *//iron:caps' -e '^-- iron-stub-borrow' \
     lib/target/shapes.iron-stub > bare.stub
 # Nothing is claimed about such a library, so strict has nothing to report.
 pack bare.stub strict_unverified.iron
@@ -452,7 +454,7 @@ out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a type of
 # ── A stub of format 2 ───────────────────────────────────────────────────
 # It lacks only the items format 3 added to a summary: its stamps, its
 # summaries and the blocks of its types are read as before.
-sed 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
+sed 's/^-- iron-stub-borrow: 5$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
 grep -q '^-- iron-stub-borrow: 2$' format2.stub || fail "format 2: the version line was not rewritten"
 pack format2.stub result.iron
 out="$(check)" && { echo "${out}"; fail "format 2: its summaries are not used"; }
@@ -462,10 +464,10 @@ pack format2.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "format 2: the blocks of its types are not read"; }
 
 # ── A stub of a newer format ─────────────────────────────────────────────
-sed 's/^-- iron-stub-borrow: 4$/-- iron-stub-borrow: 5/' lib/target/shapes.iron-stub > newer.stub
+sed 's/^-- iron-stub-borrow: 5$/-- iron-stub-borrow: 6/' lib/target/shapes.iron-stub > newer.stub
 pack newer.stub result.iron
 out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
-[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 5' <<< "${out}")" = "1" ] \
+[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 6' <<< "${out}")" = "1" ] \
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"

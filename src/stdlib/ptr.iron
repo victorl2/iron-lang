@@ -1,10 +1,12 @@
 -- ptr.iron -- Ptr.of: the unchecked address of a place. Ptr.cast, Ptr.offset
 -- and Ptr.diff are compiler builtins of the same namespace.
+//iron:caps none
 object Ptr {}
 
 patch object Ptr {
     -- Take the unchecked address of a binding, field or element.
     -- The pointer remains valid only while the addressed storage lives.
+    //iron:caps none
     //iron:summary &x>result
     static func of[T](x: T) -> *unchecked T {}
 }

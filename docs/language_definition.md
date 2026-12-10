@@ -129,6 +129,7 @@ is language syntax instead. The hints are:
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 6.9) |
 | `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
 | `//iron:summary ITEMS` | a runtime function or method of the standard library, or a function or method of a library stub; anywhere else it is an error (`E0382`) | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
+| `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
@@ -2309,6 +2310,109 @@ file unless marked `pub` (section 5.3). The word `private` is not accepted
 share one namespace, so two files may not declare the same top-level name,
 whether or not either is `pub` (`E0201`).
 
+### 5.11 Capabilities
+
+Every function has a set of *capabilities*: the kinds of effect on the
+world outside the program that it, or anything it calls, may have. There
+are seven:
+
+| Capability | What uses it |
+|------------|--------------|
+| `io` | standard input and output (`println`, `print`, `readline`), files, directories, the environment, processes, logging, the window, keyboard, mouse and audio of `raylib` |
+| `net` | sockets, HTTP clients and servers, WebSockets, MySQL |
+| `spawn` | starting a task (`spawn`, section 7.1) or a parallel `for` (section 7.4) |
+| `time` | reading a clock (`Time.now`, `Time.now_ms`, `Window.get_time`, ...) |
+| `random` | random numbers (`Math.random`, `Crypto.random_bytes`, `ml` generators, ...) |
+| `ffi` | a call to an `extern func` (section 5.8) |
+| `panic` | a deliberate stop: `assert`, `assert_eq`, `assert_ne`, `OS.exit`. The run-time checks of the language (bounds, null, overflow, section 6.4) are not counted |
+
+The compiler infers the set from the call graph: a function has the
+capabilities of the standard library functions it calls, and of every
+function it calls. Calls are counted as the borrow checker resolves them
+(section 6.9): a call through an interface counts every implementation;
+the blocks the compiler runs for a value used in the function (`drop`,
+`copy`, `hash`, `equals`) count as calls. A function value belongs to the
+code that makes it: naming a function as a value, or writing a lambda, gives
+the enclosing function the capabilities of that function or lambda body,
+and a call through a function value adds none. So a function that only
+calls what it is given (`apply(f, x)`) has no capability of its own. A
+`comptime` expression adds nothing: it runs in the compiler.
+
+Allocation is not a capability: nearly every function allocates.
+
+**Claiming a bound.** `//iron:caps` on the line above a function or method
+lists the capabilities it may use, separated by spaces or commas; `none`
+claims none and `all` lifts any bound. When the function can use a
+capability outside the list, the call that adds it is an error (`E0384`),
+with the way from that call to the source of the capability:
+
+<!-- doctest-skip -->
+```iron
+import io
+
+func load(path: String) -> String {
+    return IO.read_file(path)
+}
+
+//iron:caps none
+func parse(path: String) -> Int {
+    return len(load(path))
+}
+```
+
+```text
+error[E0384]: `parse` may use `io`, which its `//iron:caps none` does not allow: it calls `load`, which calls `IO.read_file`
+```
+
+Above an object or a `patch object`, `//iron:caps` is the bound of each
+method in its body; above an object it is also the bound of the methods of
+a `patch object` of it in the same file that has no hint. A method's own
+hint comes first. Each call is reported once, at the call
+site in the bounded function; a call to a function whose own bound already
+excludes the capability is not reported again there.
+
+A misspelled capability, `none` with other names, two `//iron:caps` above
+one declaration, the hint above a declaration that is not a function, a
+method or an object, above an interface method or above an `extern func`
+are errors (`E0385`).
+
+**The package default.** `caps = "..."` in `iron.toml` (section 10.2) is
+the bound of every function of the package's `src/` that has no hint of its
+own and is not in an object that has one. `test` blocks and vendored code
+are not bound by it: a vendored package with its own `iron.toml` takes the
+`caps` of that manifest, other vendored code is not bound.
+
+**Foreign code.** What C code does is not checked, so a call to a
+program's own `extern func` has every capability, `ffi` included. The
+standard library states the capabilities of each of its runtime functions
+with `//iron:caps` above it or above its object (there, the bound of the
+object is the declaration of its runtime functions; its Iron methods are
+inferred). A library is used through its stub, which states the
+capabilities of each public function (section 6.9.11); a stub that states
+none has every capability.
+
+**The report.** `iron check --report-caps` (or `ironc check FILE
+--report-caps`) lists each function of the program with its capabilities,
+its location and its bound, then totals:
+
+```text
+none     digits  src/main.iron:6  [caps none]
+io       load    src/main.iron:12
+io time  main    src/main.iron:20
+functions: 3, 1 with no capability, 1 bounded
+capabilities: io 2, time 1
+```
+
+`--report-caps=json` prints the same as one JSON object: `functions`, each
+with `name`, `file`, `line`, `caps` and `bound` (lists of names; `bound` is
+`null` without one) and `via`, which for each capability names the first
+call that brings it in (`{"io": {"call": "IO.read_file", "line": 13}}`),
+and `totals`. The capabilities are a property of the call graph, separate
+from the borrow check: `--report-borrow` does not show them.
+
+The checks run in every build; the cost is one pass over the call graph
+the borrow checker already builds.
+
 ---
 
 ## 6. Memory
@@ -4205,9 +4309,10 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 4`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 5`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
-`result>a` and `replaces`, is still read). Above each public function and method stands
+`result>a` and `replaces`, is still read, and so is one of format 4,
+which lacks only the capabilities). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -4248,6 +4353,12 @@ nothing says the blocks are verified:
 ```text
 error[E0381]: a value used here holds the library type `Clean`, whose stub does not say whether its `drop`, `copy`, `hash` and `equals` are verified
 ```
+
+Each public function and method also has the `//iron:caps` of what it
+may use (section 5.11), `none` included, and a public object whose blocks
+use a capability has `//iron:caps blocks LIST`; `blocks` is accepted only in
+a stub. A stub of an earlier format states no capabilities: each of its
+functions and types has them all.
 
 The compiler writes `//iron:stamp`; anywhere but above a function, a
 method or an object of a stub, or with another value, it is an error
@@ -4644,7 +4755,7 @@ and the file is committed with the code. Nobody writes it by hand.
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 4
+format 5
 rules 95
 
 Slot.init() verified full
@@ -6082,6 +6193,7 @@ description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
 borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
 elide_checks = "off"    # optional: "off" (the default) or "on"
+caps = "io net"         # optional: the capabilities its functions may use
 ```
 
 The optional `[borrow]` table holds the package's borrow-check settings:
@@ -6116,6 +6228,10 @@ borrow checker has proven cannot fail, in fully verified code and for the
 rules that are eligible (section 6.9.16); none is yet. `--elide-checks` and
 `--no-elide-checks` replace it for one invocation. Any other value stops
 the build (`E0373`).
+`caps` bounds the capabilities of the package's functions (section 5.11):
+`"none"`, `"all"`, or capability names separated by spaces or commas. A
+hint on a function or object comes before it; tests and vendored code do
+not take it. Any other value stops the build (`E0385`).
 
 #### 10.2.1 Test blocks
 
@@ -6394,6 +6510,8 @@ codes cited in this manual:
 | E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
+| E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
+| E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

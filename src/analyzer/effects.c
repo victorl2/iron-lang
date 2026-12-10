@@ -1,10 +1,16 @@
-/* Transitive effect inference for the purity tiers. See effects.h. */
+/* Transitive effects: the purity tiers and checked capabilities. See
+ * effects.h and caps.h. */
 #include "analyzer/effects.h"
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_summary.h"
 #include "analyzer/types.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* HARD-05: cooperative cancellation (same helper as the other passes). */
@@ -12,36 +18,379 @@ static inline bool iron_cancel_requested(const _Atomic bool *flag) {
     return flag && atomic_load_explicit(flag, memory_order_relaxed);
 }
 
-/* One node of the effect graph: a user free function or method. */
+/* Writes a module global: not a capability, the purity tiers read it. It
+ * travels in the same byte as the capabilities. */
+#define EFF_GLOBAL_WRITE 0x80u
+/* What the purity tiers count as I/O. */
+#define EFF_IO_LIKE (IRON_CAP_IO | IRON_CAP_NET | IRON_CAP_FFI)
+/* The first stub format whose functions state their capabilities. */
+#define STUB_CAPS_FORMAT 5
+
 typedef struct {
-    Iron_Node  *decl;      /* Iron_FuncDecl or Iron_MethodDecl */
-    Iron_Node  *body;
-    bool        io;        /* can perform I/O */
-    bool        global_write;
-    int        *callees;   /* stb_ds: indices into the node array */
+    int       to;
+    Iron_Span at;
+    bool      implicit;  /* a block the compiler runs for a value used here */
+} EffEdge;
+
+typedef struct {
+    int from;
+    int edge;  /* into nodes[from].callees */
+} EffCaller;
+
+/* One node of the effect graph: a function or method of the program. */
+typedef struct {
+    Iron_Node  *decl;
+    Iron_Node  *body;      /* NULL: no Iron body, its capabilities are declared */
+    const char *label;
+    uint8_t     caps;      /* IRON_CAP_* | EFF_GLOBAL_WRITE */
+    /* Where each capability comes from: a callee (via_to) or, at -1, the
+     * function's own body (via_what: the call or `spawn`). */
+    int         via_to[IRON_CAP_COUNT];
+    const char *via_what[IRON_CAP_COUNT];
+    Iron_Span   via_at[IRON_CAP_COUNT];
+    bool        via_implicit[IRON_CAP_COUNT];
+    EffEdge    *callees;   /* stb_ds */
+    EffCaller  *callers;   /* stb_ds */
+    bool        foreign;   /* no Iron body */
+    bool        is_extern; /* a program's own `extern func` */
+    /* The bound it is checked against. */
+    bool        has_bound;
+    uint8_t     bound;
+    const char *bound_from;
+    bool        queued;
 } EffNode;
 
+/* An object (or patch block) with a `//iron:caps` line. */
 typedef struct {
-    Iron_Program  *program;
-    EffNode       *nodes;       /* stb_ds */
-    struct { Iron_Node *key; int value; } *index;   /* decl -> node */
-    struct { Iron_Node *key; bool value; } *globals; /* top-level bindings */
-    int            cur;         /* node being scanned */
-    /* reporting */
-    Iron_Arena    *arena;
-    Iron_DiagList *diags;
-    bool           in_pure;
+    const Iron_ObjectDecl *od;
+    uint8_t                caps;
+    const char            *text;   /* the list as written */
+    bool                   std;    /* of the standard library */
+} HintedObj;
+
+/* What a value of a type may run without a call being written. */
+typedef struct {
+    int        *nodes;      /* stb_ds: drop, copy, hash and equals blocks */
+    uint8_t     lib;        /* those of library types, as their stubs state */
+    const char *lib_type;
+} TypeBlocks;
+
+typedef struct {
+    Iron_Program                *program;
+    const Iron_BorrowSummaries  *table;
+    EffNode                     *nodes;       /* stb_ds */
+    struct { const Iron_Node *key; int value; }        *index;    /* decl -> node */
+    struct { const Iron_Node *key; bool value; }       *globals;  /* top-level bindings */
+    struct { const Iron_Node *key; int *value; }       *impls;    /* interface signature -> nodes */
+    struct { const char *key; int *value; }            *blocks;   /* type name -> block nodes */
+    struct { const Iron_Type *key; TypeBlocks value; } *of_type;
+    struct { int key; bool value; }                    *cur_edges;
+    HintedObj                   *hinted;      /* stb_ds */
+    Iron_Span                   *reported;    /* stb_ds: hint errors and E0384 sites already reported */
+    bool                         any_blocks;
+    int                          cur;
+    Iron_Arena                  *arena;
+    Iron_DiagList               *diags;
+    bool                         in_pure;
 } EffCtx;
 
-static bool is_io_builtin(const char *name) {
-    return name && (strcmp(name, "println") == 0 || strcmp(name, "print") == 0 ||
-                    strcmp(name, "readline") == 0);
+/* ── Labels and hints ────────────────────────────────────────────────────── */
+
+static const char *decl_label(Iron_Arena *arena, const Iron_Node *d) {
+    char buf[512];
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+        if (fd->is_test) snprintf(buf, sizeof(buf), "test \"%s\"", fd->test_name ? fd->test_name : "");
+        else snprintf(buf, sizeof(buf), "%s", fd->name ? fd->name : "?");
+    } else {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        const char *t = md->type_name ? md->type_name : "?";
+        if (strcmp(t, "__Array") == 0) t = "[T]";
+        snprintf(buf, sizeof(buf), "%s.%s", t, md->method_name ? md->method_name : "?");
+    }
+    return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
-/* Stdlib modules whose calls do I/O (same set the readonly check uses). */
-static bool is_io_module(const char *name) {
-    return name && (strcmp(name, "IO") == 0 || strcmp(name, "Log") == 0 ||
-                    strcmp(name, "Net") == 0 || strcmp(name, "Raylib") == 0);
+static const Iron_Directive *decl_dirs(const Iron_Node *d, int *count) {
+    *count = 0;
+    if (!d) return NULL;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        *count = ((const Iron_FuncDecl *)d)->directive_count;
+        return ((const Iron_FuncDecl *)d)->directives;
+    }
+    if (d->kind == IRON_NODE_METHOD_DECL) {
+        *count = ((const Iron_MethodDecl *)d)->directive_count;
+        return ((const Iron_MethodDecl *)d)->directives;
+    }
+    if (d->kind == IRON_NODE_OBJECT_DECL) {
+        *count = ((const Iron_ObjectDecl *)d)->directive_count;
+        return ((const Iron_ObjectDecl *)d)->directives;
+    }
+    return NULL;
+}
+
+/* The text after `caps` of an `//iron:caps` line, else NULL. */
+static const char *caps_text(const Iron_Directive *dir) {
+    if (dir->trailing || !dir->key || strcmp(dir->key, "iron") != 0 || !dir->value) return NULL;
+    const char *v = dir->value;
+    if (strncmp(v, "caps", 4) != 0) return NULL;
+    if (v[4] != '\0' && v[4] != ' ' && v[4] != '\t') return NULL;
+    return v + 4;
+}
+
+static bool span_seen(EffCtx *c, Iron_Span sp) {
+    for (int i = 0; i < (int)arrlen(c->reported); i++) {
+        Iron_Span r = c->reported[i];
+        if (r.line == sp.line && r.col == sp.col &&
+            (r.filename == sp.filename ||
+             (r.filename && sp.filename && strcmp(r.filename, sp.filename) == 0)))
+            return true;
+    }
+    arrput(c->reported, sp);
+    return false;
+}
+
+static void hint_error(EffCtx *c, const Iron_Node *d, uint32_t line, const char *msg,
+                       const char *help) {
+    Iron_Span sp = iron_span_make(d->span.filename, line, 1, line, 1);
+    /* An instance of a generic template carries the template's lines. */
+    if (span_seen(c, sp)) return;
+    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_CAPS_HINT, sp,
+                   iron_arena_strdup(c->arena, msg, strlen(msg)), help);
+}
+
+#define CAPS_LIST_HELP \
+    "the capabilities are io, net, spawn, time, random, ffi and panic; `none` and `all` stand alone"
+
+/* Reads the `//iron:caps` line above `d`. 1 with the list in *caps (and
+ * whether it is the `blocks` form of a library stub), 0 when there is
+ * none, -1 when it is malformed (reported). */
+static int read_hint(EffCtx *c, const Iron_Node *d, uint8_t *caps, const char **text,
+                     bool *blocks) {
+    int count = 0, found = 0;
+    const Iron_Directive *dirs = decl_dirs(d, &count);
+    if (blocks) *blocks = false;
+    for (int i = 0; i < count; i++) {
+        const char *t = caps_text(&dirs[i]);
+        if (!t) continue;
+        if (found) {
+            hint_error(c, d, dirs[i].line, "`//iron:caps` is stated twice for one declaration",
+                       "keep one line; it lists every capability allowed");
+            return -1;
+        }
+        found = 1;
+        while (*t == ' ' || *t == '\t') t++;
+        bool is_blocks = strncmp(t, "blocks", 6) == 0 && (t[6] == ' ' || t[6] == '\t');
+        if (is_blocks) {
+            if (d->kind != IRON_NODE_OBJECT_DECL || !iron_origin_is_library_stub(d->span.filename)) {
+                hint_error(c, d, dirs[i].line,
+                           "`//iron:caps blocks` outside a library stub",
+                           "the compiler writes it above an object of a `.iron-stub`; above an "
+                           "object of a program, `//iron:caps` bounds its methods");
+                return -1;
+            }
+            t += 6;
+            if (blocks) *blocks = true;
+        }
+        const char *bad;
+        size_t bad_len;
+        if (!iron_caps_parse(t, caps, &bad, &bad_len)) {
+            char msg[320];
+            if (bad_len)
+                snprintf(msg, sizeof(msg), "`//iron:caps`: `%.*s` is not a capability",
+                         (int)(bad_len > 60 ? 60 : bad_len), bad);
+            else
+                snprintf(msg, sizeof(msg), "`//iron:caps` needs a list of capabilities, or `none`");
+            hint_error(c, d, dirs[i].line, msg, CAPS_LIST_HELP);
+            return -1;
+        }
+        if (text) *text = t;
+    }
+    return found;
+}
+
+/* A file of the standard library. When a stdlib file was prepended
+ * without a `-- @file:` marker (a source path that cannot be quoted), its
+ * declarations carry the user file's name and the two cannot be told
+ * apart; then every function with no body is read as a runtime function,
+ * as lowering does. */
+static bool std_file(const char *file) {
+    int k = iron_stdlib_origin_classify(file);
+    return k == 1 || (k < 0 && file && iron_origin_may_declare_summary(file));
+}
+
+/* The object or patch block with a `//iron:caps` line that a method takes
+ * its bound (or, without a body, its capabilities) from: the block it is
+ * written in, else the object of its type declared in the same file (in
+ * the standard library, in any of its files). */
+static const HintedObj *block_hint(EffCtx *c, const Iron_MethodDecl *md) {
+    const char *file = md->span.filename;
+    if (!file || arrlen(c->hinted) == 0) return NULL;
+    for (int i = 0; i < (int)arrlen(c->hinted); i++) {
+        const Iron_ObjectDecl *od = c->hinted[i].od;
+        if (!od->span.filename || strcmp(od->span.filename, file) != 0) continue;
+        if (od->span.line <= md->span.line && md->span.line <= od->span.end_line)
+            return &c->hinted[i];
+    }
+    bool file_std = std_file(file);
+    for (int i = 0; i < (int)arrlen(c->hinted); i++) {
+        const Iron_ObjectDecl *od = c->hinted[i].od;
+        if (od->is_patch || !od->name || !md->type_name || strcmp(od->name, md->type_name) != 0)
+            continue;
+        if (od->span.filename && strcmp(od->span.filename, file) == 0) return &c->hinted[i];
+        if (c->hinted[i].std && file_std) return &c->hinted[i];
+    }
+    return NULL;
+}
+
+static const char *quoted_bound(EffCtx *c, const char *fmt, const char *text, const char *name) {
+    char buf[256], list[96];
+    uint8_t caps = 0;
+    if (iron_caps_parse(text, &caps, NULL, NULL)) iron_caps_text(caps, list, sizeof(list));
+    else snprintf(list, sizeof(list), "%s", text ? text : "");
+    snprintf(buf, sizeof(buf), fmt, list, name ? name : "");
+    return iron_arena_strdup(c->arena, buf, strlen(buf));
+}
+
+/* Capabilities of a function with no Iron body, and the bound of one with
+ * a body. */
+static void settle_decl(EffCtx *c, EffNode *e) {
+    const Iron_Node *d = e->decl;
+    const char *file = d->span.filename;
+    uint8_t own = 0;
+    const char *own_text = NULL;
+    int has_own = read_hint(c, d, &own, &own_text, NULL);
+    const HintedObj *block =
+        d->kind == IRON_NODE_METHOD_DECL ? block_hint(c, (const Iron_MethodDecl *)d) : NULL;
+    if (e->foreign) {
+        for (int i = 0; i < IRON_CAP_COUNT; i++) {
+            e->via_to[i] = -1;
+            e->via_what[i] = e->label;
+            e->via_at[i] = d->span;
+        }
+        bool stdlib = std_file(file);
+        bool stub = iron_origin_is_library_stub(file);
+        if (!stdlib && !stub) {
+            /* A program's own C code: it can do anything. */
+            e->is_extern = true;
+            if (has_own > 0) {
+                char msg[320];
+                snprintf(msg, sizeof(msg),
+                         "`//iron:caps` on the extern function `%s`: what C code does is not checked",
+                         e->label);
+                int count = 0;
+                const Iron_Directive *dirs = decl_dirs(d, &count);
+                uint32_t line = d->span.line;
+                for (int i = 0; i < count; i++)
+                    if (caps_text(&dirs[i])) { line = dirs[i].line; break; }
+                hint_error(c, d, line, msg,
+                           "remove it; a call to an `extern func` has every capability");
+            }
+            e->caps = IRON_CAP_ALL;
+            return;
+        }
+        if (stub && (iron_borrow_stub_unreadable(file) ||
+                     iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)) {
+            e->caps = IRON_CAP_ALL;
+            return;
+        }
+        if (has_own > 0) e->caps = own;
+        else if (has_own == 0 && block) e->caps = block->caps;
+        else {
+            e->caps = IRON_CAP_ALL;
+            /* IRON_CAPS_AUDIT: every runtime function of the standard
+             * library states its capabilities (tests/integration). */
+            if (stdlib && has_own == 0 && getenv("IRON_CAPS_AUDIT")) {
+                char msg[320];
+                snprintf(msg, sizeof(msg),
+                         "the runtime function `%s` of the standard library states no capabilities",
+                         e->label);
+                hint_error(c, d, d->span.line, msg, "add `//iron:caps` above it or above its object");
+            }
+        }
+        return;
+    }
+    if (has_own < 0) return;
+    if (has_own > 0) {
+        if (own == IRON_CAP_ALL) return;
+        e->has_bound = true;
+        e->bound = own;
+        e->bound_from = quoted_bound(c, "its `//iron:caps %s`", own_text, NULL);
+        return;
+    }
+    /* In the standard library the line above an object states what its
+     * runtime functions do; its Iron code is inferred. */
+    if (block && !block->std) {
+        if (block->caps == IRON_CAP_ALL) return;
+        e->has_bound = true;
+        e->bound = block->caps;
+        e->bound_from = quoted_bound(c, "the `//iron:caps %s` of `%s`", block->text, block->od->name);
+        return;
+    }
+    if (d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->is_test) return;
+    uint8_t pkg;
+    if (iron_caps_bound_for_file(file, &pkg)) {
+        e->has_bound = true;
+        e->bound = pkg;
+        char list[96];
+        e->bound_from = quoted_bound(c, "the package's `caps = \"%s\"`",
+                                     iron_caps_text(pkg, list, sizeof(list)), NULL);
+    }
+}
+
+/* ── Direct effects and call edges ──────────────────────────────────────── */
+
+static void add_direct(EffCtx *c, uint8_t caps, const char *what, Iron_Span at) {
+    EffNode *self = &c->nodes[c->cur];
+    for (int i = 0; i < IRON_CAP_COUNT; i++) {
+        uint8_t bit = (uint8_t)(1u << i);
+        if (!(caps & bit) || (self->caps & bit)) continue;
+        self->caps |= bit;
+        self->via_to[i] = -1;
+        self->via_what[i] = what;
+        self->via_at[i] = at;
+    }
+    if (caps & EFF_GLOBAL_WRITE) self->caps |= EFF_GLOBAL_WRITE;
+}
+
+static void add_edge(EffCtx *c, int to, Iron_Span at, bool implicit) {
+    if (to < 0 || to == c->cur || hmgeti(c->cur_edges, to) >= 0) return;
+    hmput(c->cur_edges, to, true);
+    EffEdge e = { to, at, implicit };
+    arrput(c->nodes[c->cur].callees, e);
+    EffCaller k = { c->cur, (int)arrlen(c->nodes[c->cur].callees) - 1 };
+    arrput(c->nodes[to].callers, k);
+}
+
+/* A call to `decl`: the function itself, or every implementation of an
+ * interface method. */
+static void add_target(EffCtx *c, const Iron_Node *decl, Iron_Span at) {
+    ptrdiff_t k = hmgeti(c->index, decl);
+    if (k >= 0) {
+        add_edge(c, c->index[k].value, at, false);
+        return;
+    }
+    ptrdiff_t s = hmgeti(c->impls, decl);
+    for (int i = 0; s >= 0 && i < (int)arrlen(c->impls[s].value); i++)
+        add_edge(c, c->impls[s].value[i], at, false);
+}
+
+static void builtin_call(EffCtx *c, const char *name, Iron_Span at) {
+    static const char *const k_none[] = { "len", "min", "max", "clamp", "abs", "range",
+                                          "fill", "read_file", NULL };
+    if (!name) return;
+    if (!strcmp(name, "println") || !strcmp(name, "print") || !strcmp(name, "readline")) {
+        add_direct(c, IRON_CAP_IO, name, at);
+        return;
+    }
+    if (!strcmp(name, "assert")) {
+        add_direct(c, IRON_CAP_PANIC, name, at);
+        return;
+    }
+    for (int i = 0; k_none[i]; i++)
+        if (!strcmp(name, k_none[i])) return;
+    /* A built-in this pass does not know: anything. */
+    add_direct(c, IRON_CAP_ALL, name, at);
 }
 
 static Iron_Ident *root_ident(Iron_Node *n) {
@@ -58,25 +407,6 @@ static bool is_global_ident(EffCtx *c, Iron_Ident *id) {
            hmgeti(c->globals, id->resolved_sym->decl_node) >= 0;
 }
 
-/* The method decl a call resolves to, from the receiver's static type. */
-static Iron_MethodDecl *method_target(EffCtx *c, Iron_MethodCallExpr *mc) {
-    if (!mc->object || !mc->method) return NULL;
-    Iron_Type *t = ((Iron_ExprNode *)mc->object)->resolved_type;
-    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
-    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return NULL;
-    const char *tn = t->object.decl->name;
-    for (int i = 0; i < c->program->decl_count; i++) {
-        Iron_Node *d = c->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (md->type_name && md->method_name && tn &&
-            strcmp(md->type_name, tn) == 0 && strcmp(md->method_name, mc->method) == 0)
-            return md;
-    }
-    return NULL;
-}
-
 static bool is_list_mutator(const char *m) {
     static const char *const k[] = { "push", "pop", "set", "insert", "remove",
                                      "clear", "reverse", "sort", NULL };
@@ -84,205 +414,187 @@ static bool is_list_mutator(const char *m) {
     return false;
 }
 
-/* ── Traversal ──────────────────────────────────────────────────────────── */
-
-typedef void (*EffVisit)(EffCtx *c, Iron_Node *n);
-
-static void walk(EffCtx *c, Iron_Node *n, EffVisit visit);
-
-static void walk_all(EffCtx *c, Iron_Node **ns, int count, EffVisit visit) {
-    for (int i = 0; ns && i < count; i++) walk(c, ns[i], visit);
+/* The capabilities a library type's blocks have, as its stub states. */
+static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
+    const char *file = od->span.filename;
+    if (iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)
+        return IRON_CAP_ALL;
+    uint8_t caps = 0;
+    bool blocks = false;
+    if (read_hint(c, (const Iron_Node *)od, &caps, NULL, &blocks) > 0 && blocks) return caps;
+    return 0;
 }
 
-static void walk(EffCtx *c, Iron_Node *n, EffVisit visit) {
-    if (!n) return;
-    visit(c, n);
-    switch ((int)n->kind) {
-        case IRON_NODE_BLOCK: {
-            Iron_Block *b = (Iron_Block *)n;
-            walk_all(c, b->stmts, b->stmt_count, visit);
+static void type_blocks(EffCtx *c, const Iron_Type *t, TypeBlocks *out, const Iron_Type ***seen,
+                        int depth) {
+    if (!t || depth > 16) return;
+    for (int i = 0; i < (int)arrlen(*seen); i++)
+        if ((*seen)[i] == t) return;
+    arrput(*seen, t);
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: type_blocks(c, t->nullable.inner, out, seen, depth + 1); break;
+        case IRON_TYPE_RC:       type_blocks(c, t->rc.inner, out, seen, depth + 1); break;
+        case IRON_TYPE_WEAK_RC:  type_blocks(c, t->weak_rc.inner, out, seen, depth + 1); break;
+        case IRON_TYPE_PTR:      type_blocks(c, t->ptr.pointee, out, seen, depth + 1); break;
+        case IRON_TYPE_ARRAY:    type_blocks(c, t->array.elem, out, seen, depth + 1); break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                type_blocks(c, t->tuple.elem_types[i], out, seen, depth + 1);
             break;
-        }
-        case IRON_NODE_VAR_DECL: walk(c, ((Iron_VarDecl *)n)->init, visit); break;
-        case IRON_NODE_VAL_DECL: walk(c, ((Iron_ValDecl *)n)->init, visit); break;
-        case IRON_NODE_ASSIGN: {
-            Iron_AssignStmt *as = (Iron_AssignStmt *)n;
-            walk(c, as->target, visit);
-            walk(c, as->value, visit);
-            break;
-        }
-        case IRON_NODE_RETURN: walk(c, ((Iron_ReturnStmt *)n)->value, visit); break;
-        case IRON_NODE_IF: {
-            Iron_IfStmt *is_ = (Iron_IfStmt *)n;
-            walk(c, is_->condition, visit);
-            walk(c, is_->body, visit);
-            walk_all(c, is_->elif_conds, is_->elif_count, visit);
-            walk_all(c, is_->elif_bodies, is_->elif_count, visit);
-            walk(c, is_->else_body, visit);
-            break;
-        }
-        case IRON_NODE_WHILE: {
-            Iron_WhileStmt *w = (Iron_WhileStmt *)n;
-            walk(c, w->condition, visit);
-            walk(c, w->body, visit);
-            break;
-        }
-        case IRON_NODE_FOR: {
-            Iron_ForStmt *f = (Iron_ForStmt *)n;
-            walk(c, f->iterable, visit);
-            walk(c, f->body, visit);
-            break;
-        }
-        case IRON_NODE_MATCH: {
-            Iron_MatchStmt *m = (Iron_MatchStmt *)n;
-            walk(c, m->subject, visit);
-            walk_all(c, m->cases, m->case_count, visit);
-            walk(c, m->else_body, visit);
-            break;
-        }
-        case IRON_NODE_MATCH_CASE: walk(c, ((Iron_MatchCase *)n)->body, visit); break;
-        case IRON_NODE_DEFER: walk(c, ((Iron_DeferStmt *)n)->expr, visit); break;
-        case IRON_NODE_SPAWN: walk(c, ((Iron_SpawnStmt *)n)->body, visit); break;
-        case IRON_NODE_LAMBDA: walk(c, ((Iron_LambdaExpr *)n)->body, visit); break;
-        case IRON_NODE_INTERP_STRING: {
-            Iron_InterpString *is_ = (Iron_InterpString *)n;
-            walk_all(c, is_->parts, is_->part_count, visit);
-            break;
-        }
-        case IRON_NODE_BINARY:
-            walk(c, ((Iron_BinaryExpr *)n)->left, visit);
-            walk(c, ((Iron_BinaryExpr *)n)->right, visit);
-            break;
-        case IRON_NODE_UNARY: walk(c, ((Iron_UnaryExpr *)n)->operand, visit); break;
-        case IRON_NODE_CALL: {
-            Iron_CallExpr *ce = (Iron_CallExpr *)n;
-            walk(c, ce->callee, visit);
-            walk_all(c, ce->args, ce->arg_count, visit);
-            break;
-        }
-        case IRON_NODE_METHOD_CALL: {
-            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            walk(c, mc->object, visit);
-            walk_all(c, mc->args, mc->arg_count, visit);
-            break;
-        }
-        case IRON_NODE_FIELD_ACCESS: walk(c, ((Iron_FieldAccess *)n)->object, visit); break;
-        case IRON_NODE_INDEX:
-            walk(c, ((Iron_IndexExpr *)n)->object, visit);
-            walk(c, ((Iron_IndexExpr *)n)->index, visit);
-            break;
-        case IRON_NODE_SLICE:
-            walk(c, ((Iron_SliceExpr *)n)->object, visit);
-            walk(c, ((Iron_SliceExpr *)n)->start, visit);
-            walk(c, ((Iron_SliceExpr *)n)->end, visit);
-            break;
-        case IRON_NODE_HEAP: walk(c, ((Iron_HeapExpr *)n)->inner, visit); break;
-        case IRON_NODE_RC: walk(c, ((Iron_RcExpr *)n)->inner, visit); break;
-        case IRON_NODE_COMPTIME: walk(c, ((Iron_ComptimeExpr *)n)->inner, visit); break;
-        case IRON_NODE_IS: walk(c, ((Iron_IsExpr *)n)->expr, visit); break;
-        case IRON_NODE_AWAIT: walk(c, ((Iron_AwaitExpr *)n)->handle, visit); break;
-        case IRON_NODE_CONSTRUCT: {
-            Iron_ConstructExpr *ct = (Iron_ConstructExpr *)n;
-            walk_all(c, ct->args, ct->arg_count, visit);
-            break;
-        }
-        case IRON_NODE_ARRAY_LIT: {
-            Iron_ArrayLit *al = (Iron_ArrayLit *)n;
-            walk_all(c, al->elements, al->element_count, visit);
-            break;
-        }
-        case IRON_NODE_ENUM_CONSTRUCT: {
-            Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            walk_all(c, ec->args, ec->arg_count, visit);
-            break;
-        }
-        /* -Wswitch-enum opt-out: leaves and declarations have no calls. */
-        default:
-            break;
-    }
-}
-
-/* ── Direct effects and call edges ──────────────────────────────────────── */
-
-static void add_edge(EffCtx *c, Iron_Node *callee_decl) {
-    ptrdiff_t k = hmgeti(c->index, callee_decl);
-    if (k >= 0) arrput(c->nodes[c->cur].callees, c->index[k].value);
-}
-
-static void visit_direct(EffCtx *c, Iron_Node *n) {
-    EffNode *self = &c->nodes[c->cur];
-    switch ((int)n->kind) {
-        case IRON_NODE_CALL: {
-            Iron_CallExpr *ce = (Iron_CallExpr *)n;
-            if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) break;
-            Iron_Ident *id = (Iron_Ident *)ce->callee;
-            Iron_Symbol *sym = id->resolved_sym;
-            Iron_Node *d = sym ? sym->decl_node : NULL;
-            if (d && d->kind == IRON_NODE_FUNC_DECL) {
-                if (((Iron_FuncDecl *)d)->is_extern) self->io = true;
-                else add_edge(c, d);
-            } else if (!d && is_io_builtin(id->name)) {
-                self->io = true;
-            }
-            break;
-        }
-        case IRON_NODE_METHOD_CALL: {
-            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            if (mc->object && mc->object->kind == IRON_NODE_IDENT) {
-                Iron_Ident *oid = (Iron_Ident *)mc->object;
-                if (oid->resolved_sym && oid->resolved_sym->sym_kind == IRON_SYM_TYPE &&
-                    is_io_module(oid->name)) {
-                    self->io = true;
-                    break;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; i < t->enu.type_arg_count; i++)
+                type_blocks(c, t->enu.type_args[i], out, seen, depth + 1);
+            if (t->enu.decl && t->enu.variant_payload_types) {
+                for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                        type_blocks(c, t->enu.variant_payload_types[i][k], out, seen, depth + 1);
                 }
             }
-            Iron_MethodDecl *md = method_target(c, mc);
-            if (md) add_edge(c, (Iron_Node *)md);
-            /* A mutating call on a global writes global state. */
-            Iron_Ident *root = root_ident(mc->object);
-            if (is_global_ident(c, root)) {
-                Iron_Type *t = ((Iron_ExprNode *)mc->object)->resolved_type;
-                bool mutating = md ? (!md->is_readonly && !md->is_pure)
-                                   : (t && t->kind == IRON_TYPE_ARRAY &&
-                                      is_list_mutator(mc->method));
-                if (mutating) self->global_write = true;
+            break;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) break;
+            if (iron_origin_is_library_stub(od->span.filename)) {
+                uint8_t lib = stub_block_caps(c, od);
+                if (lib & ~out->lib) out->lib_type = od->name;
+                out->lib |= lib;
+            }
+            ptrdiff_t at = shgeti(c->blocks, od->name);
+            for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
+                arrput(out->nodes, c->blocks[at].value[i]);
+            type_blocks(c, t->object.elem, out, seen, depth + 1);
+            type_blocks(c, t->object.elem2, out, seen, depth + 1);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                if (!fd) continue;
+                type_blocks(c, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, out,
+                            seen, depth + 1);
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+static const TypeBlocks *blocks_of(EffCtx *c, const Iron_Type *t) {
+    ptrdiff_t at = hmgeti(c->of_type, t);
+    if (at < 0) {
+        TypeBlocks b = { NULL, 0, NULL };
+        const Iron_Type **seen = NULL;
+        type_blocks(c, t, &b, &seen, 0);
+        arrfree(seen);
+        hmput(c->of_type, t, b);
+        at = hmgeti(c->of_type, t);
+    }
+    return &c->of_type[at].value;
+}
+
+/* An expression: the blocks its value may run. */
+static void implicit_calls(EffCtx *c, const Iron_Node *n) {
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (!t) return;
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC: case IRON_TYPE_PTR: case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE:
+            break;
+        default: return;
+    }
+    const TypeBlocks *b = blocks_of(c, t);
+    for (int i = 0; i < (int)arrlen(b->nodes); i++) add_edge(c, b->nodes[i], n->span, true);
+    if (b->lib) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "library type %s", b->lib_type);
+        add_direct(c, b->lib, iron_arena_strdup(c->arena, buf, strlen(buf)), n->span);
+    }
+}
+
+static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
+    EffCtx *c = (EffCtx *)v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_COMPTIME:
+            /* Runs in the compiler. */
+            return false;
+        case IRON_NODE_SPAWN:
+            add_direct(c, IRON_CAP_SPAWN, "spawn", n->span);
+            break;
+        case IRON_NODE_FOR:
+            if (((Iron_ForStmt *)n)->is_parallel)
+                add_direct(c, IRON_CAP_SPAWN, "parallel for", n->span);
+            break;
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_CONSTRUCT: {
+            const Iron_Node *target = iron_borrow_call_target(c->table, n);
+            if (target) {
+                add_target(c, target, n->span);
+            } else if (n->kind == IRON_NODE_CALL) {
+                Iron_CallExpr *ce = (Iron_CallExpr *)n;
+                if (!ce->desugared && !ce->is_primitive_cast && ce->callee &&
+                    ce->callee->kind == IRON_NODE_IDENT) {
+                    Iron_Symbol *sym = ((Iron_Ident *)ce->callee)->resolved_sym;
+                    if (sym && sym->sym_kind == IRON_SYM_FUNCTION && !sym->decl_node)
+                        builtin_call(c, sym->name, n->span);
+                }
+            }
+            if (n->kind == IRON_NODE_METHOD_CALL) {
+                /* A mutating call on a global writes global state. */
+                Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+                if (is_global_ident(c, root_ident(mc->object))) {
+                    const Iron_MethodDecl *md = target && target->kind == IRON_NODE_METHOD_DECL
+                                                    ? (const Iron_MethodDecl *)target : NULL;
+                    Iron_Type *t = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+                    bool mutating = md ? (!md->is_readonly && !md->is_pure)
+                                       : (t && t->kind == IRON_TYPE_ARRAY &&
+                                          is_list_mutator(mc->method));
+                    if (mutating) add_direct(c, EFF_GLOBAL_WRITE, NULL, n->span);
+                }
             }
             break;
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
-            if (is_global_ident(c, root_ident(as->target))) self->global_write = true;
+            if (is_global_ident(c, root_ident(as->target)))
+                add_direct(c, EFF_GLOBAL_WRITE, NULL, n->span);
             break;
         }
-        /* -Wswitch-enum opt-out: only calls and assignments carry effects. */
+        case IRON_NODE_IDENT: {
+            /* A function named as a value: whoever does so has what it
+             * does (as the callee of a call, the edge is there already). */
+            Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
+            if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node)
+                add_target(c, sym->decl_node, n->span);
+            break;
+        }
+        /* -Wswitch-enum opt-out: other nodes carry no effect themselves. */
         default:
             break;
     }
+    if (c->any_blocks && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT)
+        implicit_calls(c, n);
+    return true;
 }
 
-/* ── Reporting ──────────────────────────────────────────────────────────── */
+/* ── Purity tiers ───────────────────────────────────────────────────────── */
 
 static EffNode *node_of(EffCtx *c, Iron_Node *decl) {
     ptrdiff_t k = hmgeti(c->index, decl);
     return k >= 0 ? &c->nodes[c->index[k].value] : NULL;
 }
 
-static void visit_report(EffCtx *c, Iron_Node *n) {
-    if (n->kind != IRON_NODE_CALL) return;
+static bool visit_report(Iron_Visitor *v, Iron_Node *n) {
+    EffCtx *c = (EffCtx *)v->ctx;
+    if (n->kind == IRON_NODE_COMPTIME) return false;
+    if (n->kind != IRON_NODE_CALL) return true;
     Iron_CallExpr *ce = (Iron_CallExpr *)n;
-    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return;
+    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return true;
     Iron_Ident *id = (Iron_Ident *)ce->callee;
     Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
-    if (!d || d->kind != IRON_NODE_FUNC_DECL) return;
+    if (!d || d->kind != IRON_NODE_FUNC_DECL) return true;
     Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
-    bool io, gw;
-    if (fd->is_extern) {
-        io = true; gw = false;
-    } else {
-        EffNode *e = node_of(c, d);
-        if (!e) return;
-        io = e->io; gw = e->global_write;
-    }
+    EffNode *e = node_of(c, d);
+    if (!e) return true;
+    bool io = (e->caps & EFF_IO_LIKE) != 0, gw = (e->caps & EFF_GLOBAL_WRITE) != 0;
     char msg[320];
     if (c->in_pure && (io || gw)) {
         snprintf(msg, sizeof(msg),
@@ -305,73 +617,363 @@ static void visit_report(EffCtx *c, Iron_Node *n) {
                        "readonly methods may not perform I/O, directly or "
                        "through the functions they call");
     }
+    return true;
 }
 
-void iron_effects_check(Iron_Program *program,
-                        Iron_Scope *global_scope,
-                        Iron_Arena *arena,
-                        Iron_DiagList *diags,
-                        const _Atomic bool *cancel_flag) {
-    (void)global_scope;
-    if (!program) return;
-    EffCtx c;
-    memset(&c, 0, sizeof(c));
-    c.program = program;
-    c.arena = arena;
-    c.diags = diags;
+/* ── Capability bounds ──────────────────────────────────────────────────── */
 
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d) continue;
-        if (d->kind == IRON_NODE_VAR_DECL || d->kind == IRON_NODE_VAL_DECL) {
-            hmput(c.globals, d, true);
-        } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
-            Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL
-                ? ((Iron_FuncDecl *)d)->body : ((Iron_MethodDecl *)d)->body;
-            EffNode e;
-            memset(&e, 0, sizeof(e));
-            e.decl = d;
-            e.body = body;
-            hmput(c.index, d, (int)arrlen(c.nodes));
-            arrput(c.nodes, e);
+static void append(char *buf, size_t size, const char *fmt, const char *arg) {
+    size_t at = strlen(buf);
+    if (at + 1 >= size) return;
+    snprintf(buf + at, size - at, fmt, arg);
+}
+
+/* What a body does itself to have a capability. */
+static void direct_phrase(char *buf, size_t size, const char *what, bool first) {
+    const char *lead = first ? "it " : ", which ";
+    append(buf, size, "%s", lead);
+    if (what && strcmp(what, "spawn") == 0) append(buf, size, "%s", "starts a task with `spawn`");
+    else if (what && strcmp(what, "parallel for") == 0) append(buf, size, "%s", "runs a parallel `for`");
+    else if (what && strncmp(what, "library type ", 13) == 0)
+        append(buf, size, "uses a value of the library type `%s`, for which the compiler runs "
+               "blocks its stub states", what + 13);
+    else append(buf, size, "calls `%s`", what ? what : "?");
+}
+
+/* `it calls a, which calls b, which calls IO.read_file`: how capability
+ * `cap` reaches node `from`. */
+static void chain_text(EffCtx *c, int from, int cap, char *buf, size_t size) {
+    buf[0] = '\0';
+    const EffNode *n = &c->nodes[from];
+    bool first = true;
+    for (int hops = 0; hops < 8; hops++) {
+        int to = n->via_to[cap];
+        if (to < 0) {
+            if (!n->foreign) direct_phrase(buf, size, n->via_what[cap], first);
+            return;
         }
+        const EffNode *t = &c->nodes[to];
+        if (n->via_implicit[cap])
+            append(buf, size, "%s", first ? "it uses a value for which the compiler runs "
+                                           : ", which uses a value for which the compiler runs ");
+        else
+            append(buf, size, "%s", first ? "it calls " : ", which calls ");
+        append(buf, size, "`%s`", t->label);
+        if (t->is_extern) {
+            append(buf, size, "%s", ", an `extern func`");
+            return;
+        }
+        first = false;
+        n = t;
     }
+    append(buf, size, "%s", ", ...");
+}
 
-    /* Direct effects and edges. */
-    for (int i = 0; i < (int)arrlen(c.nodes); i++) {
-        if (iron_cancel_requested(cancel_flag)) goto done;
-        c.cur = i;
-        walk(&c, c.nodes[i].body, visit_direct);
+static void caps_words(char *buf, size_t size, uint8_t caps) {
+    buf[0] = '\0';
+    int total = 0, done = 0;
+    for (int i = 0; i < IRON_CAP_COUNT; i++) if (caps & (1u << i)) total++;
+    for (int i = 0; i < IRON_CAP_COUNT; i++) {
+        if (!(caps & (1u << i))) continue;
+        done++;
+        const char *sep = done == 1 ? "" : done == total ? " and " : ", ";
+        size_t at = strlen(buf);
+        snprintf(buf + at, size - at, "%s`%s`", sep, iron_cap_name(i));
     }
+}
 
-    /* Propagate along call edges to a fixed point. */
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (int i = 0; i < (int)arrlen(c.nodes); i++) {
-            EffNode *e = &c.nodes[i];
-            for (int k = 0; k < (int)arrlen(e->callees); k++) {
-                EffNode *t = &c.nodes[e->callees[k]];
-                if (t->io && !e->io) { e->io = true; changed = true; }
-                if (t->global_write && !e->global_write) {
-                    e->global_write = true; changed = true;
+static void check_bound(EffCtx *c, int i) {
+    EffNode *e = &c->nodes[i];
+    uint8_t excess = (uint8_t)(e->caps & ~e->bound & IRON_CAP_ALL);
+    if (!e->has_bound || !excess) return;
+    /* One error for each call that brings in capabilities the bound does
+     * not allow, naming them all. */
+    while (excess) {
+        int first = 0;
+        while (!(excess & (1u << first))) first++;
+        int to = e->via_to[first];
+        Iron_Span at = e->via_at[first];
+        uint8_t group = 0;
+        for (int k = 0; k < IRON_CAP_COUNT; k++) {
+            if (!(excess & (1u << k))) continue;
+            if (e->via_to[k] == to && e->via_at[k].line == at.line && e->via_at[k].col == at.col)
+                group |= (uint8_t)(1u << k);
+        }
+        excess &= (uint8_t)~group;
+        /* A callee whose own bound excludes them reports them itself. */
+        if (to >= 0 && c->nodes[to].has_bound && !(group & c->nodes[to].bound)) continue;
+        if (span_seen(c, at)) continue;
+        char words[160], chain[640], msg[1024], help[320], list[96];
+        caps_words(words, sizeof(words), group);
+        chain_text(c, i, first, chain, sizeof(chain));
+        snprintf(msg, sizeof(msg), "`%s` may use %s, which %s does not allow: %s", e->label, words,
+                 e->bound_from ? e->bound_from : "its bound", chain);
+        snprintf(help, sizeof(help),
+                 "remove the call, or allow %s: `//iron:caps %s` above `%s`",
+                 (group & (group - 1)) ? "them" : "it",
+                 iron_caps_text((uint8_t)(e->bound | group), list, sizeof(list)), e->label);
+        iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_CAPS_EXCEEDED, at,
+                       iron_arena_strdup(c->arena, msg, strlen(msg)),
+                       iron_arena_strdup(c->arena, help, strlen(help)));
+    }
+}
+
+/* ── The pass ───────────────────────────────────────────────────────────── */
+
+static void collect_impls(EffCtx *c, int total) {
+    Iron_Program *program = c->program;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        for (int k = 0; od->name && k < od->implements_count; k++) {
+            const char *iface = od->implements_names ? od->implements_names[k] : NULL;
+            for (int j = 0; iface && j < total; j++) {
+                const Iron_Node *cand = program->decls[j];
+                if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+                const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+                if (!id->name || strcmp(id->name, iface) != 0) continue;
+                for (int m = 0; m < id->method_count; m++) {
+                    const Iron_Node *sig = id->method_sigs[m];
+                    const char *name = (sig && sig->kind == IRON_NODE_FUNC_DECL)
+                                           ? ((const Iron_FuncDecl *)sig)->name : NULL;
+                    const Iron_Node *impl = name ? iron_borrow_method_decl(c->table, od->name, name)
+                                                 : NULL;
+                    ptrdiff_t at = impl ? hmgeti(c->index, impl) : -1;
+                    if (at < 0) continue;
+                    ptrdiff_t s = hmgeti(c->impls, sig);
+                    int *list = s >= 0 ? c->impls[s].value : NULL;
+                    arrput(list, c->index[at].value);
+                    hmput(c->impls, sig, list);
                 }
             }
         }
     }
+}
+
+/* The capabilities of the blocks a value of `od` runs: for the stub. */
+static uint8_t object_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
+    uint8_t caps = 0;
+    ptrdiff_t at = od->name ? shgeti(c->blocks, od->name) : -1;
+    for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
+        caps |= c->nodes[c->blocks[at].value[i]].caps;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+        const Iron_Type *t = fd ? (fd->resolved_type ? fd->resolved_type : fd->field_type_cached)
+                                : NULL;
+        if (!t) continue;
+        const TypeBlocks *b = blocks_of(c, t);
+        caps |= b->lib;
+        for (int k = 0; k < (int)arrlen(b->nodes); k++) caps |= c->nodes[b->nodes[k]].caps;
+    }
+    return (uint8_t)(caps & IRON_CAP_ALL);
+}
+
+static bool reported_group(const char *file) {
+    if (!file) return true;
+    return iron_stdlib_origin_classify(file) != 1 && !iron_origin_is_library_stub(file);
+}
+
+static int cmp_funcs(const void *a, const void *b) {
+    const Iron_CapsFunc *x = a, *y = b;
+    int f = strcmp(x->file ? x->file : "", y->file ? y->file : "");
+    if (f) return f;
+    if (x->line != y->line) return x->line < y->line ? -1 : 1;
+    return strcmp(x->name ? x->name : "", y->name ? y->name : "");
+}
+
+Iron_CapsResult *iron_effects_check(Iron_Program *program,
+                                    Iron_Scope *global_scope,
+                                    const struct Iron_BorrowSummaries *calls,
+                                    Iron_Arena *arena,
+                                    Iron_DiagList *diags,
+                                    const _Atomic bool *cancel_flag) {
+    (void)global_scope;
+    if (!program || !calls) return NULL;
+    EffCtx c;
+    memset(&c, 0, sizeof(c));
+    c.program = program;
+    c.table = calls;
+    c.arena = arena;
+    c.diags = diags;
+    Iron_CapsResult *result = NULL;
+    int total = program->decl_count + program->prelude_decl_count;
+
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_VAR_DECL || d->kind == IRON_NODE_VAL_DECL) {
+            hmput(c.globals, d, true);
+        } else if (d->kind == IRON_NODE_OBJECT_DECL) {
+            HintedObj h = { (const Iron_ObjectDecl *)d, 0, NULL,
+                            std_file(d->span.filename) };
+            bool blocks = false;
+            if (read_hint(&c, d, &h.caps, &h.text, &blocks) > 0 && !blocks) arrput(c.hinted, h);
+        } else if (d->kind == IRON_NODE_INTERFACE_DECL) {
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+            for (int m = 0; m < id->method_count; m++) {
+                int count = 0;
+                const Iron_Directive *dirs = decl_dirs(id->method_sigs[m], &count);
+                for (int k = 0; k < count; k++)
+                    if (caps_text(&dirs[k]))
+                        hint_error(&c, id->method_sigs[m], dirs[k].line,
+                                   "`//iron:caps` on a method of an interface",
+                                   "a call through the interface has the capabilities of the "
+                                   "methods that implement it: bound those");
+            }
+        } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+            EffNode e;
+            memset(&e, 0, sizeof(e));
+            e.decl = d;
+            e.foreign = iron_borrow_decl_is_foreign(d);
+            if (!e.foreign)
+                e.body = d->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)d)->body
+                                                       : ((Iron_MethodDecl *)d)->body;
+            e.label = decl_label(arena, d);
+            for (int k = 0; k < IRON_CAP_COUNT; k++) e.via_to[k] = -1;
+            hmput(c.index, d, (int)arrlen(c.nodes));
+            arrput(c.nodes, e);
+            if (d->kind == IRON_NODE_METHOD_DECL) {
+                Iron_MethodDecl *md = (Iron_MethodDecl *)d;
+                bool block = md->is_drop || md->is_copy ||
+                             (md->method_name && !md->is_static &&
+                              (!strcmp(md->method_name, "hash") || !strcmp(md->method_name, "equals")));
+                if (block && md->type_name) {
+                    ptrdiff_t at = shgeti(c.blocks, md->type_name);
+                    int *list = at >= 0 ? c.blocks[at].value : NULL;
+                    arrput(list, (int)arrlen(c.nodes) - 1);
+                    shput(c.blocks, md->type_name, list);
+                }
+            }
+        }
+        if (d->kind == IRON_NODE_OBJECT_DECL && iron_origin_is_library_stub(d->span.filename))
+            c.any_blocks = true;
+    }
+    if (shlen(c.blocks) > 0) c.any_blocks = true;
+
+    for (int i = 0; i < (int)arrlen(c.nodes); i++) settle_decl(&c, &c.nodes[i]);
+    collect_impls(&c, total);
+
+    /* Direct effects and edges. */
+    Iron_Visitor direct = { &c, visit_direct, NULL };
+    for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+        if (iron_cancel_requested(cancel_flag)) goto done;
+        if (!c.nodes[i].body) continue;
+        c.cur = i;
+        hmfree(c.cur_edges);
+        iron_ast_walk(c.nodes[i].body, &direct);
+    }
+    hmfree(c.cur_edges);
+
+    /* Propagate to callers until nothing changes. A capability is set
+     * once, so each node's way to it leads, call by call, to a body that
+     * has it itself. */
+    {
+        int *work = NULL;
+        for (int i = 0; i < (int)arrlen(c.nodes); i++)
+            if (c.nodes[i].caps) { c.nodes[i].queued = true; arrput(work, i); }
+        while (arrlen(work) > 0) {
+            int n = arrpop(work);
+            c.nodes[n].queued = false;
+            uint8_t caps = c.nodes[n].caps;
+            for (int k = 0; k < (int)arrlen(c.nodes[n].callers); k++) {
+                EffCaller from = c.nodes[n].callers[k];
+                EffNode *e = &c.nodes[from.from];
+                uint8_t add = (uint8_t)(caps & ~e->caps);
+                if (!add) continue;
+                const EffEdge *edge = &e->callees[from.edge];
+                for (int b = 0; b < IRON_CAP_COUNT; b++) {
+                    if (!(add & (1u << b))) continue;
+                    e->via_to[b] = n;
+                    e->via_at[b] = edge->at;
+                    e->via_implicit[b] = edge->implicit;
+                }
+                e->caps |= add;
+                if (!e->queued) { e->queued = true; arrput(work, from.from); }
+            }
+        }
+        arrfree(work);
+    }
 
     /* Report calls from pure / readonly methods. */
-    for (int i = 0; i < program->decl_count; i++) {
+    Iron_Visitor report = { &c, visit_report, NULL };
+    for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
         if (!md->is_pure && !md->is_readonly) continue;
         c.in_pure = md->is_pure;
-        walk(&c, md->body, visit_report);
+        iron_ast_walk(md->body, &report);
     }
 
+    /* Bounds, the decls' annotations and the report. */
+    int reported = 0;
+    for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+        EffNode *e = &c.nodes[i];
+        uint8_t caps = (uint8_t)(e->caps & IRON_CAP_ALL);
+        if (e->decl->kind == IRON_NODE_FUNC_DECL) {
+            ((Iron_FuncDecl *)e->decl)->caps = caps;
+            ((Iron_FuncDecl *)e->decl)->caps_known = true;
+        } else {
+            ((Iron_MethodDecl *)e->decl)->caps = caps;
+            ((Iron_MethodDecl *)e->decl)->caps_known = true;
+        }
+        if (e->body) check_bound(&c, i);
+        if (e->body && reported_group(e->decl->span.filename)) reported++;
+    }
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL || !reported_group(d->span.filename)) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        od->block_caps = c.any_blocks ? object_block_caps(&c, od) : 0;
+        od->block_caps_known = true;
+    }
+    result = (Iron_CapsResult *)iron_arena_alloc(arena, sizeof(Iron_CapsResult),
+                                                 _Alignof(Iron_CapsResult));
+    if (!result) goto done;
+    memset(result, 0, sizeof(*result));
+    if (reported > 0) {
+        result->funcs = (Iron_CapsFunc *)iron_arena_alloc(
+            arena, sizeof(Iron_CapsFunc) * (size_t)reported, _Alignof(Iron_CapsFunc));
+        if (!result->funcs) goto done;
+    }
+    for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+        EffNode *e = &c.nodes[i];
+        if (!e->body || !reported_group(e->decl->span.filename)) continue;
+        Iron_CapsFunc *f = &result->funcs[result->count++];
+        memset(f, 0, sizeof(*f));
+        f->decl = e->decl;
+        f->name = e->label;
+        f->file = e->decl->span.filename ? e->decl->span.filename : "";
+        f->line = e->decl->span.line;
+        f->caps = (uint8_t)(e->caps & IRON_CAP_ALL);
+        f->has_bound = e->has_bound;
+        f->bound = e->bound;
+        for (int k = 0; k < IRON_CAP_COUNT; k++) {
+            if (!(f->caps & (1u << k))) continue;
+            int to = e->via_to[k];
+            f->via[k].what = to >= 0 ? c.nodes[to].label : e->via_what[k];
+            f->via[k].line = e->via_at[k].line;
+        }
+    }
+    if (result->count > 1)
+        qsort(result->funcs, (size_t)result->count, sizeof(Iron_CapsFunc), cmp_funcs);
+
 done:
-    for (int i = 0; i < (int)arrlen(c.nodes); i++) arrfree(c.nodes[i].callees);
+    for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+        arrfree(c.nodes[i].callees);
+        arrfree(c.nodes[i].callers);
+    }
     arrfree(c.nodes);
     hmfree(c.index);
     hmfree(c.globals);
+    for (int i = 0; i < (int)hmlen(c.impls); i++) arrfree(c.impls[i].value);
+    hmfree(c.impls);
+    for (int i = 0; i < (int)shlen(c.blocks); i++) arrfree(c.blocks[i].value);
+    shfree(c.blocks);
+    for (int i = 0; i < (int)hmlen(c.of_type); i++) arrfree(c.of_type[i].value.nodes);
+    hmfree(c.of_type);
+    arrfree(c.hinted);
+    arrfree(c.reported);
+    return result;
 }

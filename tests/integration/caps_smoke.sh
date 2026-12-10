@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Checked capabilities (#1131): the standard library declares the
+# capabilities of every runtime function, `--report-caps`, the `caps` key of
+# iron.toml and its vendored and test exemptions, and capabilities carried
+# by a library's stub.
+# Usage: caps_smoke.sh IRON_BIN
+set -uo pipefail
+IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+BIN="$(dirname "${IRON}")"
+IRONC="${BIN}/ironc"
+export PATH="${BIN}:${PATH}"
+WORK="$(mktemp -d -t iron-caps-XXXXXX)"
+trap 'rm -rf "${WORK}"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+expect_fail() {
+    local re=$1; shift
+    local out
+    if out="$("$@" 2>&1)"; then echo "${out}"; fail "succeeded: $*"; fi
+    grep -qE -- "${re}" <<< "${out}" || { echo "${out}"; fail "no '${re}' from: $*"; }
+}
+expect_ok() {
+    local out
+    out="$("$@" 2>&1)" || { echo "${out}"; fail "failed: $*"; }
+}
+cd "${WORK}"
+
+# ── Every runtime function of the standard library states its capabilities
+for m in raylib math io time log atomic os hint net http websocket encoding crypto json mysql ml url; do
+    printf 'import %s\n\nfunc main() {\n}\n' "${m}" > "std_${m}.iron"
+    out="$(IRON_CAPS_AUDIT=1 "${IRONC}" check "std_${m}.iron" 2>&1)" || { echo "${out}"; fail "import ${m}"; }
+    grep -q 'E038[45]' <<< "${out}" && { echo "${out}"; fail "import ${m}: undeclared capabilities"; }
+done
+
+# ── The report ───────────────────────────────────────────────────────────
+cat > app.iron <<'IRON'
+import io
+import time
+
+//iron:caps none
+func double(n: Int) -> Int {
+    return n * 2
+}
+
+func load() -> String {
+    return IO.read_file("missing.txt")
+}
+
+func main() {
+    println("{double(Time.now_ms() - Time.now_ms())} {len(load()) >= 0}")
+}
+IRON
+out="$("${IRONC}" check app.iron --report-caps)" || { echo "${out}"; fail "report"; }
+grep -qE '^none +double +app.iron:5 +\[caps none\]$' <<< "${out}" || { echo "${out}"; fail "report: double"; }
+grep -qE '^io +load +app.iron:9$' <<< "${out}" || { echo "${out}"; fail "report: load"; }
+grep -qE '^io time +main +app.iron:13$' <<< "${out}" || { echo "${out}"; fail "report: main"; }
+grep -qxF 'functions: 3, 1 with no capability, 1 bounded' <<< "${out}" || { echo "${out}"; fail "report: totals"; }
+grep -qxF 'capabilities: io 2, time 1' <<< "${out}" || { echo "${out}"; fail "report: per capability"; }
+out="$("${IRONC}" check app.iron --report-caps=json)" || { echo "${out}"; fail "json report"; }
+python3 - "${out}" <<'PY' || fail "json report content"
+import json, sys
+r = json.loads(sys.argv[1])
+f = {x["name"]: x for x in r["functions"]}
+assert f["load"]["caps"] == ["io"], f["load"]
+assert f["load"]["via"]["io"] == {"call": "IO.read_file", "line": 10}, f["load"]
+assert f["main"]["caps"] == ["io", "time"], f["main"]
+assert f["main"]["via"]["io"]["call"] == "println", f["main"]
+assert f["double"]["bound"] == [] and f["load"]["bound"] is None
+assert r["totals"]["functions"] == 3 and r["totals"]["io"] == 2
+PY
+"${IRON}" check app.iron --report-caps > iron_report.txt 2>&1 || { cat iron_report.txt; fail "iron check --report-caps"; }
+grep -qE '^none +double' iron_report.txt || { cat iron_report.txt; fail "iron check --report-caps: no report"; }
+expect_fail "report-caps takes text or json" "${IRONC}" check app.iron --report-caps=xml
+expect_fail "belongs to the check command" "${IRONC}" build app.iron --report-caps
+expect_fail "caps takes" "${IRONC}" check app.iron --caps=disk
+expect_fail "caps-path takes" "${IRONC}" check app.iron --caps-path=vendor/
+# The package bound, as iron passes it, and a path rule that lifts it.
+expect_fail "the package's \`caps = \"none\"\`" "${IRONC}" check app.iron --caps=none
+expect_ok "${IRONC}" check app.iron --caps="io time"
+expect_ok "${IRONC}" check app.iron --caps=none --caps-path=app=all
+
+# ── A package: the manifest key, tests and vendored code ─────────────────
+mkdir -p pkg/src pkg/vendor/own/src pkg/vendor/plain
+cd pkg
+manifest() { printf '[package]\nname = "pkg"\nversion = "0.1.0"\n%s\n' "$1" > iron.toml; }
+cat > src/main.iron <<'IRON'
+func shout(s: String) {
+    println(s)
+}
+
+//iron:caps io
+func main() {
+    shout("{own_one() + plain_one()}")
+}
+
+test "shout prints" {
+    shout("from a test")
+}
+IRON
+printf 'pub func plain_one() -> Int {\n    println("plain")\n    return 1\n}\n' > vendor/plain/plain.iron
+printf 'pub func own_one() -> Int {\n    return 1\n}\n' > vendor/own/src/lib.iron
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
+manifest 'caps = "none"'
+expect_fail "\`shout\` may use \`io\`, which the package's \`caps = \"none\"\` does not allow: it calls \`println\`" \
+    "${IRON}" check
+expect_fail 'E0384' "${IRON}" build
+# A bound on the function replaces the package's; test blocks and vendored
+# code without a `caps` of their own are not bound.
+sed -i.bak 's/^func shout/\/\/iron:caps io\nfunc shout/' src/main.iron
+expect_ok "${IRON}" check
+[ "$("${IRON}" run 2>/dev/null | tail -1)" = 2 ] || fail "iron run with caps"
+expect_ok "${IRON}" test
+# A vendored package with its own `caps` follows it.
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "none"\n' > vendor/own/iron.toml
+printf 'pub func own_one() -> Int {\n    println("own")\n    return 1\n}\n' > vendor/own/src/lib.iron
+expect_fail "\`own_one\` may use \`io\`, which the package's \`caps = \"none\"\`" "${IRON}" check
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "disk"\n' > vendor/own/iron.toml
+expect_fail 'invalid vendor/own/iron.toml: caps must be' "${IRON}" check
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
+expect_ok "${IRON}" check --report-caps
+out="$("${IRON}" check --report-caps 2>&1)"
+grep -qE '^io +own_one +vendor/own/src/lib.iron:1$' <<< "${out}" || { echo "${out}"; fail "report: vendored function"; }
+manifest 'caps = "disk"'
+expect_fail 'caps must be "none", "all" or capabilities from' "${IRON}" check
+manifest 'caps = "none io"'
+expect_fail 'E0385' "${IRON}" check
+cd "${WORK}"
+
+# ── A library's stub carries the capabilities ───────────────────────────
+mkdir -p lib/src
+cd lib
+printf '[package]\nname = "files"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+cat > src/lib.iron <<'IRON'
+pub func size_of(path: String) -> Int {
+    println("measuring {path}")
+    return len(path)
+}
+
+pub func twice(n: Int) -> Int {
+    return n * 2
+}
+
+pub object Closer {
+    pub val id: Int
+    drop {
+        println("closed {self.id}")
+    }
+}
+
+pub object Plain {
+    pub val id: Int
+}
+IRON
+"${IRON}" build > build.log 2>&1 || { cat build.log; fail "library build"; }
+STUB=target/files.iron-stub
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 5" ] || { cat "${STUB}"; fail "stub format"; }
+above() {   # $1: signature, $2: a line among the hints directly above it
+    local n; n="$(grep -nF -- "$1" "${STUB}" | head -1 | cut -d: -f1)"
+    [ -n "${n}" ] || { cat "${STUB}"; fail "stub has no \`$1\`"; }
+    local k=$((n - 1))
+    while [ "${k}" -gt 0 ] && sed -n "${k}p" "${STUB}" | grep -q '^ *//iron:'; do
+        [ "$(sed -n "${k}p" "${STUB}" | sed 's/^ *//')" = "$2" ] && return 0
+        k=$((k - 1))
+    done
+    cat "${STUB}"; fail "above \`$1\`: no \`$2\`"
+}
+above 'pub func size_of(' '//iron:caps io'
+above 'pub func twice(' '//iron:caps none'
+above 'pub object Closer' '//iron:caps blocks io'
+grep -B3 'pub object Plain' "${STUB}" | grep -q 'iron:caps' && { cat "${STUB}"; fail "a type with no blocks states capabilities"; }
+cd "${WORK}"
+pack() {   # $1: stub file, $2: app file
+    {
+        printf '%s\n' "-- @file: \"files.iron-stub\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
+        cat "$1"
+        printf '%s\n' '-- @file: "app.iron" @line: 1'
+        cat "$2"
+    } > package.iron
+}
+cat > use.iron <<'IRON'
+//iron:caps none
+func measure(n: Int) -> Int {
+    return twice(n)
+}
+
+//iron:caps none
+func probe() -> Int {
+    return size_of("x")
+}
+
+//iron:caps none
+func hold() -> Int {
+    val h = Closer(1)
+    return h.id
+}
+
+func main() {
+    println("{measure(1) + probe() + hold()}")
+}
+IRON
+pack lib/target/files.iron-stub use.iron
+out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "a consumer bound to none calls I/O"; }
+grep -q '`probe` may use `io`, which its `//iron:caps none` does not allow: it calls `size_of`' <<< "${out}" \
+    || { echo "${out}"; fail "stub function capabilities"; }
+grep -q '`hold` may use `io`, which its `//iron:caps none` does not allow: it uses a value of the library type `Closer`' <<< "${out}" \
+    || { echo "${out}"; fail "stub block capabilities"; }
+grep -q '`measure` may use' <<< "${out}" && { echo "${out}"; fail "a function with no capability is reported"; }
+# A stub of an earlier format states none: its functions can do anything.
+sed 's/^-- iron-stub-borrow: 5$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
+printf '//iron:caps none\nfunc measure(n: Int) -> Int {\n    return twice(n)\n}\n\nfunc main() {\n    println("{measure(1)}")\n}\n' > old_use.iron
+pack old.stub old_use.iron
+out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "format 4 stub taken as stating capabilities"; }
+grep -q '`measure` may use `io`, `net`, `spawn`, `time`, `random`, `ffi` and `panic`' <<< "${out}" \
+    || { echo "${out}"; fail "format 4 stub: every capability"; }
+
+echo "caps_smoke OK"

@@ -11,6 +11,7 @@
 -- 9101 (invalid length) or 9102 (invalid padding), and error_message names
 -- the byte offset. Implemented in src/stdlib/iron_encoding.c.
 
+//iron:caps none
 object DecodeResult {
     val data: String
     val error: Int
@@ -23,6 +24,7 @@ patch object DecodeResult {
     static func release(result: DecodeResult) {}
 }
 
+//iron:caps none
 object Hex {}
 
 patch object Hex {
@@ -32,6 +34,7 @@ patch object Hex {
     static func decode(text: String) -> DecodeResult {}
 }
 
+//iron:caps none
 object Base64 {}
 
 patch object Base64 {

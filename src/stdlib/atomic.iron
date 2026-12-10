@@ -25,6 +25,7 @@ object AtomicBool {
 }
 
 -- Native entry points (iron_threads.c). Not part of the public API.
+//iron:caps none
 object AtomicNative {}
 patch object AtomicNative {
     static func new(v: Int) -> Int {}

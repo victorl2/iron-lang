@@ -12,6 +12,7 @@
 -- For v1 this is a minimal bounded channel (no scheduler); true cross-thread
 -- contention is the documented manual-only TSAN soak (33-VALIDATION.md), not gating.
 
+//iron:caps none
 nocopy object Channel[T] {
     val inner: Int  -- opaque storage; emit_ensure_channel synthesizes Iron_Channel_<T>
 
@@ -24,13 +25,16 @@ nocopy object Channel[T] {
 patch object Channel {
     -- Channel[T](capacity: Int) -> Channel[T]   (construct; lowered through this stub)
     -- Constructs a bounded channel holding up to `capacity` queued values.
+    //iron:caps none
     static func new[T](capacity: Int) -> Channel[T] {}
 
     -- ch.send(value: T)   (receiver-form): enqueue, blocking while the buffer is full.
+    //iron:caps none
     //iron:summary value>self
     func send[T](value: T) {}
 
     -- ch.recv() -> T       (receiver-form): dequeue, blocking while the buffer is empty.
+    //iron:caps none
     //iron:summary self>result
     func recv[T]() -> T {}
 }

@@ -1,0 +1,1 @@
+error[E0384]: `total` may use `io`, which its `//iron:caps none` does not allow: it calls `Loud.area`, which calls `println`

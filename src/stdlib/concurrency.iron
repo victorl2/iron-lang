@@ -13,7 +13,9 @@ nocopy object Pool {
     }
 }
 
+//iron:caps spawn
 extern func iron_worker_pool_open(name: String, workers: Int) -> *unchecked UInt8
+//iron:caps none
 extern func iron_worker_pool_close(handle: *unchecked UInt8)
 
 // The compiler supplies the result parameter for the public Task[T] type.

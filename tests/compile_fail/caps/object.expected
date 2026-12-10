@@ -1,0 +1,1 @@
+error[E0384]: `Dice.roll` may use `random`, which the `//iron:caps none` of `Dice` does not allow: it calls `Math.random_int`

@@ -4,7 +4,7 @@
  * which has no bodies. The library's own build writes, above every public
  * function and method of the stub, what the checker found for it:
  *
- *     -- iron-stub-borrow: 4
+ *     -- iron-stub-borrow: 5
  *     //iron:stamp verified
  *     //iron:summary &self>result
  *     pub func first() -> *Int {
@@ -32,7 +32,11 @@
  * `replaces(a>b)`. Its stamps and blocks are those of format 2, and a stub
  * of format 2 is read as before; a compiler that reads up to format 2
  * takes a stub of format 3 as one it cannot read. Format 4 adds task(a),
- * task(T), task-field(O.f) and task-interface(I). */
+ * task(T), task-field(O.f) and task-interface(I). Format 5 adds the
+ * checked capabilities (analyzer/caps.h): `//iron:caps <list>` above every
+ * public function and method, `none` included, and
+ * `//iron:caps blocks <list>` above a public object whose blocks have any.
+ * A function of a stub of an earlier format has every capability. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -44,7 +48,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 4
+#define IRON_STUB_BORROW_VERSION 5
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */

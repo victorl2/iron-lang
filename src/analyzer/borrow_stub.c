@@ -3,6 +3,7 @@
 
 #include "analyzer/types.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/caps.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
@@ -366,9 +367,28 @@ static void writer_emit_object(const Iron_BorrowResult *r, const Iron_ObjectDecl
     block_write(&equals, "equals", indent, out);
 }
 
-static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
-    const Iron_BorrowResult *result = (const Iron_BorrowResult *)ctx;
-    if (!result || !decl) return;
+/* The capabilities the effects pass inferred (analyzer/caps.h), from
+ * format 5: of a function, and of the blocks a value of an object runs.
+ * A function of a stub that states none has every capability. */
+static void caps_write(const Iron_Node *decl, const char *indent, FILE *out) {
+    char list[96];
+    if (decl->kind == IRON_NODE_OBJECT_DECL) {
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)decl;
+        if (od->block_caps_known && od->block_caps)
+            fprintf(out, "%s//iron:caps blocks %s\n", indent,
+                    iron_caps_text(od->block_caps, list, sizeof(list)));
+        return;
+    }
+    if (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL) return;
+    bool known = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->caps_known
+                                                   : ((const Iron_MethodDecl *)decl)->caps_known;
+    uint8_t caps = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->caps
+                                                     : ((const Iron_MethodDecl *)decl)->caps;
+    if (known) fprintf(out, "%s//iron:caps %s\n", indent, iron_caps_text(caps, list, sizeof(list)));
+}
+
+static void writer_emit_borrow(const Iron_BorrowResult *result, const Iron_Node *decl,
+                               const char *indent, FILE *out) {
     if (decl->kind == IRON_NODE_OBJECT_DECL) {
         writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
         return;
@@ -390,6 +410,13 @@ static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FI
             fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
     if (fn->summary && strcmp(fn->summary, "none") != 0)
         fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
+}
+
+static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
+    const Iron_BorrowResult *result = (const Iron_BorrowResult *)ctx;
+    if (!result || !decl) return;
+    caps_write(decl, indent, out);
+    writer_emit_borrow(result, decl, indent, out);
 }
 
 Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result) {

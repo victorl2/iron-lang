@@ -1,0 +1,6 @@
+//iron:caps none
+extern func getpid() -> Int32
+
+func main() {
+    println("{getpid()}")
+}

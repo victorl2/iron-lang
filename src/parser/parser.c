@@ -532,6 +532,24 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` or `object` it is for");
             continue;
         }
+        if (vl >= 4 && memcmp(v, "caps", 4) == 0 &&
+            (vl == 4 || v[4] == ' ' || v[4] == '\t')) {
+            /* A capability bound (analyzer/caps.h). The text stays in the
+             * declaration's directives; the effects pass reads and checks
+             * it, since what it means depends on whether the function has
+             * an Iron body. */
+            if (!dirs[i].trailing &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
+                 n->kind == IRON_NODE_OBJECT_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_CAPS_HINT, sp,
+                           dirs[i].trailing
+                               ? "`//iron:caps` must be above the declaration it bounds"
+                               : "`//iron:caps` applies to a function, a method or an object",
+                           "move it directly above the `func` or `object` it is for");
+            continue;
+        }
         if (vl >= 7 && memcmp(v, "summary", 7) == 0 &&
             (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
             /* A declared borrow-check summary. The text stays in the
@@ -610,7 +628,7 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         iron_diag_emit(p->diags, p->arena, IRON_DIAG_WARNING,
                        IRON_WARN_UNKNOWN_IRON_HINT, sp,
                        iron_arena_strdup(p->arena, msg, strlen(msg)),
-                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, summary, align=N, target=LEVEL, multiversion=LEVEL,...");
+                       "the known hints are: fusible, inline, noinline, cold, borrow, noborrow, caps, summary, align=N, target=LEVEL, multiversion=LEVEL,...");
     }
 }
 

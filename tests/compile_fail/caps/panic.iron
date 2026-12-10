@@ -1,0 +1,9 @@
+-- panic: an assertion stops the program when it fails.
+//iron:caps none
+func check(x: Int) {
+    assert(x > 0, "x must be positive")
+}
+
+func main() {
+    check(1)
+}

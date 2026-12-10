@@ -385,14 +385,15 @@ void test_the_stub_carries_stamps_and_summaries(void) {
     char *stub = print_stub(&r, r.program, true);
     static const char head[] =
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
-        "-- iron-stub-borrow: 4\n\n";
+        "-- iron-stub-borrow: 5\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"
                                       "pub func stronger(a: *P, b: *P) -> *P {\n"));
     /* The default summary is not written. */
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\npub func total("));
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:stamp vouched full\npub func trusted("));
+    /* The capabilities come first, then the borrow lines. */
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:caps none\n//iron:stamp vouched full\npub func trusted("));
     /* It breaks B5 and nothing enforces the checker: unverified. */
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp unverified\npub func direct("));
     TEST_ASSERT_NULL(strstr(stub, "hidden"));

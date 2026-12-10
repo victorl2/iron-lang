@@ -5,6 +5,7 @@ object Math {
   val E: Float
 }
 
+//iron:caps none
 patch object Math {
     readonly func sin(x: Float) -> Float {}
     readonly func cos(x: Float) -> Float {}
@@ -15,13 +16,17 @@ patch object Math {
     readonly func ceil(x: Float) -> Float {}
     readonly func round(x: Float) -> Float {}
     readonly func lerp(a: Float, b: Float, t: Float) -> Float {}
+    //iron:caps random
     readonly func random() -> Float {}
+    //iron:caps random
     readonly func random_int(min: Int, max: Int) -> Int {}
     readonly func asin(x: Float) -> Float {}
     readonly func acos(x: Float) -> Float {}
     readonly func atan2(y: Float, x: Float) -> Float {}
     readonly func sign(x: Float) -> Int {}
+    //iron:caps random
     readonly func seed(n: Int) {}
+    //iron:caps random
     readonly func random_float(min: Float, max: Float) -> Float {}
     readonly func log(x: Float) -> Float {}
     readonly func log2(x: Float) -> Float {}

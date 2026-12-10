@@ -1,0 +1,5 @@
+//iron:caps io
+//iron:caps none
+func main() {
+    println("x")
+}

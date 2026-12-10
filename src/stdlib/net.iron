@@ -21,14 +21,17 @@ object NetError {
     val code: Int
 }
 
+//iron:caps net
 object TcpSocket {
     val fd: Int
 }
 
+//iron:caps net
 object TcpListener {
     val fd: Int
 }
 
+//iron:caps net
 object Net {}
 
 patch object Net {
@@ -54,6 +57,7 @@ patch object TcpSocket {
 -- ── Phase 59 P03: UDP + IP address types ──────────────────────────────
 --
 -- UDP socket handle. Layout matches Iron_UdpSocket in iron_net.h.
+//iron:caps net
 object UdpSocket {
     val fd: Int
 }
@@ -84,6 +88,7 @@ object UdpPacket {
 -- For Phase 59 P03, Iron code never constructs IPv4Addr by hand — it
 -- always receives one from parse() or as a sender in UdpRecv. If a
 -- future phase needs literal construction, it can add a helper.
+//iron:caps none
 object IPv4Addr {
     val a: Int
     val b: Int
@@ -94,6 +99,7 @@ object IPv4Addr {
 -- IPv6 address. `bytes` is a 16-octet String (raw bytes). `zone` is the
 -- zone identifier (empty when absent). Stored via String to keep the
 -- wrapper free of Iron array quirks.
+//iron:caps none
 object IPv6Addr {
     val bytes: String
     val zone: String

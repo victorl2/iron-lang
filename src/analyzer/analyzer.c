@@ -304,9 +304,13 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
-    /* Step 3c: purity tiers through calls (pure / readonly methods calling
-     * free functions that perform I/O or write globals). */
-    iron_effects_check(program, result.global_scope, arena, diags, cancel_flag);
+    /* Step 3c: effects through calls: the purity tiers (pure / readonly
+     * methods calling free functions that perform I/O or write globals)
+     * and checked capabilities (`//iron:caps`), on the borrow pass's call
+     * resolution. */
+    result.caps = iron_effects_check(program, result.global_scope,
+                                     result.borrow ? result.borrow->summaries : NULL,
+                                     arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 

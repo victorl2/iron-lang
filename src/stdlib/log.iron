@@ -1,4 +1,5 @@
 -- log.iron -- Iron wrapper for the Log stdlib module
+//iron:caps io
 object Log {
   val DEBUG: Int
   val INFO: Int
@@ -11,5 +12,6 @@ patch object Log {
     static func info(msg: String) {}
     static func warn(msg: String) {}
     static func error(msg: String) {}
+    //iron:caps none
     static func set_level(level: Int) {}
 }

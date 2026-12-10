@@ -1,0 +1,12 @@
+-- A lambda's capabilities belong to the function that writes it.
+//iron:caps none
+func make() -> func() {
+    return func() {
+        println("called")
+    }
+}
+
+func main() {
+    val f = make()
+    f()
+}

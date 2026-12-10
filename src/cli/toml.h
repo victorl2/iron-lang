@@ -32,6 +32,12 @@ typedef struct {
      * into a public function read its contract in iron.borrow. NULL when
      * absent; any other value sets `error`. */
     char *borrow_contracts;
+    /* [package].caps: the capability bound of the package's own code
+     * (manual 5.11), forwarded to ironc as `--caps=`. NULL when absent (no
+     * bound). A value that is not a capability list sets `error` and
+     * caps_invalid. */
+    char *caps;
+    bool  caps_invalid;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 

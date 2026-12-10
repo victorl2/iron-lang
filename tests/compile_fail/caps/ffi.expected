@@ -1,0 +1,1 @@
+error[E0384]: `pid` may use `net`, `spawn`, `time`, `random`, `ffi` and `panic`, which its `//iron:caps io` does not allow: it calls `getpid`, an `extern func`

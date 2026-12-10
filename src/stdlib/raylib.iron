@@ -998,16 +998,22 @@ object FilePathList {
 -- Phase 60 only DECLARES these. The methods are empty-body stubs added
 -- plan-by-plan as each subsequent phase lands.
 
+//iron:caps none
 object Window {}
+//iron:caps none
 object Draw {}
+//iron:caps none
 object Audio {}
+//iron:caps none
 object Files {}
+//iron:caps none
 object Random {}    -- Phase 72 FILE-06 — RNG namespace receiver (parallels Audio/Window/Files)
 
 -- Phase 67 text-utility namespace. Receives measure + line-spacing
 -- default-font methods in Plan 67-02 (Text.measure, Text.set_line_spacing)
 -- and the codepoint/UTF-8 + string-manipulation helpers in Plan 67-03.
 -- Pure static-dispatch target — no fields.
+//iron:caps none
 object Text {}
 
 -- ── Phase 62 input namespaces ──────────────────────────────────────
@@ -1024,10 +1030,15 @@ object Text {}
 -- matches raylib's internal rgestures.c module) was adopted in
 -- Plan 62-01 and will be extended in Plan 62-04. The Iron-side
 -- `enum Gesture` is unchanged; only the namespace is plural.
+//iron:caps none
 object Keyboard {}
+//iron:caps none
 object Mouse {}
+//iron:caps none
 object Gamepad {}
+//iron:caps none
 object Touch {}
+//iron:caps none
 object Gestures {}
 
 -- ── Phase 65 raymath (Plan 65-01) ─────────────────────────────────
@@ -1046,6 +1057,7 @@ object Gestures {}
 -- with raylib's own R-prefix (raylib/raymath/rlgl).
 
 -- Namespace type for freestanding scalar helpers (MATH-01).
+//iron:caps none
 object RMath {}
 
 -- Module-level constants mirroring raymath.h EPSILON / DEG2RAD / RAD2DEG.
@@ -1057,6 +1069,7 @@ val RAD2DEG: Float32 = Float32(57.29578)
 val EPSILON: Float32 = Float32(0.000001)
 
 -- MATH-01: scalar helpers (6 functions, raymath.h lines 178-228)
+//iron:caps none
 patch object RMath {
     readonly func clamp(value: Float32, min: Float32, max: Float32) -> Float32 {}
     readonly func lerp(start: Float32, end: Float32, amount: Float32) -> Float32 {}
@@ -1070,6 +1083,7 @@ patch object RMath {
 -- Receiver param MUST be `v` (or start/v1/v2) — `self` is reserved
 -- (E0101) per the Phase 64 dispatch rules. Instance methods take v as
 -- the first positional param; static methods (zero, one) take none.
+//iron:caps none
 patch object Vector2 {
     readonly func zero() -> Vector2 {}
     readonly func one() -> Vector2 {}
@@ -1114,6 +1128,7 @@ patch object Vector2 {
 -- Symbol mangling Iron_vector3_<method> per hir_to_lir lowercase-type
 -- naming. Cross-type args (Quaternion, Matrix) follow Phase 64's
 -- Iron_ray_hit_mesh precedent (one memcpy per struct-kind arg).
+//iron:caps none
 patch object Vector3 {
     readonly func zero() -> Vector3 {}
     readonly func one() -> Vector3 {}
@@ -1164,6 +1179,7 @@ patch object Vector3 {
 -- MATH-04: Vector4 methods (22 functions, raymath.h lines 1232-1440).
 -- Same 16 B struct-by-value in/out template as Rectangle (Phase 63).
 -- Receiver param `v` (or v1 — E0101 guard; `self` is reserved).
+//iron:caps none
 patch object Vector4 {
     readonly func zero() -> Vector4 {}
     readonly func one() -> Vector4 {}
@@ -1195,6 +1211,7 @@ patch object Vector4 {
 -- First 64 B struct-by-value RETURN surface in the codebase. Frustum /
 -- Perspective / Ortho take double in raymath; Iron-side is Float32 and
 -- the shim widens via (double) casts. Receiver param `m` (or m1/m2).
+//iron:caps none
 patch object Matrix {
     readonly func determinant() -> Float32 {}
     readonly func trace() -> Float32 {}
@@ -1247,6 +1264,7 @@ patch object Matrix {
 -- returns Vector3; QuaternionFromVector3ToVector3 takes 2 Vector3s.
 -- QuaternionToAxisAngle is the 2-tuple out-param case → declared above
 -- alongside Matrix.decompose as a tuple return.
+//iron:caps none
 patch object Quaternion {
     readonly func add(other: Quaternion) -> Quaternion {}
     readonly func add_value(add: Float32) -> Quaternion {}
@@ -1287,6 +1305,7 @@ patch object Quaternion {
 -- have no single natural receiver (circle-circle, sphere-sphere,
 -- line-line, point-circle). Natural-receiver collision methods
 -- attach to Rectangle / Vector2 / Ray / BoundingBox directly.
+//iron:caps none
 object Collision {}
 
 -- ══════════════════════════════════════════════════════════════════════
@@ -1313,6 +1332,7 @@ object Collision {}
 -- PixelFormat enum is lowered to int32_t by the Phase 62 enum-cast
 -- convention; the shim casts to raylib's `int` at the boundary.
 
+//iron:caps none
 patch object Color {
     readonly func is_equal(other: Color) -> Bool {}
     readonly func fade(alpha: Float32) -> Color {}
@@ -1360,12 +1380,16 @@ patch object Color {
 -- Iron_List_Iron_Color via the foreign-method-stub return scan).
 
 -- Image load/unload/valid (TEX-01) + narrowed TEX-02
+//iron:caps none
 patch object Image {
+    //iron:caps io
     readonly func load(path: String) -> Image {}
     //iron:summary consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
+    //iron:caps io
     readonly func export(path: String) -> Bool {}
+    //iron:caps io
     readonly func export_as_code(path: String) -> Bool {}
 -- Image data extraction (TEX-06) — reverse-direction `-> [Color]`
     readonly func load_colors() -> [Color] {}
@@ -1509,14 +1533,18 @@ patch object Image {
     readonly func draw_text(text: String, pos_x: Int32, pos_y: Int32, font_size: Int32, color: Color) -> Image {}
     //iron:summary consumes(self)
     readonly func draw_text_ex(font: Font, text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    //iron:caps io
     //iron:summary main-thread
     readonly func to_texture() -> Texture {}
     readonly func export_to_memory(file_type: String) -> [UInt8] {}
     //iron:summary consumes(self)
     readonly func kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image {}
+    //iron:caps io
     readonly func load_anim(path: String) -> Image {}
+    //iron:caps io
     //iron:summary main-thread
     readonly func from_texture(tex: Texture) -> Image {}
+    //iron:caps io
     //iron:summary main-thread
     readonly func from_screen() -> Image {}
     readonly func color(width: Int32, height: Int32, color: Color) -> Image {}
@@ -1524,11 +1552,14 @@ patch object Image {
     readonly func gradient_radial(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
     readonly func gradient_square(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
     readonly func checked(width: Int32, height: Int32, checks_x: Int32, checks_y: Int32, c1: Color, c2: Color) -> Image {}
+    //iron:caps random
     readonly func white_noise(width: Int32, height: Int32, factor: Float32) -> Image {}
     readonly func perlin_noise(width: Int32, height: Int32, offset_x: Int32, offset_y: Int32, scale: Float32) -> Image {}
+    //iron:caps random
     readonly func cellular(width: Int32, height: Int32, tile_size: Int32) -> Image {}
     readonly func text(width: Int32, height: Int32, text: String) -> Image {}
     readonly func text_ex(font: Font, text: String, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    //iron:caps io
     readonly func load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Image {}
     readonly func load_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> Image {}
     readonly func load_anim_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> (Image, Int32) {}
@@ -1557,6 +1588,7 @@ patch object Image {
 -- so the Iron mirror is shared across load_cubemap and RenderTexture.
 
 -- TEX-08 Texture load/unload/valid
+//iron:caps io
 patch object Texture {
     //iron:summary main-thread
     readonly func load(path: String) -> Texture {}
@@ -1600,6 +1632,7 @@ patch object Texture {
 
 
 -- TEX-09 Cubemap + RenderTexture
+//iron:caps io
 patch object RenderTexture {
     //iron:summary main-thread
     readonly func load(width: Int32, height: Int32) -> RenderTexture {}
@@ -1644,6 +1677,7 @@ patch object RenderTexture {
 --   Re-bind once Iron_List_uint8_t lands alongside the above.
 
 -- TEXT-01..03 static constructors
+//iron:caps io
 patch object Font {
     readonly func default() -> Font {}
     //iron:summary main-thread
@@ -1716,6 +1750,7 @@ patch object Font {
 -- Text.set_line_spacing: vertical gap in pixels between lines when
 -- raylib draws multi-line text. Applies to every draw (default and
 -- custom font) that follows. Mutates raylib's internal global state.
+//iron:caps none
 patch object Text {
     readonly func measure(text: String, fontSize: Int32) -> Int32 {}
     readonly func set_line_spacing(spacing: Int32) {}
@@ -1889,6 +1924,7 @@ val RAYWHITE   = Color(245, 245, 245, 255)
 -- else before init is undefined behavior — raylib will crash or
 -- silently no-op. Iron does not enforce this at runtime; trust the
 -- user to follow the lifecycle.
+//iron:caps io
 patch object Window {
     //iron:summary main-thread
     func init(w: Int32, h: Int32, title: String) {}
@@ -2008,10 +2044,13 @@ patch object Window {
     readonly func set_target_fps(fps: Int32) {}
     //iron:summary main-thread
     readonly func get_fps() -> Int32 {}
+    //iron:caps io time
     //iron:summary main-thread
     readonly func get_frame_time() -> Float32 {}
+    //iron:caps io time
     readonly func get_time() -> Float {}
     readonly func open_url(url: String) {}
+    //iron:caps io time
     readonly func wait_time(seconds: Float) {}
 }
 
@@ -2124,6 +2163,7 @@ patch object Window {
 -- `set_exit_key` overrides raylib's default ESC-quits-the-app
 -- behavior. Pass any KeyboardKey value, or pass `KeyboardKey.NULL`
 -- to disable the exit key entirely.
+//iron:caps io
 patch object Keyboard {
     //iron:summary main-thread
     readonly func is_pressed(key: KeyboardKey) -> Bool {}
@@ -2157,6 +2197,7 @@ patch object Keyboard {
 -- internal mouse coordinate transform. `set_cursor` picks a shape
 -- from MouseCursor (arrow, ibeam, crosshair, pointing_hand, resize_*,
 -- not_allowed).
+//iron:caps io
 patch object Mouse {
     //iron:summary main-thread
     readonly func is_button_pressed(button: MouseButton) -> Bool {}
@@ -2207,6 +2248,7 @@ patch object Mouse {
 -- `set_vibration` drives both motors with duration in seconds;
 -- `set_mappings` installs a SDL_GameControllerDB-format mapping
 -- string and returns the count of new mappings registered.
+//iron:caps io
 patch object Gamepad {
     //iron:summary main-thread
     readonly func is_available(gamepad: Int32) -> Bool {}
@@ -2237,6 +2279,7 @@ patch object Gamepad {
 -- returns the active count; indices 0..N-1 are valid for the other
 -- accessors. `get_position(0)` / `get_x` / `get_y` cover the most
 -- common single-touch case without requiring a loop.
+//iron:caps io
 patch object Touch {
     //iron:summary main-thread
     readonly func get_x() -> Int32 {}
@@ -2269,6 +2312,7 @@ patch object Touch {
 --
 -- Drag / pinch vectors are Vector2 (x/y deltas); angles are Float32
 -- in degrees; hold duration is Float32 in seconds.
+//iron:caps io
 patch object Gestures {
     //iron:summary main-thread
     readonly func set_enabled(flags: Gesture) {}
@@ -2295,6 +2339,7 @@ patch object Gestures {
 -- load/unload cycle. `load_dropped` returns a FilePathList the user
 -- must pass to `unload_dropped` when done (Iron-side value-type,
 -- but the backing paths array is owned by raylib's internal heap).
+//iron:caps io
 patch object Files {
     //iron:summary main-thread
     readonly func is_dropped() -> Bool {}
@@ -2309,29 +2354,43 @@ patch object Files {
     readonly func save_text(path: String, text: String) -> Bool {}
     readonly func exists(path: String) -> Bool {}
     readonly func directory_exists(path: String) -> Bool {}
+    //iron:caps none
     readonly func is_extension(path: String, ext: String) -> Bool {}
     readonly func length(path: String) -> Int32 {}
+    //iron:caps none
     readonly func extension(path: String) -> String {}
+    //iron:caps none
     readonly func basename(path: String) -> String {}               -- GetFileName
+    //iron:caps none
     readonly func stem(path: String) -> String {}                   -- GetFileNameWithoutExt
+    //iron:caps none
     readonly func directory(path: String) -> String {}              -- GetDirectoryPath
+    //iron:caps none
     readonly func parent_directory(path: String) -> String {}       -- GetPrevDirectoryPath
     readonly func working_directory() -> String {}
     readonly func application_directory() -> String {}
     readonly func change_directory(path: String) -> Bool {}
     readonly func is_file(path: String) -> Bool {}                  -- IsPathFile
+    //iron:caps none
     readonly func is_valid_name(path: String) -> Bool {}
     readonly func mod_time(path: String) -> Int64 {}
     readonly func make_directory(path: String) -> Int32 {}
     readonly func list(path: String) -> FilePathList {}
     readonly func list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList {}
     readonly func unload_list(list: FilePathList) {}
+    //iron:caps none
     readonly func compress(data: [UInt8]) -> [UInt8] {}
+    //iron:caps none
     readonly func decompress(data: [UInt8]) -> [UInt8] {}
+    //iron:caps none
     readonly func encode_base64(data: [UInt8]) -> String {}
+    //iron:caps none
     readonly func decode_base64(b64: String) -> [UInt8] {}
+    //iron:caps none
     readonly func compute_crc32(data: [UInt8]) -> UInt32 {}
+    //iron:caps none
     readonly func compute_md5(data: [UInt8]) -> [UInt8] {}
+    //iron:caps none
     readonly func compute_sha1(data: [UInt8]) -> [UInt8] {}
 }
 
@@ -2357,6 +2416,7 @@ patch object Files {
 -- Without the explicit receiver, the Iron stub would have zero params
 -- while the C shim takes `struct Iron_FilePathList list` — a hard clang
 -- error at any call site. Phase 72-03 residual D7.
+//iron:caps none
 patch object FilePathList {
     readonly func count() -> Int32 {}
     readonly func get(index: Int32) -> String {}
@@ -2390,6 +2450,7 @@ patch object FilePathList {
 -- internally and flushes at `end`; skipping `end` produces a black
 -- screen and eventual buffer exhaustion. Iron has no `defer` so
 -- balance the pair by discipline.
+//iron:caps io
 patch object Draw {
     //iron:summary main-thread
     readonly func begin() {}
@@ -2771,6 +2832,7 @@ patch object Draw {
 -- Rectangle receiver (4 functions). Receiver param is named `rect`
 -- per iron_net.iron convention (TcpSocket uses `s`, TcpListener uses
 -- `l`); `self` is a reserved word in Iron's parser.
+//iron:caps none
 patch object Rectangle {
     readonly func collides(other: Rectangle) -> Bool {}
     readonly func intersection(other: Rectangle) -> Rectangle {}
@@ -2785,6 +2847,7 @@ patch object Rectangle {
 
 
 -- Collision namespace (4 pair-based 2D tests)
+//iron:caps none
 patch object Collision {
     readonly func circles(c1: Vector2, r1: Float32, c2: Vector2, r2: Float32) -> Bool {}
     readonly func circle_line(center: Vector2, radius: Float32, p1: Vector2, p2: Vector2) -> Bool {}
@@ -2802,6 +2865,7 @@ patch object Collision {
 -- `self` is a reserved word in Iron's parser (see 64-01 Rule 1 fix).
 
 -- BoundingBox receiver (2 functions)
+//iron:caps none
 patch object BoundingBox {
     readonly func collides(other: BoundingBox) -> Bool {}
     readonly func collides_sphere(center: Vector3, radius: Float32) -> Bool {}
@@ -2809,6 +2873,7 @@ patch object BoundingBox {
 
 
 -- Ray receiver (5 functions)
+//iron:caps none
 patch object Ray {
     readonly func hit_sphere(center: Vector3, radius: Float32) -> RayCollision {}
     readonly func hit_box(box: BoundingBox) -> RayCollision {}
@@ -2831,6 +2896,7 @@ patch object Ray {
 -- Pitfall: InitAudioDevice logs a TRACELOG warning on backend failure
 -- but does NOT crash. Callers should guard play/update calls with
 -- Audio.is_ready() for graceful headless / CI degradation.
+//iron:caps io
 patch object Audio {
     func init() {}
     readonly func close() {}
@@ -2862,6 +2928,7 @@ patch object Audio {
 -- Note: Wave.load returns Wave with frameCount=0 on failure + prints
 -- TRACELOG warning. Callers MUST check with wave.is_valid() before
 -- passing to Sound.from_wave / wave.to_sound.
+//iron:caps io
 patch object Wave {
     readonly func load(filePath: String) -> Wave {}
     readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Wave {}
@@ -2917,6 +2984,7 @@ patch object Wave {
 -- Sound.from_wave(wave) and Wave.to_sound(wave) are aliases — both
 -- map (via a forwarding stub in iron_raylib.c) to LoadSoundFromWave.
 -- Use whichever reads better at the call site.
+//iron:caps io
 patch object Sound {
     readonly func load(filePath: String) -> Sound {}
     readonly func from_wave(wave: Wave) -> Sound {}
@@ -2971,6 +3039,7 @@ patch object Sound {
 --
 -- 2nd live ABI-UINT8 INPUT consumer: Music.load_from_memory. Same
 -- Iron_List_uint8_t pattern as Plan 68-02's Wave.load_from_memory.
+//iron:caps io
 patch object Music {
     readonly func load(filePath: String) -> Music {}
     readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Music {}
@@ -3052,6 +3121,7 @@ patch object Music {
 -- AudioStream.set_buffer_size_default is namespace-level (no receiver):
 -- it sets the default buffer size applied to every subsequently-loaded
 -- AudioStream. Call BEFORE AudioStream.load().
+//iron:caps io
 patch object AudioStream {
     readonly func load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> AudioStream {}
     readonly func is_valid() -> Bool {}
@@ -3151,6 +3221,7 @@ patch object AudioStream {
 -- UpdateCamera — the returned Camera3D is bit-identical to the input.
 -- Users driving the camera manually should mutate via val re-binding
 -- directly (read-modify-write) and skip this call in .custom mode.
+//iron:caps io
 patch object Camera3D {
     //iron:summary main-thread
     readonly func update(mode: CameraMode) -> Camera3D {}
@@ -3248,6 +3319,7 @@ patch object Camera3D {
 
 -- ── MODEL-01: Model load/unload/valid — raylib.h:1553-1556 ─────────────
 -- Dual constructors per Phase 66/68 precedent (Image.load / Image.from_memory).
+//iron:caps io
 patch object Model {
     //iron:summary main-thread
     readonly func load(file_name: String) -> Model {}
@@ -3288,6 +3360,7 @@ patch object Model {
 -- template). UpdateMeshBuffer takes `void *data` — Iron binding accepts
 -- [UInt8] which ironc lowers to Iron_List_uint8_t (ABI-UINT8 closed
 -- Phase 68-01); shim casts to (const void *) at the raylib call site.
+//iron:caps io
 patch object Mesh {
     //iron:summary main-thread, consumes(self)
     readonly func upload(dynamic: Bool) -> Mesh {}
@@ -3354,6 +3427,7 @@ patch object Mesh {
 -- set_texture + set_mesh_material use mutating-return-by-value (Phase 66-03).
 -- MaterialMapIndex enum at call site: `material.set_texture(MaterialMapIndex.ALBEDO, tex)`
 -- (Pitfall 1 — NO .ordinal suffix, NO .albedo shorthand).
+//iron:caps io
 patch object Material {
     //iron:summary main-thread
     readonly func load(file_name: String) -> [Material] {}
@@ -3376,6 +3450,7 @@ patch object Material {
 -- require implicit Model context raylib does not accept).
 -- anim.unload() remains as an Iron convenience for non-list-owned animations.
 -- ModelAnimation.unload_all(anims) — namespace-level for list-cleanup.
+//iron:caps io
 patch object ModelAnimation {
     readonly func load(file_name: String) -> [ModelAnimation] {}
     //iron:summary consumes(self)
@@ -3402,6 +3477,7 @@ patch object ModelAnimation {
 
 -- SHADER-01: Load / validity / unload (4 entries)
 -- Empty String "" for either stage => shim passes NULL => raylib uses default shader for that stage.
+//iron:caps io
 patch object Shader {
     //iron:summary main-thread
     readonly func load(vs_path: String, fs_path: String) -> Shader {}
@@ -3472,6 +3548,7 @@ patch object Shader {
 -- Q3: unload_sequence is an intentional NO-OP — raylib's int* already freed internally
 --     at the end of load_sequence; Iron's [Int32] is GC-managed. The method exists
 --     purely for raylib-parity so ported code finds it where expected.
+//iron:caps random
 patch object Random {
     readonly func set_seed(seed: UInt32) {}
     readonly func get_value(min: Int32, max: Int32) -> Int32 {}

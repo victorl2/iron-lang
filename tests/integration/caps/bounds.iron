@@ -1,0 +1,76 @@
+-- Bounds that hold: each function does no more than its `//iron:caps`.
+import math
+import time
+
+-- A parser with no capabilities at all.
+//iron:caps none
+func digits(s: String) -> Int {
+    var n = 0
+    for c in s.chars() {
+        if c >= "0" and c <= "9" {
+            n += 1
+        }
+    }
+    return n
+}
+
+-- It calls what it is given; what the function does belongs to the code
+-- that wrote it (here `main`).
+//iron:caps none
+func apply(f: func(Int) -> Int, x: Int) -> Int {
+    return f(x)
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+//iron:caps none
+func total(s: Shape) -> Int {
+    return s.area()
+}
+
+//iron:caps none
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func bump() {
+        self.n += 1
+    }
+}
+
+//iron:caps random time
+func roll() -> Int {
+    val started = Time.now_ms()
+    return Math.random_int(1, 6) + started - started
+}
+
+-- The standard library's pure helpers have no capability.
+//iron:caps none
+func shape_of(s: String) -> String {
+    return s.upper().trim()
+}
+
+//iron:caps io random time
+func main() {
+    println("{digits("a1b2")}")
+    println("{apply(func(v: Int) -> Int { return v + 1 }, 1)}")
+    val twice = func(v: Int) -> Int {
+        println("inside")
+        return v * 2
+    }
+    println("{apply(twice, 4)}")
+    println("{total(Square(3))}")
+    var c = Counter(0)
+    c.bump()
+    println("{c.n} {roll() > 0} {shape_of(" ab ")}")
+}

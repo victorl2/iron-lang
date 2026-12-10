@@ -346,6 +346,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_fix.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
+    src/analyzer/caps.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
@@ -1813,6 +1814,24 @@ if(NOT WIN32)
             PROCESSORS 4
         )
     endif()
+    # Checked capabilities (#1131): the standard library's declarations,
+    # --report-caps, the `caps` key of iron.toml and library stubs.
+    add_test(
+        NAME test_caps_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/caps_smoke.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_caps_smoke PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "caps_smoke OK"
+        TIMEOUT 600
+    )
+    # Capability bounds that hold build and run.
+    add_test(
+        NAME test_caps_accept
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/run_iron_fixtures.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests/integration/caps
+    )
+    set_tests_properties(test_caps_accept PROPERTIES LABELS "integration")
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
     # opting out, an unusable cache directory and parallel cold builds.
     add_test(

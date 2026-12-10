@@ -1,0 +1,12 @@
+-- net: allowed I/O, not the network.
+import net
+
+//iron:caps io
+func fetch() {
+    val r = Net.tcp_dial("127.0.0.1", 1)
+    println("{r.error}")
+}
+
+func main() {
+    fetch()
+}

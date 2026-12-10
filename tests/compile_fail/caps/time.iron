@@ -1,0 +1,11 @@
+-- time: reading a clock.
+import time
+
+//iron:caps none
+func stamp() -> Int {
+    return Time.now_ms()
+}
+
+func main() {
+    println("{stamp() > 0}")
+}

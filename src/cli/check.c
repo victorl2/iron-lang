@@ -14,6 +14,7 @@
 #include "analyzer/borrow_summary.h"
 #include "parser/ast.h"
 #include "cli/borrow_witness.h"
+#include "analyzer/caps.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -366,6 +367,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
                const IronCheckOpts *opts, IronBuildTarget target) {
     int report_borrow = opts ? opts->report_borrow : 0;
     bool json = opts && opts->json;
+    int report_caps = opts ? opts->report_caps : 0;
     /* Phase 9 D-11 (Option A): the strict_v3 flag is now threaded into
      * iron_analyze_buffer via the IronAnalysisMode enum. CLI mode keeps
      * the legacy strict-v3 grammar enforcement; CLI_LENIENT honors
@@ -456,6 +458,9 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* `--report-borrow`: on standard output, apart from the diagnostics. */
     if (report_borrow && result.borrow)
         iron_borrow_report(result.borrow, stdout, report_borrow == 2);
+    /* `--report-caps`: the capabilities of the package's functions. */
+    if (report_caps && result.caps)
+        iron_caps_report(result.caps, stdout, report_caps == 2);
 
     /* 5. Verbose: print analysis summary */
     if (verbose) {

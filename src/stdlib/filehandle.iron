@@ -13,6 +13,7 @@
 -- od_has_drop_lir is true, so a List[FileHandle] per-element drop loop (Wave 4)
 -- closes each contained fd.
 
+//iron:caps io
 nocopy object FileHandle {
     val fd: Int  -- owned OS file descriptor (-1 == closed/invalid)
 
@@ -25,9 +26,11 @@ nocopy object FileHandle {
 patch object FileHandle {
     -- FileHandle.open(path: String) -> FileHandle
     -- Opens (creating if needed) `path` and returns an owning FileHandle.
+    //iron:caps io
     static func open(path: String) -> FileHandle {}
 
     -- fh.close()   (receiver-form): explicitly closes the fd. After close(), drop is a
     -- no-op (fd set to -1). Faster than relying on the implicit scope-exit drop.
+    //iron:caps io
     func close() {}
 }
