@@ -1,0 +1,127 @@
+-- A list passed to an interface method reaches the implementor, which may
+-- take it as a pointer and a length when it only reads or writes elements
+-- (#1171): element types, a mutating method on a `var` interface binding,
+-- two implementors that take the list differently, a caller forwarding its
+-- own parameter, a field, a literal, a list of interfaces, a list of lists,
+-- a pure method and a constrained type parameter.
+object P {
+    val x: Int
+}
+
+interface Taker {
+    readonly func ints(xs: [Int?]) -> Int
+    readonly func strs(xs: [String]) -> String
+    readonly func objs(xs: [P]) -> Int
+    readonly func rows(g: [[Int]]) -> Int
+    readonly func many(ts: [Taker]) -> Int
+    pure func count(xs: [String]) -> Int
+    func bump(xs: [Int]) -> Int
+}
+
+object A impl Taker {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func ints(xs: [Int?]) -> Int {
+        var c = 0
+        for x in xs {
+            if x != null {
+                c += x
+            }
+        }
+        return c
+    }
+    readonly func strs(xs: [String]) -> String {
+        var s = ""
+        for x in xs {
+            s = s + x
+        }
+        return s
+    }
+    readonly func objs(xs: [P]) -> Int {
+        var c = 0
+        for p in xs {
+            c += p.x
+        }
+        return c
+    }
+    readonly func rows(g: [[Int]]) -> Int {
+        var t = 0
+        for r in g {
+            t += len(r)
+        }
+        return t
+    }
+    readonly func many(ts: [Taker]) -> Int {
+        return len(ts)
+    }
+    pure func count(xs: [String]) -> Int {
+        return len(xs)
+    }
+    func bump(xs: [Int]) -> Int {
+        self.n += xs[0]
+        return self.n
+    }
+}
+
+-- B keeps a copy of the list, so it takes the list itself.
+object B impl Taker {
+    var kept: [Int]
+    init(kept: [Int]) { self.kept = kept.copy() }
+    readonly func ints(xs: [Int?]) -> Int {
+        return 100 + len(xs)
+    }
+    readonly func strs(xs: [String]) -> String {
+        return "-".join(xs)
+    }
+    readonly func objs(xs: [P]) -> Int {
+        return -len(xs)
+    }
+    readonly func rows(g: [[Int]]) -> Int {
+        return g[0][0]
+    }
+    readonly func many(ts: [Taker]) -> Int {
+        return 10 * len(ts)
+    }
+    pure func count(xs: [String]) -> Int {
+        return 0
+    }
+    func bump(xs: [Int]) -> Int {
+        self.kept = xs.copy()
+        return len(self.kept)
+    }
+}
+
+object Holder {
+    val t: Taker
+    val data: [[Int]]
+    readonly func go() -> Int {
+        return self.t.rows(self.data) + self.t.count(["a", "b"])
+    }
+}
+
+func forward(t: Taker, xs: [Int]) -> Int {
+    var tt = t
+    return tt.bump(xs) + len(xs)
+}
+
+func direct[T: Taker](t: T, xs: [String]) -> Int {
+    return t.count(xs)
+}
+
+func run(t: Taker, label: String) {
+    var tt = t
+    val ys = [1, null, 3]
+    val ss = ["a", "b", "c"]
+    val ps = [P(1), P(2)]
+    val zs = [5, 6, 7]
+    println("{label} {tt.ints(ys)} {tt.strs(ss)} {tt.objs(ps)} {tt.bump(zs)} {tt.bump(zs)}")
+    println("{label} {tt.ints([4])} {tt.strs([])} {tt.many([A(1), B([]), A(2)])} {forward(t, [2, 3])}")
+    println("{label} {Holder(t, [[7, 8], [9]]).go()}")
+    println("{label} after {ys.len()} {ss[2]} {ps[1].x} {zs[2]}")
+}
+
+func main() {
+    run(A(0), "a")
+    run(B([]), "b")
+    println("direct {direct(A(0), ["x", "y"])} {direct(B([]), ["x"])}")
+}

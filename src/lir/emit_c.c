@@ -14034,18 +14034,6 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                     "static inline %s %s_%s(%s);\n",
                     ret_type_c, iface_lower, sig->name, params);
 
-                /* Build argument forwarding string (extra params only) */
-                Iron_StrBuf fwd_buf = iron_strbuf_create(64);
-                for (int pi = 0; pi < sig->param_count; pi++) {
-                    Iron_Param *p = (Iron_Param *)sig->params[pi];
-                    iron_strbuf_appendf(&fwd_buf, ", %s",
-                                        emit_c_user_identifier(p->name, ctx->arena));
-                }
-                const char *fwd_args = iron_arena_strdup(ctx->arena,
-                    iron_strbuf_get(&fwd_buf), fwd_buf.len);
-                if (!fwd_args) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_fwd_args");
-                iron_strbuf_free(&fwd_buf);
-
                 /* Implementation — use lowercased name */
                 iron_strbuf_appendf(&ctx->lifted_funcs,
                     "static inline %s %s_%s(%s) {\n", ret_type_c, iface_lower, sig->name, params);
@@ -14084,6 +14072,7 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                      * expected and failed to compile for every mutating impl. */
                     bool recv_is_ptr = false;
                     const char *callee = NULL;
+                    const char *callee_ir = NULL;
                     bool wants_self_gen = false;
                     {
                         char want[512];
@@ -14103,6 +14092,7 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                             if (cname && (strcmp(f->name, ir_want) == 0 ||
                                           emit_ascii_caseeq(cname, want))) {
                                 callee = cname;
+                                callee_ir = f->name;
                                 /* Same predicate emit_func_signature uses to
                                  * decide `T *_v1` for the receiver slot. */
                                 recv_is_ptr = f->is_mut_receiver_method &&
@@ -14112,6 +14102,28 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                             }
                         }
                     }
+                    /* Forward the extra parameters. The dispatcher takes a
+                     * list as the list itself; an implementor whose list
+                     * parameter only reads or writes elements takes it as
+                     * pointer and length instead (analyze_array_param_modes),
+                     * so pass that implementor the list's items and count,
+                     * as a direct call does (#1171). */
+                    Iron_StrBuf fwd_buf = iron_strbuf_create(64);
+                    for (int pi = 0; pi < sig->param_count; pi++) {
+                        Iron_Param *p = (Iron_Param *)sig->params[pi];
+                        const char *pname = emit_c_user_identifier(p->name, ctx->arena);
+                        ArrayParamMode pmode = callee_ir
+                            ? emit_get_array_param_mode(ctx, callee_ir, pi + 1)
+                            : ARRAY_PARAM_LIST;
+                        if (pmode == ARRAY_PARAM_CONST_PTR || pmode == ARRAY_PARAM_MUT_PTR)
+                            iron_strbuf_appendf(&fwd_buf, ", %s.items, %s.count", pname, pname);
+                        else
+                            iron_strbuf_appendf(&fwd_buf, ", %s", pname);
+                    }
+                    const char *fwd_args = iron_arena_strdup(ctx->arena,
+                        iron_strbuf_get(&fwd_buf), fwd_buf.len);
+                    if (!fwd_args) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_fwd_args");
+                    iron_strbuf_free(&fwd_buf);
                     if (!callee) {
                         size_t cl = strlen(impl_lower) + 1 + strlen(sig->name) + 1;
                         char *fallback = (char *)iron_arena_alloc(ctx->arena, cl, 1);

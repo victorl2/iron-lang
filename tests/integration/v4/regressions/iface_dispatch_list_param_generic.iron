@@ -1,0 +1,37 @@
+-- List parameters through interface dispatch to generic instances and to a
+-- default method that calls another interface method (#1171).
+interface Agg {
+    readonly func total(xs: [Int]) -> Int
+    readonly func describe(xs: [Int]) -> String {
+        return "n={len(xs)} t={self.total(xs)}"
+    }
+}
+
+object G[T] impl Agg {
+    val tag: T
+    readonly func total(xs: [Int]) -> Int {
+        var t = 0
+        for x in xs {
+            t += x
+        }
+        return t
+    }
+}
+
+object H impl Agg {
+    val m: Int
+    readonly func total(xs: [Int]) -> Int {
+        return len(xs) * self.m
+    }
+    readonly func describe(xs: [Int]) -> String {
+        return "h{xs[0]}"
+    }
+}
+
+func main() {
+    val aggs: [Agg] = [G[String]("s"), G[[Int]]([1]), H(10)]
+    val xs = [1, 2, 3]
+    for a in aggs {
+        println("{a.total(xs)} {a.describe(xs)} {a.total([4])}")
+    }
+}

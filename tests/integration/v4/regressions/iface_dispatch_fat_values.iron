@@ -1,0 +1,200 @@
+-- Values wider than a word through interface dispatch (#1171): `var` list
+-- parameters, list, nullable list, String, nullable String and Map results,
+-- views, a Map, closures, a nullable list, a fixed array, a bounded vector
+-- and a shared list.
+interface Fat {
+    func fill(var xs: [Int], n: Int)
+    func fill_s(var xs: [String])
+    readonly func make(n: Int) -> [Int]
+    readonly func words() -> [String]
+    readonly func maybe(n: Int) -> [Int]?
+    readonly func name() -> String
+    readonly func opt_name(n: Int) -> String?
+    readonly func table() -> Map[String, Int]
+    readonly func count(b: Bytes) -> Int
+    readonly func view_sum(v: View[Int]) -> Int
+    readonly func sum(m: Map[String, Int]) -> Int
+    readonly func apply(f: func(Int) -> Int, x: Int) -> Int
+    readonly func each(xs: [Int], f: func(Int) -> Int) -> [Int]
+    readonly func size(xs: [Int]?) -> Int
+    readonly func fixed(a: [Int; 3]) -> Int
+    readonly func bounded(a: [Int; <=4]) -> Int
+    readonly func shared_len(a: shared [Int]) -> Int
+}
+
+object A impl Fat {
+    val k: Int
+    func fill(var xs: [Int], n: Int) {
+        for i in range(n) {
+            xs.push(self.k + i)
+        }
+    }
+    func fill_s(var xs: [String]) {
+        xs.push("a{self.k}")
+    }
+    readonly func make(n: Int) -> [Int] {
+        var out: [Int] = []
+        for i in range(n) {
+            out.push(i * self.k)
+        }
+        return out
+    }
+    readonly func words() -> [String] {
+        return ["x{self.k}", "y"]
+    }
+    readonly func maybe(n: Int) -> [Int]? {
+        if n > 0 {
+            return [n]
+        }
+        return null
+    }
+    readonly func name() -> String {
+        return "A{self.k}"
+    }
+    readonly func opt_name(n: Int) -> String? {
+        if n > 0 {
+            return "n{n}"
+        }
+        return null
+    }
+    readonly func table() -> Map[String, Int] {
+        var m = Map[String, Int]()
+        m.put("k", self.k)
+        return m
+    }
+    readonly func count(b: Bytes) -> Int {
+        return b.len() + self.k
+    }
+    readonly func view_sum(v: View[Int]) -> Int {
+        var t = 0
+        for x in v {
+            t += x
+        }
+        return t
+    }
+    readonly func sum(m: Map[String, Int]) -> Int {
+        var t = 0
+        for (k, v) in m {
+            t += v
+        }
+        return t
+    }
+    readonly func apply(f: func(Int) -> Int, x: Int) -> Int {
+        return f(x) + self.k
+    }
+    readonly func each(xs: [Int], f: func(Int) -> Int) -> [Int] {
+        var out: [Int] = []
+        for x in xs {
+            out.push(f(x))
+        }
+        return out
+    }
+    readonly func size(xs: [Int]?) -> Int {
+        if xs == null {
+            return -1
+        }
+        return len(xs)
+    }
+    readonly func fixed(a: [Int; 3]) -> Int {
+        return a[0] + a[2] + self.k
+    }
+    readonly func bounded(a: [Int; <=4]) -> Int {
+        return a.len()
+    }
+    readonly func shared_len(a: shared [Int]) -> Int {
+        return a.len()
+    }
+}
+
+-- B replaces what its `var` parameters hold.
+object B impl Fat {
+    val k: Int
+    func fill(var xs: [Int], n: Int) {
+        xs = [self.k, n]
+    }
+    func fill_s(var xs: [String]) {
+        xs = ["b"]
+    }
+    readonly func make(n: Int) -> [Int] {
+        return [n]
+    }
+    readonly func words() -> [String] {
+        return []
+    }
+    readonly func maybe(n: Int) -> [Int]? {
+        return null
+    }
+    readonly func name() -> String {
+        return "B"
+    }
+    readonly func opt_name(n: Int) -> String? {
+        return null
+    }
+    readonly func table() -> Map[String, Int] {
+        return Map[String, Int]()
+    }
+    readonly func count(b: Bytes) -> Int {
+        return -b.len()
+    }
+    readonly func view_sum(v: View[Int]) -> Int {
+        return v.len()
+    }
+    readonly func sum(m: Map[String, Int]) -> Int {
+        return m.len()
+    }
+    readonly func apply(f: func(Int) -> Int, x: Int) -> Int {
+        return f(f(x))
+    }
+    readonly func each(xs: [Int], f: func(Int) -> Int) -> [Int] {
+        return xs.copy()
+    }
+    readonly func size(xs: [Int]?) -> Int {
+        return 0
+    }
+    readonly func fixed(a: [Int; 3]) -> Int {
+        return a[1]
+    }
+    readonly func bounded(a: [Int; <=4]) -> Int {
+        return a[0]
+    }
+    readonly func shared_len(a: shared [Int]) -> Int {
+        return a[0]
+    }
+}
+
+func run(f0: Fat) {
+    var f = f0
+    var xs: [Int] = [1]
+    f.fill(xs, 3)
+    var ss: [String] = ["z"]
+    f.fill_s(ss)
+    f.fill_s(ss)
+    println("{xs.len()} {xs[xs.len() - 1]} {",".join(ss)}")
+
+    val made = f.make(4)
+    val ws = f.words()
+    val a = f.maybe(2)
+    val o = f.opt_name(1)
+    val t = f.table()
+    println("{made.len()} {made[made.len() - 1]} {",".join(ws)} {a != null} {f.name()} {o != null} {t.len()}")
+
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    m.put("b", 2)
+    val off = 7
+    val ys = f.each([1, 2, 3], func(x: Int) -> Int { return x + off })
+    val n: [Int]? = [4, 5]
+    val z: [Int]? = null
+    val nums = [1, 2, 3]
+    println("{f.count("hello".bytes())} {f.view_sum(nums.view())} {f.view_sum(nums)} {f.sum(m)} {f.apply(func(x: Int) -> Int { return x * 2 }, 5)} {ys[2]} {f.size(n)} {f.size(z)}")
+
+    val fa: [Int; 3] = [1, 2, 3]
+    val bv: [Int; <=4] = [6, 2]
+    val sh: shared [Int] = shared [9, 2, 3, 4]
+    println("{f.fixed(fa)} {f.bounded(bv)} {f.shared_len(sh)}")
+}
+
+func main() {
+    run(A(10))
+    run(B(20))
+}
