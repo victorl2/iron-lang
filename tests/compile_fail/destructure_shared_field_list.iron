@@ -1,0 +1,11 @@
+// A field reached through a shared handle belongs to the shared value, even
+// when a call returned the handle: destructuring it would give the list a
+// second owner (#1190 lifts E0328 only for a field of a by-value temporary).
+object H {
+    val t: ([String], Int)
+}
+func mksh() -> shared H { return shared H((["x" + "y"], 1)) }
+func main() {
+    val (s, n) = mksh().t
+    println("{s.len()} {n}")
+}
