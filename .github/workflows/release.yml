@@ -532,12 +532,14 @@ jobs:
   # a local copy of the assets and the downloaded archive, and builds and
   # runs a program that imports ml (on the CPU: there is no GPU here).
   # Releases and dispatches only: pull requests build the bridge from
-  # source in the ml workflow.
+  # source in the ml workflow. It does not wait for the compiler's test
+  # job: the bridge is built from the bridge sources alone, and the smoke
+  # test checks it with the compiler of the same commit.
   ml-bridges:
-    needs: [scope, test]
+    needs: [scope]
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      needs.scope.result == 'success' && needs.test.result == 'success' &&
+      needs.scope.result == 'success' &&
       !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') &&
       contains(fromJSON(needs.scope.outputs.suites), 'release')
     strategy:
