@@ -61,7 +61,6 @@ MAX_ALTS = 3
 KNOWN = [
     ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
     ('cc', r"no member named '(count|items)' in 'Iron_SplitList", 1221),
-    ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),
 ]
 
