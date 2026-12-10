@@ -959,6 +959,28 @@ static void emit_construct_field_value(Iron_StrBuf *sb, IronLIR_Func *fn,
     emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, depth);
 }
 
+/* Component i of a tuple construct: a concrete implementor in an
+ * interface-typed component is wrapped into the interface's tagged union,
+ * as for an object field (`val t: (Shape, Int) = (Sq(2), 5)`). */
+static void emit_tuple_component_value(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                       const IronLIR_Instr *instr, int i,
+                                       IronLIR_BlockId use_block_id, int depth) {
+    IronLIR_ValueId vid = instr->construct.field_vals[i];
+    const Iron_Type *tt = instr->construct.type;
+    Iron_Type *ct = tt && i < tt->tuple.elem_count ? tt->tuple.elem_types[i] : NULL;
+    Iron_Type *vt = emit_get_value_type(fn, vid);
+    if (ct && vt && ct->kind == IRON_TYPE_INTERFACE && ct->interface.decl &&
+        vt->kind == IRON_TYPE_OBJECT && vt->object.decl && vt->object.decl->name) {
+        iron_strbuf_appendf(sb, "%s_from_%s(",
+                            emit_mangle_name(ct->interface.decl->name, ctx->arena),
+                            emit_c_user_identifier(vt->object.decl->name, ctx->arena));
+        emit_iface_wrap_operand(sb, vid, fn, ctx, use_block_id, depth);
+        iron_strbuf_appendf(sb, ")");
+        return;
+    }
+    emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, depth);
+}
+
 /* ── Phase 37: value-TYPE-driven pointer classification for field access ────
  * Two field-access gaps closed (4.3 / 4.11 fixtures):
  *   - `*unchecked T` values reaching the STATEMENT-form GET_FIELD/SET_FIELD
@@ -3603,7 +3625,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             for (int i = 0; i < instr->construct.field_count; i++) {
                 if (i > 0) iron_strbuf_appendf(sb, ",");
                 iron_strbuf_appendf(sb, " .v%d = ", i);
-                emit_expr_to_buf(sb, instr->construct.field_vals[i], fn, ctx, use_block_id, depth+1);
+                emit_tuple_component_value(sb, fn, ctx, instr, i, use_block_id, depth+1);
             }
         } else {
             for (int i = 0; i < instr->construct.field_count; i++) {
@@ -8880,7 +8902,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             for (int i = 0; i < instr->construct.field_count; i++) {
                 if (i > 0) iron_strbuf_appendf(sb, ",");
                 iron_strbuf_appendf(sb, " .v%d = ", i);
-                emit_expr_to_buf(sb, instr->construct.field_vals[i], fn, ctx, ctx->current_block_id, 0);
+                emit_tuple_component_value(sb, fn, ctx, instr, i, ctx->current_block_id, 0);
             }
         } else {
             emit_indent(sb, ind);
