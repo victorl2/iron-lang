@@ -1,0 +1,26 @@
+-- B7: the task copies the handle before its store and writes through the copy after it.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val t = spawn("publisher") {
+        val mine = cell
+        mine.v = 7
+        flag.set(1)
+        mine.v = 8
+        return 0
+    }
+    while flag.get() != 1 {
+    }
+    println("{cell.v}")
+    await t
+}

@@ -1,0 +1,69 @@
+-- B7: publication through an atomic flag (#1169), with the task's own
+-- handle released after its store. The starter copies, drops and reads
+-- the object at once while the task is still finishing; in `last_holder`
+-- the starter's handle ends with the turn, so the task's release may be
+-- the last one and run the object's `drop` on the task's thread. The
+-- `shared` counts are atomic and the final release orders every holder's
+-- accesses before `drop` (manual 7.5.2).
+import atomic
+
+object Cell {
+    var v: Int
+    var tag: String
+    init(v: Int) {
+        self.v = v
+        self.tag = ""
+    }
+    drop {
+        if self.v < 0 {
+            println("never")
+        }
+    }
+}
+
+//iron:borrow
+func copies(rounds: Int) -> Int {
+    val cell = shared Cell(0)
+    var seen = 0
+    for i in range(rounds) {
+        val flag = AtomicInt.new(0)
+        val t = spawn("copy") {
+            cell.v = cell.v + 1
+            cell.tag = "t"
+            flag.set(1)
+            return 0
+        }
+        while flag.get() != 1 {
+        }
+        val again = cell
+        seen += again.v
+        cell.v = cell.v + 1
+        val third = again
+        seen += third.v
+    }
+    return seen
+}
+
+//iron:borrow
+func last_holder(rounds: Int) -> Int {
+    var seen = 0
+    for i in range(rounds) {
+        val cell = shared Cell(i)
+        val flag = AtomicInt.new(0)
+        spawn("last") {
+            cell.v = cell.v * 2
+            flag.set(1)
+            return 0
+        }
+        while flag.get() != 1 {
+        }
+        seen += cell.v
+    }
+    return seen
+}
+
+//iron:borrow
+func main() {
+    println("{copies(3000)}")
+    println("{last_holder(3000)}")
+}

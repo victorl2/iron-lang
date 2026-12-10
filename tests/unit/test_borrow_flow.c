@@ -9,6 +9,7 @@
 #include "diagnostics/diagnostics.h"
 #include "stb_ds.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -157,7 +158,7 @@ static const char *trace_of(const char *body_src, Iron_FlowClosureAction closure
     snprintf(src, sizeof(src), PRELUDE "%s", body_src);
     Iron_Program *p = parse(src);
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, tr_declare, tr_expr, tr_stmt,
-                          tr_exit, tr_closure, tr_func_exit };
+                          tr_exit, tr_closure, tr_func_exit, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     return t.trace;
 }
@@ -246,7 +247,7 @@ void test_deferred_statements_know_how_their_scope_is_left(void) {
         "    }\n"
         "}\n");
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, NULL, kind_expr, NULL,
-                          NULL, NULL, NULL };
+                          NULL, NULL, NULL, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     /* break; return (the loop body, then the function); the body's end;
      * the function's end. */
@@ -332,7 +333,7 @@ void test_func_exit_is_told_once(void) {
                                     "    if c {\n        return 1\n    }\n"
                                     "    return 2\n}\n");
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, NULL, NULL, NULL, NULL, NULL,
-                          tr_func_exit };
+                          tr_func_exit, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     TEST_ASSERT_EQUAL_INT(1, t.exits);
 }
@@ -388,7 +389,7 @@ static Iron_FlowClosureAction da_closure(Iron_Flow *f, void *s, Iron_Node *n,
 
 static Iron_FlowClient da_client(Assigned *a) {
     Iron_FlowClient c = { a, sizeof(uint64_t), da_init, da_copy, da_join, da_declare, da_expr,
-                          da_stmt, NULL, da_closure, NULL };
+                          da_stmt, NULL, da_closure, NULL, NULL };
     return c;
 }
 
@@ -641,7 +642,7 @@ void test_a_join_that_never_settles_is_an_error_not_a_hang(void) {
     Tracer t;
     memset(&t, 0, sizeof(t));
     Iron_Program *p = parse(PRELUDE "func t(c: Bool) {\n    while c {\n        note(1)\n    }\n}\n");
-    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, never_settles, NULL, NULL, NULL, NULL, NULL, NULL };
+    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, never_settles, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     TEST_ASSERT_FALSE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
 }
 
@@ -837,6 +838,45 @@ void test_binding_indices_follow_parameter_order(void) {
     }
 }
 
+/* `loop_exit` sees the edge on which a `while` condition was false, and
+ * not a `break`: a client can learn what the condition says there. */
+static void le_init(Iron_Flow *f, void *s) { (void)f; *(uint8_t *)s = 1; }
+static void le_copy(Iron_Flow *f, void *d, const void *s) { (void)f; *(uint8_t *)d = *(const uint8_t *)s; }
+static bool le_join(Iron_Flow *f, void *d, const void *s) {
+    (void)f;
+    uint8_t o = *(uint8_t *)d;
+    *(uint8_t *)d |= *(const uint8_t *)s;
+    return o != *(uint8_t *)d;
+}
+static void le_exit(Iron_Flow *f, void *s, Iron_Node *loop) {
+    (void)f;
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_WHILE, loop->kind);
+    *(uint8_t *)s = 0;
+}
+static uint8_t le_result;
+static void le_done(Iron_Flow *f, const void *s) { (void)f; le_result = *(const uint8_t *)s; }
+
+static uint8_t left_by_condition(const char *body) {
+    char src[512];
+    snprintf(src, sizeof(src), PRELUDE "func t(a: Int) {\n%s}\n", body);
+    Iron_Program *p = parse(src);
+    Iron_FlowClient c = { NULL, 1, le_init, le_copy, le_join, NULL, NULL, NULL, NULL, NULL,
+                          le_done, le_exit };
+    le_result = 2;
+    TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
+    return le_result;
+}
+
+void test_loop_exit_is_the_condition_edge_alone(void) {
+    TEST_ASSERT_EQUAL_INT(0, left_by_condition("    while flag() {\n        note(1)\n    }\n"));
+    TEST_ASSERT_EQUAL_INT(1, left_by_condition(
+        "    while flag() {\n        if a > 1 {\n            break\n        }\n    }\n"));
+    TEST_ASSERT_EQUAL_INT(1, left_by_condition(
+        "    while flag() {\n        if a > 1 {\n            return\n        }\n    }\n"));
+    /* `while true` is left only by `break`. */
+    TEST_ASSERT_EQUAL_INT(1, left_by_condition("    while true {\n        break\n    }\n"));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_binding_indices_follow_parameter_order);
@@ -867,5 +907,6 @@ int main(void) {
     RUN_TEST(test_liveness_across_loop_iterations_and_branches);
     RUN_TEST(test_liveness_drop_defer_and_closures);
     RUN_TEST(test_liveness_return_break_and_match_free_paths);
+    RUN_TEST(test_loop_exit_is_the_condition_edge_alone);
     return UNITY_END();
 }

@@ -1,0 +1,105 @@
+-- B7: an object published through an atomic flag (manual 6.9.8, 7.5.2).
+-- The task does all its accesses to the object, then stores a value no one
+-- else stores into the flag; the code that started it waits until it loads
+-- that value and only then uses the object.
+import atomic
+
+object Cell {
+    var v: Int
+    var name: String
+    init(v: Int) {
+        self.v = v
+        self.name = ""
+    }
+}
+
+//iron:borrow
+func int_flag() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val t = spawn("publisher") {
+        cell.v = 7
+        cell.name = "seven"
+        flag.set(1)
+        return 0
+    }
+    while flag.get() != 1 {
+    }
+    println("{cell.v} {cell.name}")
+    cell.v = 8
+    await t
+    println("{cell.v}")
+}
+
+//iron:borrow
+func bool_flag() {
+    val ready = AtomicBool.new(false)
+    val cell = shared Cell(0)
+    val t = spawn("writer") {
+        for i in range(10) {
+            cell.v = cell.v + i
+        }
+        ready.set(true)
+        return 0
+    }
+    while not ready.get() {
+    }
+    println("{cell.v}")
+    await t
+}
+
+//iron:borrow
+func initial_value_form() {
+    val flag = AtomicInt.new(-1)
+    val cell = shared Cell(0)
+    val t = spawn("namer") {
+        cell.name = "named"
+        flag.set(5)
+        return 1
+    }
+    while -1 == flag.get() {
+    }
+    cell.name = cell.name + "!"
+    println(cell.name)
+    println("{await t}")
+}
+
+//iron:borrow
+func never_awaited() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    spawn("fire") {
+        cell.v = 42
+        flag.set(2)
+        return 0
+    }
+    while flag.get() != 2 {
+    }
+    println("{cell.v}")
+}
+
+//iron:borrow
+func per_turn() {
+    val cell = shared Cell(0)
+    for i in range(3) {
+        val flag = AtomicInt.new(0)
+        val t = spawn("turn") {
+            cell.v = cell.v + 10
+            flag.set(1)
+            return 0
+        }
+        while flag.get() != 1 {
+        }
+        println("{cell.v}")
+        await t
+    }
+}
+
+//iron:borrow
+func main() {
+    int_flag()
+    bool_flag()
+    initial_value_form()
+    never_awaited()
+    per_turn()
+}

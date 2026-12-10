@@ -247,7 +247,7 @@ bool iron_borrow_call_order_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
     if (body->kind == IRON_NODE_BLOCK) local_callback_args(&x, (const Iron_Block *)body);
     x.words = (s->param_count + 63) / 64;
     Iron_FlowClient client = { &x, sizeof(uint64_t) * (size_t)x.words, order_init, order_copy, order_join,
-                               NULL, order_event, order_event, NULL, NULL, NULL };
+                               NULL, order_event, order_event, NULL, NULL, NULL, NULL };
     Iron_Arena scratch = iron_arena_create(32768);
     (void)iron_flow_run(&client, (Iron_Node *)decl, &scratch, NULL);
     iron_arena_free(&scratch);

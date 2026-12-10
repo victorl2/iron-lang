@@ -1,0 +1,30 @@
+-- B7: the wait happens on one path only.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func run(slow: Bool) {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val t = spawn("publisher") {
+        cell.v = 7
+        flag.set(1)
+        return 0
+    }
+    if slow {
+        while flag.get() != 1 {
+        }
+    }
+    println("{cell.v}")
+    await t
+}
+
+func main() {
+    run(true)
+}
