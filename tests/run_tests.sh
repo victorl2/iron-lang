@@ -94,6 +94,22 @@ classify_xfail() {
     return 1
 }
 
+# The borrow audit (docs/dev/BORROW-CHECK.md, "Run-time checks as an
+# oracle"): every fixture build carries the stamp table, so a run-time check
+# that fires in code verified all the way down says so ("borrow audit:" in
+# the panic). Outside an @expect-panic fixture that is a checker bug.
+export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
+
+# Fails the fixture when its run reported a run-time check in verified code.
+borrow_audit_failed() {
+    local output="$1"
+    grep -qF "borrow audit:" <<< "${output}" || return 1
+    echo "[FAIL] (borrow audit: a run-time check stopped code the borrow checker verified: a checker bug)"
+    grep -E "^(iron|panic):|site:|function:|borrow audit:|^  [a-z0-9]" <<< "${output}" | head -12 >&2
+    echo FAIL > "${RESULT_FILE}"
+    return 0
+}
+
 CATEGORY="${1:?usage: run_tests.sh <category> [iron-bin]}"
 IRON_BIN_ARG="${2:-}"
 
@@ -510,6 +526,9 @@ run_one_fixture() {
 
     # Run and capture stdout+stderr
     actual=$("${output_bin}" 2>&1) || true
+    if borrow_audit_failed "${actual}"; then
+        return 0
+    fi
 
     # Compare output (trim trailing newline for robustness)
     expected=$(cat "${expected_file}")

@@ -4312,6 +4312,39 @@ Where the checker rejects code that is in fact correct, restructure it as
 the message suggests, or mark the function `//iron:noborrow` and keep the
 run-time checks as the safety net for it.
 
+#### 6.9.13 Run-time checks in verified code
+
+The run-time checks catch the mistakes the rules rule out. So a check
+that stops a program in code that is verified all the way down is a
+mistake of the checker, or one of the cases 6.9.12 lists. A build can say
+so when it happens: `iron build --borrow-audit` and `iron run
+--borrow-audit` (or the environment variable `IRON_BORROW_AUDIT=1` for
+every build), and every build `iron test` makes, put the stamp of each
+function into the program. Then a dangling or stale pointer, a double
+`free`, a list changed while borrowed, a value or an interface variable
+replaced while one of its methods runs, an arena restored to a stale save
+point, or a task handle awaited twice also names the function it stopped
+in, with its stamp:
+
+```text
+iron: stale pointer dereference
+  deref site: src/main.iron:25
+  function: scenario [verified, fully verified]
+  borrow audit: rule B1/B2 broken in verified code: every function this run
+  can reach is verified, so this is a borrow checker bug unless manual
+  6.9.12 lists the case; please report it with this program
+```
+
+The last lines appear when the program's `main` (in a test build, the test
+that ran) and every global initializer are fully verified (6.9.10) and the
+check did not fire in a vouched function. With `IRON_PANIC_FORMAT=json`
+the same facts follow the panic as one more line,
+`{"borrow_audit": {"function": ..., "stamp": ..., "fully_verified": ...,
+"rule": ..., "checker_bug": ...}}`. `iron test` counts the tests that
+stopped this way after its totals. The table is read only when a check
+stops the program, so a run that passes the checks does the same with
+it; a `--release` build never carries it.
+
 ## 7. Concurrency
 
 ### 7.1 `spawn` and `await`

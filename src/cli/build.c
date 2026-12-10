@@ -1,3 +1,4 @@
+#include "cli/borrow_audit.h"
 #include "cli/build.h"
 #include "cli/debug_locations.h"
 #include "cli/toolchain.h"
@@ -2528,6 +2529,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* 5b. `test "name" { ... }` functions were checked with the rest; a test
      * build keeps them (in order, for the test main), any other drops them. */
     const char **test_names = NULL, **test_funcs = NULL;
+    const Iron_Node **test_decls = NULL;
     {
         Iron_Program *prog = (Iron_Program *)ast;
         int w = 0;
@@ -2537,6 +2539,7 @@ int iron_build(const char *source_path, const char *output_path,
                 if (!opts.test_mode) continue;
                 arrput(test_names, ((Iron_FuncDecl *)d)->test_name);
                 arrput(test_funcs, ((Iron_FuncDecl *)d)->name);
+                arrput(test_decls, d);
             }
             prog->decls[w++] = d;
         }
@@ -2676,6 +2679,25 @@ int iron_build(const char *source_path, const char *output_path,
 
     iron_lir_module_destroy(ir_module);
     iron_arena_free(&ir_arena);
+
+    /* The borrow audit's stamp table (cli/borrow_audit.h): read only when a
+     * run-time check stops the program. Never in a release build. */
+    if (c_src && opts.target != IRON_TARGET_WEB && !opts.release && !opts.emit_archive &&
+        iron_borrow_audit_requested(opts.borrow_audit || opts.test_mode)) {
+        char *table = iron_borrow_audit_table(analysis.borrow,
+                                              (const struct Iron_Node *const *)test_decls,
+                                              (int)arrlen(test_decls));
+        if (table) {
+            size_t n = strlen(c_src), m = strlen(table);
+            char *joined = iron_arena_alloc(&arena, n + m + 1, 1);
+            if (!joined) iron_oom_abort("borrow audit table");
+            memcpy(joined, c_src, n);
+            memcpy(joined + n, table, m + 1);
+            c_src = joined;
+            free(table);
+        }
+    }
+    arrfree(test_decls);
     arrfree(test_names);
     arrfree(test_funcs);
 

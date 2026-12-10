@@ -355,3 +355,11 @@ other direction, of the 1,612 correct
 programs in the same tree, the checker rejects 32, all of them for using
 raw memory or calling C outside a `//iron:noborrow` function, which is the
 rule working as intended.
+
+If a run-time check ever stops code that is verified all the way down, the
+checker missed something. `iron test` says so in the failed test's output
+(`borrow audit: rule B1 broken in verified code ...`), and so does a
+program built with `iron build --borrow-audit` or `iron run
+--borrow-audit`, together with the function and its stamp
+([section 6.9.13](language_definition.md#6913-run-time-checks-in-verified-code)).
+Such a program is worth a bug report.

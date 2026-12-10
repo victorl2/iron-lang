@@ -75,7 +75,79 @@ static _Thread_local const char *s_dtor_cause;
 __attribute__((noreturn))
 #endif
 static void iron_destructor_panic(const char *cause, const char *file, int line);
+/* The same for a check the borrow audit names a rule for (audit_note). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+static void iron_destructor_panic_rule(const char *cause, const char *file, int line,
+                                       const char *rule);
+static _Thread_local const char *s_dtor_file;
+static _Thread_local int s_dtor_line;
+static _Thread_local const char *s_dtor_rule;
 _Thread_local const char *iron_current_dropping_type = NULL;
+
+/* ── Borrow audit (iron_runtime.h) ─────────────────────────────────────── */
+static const IronBorrowAudit *s_audit;
+int iron_test_current = -1;
+
+void iron_borrow_audit_install(const IronBorrowAudit *audit) {
+    s_audit = audit;
+}
+
+/* The innermost function whose lines hold the site: a lambda's lines are
+ * its enclosing function's, as the checker counts them. */
+static const IronBorrowAuditFn *audit_find(const IronBorrowAudit *a, const char *file,
+                                           int line) {
+    const IronBorrowAuditFn *best = NULL;
+    if (!file || line <= 0) return NULL;
+    for (uint32_t i = 0; i < a->count; i++) {
+        const IronBorrowAuditFn *f = &a->fns[i];
+        if ((uint32_t)line < f->first || (uint32_t)line > f->last || !f->file ||
+            strcmp(f->file, file) != 0)
+            continue;
+        if (!best || f->last - f->first < best->last - best->first) best = f;
+    }
+    return best;
+}
+
+static const char *const k_audit_stamps[] = { "verified", "vouched", "unverified", "foreign" };
+
+void iron_borrow_audit_note(const char *site_file, int site_line, const char *rule) {
+    const IronBorrowAudit *a = s_audit;
+    if (!a || !rule) return;
+    const IronBorrowAuditFn *fn = audit_find(a, site_file, site_line);
+    int t = iron_test_current;
+    bool entry_full = t >= 0 ? (a->test_full && (uint32_t)t < a->test_count && a->test_full[t])
+                             : a->main_full != 0;
+    /* Verified all the way down: the run reaches no unverified Iron code,
+     * and the check is not in vouched code (a site in no function of the
+     * table is taken as verified code: a check without a source line). */
+    bool bug = entry_full && (!fn || fn->stamp == 0);
+    const char *stamp = fn && fn->stamp < 4 ? k_audit_stamps[fn->stamp] : NULL;
+    if (s_iron_panic_format == 1) {
+        fputs("{\"borrow_audit\":{\"function\":", stderr);
+        if (fn) write_json_string(fn->name);
+        else fputs("null", stderr);
+        fputs(",\"stamp\":", stderr);
+        if (stamp) write_json_string(stamp);
+        else fputs("null", stderr);
+        fprintf(stderr, ",\"fully_verified\":%s,\"rule\":", fn && fn->full ? "true" : "false");
+        write_json_string(rule);
+        fprintf(stderr, ",\"checker_bug\":%s}}\n", bug ? "true" : "false");
+    } else {
+        if (fn)
+            fprintf(stderr, "  function: %s [%s%s]\n", fn->name, stamp ? stamp : "?",
+                    fn->stamp == 0 ? (fn->full ? ", fully verified" : ", not fully verified") : "");
+        else
+            fputs("  function: unknown (the check has no source line)\n", stderr);
+        if (bug)
+            fprintf(stderr,
+                    "  borrow audit: rule %s broken in verified code: every function this run\n"
+                    "  can reach is verified, so this is a borrow checker bug unless manual\n"
+                    "  6.9.12 lists the case; please report it with this program\n",
+                    rule);
+    }
+}
 
 void iron_panic_init_from_env(void) {
     /* Single getenv per process (idempotent across repeated init calls in
@@ -112,7 +184,7 @@ void iron_panic_stale_stack_pointer(const char *deref_file,
     /* Phase 24 DROP-04/05 (Plan 24-03): init-time cleanup + drop-time abort divert */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("dangling stack pointer to frame", deref_file, deref_line);
+        iron_destructor_panic_rule("dangling stack pointer to frame", deref_file, deref_line, "B1");
         /* noreturn — abort() inside */
     }
     const char *df = deref_file ? deref_file : "<unknown>";
@@ -143,6 +215,7 @@ void iron_panic_stale_stack_pointer(const char *deref_file,
         if (owner != self_no)
             fprintf(stderr, "  the frame belonged to another thread (#%u)\n", owner);
     }
+    iron_borrow_audit_note(df, deref_line, "B1");
     /* Buffered stdout dies with abort(); flush it so a panicking program
      * keeps every line it printed before the panic. */
     fflush(stdout);
@@ -520,6 +593,7 @@ void iron_panic_destructor_aborted(const char *type_name,
         if (s_dtor_cause) fprintf(stderr, "  cause: %s\n", s_dtor_cause);
         fprintf(stderr, "  %s: %s:%d\n", s_dtor_cause ? "site" : "drop site", df, drop_site_line);
     }
+    if (s_dtor_rule) iron_borrow_audit_note(s_dtor_file, s_dtor_line, s_dtor_rule);
     /* Buffered stdout dies with abort(); flush it so a panicking program
      * keeps every line it printed before the panic. */
     fflush(stdout);
@@ -547,7 +621,7 @@ void iron_panic_arena_stale(const char *deref_file,
     /* Phase 24 DROP-04/05: init-time cleanup + drop-time abort divert */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("stale pointer dereference (arena)", deref_file, deref_line);
+        iron_destructor_panic_rule("stale pointer dereference (arena)", deref_file, deref_line, "B1");
         /* noreturn — abort() inside */
     }
     const char *df = deref_file ? deref_file : "<unknown>";
@@ -573,6 +647,7 @@ void iron_panic_arena_stale(const char *deref_file,
                     (unsigned long long)hdr->size);
         }
     }
+    iron_borrow_audit_note(df, deref_line, "B1");
     /* Buffered stdout dies with abort(); flush it so a panicking program
      * keeps every line it printed before the panic. */
     fflush(stdout);
@@ -586,7 +661,7 @@ void iron_panic_receiver_pinned(uint64_t gen) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("a value was freed or reset while one of its methods is running", NULL, 0);
+        iron_destructor_panic_rule("a value was freed or reset while one of its methods is running", NULL, 0, "B1");
     }
     if (s_iron_panic_format == 1) {
         fputs("{\"panic\":\"receiver_freed\"}\n", stderr);
@@ -596,6 +671,7 @@ void iron_panic_receiver_pinned(uint64_t gen) {
                                            : "a value was freed");
         fputs("  the method's receiver must outlive the call\n", stderr);
     }
+    iron_borrow_audit_note(NULL, 0, "B1");
     fflush(stdout);
     fflush(stderr);
     abort();
@@ -607,7 +683,7 @@ void iron_recv_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("an interface value was replaced while one of its methods is running", NULL, 0);
+        iron_destructor_panic_rule("an interface value was replaced while one of its methods is running", NULL, 0, "B3");
     }
     if (s_iron_panic_format == 1) {
         fputs("{\"panic\":\"receiver_replaced\"}\n", stderr);
@@ -615,6 +691,7 @@ void iron_recv_pinned_panic(void) {
         fputs("iron: an interface value was replaced while one of its methods is running\n", stderr);
         fputs("  the method's receiver must outlive the call\n", stderr);
     }
+    iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);
     fflush(stderr);
     abort();
@@ -627,7 +704,7 @@ void iron_list_pinned_panic(const void *buf) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("list changed while a pointer to one of its elements is in use", NULL, 0);
+        iron_destructor_panic_rule("list changed while a pointer to one of its elements is in use", NULL, 0, "B3");
     }
     if (s_iron_panic_format == 1) {
         fputs("{\"panic\":\"list_borrowed\"}\n", stderr);
@@ -637,6 +714,8 @@ void iron_list_pinned_panic(const void *buf) {
               "  its elements or a for loop over the list is still running; the list cannot\n"
               "  grow past its capacity, lose elements or be freed until it is done\n", stderr);
     }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
     fflush(stdout);
     fflush(stderr);
     abort();
@@ -648,7 +727,7 @@ void iron_panic_arena_stale_save(const char *arena_name) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("arena restored to a stale save point", NULL, 0);
+        iron_destructor_panic_rule("arena restored to a stale save point", NULL, 0, "B1");
     }
     const char *an = arena_name ? arena_name : "<unnamed>";
     if (s_iron_panic_format == 1) {
@@ -660,6 +739,7 @@ void iron_panic_arena_stale_save(const char *arena_name) {
         fprintf(stderr, "  arena: %s (reset, or restored to an earlier save point, after the save,"
                         " or the save point is another arena's)\n", an);
     }
+    iron_borrow_audit_note(NULL, 0, "B1");
     fflush(stdout);
     fflush(stderr);
     abort();
@@ -732,7 +812,7 @@ void iron_panic_double_free(const char *first_free_file,
     /* Phase 24 DROP-04/05: init-time cleanup + drop-time abort divert */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("double free", NULL, 0);
+        iron_destructor_panic_rule("double free", second_free_file, second_free_line, "B2");
         /* noreturn — abort() inside */
     }
     const char *ff = first_free_file  ? first_free_file  : "<unknown>";
@@ -775,6 +855,7 @@ void iron_panic_double_free(const char *first_free_file,
         (void)hdr;
 #endif
     }
+    iron_borrow_audit_note(sf, second_free_line, "B2");
     /* Buffered stdout dies with abort(); flush it so a panicking program
      * keeps every line it printed before the panic. */
     fflush(stdout);
@@ -789,7 +870,7 @@ void iron_panic_stale_pointer(const char *deref_file,
     /* Phase 24 DROP-04/05 (Plan 24-03): init-time cleanup + drop-time abort divert */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic("stale pointer dereference", deref_file, deref_line);
+        iron_destructor_panic_rule("stale pointer dereference", deref_file, deref_line, "B1/B2");
         /* noreturn — abort() inside */
     }
     const char *df = deref_file ? deref_file : "<unknown>";
@@ -834,11 +915,20 @@ void iron_panic_stale_pointer(const char *deref_file,
         (void)hdr;
 #endif
     }
+    iron_borrow_audit_note(df, deref_line, "B1/B2");
     /* Buffered stdout dies with abort(); flush it so a panicking program
      * keeps every line it printed before the panic. */
     fflush(stdout);
     fflush(stderr);
     abort();
+}
+
+static void iron_destructor_panic_rule(const char *cause, const char *file, int line,
+                                       const char *rule) {
+    s_dtor_file = file;
+    s_dtor_line = line;
+    s_dtor_rule = rule;
+    iron_destructor_panic(cause, file, line);
 }
 
 static void iron_destructor_panic(const char *cause, const char *file, int line) {

@@ -192,6 +192,21 @@ spawn or await, and no call except to functions whose summary shows
 neither (printing is the one runtime call treated as harmless). A
 temporary list and a list kept as a stack array need no pin.
 
+## The checks as the borrow checker's oracle
+
+Each check here catches a mistake a rule of the borrow checker rules out
+(manual 6.9). A build with the borrow audit on (`--borrow-audit`,
+`IRON_BORROW_AUDIT=1`, every test build) carries the stamp of each Iron
+function, and the panics of these checks then name the function and its
+stamp and say when the run reached only verified code: the dangling stack
+pointer (B1), the stale heap pointer (B1 or B2), the stale arena pointer and
+the stale save point (B1), the double free (B2), the pinned receiver (B1),
+the pinned list and the replaced interface value (B3), and the task handle
+claimed twice (B2). The checks without a source line (the pins and the
+task handle) report the function as unknown. Nothing changes in a run that
+passes the checks, nor in a `--release` build. BORROW-CHECK.md, "Run-time
+checks as an oracle", describes the table and the test runners that use it.
+
 ## Known limits
 
 - 2^30 live slots, 4095 attached threads, 1,048,575 nested scopes: the

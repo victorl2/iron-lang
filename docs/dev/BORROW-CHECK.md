@@ -561,6 +561,111 @@ that shaped the program (`tags`), which group findings;
 `prog_fuzz.py borrow IRONC OUTDIR SEED --reduce` (or `... SEED FILE --reduce`)
 shrinks a disagreement to the lines it needs.
 
+## Run-time checks as an oracle
+
+The run-time checks of `POINTER-SAFETY.md` catch the mistakes the rules
+rule out. A check that stops a run in code that is verified all the way
+down is therefore a checker bug or a listed gap, and a rejection that never
+stops a run under testing is a candidate false rejection. Both are
+measured (#1124).
+
+**The stamp table.** A build with the audit on carries one row per Iron
+function with a body (file, first and last line, name, stamp, fully
+verified), whether `main` and every global initializer are fully verified,
+the same for each test of a test build, and a constructor that installs it
+(`src/cli/borrow_audit.c`, appended to the generated C; the runtime side is
+`iron_borrow_audit_note` in `iron_panic.c`). The audit is on for
+`--borrow-audit` on `build` and `run`, for `IRON_BORROW_AUDIT=1` in the
+environment, and for every test build (`iron test`, `ironc build --test`);
+never with `--release`, for the web target or for a library archive. A table
+in the binary was chosen over a side file because the panic itself has to
+say it, in every runner and in user projects, with nothing to locate after
+the process is gone. The table is read only when a check stops the program,
+so a run that passes the checks is unchanged. A build without it gains
+only the runtime's reporting function, which returns at once (the table of
+`gap.iron` in `borrow_audit.sh` adds 136 bytes; its `--release` build
+prints the panic it always printed).
+
+**What a panic says.** These checks name the function of their source line
+(the innermost function whose lines hold it; a lambda belongs to the
+function it is written in) and its stamp: the dangling stack pointer (B1),
+the stale heap pointer (B1 or B2), the stale arena pointer and the stale
+save point (B1), the double free (B2), the receiver freed during its method
+(B1), the pinned list and the replaced interface value (B3), and the task
+handle claimed twice (B2, `E0325`). The pins, the save point and the task
+handle have no source line and report the function as unknown. A check is
+a checker bug (`borrow audit: rule ... broken in verified code`) when the
+entry of the run is fully verified (`main` and the global initializers; in
+a test build the test that runs, `iron_test_current`, set by the test main)
+and the site is not in a vouched function. `iron_destructor_panic_rule`
+carries the rule through the destructor divert. An index out of bounds, a
+missing map key, `Box.unwrap()` on null (raw memory, only in vouched code)
+and an interface parameter rebound to another implementor are not borrow
+mistakes and say nothing more.
+
+**The runners.** `tests/run_tests.sh`, `tests/integration/run_integration.sh`,
+`tests/integration/run_iron_fixtures.py` (and so `borrow_corpus.sh`),
+`tests/oracles/leak_check.sh` and `tests/oracles/opt_parity.sh` set
+`IRON_BORROW_AUDIT=1` for their builds and fail a run whose output has
+`borrow audit:` as a checker bug, before comparing its output. An
+`@expect-panic` fixture is exempt: the trap corpus
+(`borrow_corpora/traps.txt`) already pins what the checker says about each.
+`iron test` fails such a test as before (it aborted) and counts it after the
+totals. With every `@expect-panic` fixture under `tests/` and `examples/`
+built with the audit (2026-12-10), no trap fixture stopped in code verified
+all the way down; 88 named their function and stamp and 28 had no source
+line. `test_borrow_audit` (`tests/integration/borrow_audit.sh`) holds the
+messages, the JSON line, the per-test entry, a vouched site, an unverified
+caller, and the plain and release builds without the table.
+
+**In the randomized test.** `prog_fuzz.py borrow` builds every program with
+the audit. A run the stamps call `agree` or `site_verified` (some package
+function unverified) but whose own audit reports a checker bug has an
+unverified function that `main` cannot reach: the check fired in verified
+code all the same, and the outcome is `disagree`. A `disagree` the audit
+does not report (a standard library function on the way that is not fully
+verified, a check without a source line in vouched code) is counted as
+`audit_mismatch` and not failed.
+
+**Over-rejection.** For each rule, the programs that compiled and ran with
+a function that the rule left unverified, and how many never stopped at a
+run-time check. Those are split by what the generator knows: no path breaks
+a rule (`false`: a false rejection, the `false_reject` outcome and the
+`store_adds` known gap), a rule is broken on every run where no check looks
+(`unseen`: a race, a pointer to a local left in a global; B4 and B7 have no
+run-time check, so their rate says nothing about precision), or a path
+breaks a rule that this run did not take (`untaken`: the conditions are
+decided at run time). `run_borrow` prints the line `borrow: rejected
+without a run-time stop, by rule`, writes `OUTDIR/borrow_summary.json`
+(outcomes, known gaps by name, the metric) and, under GitHub Actions,
+appends the table to the job summary.
+
+A run of 6,000 programs with eight jobs (seeds 100000 to 105999, all areas
+and families, 2026-12-10) compiled and ran 5,698: 2,286 `clean`, 840
+`agree`, 909 `site_verified`, 1,352 `reject_ran`, 64 `vouched`, 302
+`rejected`, 247 `known_gap` (`view_callee` 86, `store_adds` 58,
+`replace_gx` 25, `narrow_setter` 25, `rc_aggregate` 24, `rc_list_field`
+16, `method_writes` 8, `iface_effects` 4, a `shared` release under a
+condition 1), 0 `disagree` and 0 `audit_mismatch`: outside the known
+gaps, no run stopped in code verified all the way down, whether or not the
+program had an unverified function elsewhere. Rejections that never
+stopped at a check:
+
+| Rule | Rejected and ran | Never stopped | No rule broken (`false`) | Broken unseen | Path not taken |
+|---|---|---|---|---|---|
+| B1 | 1,715 | 644 (37.6%) | 58 | 0 | 586 |
+| B2 | 224 | 87 (38.8%) | 0 | 43 | 44 |
+| B3 | 831 | 328 (39.5%) | 0 | 161 | 167 |
+| B4 | 100 | 63 (63.0%) | 0 | 0 | 63 |
+| B7 | 289 | 288 (99.7%) | 0 | 253 | 35 |
+
+The 58 false rejections of B1 are all the listed `store_adds` gap (a store
+by a call adds to what the destination held). The rest of each rate is
+programs whose rule-breaking path depends on a condition decided at run
+time, so a rate is an upper bound on over-rejection, not an estimate of
+it; what matters over time is the `false` column and a rate that moves
+without a rule change.
+
 ## Nothing set changes nothing
 
 With no flag, manifest key or hint the compiler must behave as it did

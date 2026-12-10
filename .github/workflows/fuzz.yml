@@ -223,3 +223,52 @@ jobs:
         run: |
           echo "fuzz target ${{ matrix.target }} exited ${{ steps.fuzz_run.outputs.fuzz_exit }} (seed ${{ github.run_number }}); see the crash artifact and docs/dev/fuzzing.md"
           exit 1
+
+  # The borrow checker against the run time (docs/dev/BORROW-CHECK.md, "The
+  # randomized differential test" and "Run-time checks as an oracle"):
+  # generated programs from a first seed that moves with the run number. The
+  # outcomes, the known gaps and the rejections that never stopped at a
+  # run-time check, by rule, go to the job summary; a disagreement fails the
+  # job and its program is uploaded.
+  borrow:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang \
+            openssl libssl-dev \
+            libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libasound2-dev
+
+      - name: Build ironc (Release)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+          cmake --build build --target ironc
+
+      - name: Generate, check and run 4000 programs
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          first=$((1000000 + RUN * 4000))
+          echo "seeds $first to $((first + 3999))"
+          python3 tests/fuzz/prog_fuzz.py borrow build/ironc fuzz-borrow "$first" 4000 -j4 \
+            --cached-runtime fuzz-borrow-runtime
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-borrow-${{ github.run_id }}
+          path: |
+            fuzz-borrow/borrow_summary.json
+            fuzz-borrow/borrow_results.jsonl
+            fuzz-borrow/fail/
+            fuzz-borrow/false_reject/
+          if-no-files-found: ignore
+          retention-days: 30

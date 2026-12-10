@@ -15263,7 +15263,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             "        if (which >= 0 && i != which) continue;\n"
             "        switch (i) {\n");
         for (int t = 0; t < module->test_count; t++)
-            iron_strbuf_appendf(mw, "        case %d: %s(); break;\n", t,
+            /* iron_test_current: the test the borrow audit reports on. */
+            iron_strbuf_appendf(mw, "        case %d: iron_test_current = %d; %s(); break;\n", t, t,
                                 emit_mangle_func_name(module->test_funcs[t], ctx.arena));
         iron_strbuf_appendf(mw, "        default: break;\n        }\n    }\n");
         if (has_module_deinit)

@@ -716,6 +716,18 @@ def generate(rng):
 
 # ------------------------------------------------------------------ oracle
 
+# The rule of each code (manual 6.9): what a rejection is counted under in
+# the over-rejection metric (prog_fuzz.py, borrow_rejections).
+RULE_OF = {'E0374': 'B5', 'E0375': 'B2', 'E0376': 'B1', 'E0377': 'B3', 'E0378': 'B4',
+           'E0379': 'B7', 'E0380': 'B7'}
+
+
+def rules_of(unverified):
+    """The rules the unverified functions break, sorted; a function the
+    analysis did not finish counts as `unfinished`."""
+    return sorted({RULE_OF.get((u[3] or {}).get('code'), 'unfinished') for u in unverified})
+
+
 def package_stamps(report):
     """[(line, name, stamp, reason)] of the package's functions, by line."""
     try:
@@ -771,6 +783,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
     res['stamps'] = stamps
     res['functions'] = len(stamps)
     unverified = [f for f in stamps if f[2] == 'unverified']
+    res['rules'] = rules_of(unverified)
     res['verified'] = sum(1 for f in stamps if f[2] == 'verified')
     res['all_verified'] = not unverified
     # the switch: with the checker on, exactly the unverified functions fail
@@ -806,6 +819,14 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
     if rc4 is None:
         res['status'] = 'timeout'
         return res
+    # The borrow audit of the run (the build carries the stamp table,
+    # IRON_BORROW_AUDIT): "borrow audit:" when the check fired in code that
+    # is verified all the way down from main.
+    audit_bug = 'borrow audit:' in err4
+    res['audit_bug'] = audit_bug
+    m = re.search(r'^  function: (.+) \[(\w+)', err4, re.M)
+    if m:
+        res['audit_site'] = m.group(1)
     if rc4 == 0:
         if unverified:
             u = unverified[0]
@@ -829,12 +850,23 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
     if (fn and fn[2] == 'vouched') or (fn is None and vouched):
         # a vouched function is where it fired, or may be (no site)
         res['status'] = 'vouched'
+    elif unverified and audit_bug:
+        # main is fully verified, so no unverified function is reachable
+        # from it: the run broke a rule in verified code all the same
+        res['status'] = 'disagree'
+        res['detail'] = (f'{msg} (in {res.get("audit_site") or res["site"] or "?"}; '
+                         f'unverified but not reached: {[u[1] for u in unverified]})\n' + err4[:600])
     elif unverified:
         res['status'] = 'site_verified' if fn and fn[2] == 'verified' else 'agree'
         res['detail'] = f'{unverified[0][1]}: {(unverified[0][3] or {}).get("code")}'
     else:
         res['status'] = 'disagree'
         res['detail'] = f'{msg} (in {res["site"] or "?"})\n' + err4[:600]
+    # where the oracle and the run's own audit differ (a stdlib function on
+    # the way that is not fully verified, a check without a site in vouched
+    # code); counted, not failed
+    if res['status'] == 'disagree' and not audit_bug:
+        res['audit_mismatch'] = 'not reported by the audit'
     return res
 
 

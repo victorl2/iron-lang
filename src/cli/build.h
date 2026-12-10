@@ -65,6 +65,10 @@ typedef struct {
      * of the program's main. Other builds drop them after checking. */
     bool            test_mode;
     bool            quiet;         /* no "Built: <path>" line (iron test) */
+    /* --borrow-audit: the program carries the stamp table of the borrow
+     * audit (cli/borrow_audit.h). Also on for test builds and under
+     * IRON_BORROW_AUDIT=1; never with --release. */
+    bool            borrow_audit;
 } IronBuildOpts;
 
 /* Build a .iron source file to a native binary.
