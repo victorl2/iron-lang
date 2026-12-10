@@ -1,0 +1,29 @@
+-- B7: the flag is handed to a function, which may store anything into it.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func poke(f: AtomicInt) {
+    f.set(1)
+}
+
+//iron:borrow
+func main() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val t = spawn("publisher") {
+        cell.v = 7
+        flag.set(1)
+        return 0
+    }
+    poke(flag)
+    while flag.get() != 1 {
+    }
+    println("{cell.v}")
+    await t
+}

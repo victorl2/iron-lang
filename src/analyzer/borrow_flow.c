@@ -334,7 +334,13 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
             flow_expr(f, w->condition, &cur);
             bool value;
             bool known = literal_bool_value(w->condition, &value);
-            if (!known || !value) st_join(f, out, &cur);
+            if ((!known || !value) && f->client->loop_exit && cur.live) {
+                St leave = st_dup(f, &cur);
+                f->client->loop_exit(f, leave.data, n);
+                st_join(f, out, &leave);
+            } else if (!known || !value) {
+                st_join(f, out, &cur);
+            }
             if (known && !value) return;
             Loop lp = { (int)arrlen(f->frames), out, back };
             arrput(f->loops, lp);

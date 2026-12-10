@@ -1377,7 +1377,7 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         memset(c.reported, 0, sizeof(uint64_t) * (size_t)c.words);
         Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
-                                   NULL, cs_closure, NULL };
+                                   NULL, cs_closure, NULL, NULL };
         bool ok = iron_flow_run(&client, root, arena, cancel_flag);
         /* A spawned body runs on its own thread: what it frees, awaits and
          * then uses of its own is checked from a clean state. Analyzing

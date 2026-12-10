@@ -140,6 +140,11 @@ typedef struct Iron_FlowClient {
     /* The join of the state at every way out of the analyzed body. Not
      * called when no way out is reachable. */
     void (*func_exit)(Iron_Flow *f, const void *state);
+
+    /* A `while` loop is left because its condition was false (not by a
+     * `break`): `state` is the state on that edge alone, after the
+     * condition was evaluated. */
+    void (*loop_exit)(Iron_Flow *f, void *state, Iron_Node *loop);
 } Iron_FlowClient;
 
 void *iron_flow_ctx(const Iron_Flow *f);

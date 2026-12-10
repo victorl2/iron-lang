@@ -13,7 +13,6 @@
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
-tests/integration/ordering/litmus_atomic.iron | E0379 | over-rejection
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory

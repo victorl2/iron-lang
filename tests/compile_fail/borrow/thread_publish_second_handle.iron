@@ -1,0 +1,26 @@
+-- B7: after its store the task uses a second handle to the same object.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val same = cell
+    val t = spawn("publisher") {
+        cell.v = 7
+        flag.set(1)
+        same.v = 8
+        return 0
+    }
+    while flag.get() != 1 {
+    }
+    println("{cell.v}")
+    await t
+}

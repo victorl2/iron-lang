@@ -132,7 +132,7 @@ static const Iron_Node **reaching_values(const Iron_Node *root, const Iron_Node 
         if (!d.reaching) iron_oom_abort("task value definitions");
         memset(d.reaching, 0, d.bytes);
         Iron_FlowClient flow = { &d, d.bytes, defs_init, defs_copy, defs_join, defs_declare,
-                                 defs_node, defs_node, NULL, defs_closure, NULL };
+                                 defs_node, defs_node, NULL, defs_closure, NULL, NULL };
         if (iron_flow_run(&flow, (Iron_Node *)root, &scratch, NULL)) {
             for (ptrdiff_t i = 0; i < arrlen(d.values); i++)
                 if (d.reaching[i / 8] & (1u << (i % 8))) arrput(out, d.values[i]);
@@ -501,7 +501,7 @@ bool iron_borrow_task_awaited(Iron_Node *root, const Iron_Node *spawn, const Iro
     arrfree(w.awaited);
     if (w.other_use) return false;
     Iron_FlowClient client = { &w, sizeof(AwaitState), await_init, await_copy, await_join,
-                               NULL, await_node, await_node, NULL, await_closure, await_exit };
+                               NULL, await_node, await_node, NULL, await_closure, await_exit, NULL };
     Iron_Arena scratch = iron_arena_create(4096);
     bool ok = iron_flow_run(&client, root, &scratch, cancel_flag);
     iron_arena_free(&scratch);

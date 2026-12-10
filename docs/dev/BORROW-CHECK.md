@@ -137,6 +137,34 @@ access. Tasks that only read may overlap. The fixtures are
 `thread_spawn_loop_overlap*.iron`, and
 `borrow_accept/thread_spawn_loop_readers.iron` the near misses.
 
+### Publication through an atomic flag (#1169)
+
+B7 knew spawn, await, channels and locks as happens-before edges, so a
+task that wrote a `shared` object and then set an atomic flag was
+rejected (`litmus_atomic.iron` was listed as an over-rejection). The
+window of `shared_use` now takes one more edge: `publication` in
+`borrow_threads.c` recognizes the shape of manual 6.9.8 (one local flag,
+`get()` everywhere and a single `set(v)` of a literal in the task's
+top-level statements, one task per flag, plain field accesses before the
+store and no handle after it) and the flow engine's `loop_exit` callback
+reports the edge where a `while` condition such as `flag.get() != v` is
+false; there the window closes, unless a task of an earlier turn was lost.
+Why it is sound: `set` and `get` are `__ATOMIC_SEQ_CST` (`iron_threads.c`);
+the flag holds only its literal initial value and `v`, so a load of `v`
+read the task's single store, which happens before it, and each access
+of the task precedes that store in program order and none follows it.
+The task's own handle is released after its store, but retain and
+release are atomic read-modify-writes and the final release fences before
+`drop` (`iron_rc.c`), so that release races with nothing:
+`thread_atomic_publish_release.iron` copies, drops and reads the object
+at once after each wait over 3,000 turns, and lets the task hold the last
+handle, clean under the thread sanitizer. The near misses
+(`thread_publish_*.iron` in `tests/compile_fail/borrow`) keep each
+condition necessary. The reference model has no thread rule, so it is
+unchanged. `litmus_atomic.iron` now checks the accepted shape under the
+thread sanitizer too, and keeps the shape that stays out of reach (one
+flag, a new value per turn) in a `//iron:noborrow` function.
+
 ### Regressions found by the randomized differential test
 
 The borrow area of `tests/fuzz/prog_fuzz.py` ("The randomized differential

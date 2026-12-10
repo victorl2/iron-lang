@@ -4145,6 +4145,71 @@ stores to a field or implementations of an interface requires a written
   binding of the handle. A channel that stays a local of one thread is
   exempt.
 
+**Publishing through an atomic flag.** An atomic store happens before
+the load that reads its value (7.5.2), so a task can hand a `shared`
+object back without being awaited: it makes all its accesses to the
+object, then stores a value into a flag; the code that started it waits
+until it loads that value, and the object is its own from there on. The
+checker follows this one shape, and in it the window of the task closes
+as at an `await`:
+
+- the flag is a local `val` of the function, `AtomicInt.new(i)` or
+  `AtomicBool.new(i)` with a literal `i`. Anywhere in the function,
+  closures and tasks included, it is used only by `get()` and by one
+  `set(v)`, with a literal `v` other than `i`. So the flag holds `i` until
+  that store and `v` after it, and a load that returns `v` read that
+  store;
+- that `set(v)` is a statement of the task's own body, not nested in
+  anything, and the spawn runs once per flag: no loop or closure lies
+  between the flag's declaration and the spawn;
+- before the store, the task reaches the object only as `h.f`, where `h`
+  is the handle it captured and `f` a field of a number, `Bool` or
+  `String` type, and not inside a closure, a nested task, a `defer` or a
+  parallel `for`. After the store it names neither `h` nor any other
+  `shared` or `weak` handle it captured;
+- the code that started the task leaves a `while` loop by its condition,
+  not by `break`, and the condition is `flag.get() != v` or
+  `flag.get() == i` (either side), or for an `AtomicBool`
+  `not flag.get()` (`v` is `true`) or `flag.get()` (`v` is `false`).
+
+The task still holds its own handle after the store and releases it when
+it ends, possibly while the starting code copies or drops the object.
+The counts of a `shared` object are atomic, and the release of the last
+handle happens after everything every holder did (7.5.2), so that release
+and the object's `drop` race with nothing. Accesses before the waiting
+loop, and on a path that skips it, are checked as before.
+
+```iron
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val flag = AtomicInt.new(0)
+    val cell = shared Cell(0)
+    val t = spawn("publisher") {
+        cell.v = 7
+        flag.set(1)
+        return 0
+    }
+    while flag.get() != 1 {
+    }
+    cell.v = cell.v + 1
+    println("{cell.v}")
+    await t
+}
+```
+
+```output
+8
+```
+
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and an
 `shared` handle inside a `Mutex` or `RWLock` is guarded by it.
@@ -4624,6 +4689,13 @@ body. It is not a proof about the program, for these reasons:
     image, wave and mesh code exporters use per-call storage.
   - In the thread rule, a second holder reached through a field, a list
     element, or another place whose handle identity is unknown.
+  - In the thread rule, an atomic that orders accesses in any other shape
+    than the publication of 6.9.8: a flag stored with a value that changes
+    from turn to turn (`flag.set(i + 1)`), a flag reused by several tasks,
+    `swap`, `add` or `compare_and_set` on the flag, a wait written as `if`,
+    and a task that reaches the object through a method or a field that
+    holds a handle. Such a program is rejected though it may be correct;
+    vouch for it with `//iron:noborrow`.
   - In the thread rule, a write of a global made through a pointer to it
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list

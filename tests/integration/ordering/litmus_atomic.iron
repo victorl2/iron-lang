@@ -1,20 +1,58 @@
 // Litmus: atomic operations are sequentially consistent and order the
 // plain memory around them (manual 7.5.2): a task writes an object and
 // then sets a flag; the main thread waits for the flag and then reads the
-// object. The object is shared without a lock, which the borrow checker
-// would reject (B7), so this program is not borrow-checked; the atomic
-// flag is what orders the accesses.
+// object. Nothing else orders the accesses to the object.
+//
+// `published` is the shape the borrow checker follows (6.9.8, #1169): a
+// flag of its own per task, one literal stored into it, a loop that waits
+// for that value. `one_flag` reuses one flag for every turn with a new
+// value each time; it is as race-free, but the checker does not follow
+// it (6.9.12), so it is vouched with `//iron:noborrow`.
 import atomic
 
 object Cell {
     var v: Int
+    var tag: String
     init(v: Int) {
         self.v = v
+        self.tag = ""
     }
 }
 
-func main() {
-    val rounds = 2000
+//iron:borrow
+func published(rounds: Int) {
+    val cell = shared Cell(0)
+    var sum = 0
+    for i in range(rounds) {
+        val flag = AtomicInt.new(0)
+        val t = spawn("publisher") {
+            cell.v = cell.v + i
+            cell.tag = "turn"
+            flag.set(1)
+            return 0
+        }
+        while flag.get() != 1 {
+        }
+        sum += cell.v
+        cell.tag = cell.tag + "!"
+        await t
+    }
+    val ready = AtomicBool.new(false)
+    val last = shared Cell(0)
+    val w = spawn("last") {
+        last.v = 7
+        ready.set(true)
+        return 0
+    }
+    while not ready.get() {
+    }
+    last.v = last.v * 6
+    println("published: {cell.v} {sum} {cell.tag} {last.v}")
+    await w
+}
+
+//iron:noborrow
+func one_flag(rounds: Int) -> Int {
     val flag = AtomicInt.new(0)
     val cell = shared Cell(0)
     for i in range(rounds) {
@@ -28,6 +66,14 @@ func main() {
         assert(cell.v == i * 7)
         await t
     }
+    return flag.get()
+}
+
+//iron:borrow
+func main() {
+    val rounds = 2000
+    published(rounds)
+    val last = one_flag(rounds)
     val hits = AtomicInt.new(0)
     val w = spawn("adder") {
         for k in range(20000) {
@@ -39,5 +85,5 @@ func main() {
         hits.add(1)
     }
     await w
-    println("atomic: {flag.get()} {hits.get()}")
+    println("atomic: {last} {hits.get()}")
 }
