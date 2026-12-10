@@ -1,0 +1,15 @@
+-- A bound above an object holds for each of its methods.
+import math
+
+//iron:caps none
+object Dice {
+    val sides: Int
+
+    func roll() -> Int {
+        return Math.random_int(1, self.sides)
+    }
+}
+
+func main() {
+    println("{Dice(6).roll() > 0}")
+}

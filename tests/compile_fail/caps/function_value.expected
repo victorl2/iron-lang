@@ -1,0 +1,1 @@
+error[E0384]: `pick` may use `io`, which its `//iron:caps none` does not allow: it calls `shout`, which calls `println`

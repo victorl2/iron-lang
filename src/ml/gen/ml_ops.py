@@ -984,6 +984,11 @@ def apply_evidence(rows: List[Dict[str, str]], cases) -> None:
 
 # ── Emitters ─────────────────────────────────────────────────────────────────
 
+# Operators that sample: their native entry points declare `random`
+# (checked capabilities, manual 5.11).
+RANDOM_OP = re.compile(r"^(bernoulli|dropout|native_dropout|multinomial|normal|rand|uniform)")
+
+
 def c_ident(op: Op) -> str:
     return op.iron
 
@@ -1268,9 +1273,13 @@ def emit_iron(ops: List[Op]) -> str:
         out.pop()
     out.append("}")
     out.append("")
-    out.append("// Native entry points (src/stdlib/iron_ml_ops_glue.h).")
+    out.append("// Native entry points (src/stdlib/iron_ml_ops_glue.h). They have the")
+    out.append("// capabilities of `object MlNative` (none); the sampling ones draw")
+    out.append("// random numbers.")
     out.append("patch object MlNative {")
     for op in ops:
+        if RANDOM_OP.match(c_ident(op)):
+            out.append("    //iron:caps random")
         ps = []
         for base, lo, e in native_slots(op):
             for suffix, ty in lo.stub:

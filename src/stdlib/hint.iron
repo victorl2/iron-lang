@@ -5,6 +5,7 @@
 -- for benchmarks that need to defeat clang's dead-store / loop-hoisting
 -- passes without resorting to hand-crafted accumulator + println patterns.
 -- Matches the shape of Rust's std::hint::black_box.
+//iron:caps none
 object Hint {}
 
 patch object Hint {

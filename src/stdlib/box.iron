@@ -34,6 +34,7 @@
 -- Box.new / Box.null are `static func`s; unwrap / free / is_null take the
 -- receiver. The by-name dispatch and emit_ensure_box synthesis do the rest.
 
+//iron:caps none
 nocopy object Box[T] {
     val inner: Int  -- opaque storage; emit_ensure_box synthesizes Iron_FatPtr internally
 
@@ -50,6 +51,7 @@ patch object Box {
     -- Allocates value on the heap and returns an owning Box[T].
     -- Wraps iron_heap_alloc (Phase 19 substrate) via Iron_Box_<T>_new generated helper.
     -- Emit: compiler-builtin dispatch in typecheck.c; Iron_Box_<T>_new in emit_ensure_box.
+    //iron:caps none
     //iron:summary value>result
     static func new[T](value: T) -> Box[T] {}
 
@@ -57,6 +59,7 @@ patch object Box {
     -- Constructs a null (empty) Box[T] with no heap allocation.
     -- Box.is_null() can be used to test before calling unwrap().
     -- Calling unwrap() on a null Box panics deterministically.
+    //iron:caps none
     static func null[T]() -> Box[T] {}
 
     -- Box.unwrap() -> *unchecked T   (receiver-form: boxed.unwrap())
@@ -66,6 +69,7 @@ patch object Box {
     -- Panics if the Box was constructed via Box.null() (null Box).
     -- The compiler intercepts the method by name (unwrap/free/is_null) on
     -- Box[T] values and emit_ensure_box synthesizes it.
+    //iron:caps none
     //iron:summary &self>result
     func unwrap[T]() -> *unchecked T {}
 
@@ -73,10 +77,12 @@ patch object Box {
     -- Explicitly releases the heap allocation. Faster than relying on the implicit
     -- drop block. After Box.free(), the *unchecked T previously returned by unwrap()
     -- is a dangling pointer — any use is UNDEFINED BEHAVIOR.
+    //iron:caps none
     func free[T]() {}
 
     -- Box.is_null() -> Bool   (receiver-form: boxed.is_null())
     -- Returns true if the Box was constructed via Box.null() (no allocation).
     -- Safe to call on any Box[T]; does not dereference the inner pointer.
+    //iron:caps none
     readonly func is_null[T]() -> Bool {}
 }

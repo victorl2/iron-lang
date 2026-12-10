@@ -1,4 +1,5 @@
 -- time.iron -- Iron wrapper for the Time stdlib module
+//iron:caps time
 object Time {}
 
 patch object Time {
@@ -11,6 +12,7 @@ patch object Time {
     static func unix_ms() -> Int {}
     static func sleep(ms: Int) {}
     static func since(start: Float) -> Float {}
+    //iron:caps none
     static func Timer(duration: Float) -> Timer {}
 }
 
@@ -19,6 +21,7 @@ object Timer {
   val duration_ms: Int
 }
 
+//iron:caps none
 patch object Timer {
     readonly func done() -> Bool {}
     -- update and reset advance / rewind the timer in place, so they need a

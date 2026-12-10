@@ -1,0 +1,17 @@
+-- The blocks the compiler runs for a value count: here a `drop` that prints.
+object Noisy {
+    val id: Int
+    drop {
+        println("dropped {self.id}")
+    }
+}
+
+//iron:caps none
+func use_it() -> Int {
+    val n = Noisy(1)
+    return n.id
+}
+
+func main() {
+    println("{use_it()}")
+}

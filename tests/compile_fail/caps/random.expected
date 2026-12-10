@@ -1,0 +1,1 @@
+error[E0384]: `roll` may use `random`, which its `//iron:caps time` does not allow: it calls `Math.random_int`

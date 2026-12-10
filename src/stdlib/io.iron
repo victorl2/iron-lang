@@ -1,20 +1,24 @@
 -- io.iron -- Iron wrapper for the IO stdlib module
+//iron:caps io
 object IO {}
 
 -- Binary-safe bounded file data. Iron String values preserve embedded zero
 -- and arbitrary bytes, so the same payload type serves text and binary files.
+//iron:caps none
 object FileReadResult {
     val data: String
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object FileWriteResult {
     val bytes: Int
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object FileInfo {
     val exists: Bool
     val is_file: Bool
@@ -46,9 +50,13 @@ patch object IO {
     static func list_files(dir_path: String) -> String {}
     static func read_line() -> String {}
     static func append_file(path: String, content: String) {}
+    //iron:caps none
     static func basename(path: String) -> String {}
+    //iron:caps none
     static func dirname(path: String) -> String {}
+    //iron:caps none
     static func join_path(a: String, b: String) -> String {}
+    //iron:caps none
     static func extension(path: String) -> String {}
     static func is_dir(path: String) -> Bool {}
     static func read_lines(path: String) -> [String] {}

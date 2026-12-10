@@ -20,6 +20,7 @@
 -- `patch object MutexGuard { ... }` blocks, each carrying its own `[T]` (a patch
 -- cannot take type parameters). Mirrors box.iron.
 
+//iron:caps none
 nocopy object Mutex[T] {
     val inner: Int  -- opaque storage; emit_ensure_mutex synthesizes Iron_Mutex_<T> internally
 
@@ -30,6 +31,7 @@ nocopy object Mutex[T] {
     }
 }
 
+//iron:caps none
 nocopy object MutexGuard[T] {
     val inner: Int  -- opaque storage; back-pointer to the owning Mutex_<T>
 
@@ -42,6 +44,7 @@ nocopy object MutexGuard[T] {
 patch object Mutex {
     -- Mutex(value: T) -> Mutex[T]
     -- Constructs a Mutex[T] owning `value`, with the OS primitive initialized.
+    //iron:caps none
     //iron:summary value>result
     static func new[T](value: T) -> Mutex[T] {}
 
@@ -52,6 +55,7 @@ patch object Mutex {
     -- a guard cannot be returned, stored or moved, so it never outlives its
     -- lock, and that form would make every value read through the guard look
     -- like a pointer into the lock.
+    //iron:caps none
     //iron:summary self>result, result>self
     func lock[T]() -> MutexGuard[T] {}
 }
@@ -59,11 +63,13 @@ patch object Mutex {
 patch object MutexGuard {
     -- guard.get() -> T   (receiver-form)
     -- Reads the guarded value while the lock is held.
+    //iron:caps none
     //iron:summary self>result
     func get[T]() -> T {}
 
     -- guard.set(value: T)   (receiver-form)
     -- Writes the guarded value while the lock is held.
+    //iron:caps none
     //iron:summary value>self, replaces(value>self)
     func set[T](value: T) {}
 }

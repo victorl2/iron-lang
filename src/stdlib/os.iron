@@ -1,5 +1,6 @@
 -- os.iron -- Iron wrapper for the OS stdlib module: the process environment.
 -- The command-line arguments are main's parameter: func main(args: [String]).
+//iron:caps io
 object OS {}
 
 patch object OS {
@@ -33,6 +34,7 @@ patch object OS {
     -- End the process now with exit status `code` (0..255), after flushing
     -- standard output. Pending drops, defers and running tasks are skipped:
     -- use it for fatal errors, not for normal shutdown.
+    //iron:caps panic
     static func exit(code: Int) {}
 
     -- The number of CPUs this process may run on (its affinity mask on Linux,

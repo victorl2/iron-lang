@@ -1,0 +1,8 @@
+//iron:caps blocks none
+object Plain {
+    val x: Int
+}
+
+func main() {
+    println("{Plain(1).x}")
+}

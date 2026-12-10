@@ -1,0 +1,13 @@
+-- spawn: a parallel `for` runs its body on other threads.
+//iron:caps none
+func fill_all(n: Int) -> Int {
+    val total = 0
+    for i in range(n) parallel {
+        val x = i * 2
+    }
+    return total
+}
+
+func main() {
+    println("{fill_all(4)}")
+}

@@ -1,0 +1,6 @@
+//iron:caps none
+val limit = 3
+
+func main() {
+    println("{limit}")
+}

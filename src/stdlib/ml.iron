@@ -366,6 +366,7 @@ nocopy object MlTensorOwner {
 }
 
 // Results and errors of the native calls. Not part of the API.
+//iron:caps none
 object MlSupport {
     static func kind(code: Int) -> MlErrorKind {
         if code == 1 {
@@ -989,6 +990,7 @@ object Tensor {
     }
 }
 
+//iron:caps none
 object Ml {
     // Tensors holding a copy of host values, laid out row-major in the
     // given sizes (their product must equal the number of values; [] makes
@@ -1076,6 +1078,7 @@ object Ml {
 // ABI in iron_ml_abi.h; the generated ones are in ml_ops.iron). Handles
 // are opaque; use Tensor. A fallible entry returns its status code (0 on
 // success) and the message of a failure.
+//iron:caps none
 object MlNative {}
 
 patch object MlNative {
@@ -1084,8 +1087,10 @@ patch object MlNative {
     static func from_float32s(values: [Float32], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
     static func from_ints(values: [Int], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
     static func from_bools(values: [Bool], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func generator_new(device_type: Int, device_index: Int, seed: Int) -> (Int, Int, String) {}
     static func generator_release(g: Int) {}
+    //iron:caps random
     static func generator_seed(g: Int) -> Int {}
     static func defined(h: Int) -> Bool {}
     static func dim(h: Int) -> Int {}
@@ -1116,6 +1121,7 @@ patch object MlNative {
     static func cuda_device_count() -> Int {}
     static func cuda_device_name(index: Int) -> (String, Int, String) {}
     static func synchronize(device_type: Int, device_index: Int) -> (Int, String) {}
+    //iron:caps random
     static func manual_seed(seed: Int) {}
     static func backend_kind() -> String {}
     static func backend_version() -> String {}

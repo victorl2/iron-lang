@@ -42,6 +42,7 @@ enum AeadAlgorithm {
     ChaCha20Poly1305,
 }
 
+//iron:caps none
 object CryptoResult {
     val data: String
     val error: Int
@@ -54,6 +55,7 @@ patch object CryptoResult {
     static func release(result: CryptoResult) {}
 }
 
+//iron:caps none
 object Crypto {}
 
 patch object Crypto {
@@ -67,15 +69,22 @@ patch object Crypto {
     static func _hasher_free(handle: Int) {}
     static func _hkdf(alg: Int, ikm: String, salt: String, info: String, length: Int) -> CryptoResult {}
     static func _pbkdf2(alg: Int, password: String, salt: String, iterations: Int, length: Int) -> CryptoResult {}
+    //iron:caps random
     static func _hash_password_scrypt(password: String, log_n: Int, r: Int, p: Int) -> CryptoResult {}
+    //iron:caps random
     static func _hash_password_pbkdf2(password: String, alg: Int, iterations: Int) -> CryptoResult {}
+    //iron:caps random
     static func _random_bytes(count: Int) -> String {}
+    //iron:caps random
     static func _random_int(low: Int, high: Int) -> Int {}
+    //iron:caps random
     static func _random_token(count: Int) -> String {}
     static func _seal(alg: Int, key: String, nonce: String, plaintext: String, aad: String) -> CryptoResult {}
     static func _open(alg: Int, key: String, nonce: String, sealed: String, aad: String) -> CryptoResult {}
+    //iron:caps random
     static func _encrypt(alg: Int, key: String, plaintext: String, aad: String) -> CryptoResult {}
     static func _decrypt(alg: Int, key: String, message: String, aad: String) -> CryptoResult {}
+    //iron:caps random
     static func _rsa_encrypt_oaep(public_key_pem: String, alg: Int, plaintext: String) -> CryptoResult {}
     static func _rsa_decrypt_oaep(private_key_pem: String, alg: Int, ciphertext: String) -> CryptoResult {}
 

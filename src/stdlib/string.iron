@@ -1,4 +1,5 @@
 -- string.iron -- Iron wrapper for String built-in methods
+//iron:caps none
 patch object String {
     -- Number of characters (Unicode code points).
     readonly func len() -> Int {}
@@ -63,5 +64,6 @@ nocopy object StringBuilder {
 }
 
 patch object StringBuilder {
+    //iron:caps none
     static func _release(data: Int) {}
 }

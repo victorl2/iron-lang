@@ -1,0 +1,1 @@
+error[E0385]: `//iron:caps` on the extern function `getpid`: what C code does is not checked

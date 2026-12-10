@@ -6,21 +6,25 @@
 -- All timeouts are milliseconds. Transport failures use the existing
 -- IRON_ERR_NET_* range (1000..); HTTP parse/policy failures use 5000...
 
+//iron:caps net
 object HttpServer {
     val fd: Int
 }
 
+//iron:caps net
 object HttpConnection {
     val fd: Int
 }
 
 -- TLS server/connection handles. The context and tls fields are opaque native
 -- handles; applications must close them through the matching methods.
+//iron:caps net
 object HttpsServer {
     val fd: Int
     val context: Int
 }
 
+//iron:caps net
 object HttpsConnection {
     val fd: Int
     val tls: Int
@@ -28,6 +32,7 @@ object HttpsConnection {
 
 -- Explicit same-origin persistent client/pool. The native handle owns all
 -- idle HTTP or HTTPS connections until close.
+//iron:caps net
 object HttpClient {
     val handle: Int
 }
@@ -35,47 +40,55 @@ object HttpClient {
 -- A TCP connection accepted by an HTTPS listener whose TLS handshake has not
 -- run yet. This resource owns both the socket and a reference to the server's
 -- certificate context until handshake or close consumes it.
+//iron:caps net
 object HttpsPendingConnection {
     val fd: Int
     val context: Int
 }
 
+//iron:caps none
 object HttpServerResult {
     val server: HttpServer
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpConnectionResult {
     val connection: HttpConnection
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpsServerResult {
     val server: HttpsServer
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpsConnectionResult {
     val connection: HttpsConnection
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpsPendingConnectionResult {
     val connection: HttpsPendingConnection
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpClientResult {
     val client: HttpClient
     val error: Int
     val error_message: String
 }
 
+//iron:caps none
 object HttpRequest {
     val method: String
     val target: String
@@ -92,6 +105,7 @@ object HttpRequest {
     val error_message: String
 }
 
+//iron:caps none
 object HttpResponse {
     val status: Int
     val reason: String
@@ -130,6 +144,7 @@ patch object HttpResponse {
     static func release(response: HttpResponse) {}
 }
 
+//iron:caps net
 object Http {}
 
 patch object Http {
@@ -151,6 +166,7 @@ patch object HttpConnection {
 patch object Http {
     -- HTTPS server lifecycle. The certificate file may contain the leaf plus
     -- intermediates in PEM order. The private key must match the leaf certificate.
+    //iron:caps io net
     static func listen_tls(host: String, port: Int, certificate_file: String, private_key_file: String) -> HttpsServerResult {}
 }
 patch object HttpsServer {
@@ -186,8 +202,10 @@ patch object Http {
     -- Certificate verification and hostname/IP matching are enabled by default.
     -- `get_with_ca` is for private PKI/test roots. The explicitly named insecure
     -- variant is development-only and must never be used for production secrets.
+    //iron:caps io net
     static func request_with_ca(method: String, url: String, headers: String, body: String, max_body_bytes: Int, ca_file: String, timeout: Int) -> HttpResponse {}
     static func request_insecure(method: String, url: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> HttpResponse {}
+    //iron:caps io net
     static func get_with_ca(url: String, ca_file: String, timeout: Int) -> HttpResponse {}
     static func get_insecure(url: String, timeout: Int) -> HttpResponse {}
 }
@@ -207,13 +225,19 @@ patch object HttpClient {
 
 patch object Http {
     -- Response constructors for REST endpoints and webpages.
+    //iron:caps none
     static func response(status: Int, headers: String, body: String) -> HttpResponse {}
+    //iron:caps none
     static func json_response(status: Int, body: String) -> HttpResponse {}
+    //iron:caps none
     static func html_response(status: Int, body: String) -> HttpResponse {}
+    //iron:caps none
     static func text_response(status: Int, body: String) -> HttpResponse {}
+    //iron:caps io
     static func file_response(status: Int, path: String, content_type: String, max_body_bytes: Int) -> HttpResponse {}
 
     -- Case-insensitive lookup in the raw `headers` field. Returns "" when absent.
+    //iron:caps none
     static func header(headers: String, name: String) -> String {}
 }
 
@@ -260,6 +284,7 @@ object HttpPoller {
 }
 
 -- Native entry points (iron_http.c). Not part of the public API.
+//iron:caps net
 object HttpPollerNative {}
 patch object HttpPollerNative {
     static func open(listen_fd: Int, idle_timeout: Int) -> Int {}

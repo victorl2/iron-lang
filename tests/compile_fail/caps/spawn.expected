@@ -1,0 +1,1 @@
+error[E0384]: `work` may use `spawn`, which its `//iron:caps none` does not allow: it starts a task with `spawn`

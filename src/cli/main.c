@@ -13,6 +13,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
+#include "analyzer/caps.h"
 #include "cli/target.h"
 #include "cli/check.h"
 #include "cli/fmt.h"
@@ -188,6 +189,7 @@ static int ironc_main(int argc, char **argv) {
     bool emit_witness = false;          /* check --emit-witness[=DIR] */
     const char *witness_dir = NULL;
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
+    int report_caps = 0;     /* --report-caps: 1 text, 2 json */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -365,6 +367,31 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "error: --format takes text or json, not '%s'\n", argv[i] + 9);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--report-caps") == 0) {
+            report_caps = 1;
+        } else if (strncmp(argv[i], "--report-caps=", 14) == 0) {
+            if (strcmp(argv[i] + 14, "json") == 0) report_caps = 2;
+            else if (strcmp(argv[i] + 14, "text") == 0) report_caps = 1;
+            else {
+                fprintf(stderr, "error: --report-caps takes text or json, not '%s'\n",
+                        argv[i] + 14);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--caps=", 7) == 0) {
+            /* Written by `iron` from the `caps` key of iron.toml: the bound
+             * of the package's own code (analyzer/caps.h). */
+            if (!iron_caps_config_set_default_text(argv[i] + 7)) {
+                fprintf(stderr, "error: --caps takes `none`, `all` or a list of io, net, spawn, "
+                                "time, random, ffi and panic, not '%s'\n", argv[i] + 7);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--caps-path=", 12) == 0) {
+            /* Written by `iron` for vendored code and tests: <prefix>=<list>. */
+            if (!iron_caps_config_add_path_arg(argv[i] + 12)) {
+                fprintf(stderr, "error: --caps-path takes <prefix>=<capabilities>, not '%s'\n",
+                        argv[i] + 12);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
         } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
@@ -530,6 +557,16 @@ static int ironc_main(int argc, char **argv) {
                         "%s check --emit-witness main.iron\n", IRON_BINARY_NAME);
         return 1;
     }
+    if (format_json && report_caps) {
+        fprintf(stderr, "error: --format=json and --report-caps both write to standard "
+                        "output: run them separately\n");
+        return 1;
+    }
+    if (report_caps && strcmp(cmd, "check") != 0) {
+        fprintf(stderr, "error: --report-caps belongs to the check command: "
+                        "%s check --report-caps\n", IRON_BINARY_NAME);
+        return 1;
+    }
 
     if (report_borrow && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-borrow belongs to the check command: "
@@ -627,7 +664,8 @@ static int ironc_main(int argc, char **argv) {
         }
         IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
                                      .why_summary = why_summary_arg,
-                                     .witness = emit_witness, .witness_dir = witness_dir };
+                                     .witness = emit_witness, .witness_dir = witness_dir,
+                                     .report_caps = report_caps };
         char why_file[4096];
         if (why_arg) {
             /* <file>:<line>[:<col>], the numbers taken from the right. */

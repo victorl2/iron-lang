@@ -1,0 +1,11 @@
+-- random: drawing a random number.
+import math
+
+//iron:caps time
+func roll() -> Int {
+    return Math.random_int(1, 6)
+}
+
+func main() {
+    println("{roll() > 0}")
+}

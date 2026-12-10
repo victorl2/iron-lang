@@ -352,6 +352,11 @@ typedef struct Iron_ObjectDecl {
     /* IRON_HINT_BORROW / IRON_HINT_NOBORROW above the object: the default
      * for the methods and blocks declared in its body. */
     uint8_t       hints;
+    /* Checked capabilities of the blocks the compiler runs for a value of
+     * the type (`drop`, `copy`, `hash`, `equals`, of it and of what its
+     * fields hold), as the effects pass inferred them: for the stub. */
+    uint8_t       block_caps;
+    bool          block_caps_known;
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -440,6 +445,10 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* Checked capabilities (analyzer/caps.h): what the function may do,
+     * as the effects pass inferred it (caps_known), for the stub writer. */
+    uint8_t            caps;
+    bool               caps_known;
 } Iron_FuncDecl;
 
 typedef struct {
@@ -532,6 +541,8 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    uint8_t            caps;         /* as Iron_FuncDecl.caps */
+    bool               caps_known;
 } Iron_MethodDecl;
 
 /* Number of leading entries of md->params that are the receiver: 1 for a

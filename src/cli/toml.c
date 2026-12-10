@@ -107,6 +107,29 @@ static char *extract_value(const char *raw) {
     return extract_value_err(raw, &err);
 }
 
+/* A `caps` value: `none`, `all`, or capability names separated by spaces or
+ * commas (the list analyzer/caps.c reads). */
+static bool caps_list_valid(const char *v) {
+    static const char *const k_words[] = { "io", "net", "spawn", "time", "random", "ffi",
+                                           "panic", "all", NULL };
+    bool none = false, named = false;
+    const char *p = v ? v : "";
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        const char *w = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
+        size_t n = (size_t)(p - w);
+        bool known = false;
+        for (int i = 0; k_words[i]; i++)
+            if (strlen(k_words[i]) == n && memcmp(w, k_words[i], n) == 0) known = true;
+        if (known) named = true;
+        else if (n == 4 && memcmp(w, "none", 4) == 0) none = true;
+        else return false;
+    }
+    return none != named;
+}
+
 /* ── Helper: Levenshtein distance for misspelled-section detection ──────── */
 /*
  * Naive single-row rolling DP.  Input strings are bounded by line length
@@ -370,6 +393,19 @@ IronProject *iron_toml_parse(const char *path) {
                  * compared by project_build.c's check_iron_version helper. */
                 free(proj->iron_constraint);
                 proj->iron_constraint = extract_value(val_str);
+            } else if (strcmp(key, "caps") == 0) {
+                free(proj->caps);
+                proj->caps = extract_value(val_str);
+                if (!caps_list_valid(proj->caps)) {
+                    proj->caps_invalid = true;
+                    if (!proj->error) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg),
+                                 "line %d: caps must be \"none\", \"all\" or capabilities from io, "
+                                 "net, spawn, time, random, ffi and panic (E0385)", lineno);
+                        proj->error = strdup(msg);
+                    }
+                }
             } else if (strcmp(key, "borrow_check") == 0) {
                 free(proj->borrow_check);
                 proj->borrow_check = extract_value(val_str);
@@ -548,6 +584,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->borrow_check);
     free(proj->elide_checks);
     free(proj->borrow_contracts);
+    free(proj->caps);
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->legacy_dep_name);

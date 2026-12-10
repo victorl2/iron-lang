@@ -741,6 +741,9 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub */
 #define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
 #define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
+/* Checked capabilities (analyzer/caps.h, manual 5.11). */
+#define IRON_ERR_CAPS_EXCEEDED            384   /* a function may do more than its `//iron:caps` bound, its object's or the package's `caps` allows */
+#define IRON_ERR_CAPS_HINT                385   /* a malformed `//iron:caps`, one on a declaration it does not apply to, or a `caps` value of iron.toml that is not a capability list */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */

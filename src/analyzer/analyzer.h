@@ -51,6 +51,9 @@ typedef struct {
     /* The borrow checker's stamp for every function (analyzer/borrow.h).
      * Arena-owned; NULL when analysis stopped before that pass. */
     struct Iron_BorrowResult *borrow;
+    /* The capabilities of the package's functions (analyzer/caps.h), for
+     * `--report-caps`. Arena-owned; NULL when analysis stopped before. */
+    struct Iron_CapsResult *caps;
 } Iron_AnalyzeResult;
 
 /* Run the complete semantic analysis pipeline on the given program:

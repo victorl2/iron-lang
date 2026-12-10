@@ -1,0 +1,1 @@
+error[E0384]: `use_it` may use `io`, which its `//iron:caps none` does not allow: it uses a value for which the compiler runs `Noisy.drop`, which calls `println`

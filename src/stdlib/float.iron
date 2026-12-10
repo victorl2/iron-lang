@@ -3,5 +3,6 @@ patch object Float {
     -- Phase 78 FMT-03. Runtime shim at src/runtime/iron_fmt.c.
     -- Shortest decimal that round-trips to the same value (no ".0" on whole values).
     -- Special values: NaN → "NaN", ±Inf → "inf"/"-inf", -0.0 → "0".
+    //iron:caps none
     readonly func to_string() -> String {}
 }

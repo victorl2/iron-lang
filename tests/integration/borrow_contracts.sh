@@ -74,7 +74,7 @@ out="$(iron check 2>&1)" || { echo "${out}"; fail "no contract file: the package
 
 out="$(iron check --update-contracts 2>&1)" || { echo "${out}"; fail "--update-contracts"; }
 grep -q "Updated iron.borrow" <<< "${out}" || { echo "${out}"; fail "no word of the file written"; }
-grep -q '^format 4$' iron.borrow || { cat iron.borrow; fail "no format line"; }
+grep -q '^format 5$' iron.borrow || { cat iron.borrow; fail "no format line"; }
 grep -q '^rules [0-9][0-9]*$' iron.borrow || { cat iron.borrow; fail "no rules line"; }
 grep -qx 'Slot.set(x: \*P) verified full' iron.borrow || { cat iron.borrow; fail "Slot.set contract"; }
 grep -qx 'stronger(a: \*P, b: \*P) verified full: a>result, b>result' iron.borrow \
@@ -146,7 +146,7 @@ grep -q 'out of date: 3 contracts differ' <<< "${out}" || { echo "${out}"; fail 
 iron check --update-contracts > /dev/null 2>&1
 sed -i.bak 's/^rules .*/rules 1/' iron.borrow
 out="$(iron check 2>&1)" && { echo "${out}"; fail "a file of other rules passes"; }
-grep -q 'was written for borrow format 4 and rules 1' <<< "${out}" || { echo "${out}"; fail "rules message"; }
+grep -q 'was written for borrow format 5 and rules 1' <<< "${out}" || { echo "${out}"; fail "rules message"; }
 # A line the compiler does not write.
 iron check --update-contracts > /dev/null 2>&1
 echo 'Slot.hp() maybe' >> iron.borrow

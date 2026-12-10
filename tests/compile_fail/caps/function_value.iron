@@ -1,0 +1,14 @@
+-- Naming a function as a value takes its capabilities along.
+func shout() {
+    println("hey")
+}
+
+//iron:caps none
+func pick() -> func() {
+    return shout
+}
+
+func main() {
+    val f = pick()
+    f()
+}

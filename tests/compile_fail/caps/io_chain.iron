@@ -1,0 +1,16 @@
+-- io through a helper: the error is at the call that brings it in and
+-- names the way to the function that does the I/O.
+import io
+
+func load(path: String) -> String {
+    return IO.read_file(path)
+}
+
+//iron:caps none
+func parse(path: String) -> Int {
+    return len(load(path))
+}
+
+func main() {
+    println("{parse("data.txt")}")
+}

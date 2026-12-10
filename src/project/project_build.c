@@ -627,6 +627,7 @@ static bool is_borrow_flag(const char *arg) {
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
+           strcmp(arg, "--report-caps") == 0 || strncmp(arg, "--report-caps=", 14) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
            strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0;
 }
@@ -645,6 +646,18 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
         if (is_dir(src_dir)) {
             IronProject *vp = iron_toml_parse(probe);
             bool ok = true;
+            if (vp && vp->caps_invalid) {
+                char msg[4400];
+                snprintf(msg, sizeof(msg), "invalid %s: caps must be \"none\", \"all\" or "
+                         "capabilities from io, net, spawn, time, random, ffi and panic (E0385)",
+                         probe + proj_prefix);
+                iron_print_error(colors, msg);
+                ok = false;
+            } else if (vp && vp->caps) {
+                char rule[4400];
+                snprintf(rule, sizeof(rule), "--caps-path=%s/=%s", dir + proj_prefix, vp->caps);
+                path_list_add(args, rule);
+            }
             if (vp && vp->borrow_check) {
                 if (strcmp(vp->borrow_check, "off") != 0 && strcmp(vp->borrow_check, "on") != 0 &&
                     strcmp(vp->borrow_check, "strict") != 0) {
@@ -703,6 +716,15 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
      * flag on the command line comes later and wins. */
     if (proj->elide_checks && strcmp(proj->elide_checks, "on") == 0)
         path_list_add(args, "--elide-checks");
+    /* The capability bound of the package's own code (manual 5.11). Tests
+     * and vendored code do not take it; a vendored package with a `caps`
+     * of its own follows that. */
+    if (proj->caps) {
+        char def[160];
+        snprintf(def, sizeof(def), "--caps=%s", proj->caps);
+        path_list_add(args, def);
+        path_list_add(args, "--caps-path=tests/=all");
+    }
     /* Results of the borrow checker are kept with the package's other
      * build products; `--no-borrow-cache` makes ironc ignore the directory. */
     char cache_dir[4200];
@@ -732,6 +754,7 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     snprintf(vendor_dir, sizeof(vendor_dir), "%s/vendor", proj_dir);
     if (!is_dir(vendor_dir)) return true;
     path_list_add(args, "--borrow-check-path=vendor/=off");
+    if (proj->caps) path_list_add(args, "--caps-path=vendor/=all");
     return vendor_borrow_rules(vendor_dir, strlen(proj_dir) + 1, contracts, args, colors);
 }
 
@@ -1739,7 +1762,8 @@ static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
-        "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts", NULL };
+        "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
+        "--report-caps", "--report-caps=", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {

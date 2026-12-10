@@ -64,6 +64,7 @@ object ArenaSave {
 -- val-bound receivers and the receiver ABI stays by-value, matching the
 -- ir_emit_arena_stub_glue bridge signatures). Interior mutation (bump offset,
 -- generation counter) happens behind the handle inside the C runtime.
+//iron:caps none
 patch object Arena {
     -- Arena(size: Int) -> Arena
     -- `Arena(bytes)` creates a single-threaded bump arena with `size` bytes

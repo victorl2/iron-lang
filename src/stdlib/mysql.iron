@@ -712,6 +712,7 @@ object MysqlPool {
     }
 }
 
+//iron:caps none
 object Mysql {}
 
 patch object Mysql {
@@ -775,10 +776,12 @@ patch object Mysql {
 
 -- Native entry points (src/stdlib/iron_mysql.c). Handles are opaque; use
 -- the objects above.
+//iron:caps net
 object MysqlNative {}
 
 patch object MysqlNative {
     static func connect(config: MysqlConfig) -> Int {}
+    //iron:caps none
     static func parse_url(url: String) -> (MysqlConfig, MysqlError) {}
     static func conn_error(h: Int) -> MysqlError {}
     static func conn_free(h: Int) {}
@@ -791,7 +794,9 @@ patch object MysqlNative {
     static func exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
     static func run(h: Int, sql: String) -> MysqlError {}
     static func command(h: Int, what: Int, arg: String) -> MysqlError {}
+    //iron:caps none
     static func escape(h: Int, s: String) -> String {}
+    //iron:caps none
     static func quote_identifier(name: String) -> String {}
     static func prepare(h: Int, sql: String) -> Int {}
     static func stmt_error(h: Int) -> MysqlError {}
@@ -816,8 +821,11 @@ patch object MysqlNative {
     static func res_datetime(h: Int, row: Int, col: Int) -> (MysqlDateTime, MysqlError) {}
     static func res_time(h: Int, row: Int, col: Int) -> (MysqlTime, MysqlError) {}
     static func res_value(h: Int, row: Int, col: Int) -> MysqlValue {}
+    //iron:caps none
     static func format_datetime(v: MysqlDateTime) -> String {}
+    //iron:caps none
     static func format_date(v: MysqlDateTime) -> String {}
+    //iron:caps none
     static func format_time(v: MysqlTime) -> String {}
     static func pool_open(config: MysqlConfig, options: MysqlPoolOptions) -> Int {}
     static func pool_error(h: Int) -> MysqlError {}

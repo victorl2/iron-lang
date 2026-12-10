@@ -1,0 +1,27 @@
+-- A call through an interface has the capabilities of every implementation.
+interface Shape {
+    func area() -> Int
+}
+
+object Quiet impl Shape {
+    func area() -> Int {
+        return 1
+    }
+}
+
+object Loud impl Shape {
+    func area() -> Int {
+        println("loud")
+        return 2
+    }
+}
+
+//iron:caps none
+func total(s: Shape) -> Int {
+    var t = s
+    return t.area()
+}
+
+func main() {
+    println("{total(Quiet())}")
+}

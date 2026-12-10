@@ -11,6 +11,7 @@
 -- scope exit (Phase 32 defer/scope-exit drop, DEFER-04). A read guard exposes get();
 -- a write guard exposes get()/set(v).
 
+//iron:caps none
 nocopy object RWLock[T] {
     val inner: Int  -- opaque storage; emit_ensure_rwlock synthesizes Iron_RWLock_<T>
 
@@ -19,6 +20,7 @@ nocopy object RWLock[T] {
     }
 }
 
+//iron:caps none
 nocopy object RWReadGuard[T] {
     val inner: Int  -- back-pointer to the owning RWLock_<T>
 
@@ -27,6 +29,7 @@ nocopy object RWReadGuard[T] {
     }
 }
 
+//iron:caps none
 nocopy object RWWriteGuard[T] {
     val inner: Int  -- back-pointer to the owning RWLock_<T>
 
@@ -37,26 +40,32 @@ nocopy object RWWriteGuard[T] {
 
 patch object RWLock {
     -- RWLock(value: T) -> RWLock[T]
+    //iron:caps none
     //iron:summary value>result
     static func new[T](value: T) -> RWLock[T] {}
 
     -- l.read() -> RWReadGuard[T]   (receiver-form): acquires the shared (read) lock.
     -- As Mutex.lock: the guard carries what the lock holds.
+    //iron:caps none
     //iron:summary self>result
     func read[T]() -> RWReadGuard[T] {}
 
     -- l.write() -> RWWriteGuard[T] (receiver-form): acquires the exclusive (write) lock.
+    //iron:caps none
     //iron:summary self>result, result>self
     func write[T]() -> RWWriteGuard[T] {}
 }
 
 patch object RWReadGuard {
+    //iron:caps none
     //iron:summary self>result
     func get[T]() -> T {}
 }
 patch object RWWriteGuard {
+    //iron:caps none
     //iron:summary self>result
     func get[T]() -> T {}
+    //iron:caps none
     //iron:summary value>self, replaces(value>self)
     func set[T](value: T) {}
 }

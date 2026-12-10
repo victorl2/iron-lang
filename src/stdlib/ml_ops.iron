@@ -28852,7 +28852,9 @@ patch object Ml {
     }
 }
 
-// Native entry points (src/stdlib/iron_ml_ops_glue.h).
+// Native entry points (src/stdlib/iron_ml_ops_glue.h). They have the
+// capabilities of `object MlNative` (none); the sampling ones draw
+// random numbers.
 patch object MlNative {
     static func op_abs(self_: Int) -> (Int, Int, String) {}
     static func op_abs_out(self_: Int, out: Int) -> (Int, Int, String) {}
@@ -29034,13 +29036,21 @@ patch object MlNative {
     static func op_batch_norm_stats_out(input: Int, eps: Float, out0: Int, out1: Int) -> ([Int], Int, String) {}
     static func op_batch_norm_update_stats(input: Int, running_mean: Int, running_var: Int, momentum: Float) -> ([Int], Int, String) {}
     static func op_batch_norm_update_stats_out(input: Int, running_mean: Int, running_var: Int, momentum: Float, out0: Int, out1: Int) -> ([Int], Int, String) {}
+    //iron:caps random
     static func op_bernoulli(self_: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_tensor(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_tensor_out(self_: Int, p: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_float_out(self_: Int, p: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_out(self_: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_p(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_tensor_(self_: Int, p: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_bernoulli_float_(self_: Int, p: Float, generator: Int) -> (Int, Int, String) {}
     static func op_bilinear(input1: Int, input2: Int, weight: Int, bias: Int) -> (Int, Int, String) {}
     static func op_binary_cross_entropy(self_: Int, target: Int, weight: Int, reduction: Int) -> (Int, Int, String) {}
@@ -29336,7 +29346,9 @@ patch object MlNative {
     static func op_divide_tensor_mode_(self_: Int, other: Int, rounding_mode_has: Bool, rounding_mode: String) -> (Int, Int, String) {}
     static func op_dot(self_: Int, tensor: Int) -> (Int, Int, String) {}
     static func op_dot_out(self_: Int, tensor: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_dropout(input: Int, p: Float, train: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_dropout_(self_: Int, p: Float, train: Bool) -> (Int, Int, String) {}
     static func op_dsplit_array(self_: Int, indices: [Int]) -> ([Int], Int, String) {}
     static func op_dsplit_int(self_: Int, sections: Int) -> ([Int], Int, String) {}
@@ -30146,7 +30158,9 @@ patch object MlNative {
     static func op_multilabel_margin_loss_backward_grad_input(grad_output: Int, self_: Int, target: Int, reduction: Int, is_target: Int, grad_input: Int) -> (Int, Int, String) {}
     static func op_multilabel_margin_loss_forward(self_: Int, target: Int, reduction: Int) -> ([Int], Int, String) {}
     static func op_multilabel_margin_loss_forward_output(self_: Int, target: Int, reduction: Int, output: Int, is_target: Int) -> ([Int], Int, String) {}
+    //iron:caps random
     static func op_multinomial(self_: Int, num_samples: Int, replacement: Bool, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_multinomial_out(self_: Int, num_samples: Int, replacement: Bool, generator: Int, out: Int) -> (Int, Int, String) {}
     static func op_multiply_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
     static func op_multiply_tensor(self_: Int, other: Int) -> (Int, Int, String) {}
@@ -30182,9 +30196,13 @@ patch object MlNative {
     static func op_native_batch_norm_backward(grad_out: Int, input: Int, weight: Int, running_mean: Int, running_var: Int, save_mean: Int, save_invstd: Int, train: Bool, eps: Float, output_mask: [Bool]) -> ([Int], Int, String) {}
     static func op_native_batch_norm_backward_out(grad_out: Int, input: Int, weight: Int, running_mean: Int, running_var: Int, save_mean: Int, save_invstd: Int, train: Bool, eps: Float, output_mask: [Bool], out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
     static func op_native_channel_shuffle(self_: Int, groups: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_native_dropout(input: Int, p: Float, train_has: Bool, train: Bool) -> ([Int], Int, String) {}
+    //iron:caps random
     static func op_native_dropout_out(input: Int, p: Float, train_has: Bool, train: Bool, out0: Int, out1: Int) -> ([Int], Int, String) {}
+    //iron:caps random
     static func op_native_dropout_backward(grad_output: Int, mask: Int, scale: Float) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_native_dropout_backward_out(grad_output: Int, mask: Int, scale: Float, out: Int) -> (Int, Int, String) {}
     static func op_native_group_norm(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float) -> ([Int], Int, String) {}
     static func op_native_group_norm_out(input: Int, weight: Int, bias: Int, N: Int, C: Int, HxW: Int, group: Int, eps: Float, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}
@@ -30251,16 +30269,27 @@ patch object MlNative {
     static func op_norm_dtype_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, dtype: Int, out: Int) -> (Int, Int, String) {}
     static func op_norm_out(self_: Int, p_kind: Int, p_i: Int, p_f: Float, dim: [Int], keepdim: Bool, out: Int) -> (Int, Int, String) {}
     static func op_norm_except_dim(v: Int, pow: Int, dim: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_tensor_tensor(mean: Int, std: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_tensor_tensor_out(mean: Int, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_tensor_float(mean: Int, std: Float, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_tensor_float_out(mean: Int, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_float_tensor(mean: Float, std: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_float_tensor_out(mean: Float, std: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_float_float(mean: Float, std: Float, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_float_float_out(mean: Float, std: Float, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_out(self_: Int, mean: Float, std: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_(self_: Int, mean: Float, std: Float, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_normal_functional(self_: Int, mean: Float, std: Float, generator: Int) -> (Int, Int, String) {}
     static func op_not_equal_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
     static func op_not_equal_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
@@ -30361,54 +30390,103 @@ patch object MlNative {
     static func op_rad2deg(self_: Int) -> (Int, Int, String) {}
     static func op_rad2deg_out(self_: Int, out: Int) -> (Int, Int, String) {}
     static func op_rad2deg_(self_: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_rand_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint(high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_generator(high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_generator_out(high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_low(low: Int, high: Int, size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_low_generator(low: Int, high: Int, size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_low_generator_out(low: Int, high: Int, size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_low_out(low: Int, high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_out(high: Int, size: [Int], out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like(self_: Int, high: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_tensor(self_: Int, high: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_tensor_generator(self_: Int, high: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_tensor_generator_out(self_: Int, high: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_tensor_out(self_: Int, high: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_generator(self_: Int, high: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_generator_out(self_: Int, high: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_low_dtype(self_: Int, low: Int, high: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_low_dtype_out(self_: Int, low: Int, high: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_low_generator_dtype(self_: Int, low: Int, high: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_low_generator_dtype_out(self_: Int, low: Int, high: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randint_like_out(self_: Int, high: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn(size: [Int], dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_generator(size: [Int], generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_generator_out(size: [Int], generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_out(size: [Int], out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_like(self_: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_like_generator(self_: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool, memory_format_has: Bool, memory_format: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_like_generator_out(self_: Int, generator: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randn_like_out(self_: Int, memory_format_has: Bool, memory_format: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random(self_: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_from(self_: Int, from: Int, to_has: Bool, to: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_from_out(self_: Int, from: Int, to_has: Bool, to: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_out(self_: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_to(self_: Int, to: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_to_out(self_: Int, to: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_(self_: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_from_(self_: Int, from: Int, to_has: Bool, to: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_random_to_(self_: Int, to: Int, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randperm(n: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randperm_generator(n: Int, generator: Int, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randperm_generator_out(n: Int, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_randperm_out(n: Int, out: Int) -> (Int, Int, String) {}
     static func op_range(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, dtype_has: Bool, dtype: Int, layout_has: Bool, layout: Int, device_has: Bool, device_type: Int, device_index: Int, pin_memory_has: Bool, pin_memory: Bool) -> (Int, Int, String) {}
     static func op_range_out(start_kind: Int, start_i: Int, start_f: Float, end_kind: Int, end_i: Int, end_f: Float, step_kind: Int, step_i: Int, step_f: Float, out: Int) -> (Int, Int, String) {}
@@ -30995,8 +31073,11 @@ patch object MlNative {
     static func op_unfold_backward_out(grad_in: Int, input_sizes: [Int], dim: Int, size: Int, step: Int, out: Int) -> (Int, Int, String) {}
     static func op_unfold_copy(self_: Int, dimension: Int, size: Int, step: Int) -> (Int, Int, String) {}
     static func op_unfold_copy_out(self_: Int, dimension: Int, size: Int, step: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_uniform(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_uniform_out(self_: Int, from: Float, to: Float, generator: Int, out: Int) -> (Int, Int, String) {}
+    //iron:caps random
     static func op_uniform_(self_: Int, from: Float, to: Float, generator: Int) -> (Int, Int, String) {}
     static func op_unique_consecutive(self_: Int, return_inverse: Bool, return_counts: Bool, dim_has: Bool, dim: Int) -> ([Int], Int, String) {}
     static func op_unique_consecutive_out(self_: Int, return_inverse: Bool, return_counts: Bool, dim_has: Bool, dim: Int, out0: Int, out1: Int, out2: Int) -> ([Int], Int, String) {}

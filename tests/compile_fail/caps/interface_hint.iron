@@ -1,0 +1,14 @@
+interface Shape {
+    //iron:caps none
+    readonly func area() -> Int
+}
+
+object Sq impl Shape {
+    readonly func area() -> Int {
+        return 4
+    }
+}
+
+func main() {
+    println("{Sq().area()}")
+}

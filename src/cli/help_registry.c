@@ -52,6 +52,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--why-summary=<func>", NULL, NULL,     "Show how a function's borrow summary is derived, down to the statement adding each fact" },
     { "check", "--emit-witness[=DIR]", NULL, "off",    "Run the program to confirm each borrow error; store confirmed ones as fixtures in DIR" },
     { "check", "--update-contracts",   NULL, "off",    "Write iron.borrow: the borrow-check contracts of the package's public functions" },
+    { "check", "--report-caps[=json]", NULL, "off",    "List every function's capabilities (io, net, spawn, ...), then totals" },
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "test", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },

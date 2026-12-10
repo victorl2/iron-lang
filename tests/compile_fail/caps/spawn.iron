@@ -1,0 +1,12 @@
+-- spawn: starting a task.
+//iron:caps none
+func work() -> Int {
+    val t = spawn("w") {
+        return 1
+    }
+    return await t
+}
+
+func main() {
+    println("{work()}")
+}

@@ -123,6 +123,7 @@ object JsonWriter {
 // The native builder owns one bounded allocation page and recently seen
 // object layouts for a single parse. Its finalizer seals the last page.
 object JsonBuildContext { val reserved: Int }
+//iron:caps none
 object JsonNative {}
 patch object JsonNative {
     static func builder(input: String, batch_containers: Bool) -> shared JsonBuildContext {}
@@ -803,6 +804,7 @@ patch object Json {
 // expects the same next token. An exactly equal span can restore the state
 // at a previously checked endpoint. Each table stores absolute byte offsets
 // so bucket collisions and evictions can only discard a possible match.
+//iron:caps none
 object JsonValidatedSpans {
     //iron:inline
     func remember_state(ends: ViewMut[UInt64], pos: Int, state: UInt64) {

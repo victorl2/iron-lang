@@ -1,0 +1,11 @@
+-- ffi: a program's own C function can do anything.
+extern func getpid() -> Int32
+
+//iron:caps io
+func pid() -> Int {
+    return Int(getpid())
+}
+
+func main() {
+    println("{pid() > 0}")
+}
