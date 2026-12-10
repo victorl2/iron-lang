@@ -26,6 +26,54 @@
      "effect": "`a.restore(mark)` runs after the use on line 14 instead of before it",
      "kind": "move",
      "title": "Move `a.restore(mark)` after line 14"
+    },
+    {
+     "cost": 0,
+     "edits": [
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 13,
+       "file": "loan_arena_restore.iron",
+       "line": 12,
+       "new_text": ""
+      },
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 14,
+       "file": "loan_arena_restore.iron",
+       "line": 14,
+       "new_text": "    val late = heap(in: a) Pt(3, 4)\n"
+      }
+     ],
+     "effect": "`val late = heap(in: a) Pt(3, 4)` runs after line 13 instead of before it",
+     "kind": "move",
+     "title": "Move `val late = heap(in: a) Pt(3, 4)` after line 13"
+    },
+    {
+     "cost": 0,
+     "edits": [
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 12,
+       "file": "loan_arena_restore.iron",
+       "line": 12,
+       "new_text": "    a.restore(mark)\n"
+      },
+      {
+       "col": 1,
+       "end_col": 1,
+       "end_line": 14,
+       "file": "loan_arena_restore.iron",
+       "line": 13,
+       "new_text": ""
+      }
+     ],
+     "effect": "`a.restore(mark)` runs before line 12 instead of after it",
+     "kind": "move",
+     "title": "Move `a.restore(mark)` before line 12"
     }
    ],
    "function": "main",
@@ -103,8 +151,8 @@
  "errors": 1,
  "file": "loan_arena_restore.iron",
  "fixes": {
-  "tried": 1,
-  "verified": 1
+  "tried": 3,
+  "verified": 3
  },
  "version": 1,
  "warnings": 0

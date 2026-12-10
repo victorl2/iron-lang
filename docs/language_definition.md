@@ -4514,12 +4514,31 @@ borrow-check error also has:
   summary are checked too. A fix is listed only when the error is gone, no
   other error appears and no function that was verified becomes unverified.
   The fixes are sorted by `cost`: an edit that copies nothing first, then a
-  copy of one element, then a copy of a list (more when the copy is made in
-  a loop), and marking the function `//iron:noborrow` (the raw memory of
-  6.9.3 only) last. Each fix has a `kind` (`move`, `remove`, `scope`,
-  `copy`, `bind`, `await`, `vouch`), a `title`, an `effect` that says what
-  it changes ("copies `xs` once each time the loop starts"), and its
-  `edits`.
+  copy of one element or a change in when something runs (a call computed
+  earlier, a task awaited earlier), then a copy of a list (more when the
+  copy is made in a loop), and marking the function `//iron:noborrow` (the
+  raw memory of 6.9.3 only) last. Each fix has a `kind` (`move`, `remove`,
+  `scope`, `copy`, `bind`, `await`, `vouch`), a `title`, an `effect` that
+  says what it changes ("copies `xs` once each time the loop starts"), and
+  its `edits`.
+
+The candidates come from the events of the path, not from a list of known
+programs. When two events sit in different statements of one block, the
+checker tries running the earlier statement after the later one, the later
+one before the earlier one, a `free`, a call or an assignment at the end of
+the block, and computing the call or `await` that makes the use into a
+local before the event that ends the loan (`val done = await t` before the
+line that races with the task). A statement is only moved past statements
+that do not read what it writes, and the other way around. A task the path
+runs through is awaited before the code that races with it, or, when the
+function never awaits it, at the end of its block. A `free` that repeats a
+`defer free` is removed, a binding is declared before the one that borrows
+from it, an element lent to one call is taken into a local first, and a
+function marked `//iron:borrow` that uses raw memory may be marked
+`//iron:noborrow` instead. At most eight candidates are checked for one
+error, the cheapest first, and at most three fixes are listed, since each
+check analyzes the whole program again. Only `--format=json`, `--emit-witness`
+and the language server look for fixes; a plain `iron check` does not.
 
 Lines and columns are 1-based and count bytes; the end of a span or an edit
 is exclusive, and an insertion has its end equal to its start. The document

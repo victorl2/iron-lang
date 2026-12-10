@@ -6,7 +6,13 @@
  * move a `free`, `reset` or `restore` after the use, keep a block's locals
  * alive by lifting them out of it, iterate a copy of a list, pass a copy of
  * an element instead of the element, and for raw memory vouch for the
- * function. Each candidate is applied to the file in memory and the whole
+ * function. Beyond those shapes, any two events of the path that sit in
+ * different statements of one block give candidates that change the order
+ * the statements run in: the earlier after the later, the later before the
+ * earlier, an ending statement at the end of the block, or the call or
+ * `await` that makes the use computed into a local before the event that
+ * ends the loan; and a task the path runs through is awaited before the
+ * code that races with it (or, never awaited, at the end of its block). Each candidate is applied to the file in memory and the whole
  * program is analyzed again through the caller's `recheck` (type checking
  * and the borrow pass, so every caller that reads the function's summary
  * is checked again too). A candidate is offered only when
@@ -45,7 +51,7 @@ typedef struct {
 } Iron_FixEdit;
 
 typedef struct {
-    const char   *kind;     /* "move", "scope", "copy", "bind", "vouch" */
+    const char   *kind;     /* "move", "remove", "scope", "copy", "bind", "await", "vouch" */
     const char   *title;    /* what the edit does, in a few words */
     const char   *effect;   /* what it changes about the program */
     int           cost;     /* 0: no copy; higher: more copying, vouch last */
@@ -60,6 +66,12 @@ typedef struct {
 typedef bool (*Iron_BorrowRecheck)(void *ctx, const char *file, const char *text, size_t len,
                                    Iron_Arena *arena, Iron_DiagList *diags,
                                    Iron_BorrowResult **borrow);
+
+/* At most this many candidates are checked for one error, the cheapest
+ * first: each check analyzes the whole program again. Checking stops when
+ * IRON_BORROW_FIX_MAX_OFFERED have passed. */
+#define IRON_BORROW_FIX_MAX_TRIED 8
+#define IRON_BORROW_FIX_MAX_OFFERED 3
 
 /* How many candidates were tried and how many passed, over every call. */
 typedef struct {
