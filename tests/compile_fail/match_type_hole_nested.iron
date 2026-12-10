@@ -1,0 +1,13 @@
+// The subject of a match may not have an undecided part inside it either
+// (#1260): an Mb[Mb[<null>]].
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    match Mb.So(Mb.No) {
+        Mb.So(inner) -> println("so")
+        Mb.No -> println("no")
+    }
+}

@@ -342,6 +342,8 @@ a value, with nothing else deciding its type, is an error (`E0229`):
 `val x = null`, `val o = Maybe.Nothing`, `val (a, b) = (null, 1)` and
 `for x in [Maybe.Nothing]` need a written type
 (`val o: Maybe[Int] = Maybe.Nothing`, `val (a, b): (Int?, Int) = (null, 1)`).
+So does the subject of a `match`: `match Maybe.Nothing { ... }` is `E0229`
+(bind the value with a type, then match the binding).
 Another element of a list decides it (`[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`), and so does another argument of a generic call (2.8).
 

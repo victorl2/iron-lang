@@ -57,7 +57,7 @@ the invalid internal state being reported.
 | E0226 | `IRON_ERR_UNREACHABLE_ARM` | Earlier match arm already covers this arm. | Put a variant arm after `else`. | emitted |
 | E0227 | `IRON_ERR_BINDING_SHADOWS` | Pattern binding would shadow an existing name. | Bind `x` in a pattern when `x` is already in scope. | emitted |
 | E0228 | `IRON_ERR_UNKNOWN_VARIANT` | Enum variant name does not exist. | Construct `Color.Purple` when it is undeclared. | emitted |
-| E0229 | `IRON_ERR_EMPTY_LITERAL_NO_TYPE` | Empty list has no element type from context, or an unannotated binding would take a type with an undecided part (`null`, `weak null`, a generic variant without payload). | `val xs = []`, `val (a, b) = (Mb.No, 1)` | emitted |
+| E0229 | `IRON_ERR_EMPTY_LITERAL_NO_TYPE` | Empty list has no element type from context, or an unannotated binding or a `match` subject would take a type with an undecided part (`null`, `weak null`, a generic variant without payload). | `val xs = []`, `val (a, b) = (Mb.No, 1)`, `match Mb.No { ... }` | emitted |
 | E0230 | `IRON_ERR_COMPTIME_STEP_LIMIT` | Compile-time evaluation exceeds its step budget. | An unbounded comptime loop. | emitted |
 | E0231 | `IRON_ERR_COMPTIME_RESTRICTION` | Construct is unavailable during comptime evaluation. | Call `.push()` in a comptime function. | emitted |
 | E0232 | `IRON_ERR_COMPTIME_ERROR` | Compile-time evaluation failed. | Divide by zero in a comptime expression. | emitted |

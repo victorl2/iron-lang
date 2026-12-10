@@ -1,0 +1,17 @@
+// A match on a generic variant without payload and no expected type: the
+// subject has no complete type (#1260). The arm's binding must not take
+// the enum's type parameter.
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    match Mb.No {
+        Mb.No -> println("no")
+        Mb.So(v) -> {
+            val w = v
+            println("so {w}")
+        }
+    }
+}
