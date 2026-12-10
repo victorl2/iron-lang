@@ -1,4 +1,4 @@
-// #1243: an interface method taking [Mb[Gb[Bool]]] names an error type.
+// #1243: an interface method taking [Mb[Gb[Bool]]] named an error type.
 
 object Gb[T] {
     val v: T
