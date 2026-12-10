@@ -21,6 +21,7 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
@@ -33,6 +34,7 @@ typedef struct {
     Iron_Arena    *arena;
     Iron_DiagList *diags;
     const _Atomic bool *cancel;
+    Iron_MethodIndex *methods;   /* built on first use */
 } ViewCtx;
 
 static void report(ViewCtx *ctx, int code, Iron_Span span, const char *msg, const char *help) {
@@ -193,15 +195,9 @@ static void check_borrowable(ViewCtx *ctx, Iron_Node *producer) {
 
 static Iron_MethodDecl *find_method(ViewCtx *ctx, const char *type_name, const char *name) {
     if (!type_name || !name) return NULL;
-    for (int i = 0; i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-        if (m->type_name && m->method_name && strcmp(m->type_name, type_name) == 0 &&
-            strcmp(m->method_name, name) == 0)
-            return m;
-    }
-    return NULL;
+    if (!ctx->methods)
+        ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+    return iron_method_index_find(ctx->methods, type_name, name, NULL);
 }
 
 /* Each flow slot holds the possible values of a view binding or expression.
@@ -717,9 +713,9 @@ static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
 void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
                      const _Atomic bool *cancel_flag) {
     if (!program) return;
-    ViewCtx ctx = { program, arena, diags, cancel_flag };
+    ViewCtx ctx = { program, arena, diags, cancel_flag, NULL };
     for (int i = 0; i < program->decl_count; i++) {
-        if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
+        if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) break;
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         switch ((int)d->kind) {
@@ -779,6 +775,7 @@ void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
                 break;
         }
     }
+    iron_method_index_free(ctx.methods);
 }
 
 /* ── Compiler hints that cannot be honored ─────────────────────────────── */

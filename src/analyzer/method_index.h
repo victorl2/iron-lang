@@ -6,20 +6,51 @@
  * Passes that look up a method call's target by name used to scan every
  * declaration for each call, which is quadratic in the size of a program
  * that imports a large module (the ml operator layer declares thousands of
- * methods). The index answers the same question in constant time: the
- * first matching declaration in declaration order, and how many match. */
+ * methods). The index answers the same questions from a hash lookup.
+ *
+ * Every list it returns keeps declaration order, so a caller that walks a
+ * list with the conditions of its old scan finds the same declaration the
+ * scan found. Only method declarations with a type name and a method name
+ * are indexed, and object declarations for their patch target and their
+ * impl list. */
 
 #include "parser/ast.h"
 
 typedef struct Iron_MethodIndex Iron_MethodIndex;
 
-/* Index the method declarations among decls[0..count). */
+/* Index the declarations decls[0..count). */
 Iron_MethodIndex *iron_method_index_new(Iron_Node **decls, int count);
+
+/* Bring the index up to date with decls[0..count): declarations appended
+ * since the last call are added; a shorter list is indexed again. */
+void iron_method_index_sync(Iron_MethodIndex *index, Iron_Node **decls, int count);
 
 /* The first declaration of type_name.method_name, or NULL; *count (when
  * not NULL) receives how many declarations have that name. */
 Iron_MethodDecl *iron_method_index_find(const Iron_MethodIndex *index, const char *type_name,
                                         const char *method_name, int *count);
+
+/* The declarations of type_name.method_name, in declaration order. */
+Iron_MethodDecl **iron_method_index_methods(const Iron_MethodIndex *index, const char *type_name,
+                                            const char *method_name, int *count);
+
+/* Every method declaration of type_name, in declaration order. */
+Iron_MethodDecl **iron_method_index_type_methods(const Iron_MethodIndex *index,
+                                                 const char *type_name, int *count);
+
+/* The inits (anonymous and named) of type_name, in declaration order. */
+Iron_MethodDecl **iron_method_index_inits(const Iron_MethodIndex *index, const char *type_name,
+                                          int *count);
+
+/* The `patch object` declarations whose target is target (the target type
+ * name, or the name when there is none), in declaration order. */
+Iron_ObjectDecl **iron_method_index_patches(const Iron_MethodIndex *index, const char *target,
+                                            int *count);
+
+/* The object declarations (patches included) whose impl list names
+ * iface_name, each once, in declaration order. */
+Iron_ObjectDecl **iron_method_index_implementors(const Iron_MethodIndex *index,
+                                                 const char *iface_name, int *count);
 
 void iron_method_index_free(Iron_MethodIndex *index);
 

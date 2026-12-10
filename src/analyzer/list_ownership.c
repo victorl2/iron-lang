@@ -323,15 +323,9 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
 /* Does `type_name` have a user init? Its arguments are then ordinary
  * (borrowed) parameters; without one they become the fields directly. */
 static bool type_has_user_init(ListOwnCtx *c, const char *type_name) {
-    if (!type_name) return false;
-    for (int i = 0; i < c->program->decl_count; i++) {
-        Iron_Node *d = c->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-        if (m->is_init && m->type_name && strcmp(m->type_name, type_name) == 0)
-            return true;
-    }
-    return false;
+    int n = 0;
+    iron_method_index_inits(c->methods, type_name, &n);
+    return n > 0;
 }
 
 static void check_field_args(ListOwnCtx *c, const char *type_name,
