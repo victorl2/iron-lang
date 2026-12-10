@@ -1,0 +1,13 @@
+-- A result of type Self names the implementing type too (#1197).
+interface Dup {
+    readonly func dup() -> Self
+}
+object A impl Dup {
+    val x: Int
+    readonly func dup() -> Self { return A(self.x) }
+}
+func twice[T: Dup](x: T) -> T { return x.dup() }
+func main() {
+    val a: Dup = A(1)
+    val b = twice(a)
+}

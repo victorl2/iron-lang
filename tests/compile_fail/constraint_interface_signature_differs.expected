@@ -1,0 +1,1 @@
+type 'Other' does not satisfy constraint 'Taker': 'Other.take' does not have the parameters and result of 'Taker.take'

@@ -1,0 +1,16 @@
+-- An interface type does not satisfy a constraint with a static function:
+-- `T.parse(text)` would have no implementation to call (#1197).
+interface Parse {
+    static func parse(text: String) -> Self?
+    readonly func show() -> String
+}
+object P impl Parse {
+    val x: Int
+    static func parse(text: String) -> Self? { return P(text.len()) }
+    readonly func show() -> String { return "p{self.x}" }
+}
+func show_it[T: Parse](x: T) -> String { return x.show() }
+func main() {
+    val p: Parse = P(1)
+    println(show_it(p))
+}

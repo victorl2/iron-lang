@@ -1,0 +1,15 @@
+-- A method taking Self compares two values of one implementing type; an
+-- interface value may hold any implementor (#1197).
+interface Same {
+    readonly func same(o: Self) -> Bool
+}
+object A impl Same {
+    val x: Int
+    readonly func same(o: A) -> Bool { return o.x == self.x }
+}
+func check[T: Same](x: T, y: T) -> Bool { return x.same(y) }
+func main() {
+    val a: Same = A(1)
+    val b: Same = A(2)
+    println("{check(a, b)}")
+}

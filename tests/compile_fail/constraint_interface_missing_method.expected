@@ -1,0 +1,1 @@
+type 'Small' does not satisfy constraint 'Taker': 'Small' has no method 'name'
