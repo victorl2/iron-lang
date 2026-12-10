@@ -446,9 +446,7 @@ def emit_case(c: Case):
         C.append('        std::printf("  ok\\n");')
         C += ["        " + x for x in after_c]
     else:
-        # Bound first: matching on the call itself leaks a list payload (#1119).
-        I.append("    val res = %s" % call)
-        I.append("    match res {")
+        I.append("    match %s {" % call)
         I.append("        MlResult.Ok(v) -> {")
         body_i = []
         body_c = []

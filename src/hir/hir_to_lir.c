@@ -318,8 +318,7 @@ static bool tuple_base_moves(const IronHIR_Expr *base) {
 
 static bool rc_expr_transfers_ownership(IronHIR_Expr *e) {
     if (!e) return false;
-    /* A field or element read off an owned temporary (`make().handle`,
-     * and the payload binding of `match make() { V(h) -> ... }`):
+    /* A field or element read off an owned temporary (`make().handle`):
      * take_from_owned_temp retains the value before dropping the
      * temporary, so the read already arrives at +1. Treating it as a
      * borrowed alias retained it a second time and leaked the handle. */

@@ -108,7 +108,7 @@ export IRON_ML_PARITY_DEVICE
 # One intra-op thread on both sides: the same reduction order.
 OMP_NUM_THREADS=1
 export OMP_NUM_THREADS
-(cd / && ASAN_OPTIONS=detect_leaks=${PARITY_DETECT_LEAKS:-0} "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
+(cd / && ASAN_OPTIONS=detect_leaks=1 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
 irc=$?
 (cd / && "$WORK/parity_ref") >"$WORK/ref.out" 2>"$WORK/ref.err"
 rrc=$?

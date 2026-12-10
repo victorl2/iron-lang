@@ -1,0 +1,39 @@
+// A match subject read off a shared handle that a call returned: the
+// payload is copied out of the shared object, the match drops its copy and
+// the handle is released (#1119).
+enum Res[T] {
+    Ok(T),
+    Err(String),
+}
+
+object Tracked {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+
+object Holder {
+    val res: Res[[Int]]
+    val obj: Res[Tracked]
+    drop { println("holder drop") }
+}
+
+func make_holder() -> shared Holder {
+    return shared Holder(Res.Ok([1, 2, 3]), Res.Ok(Tracked(9)))
+}
+
+func main() {
+    val h = make_holder()
+    match h.res {
+        Res.Ok(xs) -> println("bound {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    match make_holder().res {
+        Res.Ok(xs) -> println("temp {xs.len()}")
+        Res.Err(e) -> println(e)
+    }
+    match make_holder().obj {
+        Res.Ok(t) -> println("temp obj {t.id}")
+        Res.Err(e) -> println(e)
+    }
+    println("end")
+}

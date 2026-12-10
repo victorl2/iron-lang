@@ -2317,7 +2317,11 @@ place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
 temporary (`make().name`) copies the field out and then drops the
-temporary. Lock guards and the resource temporaries listed in section 7.3
+temporary. A `match` subject that is a temporary (`match make() { ... }`,
+`match make().res { ... }`) is the exception: it lives until the match is
+done, so the arm's pattern bindings can view its payload, and is dropped
+when the arm ends or leaves the match with `return`, `break` or
+`continue`, as a subject bound with `val` first would be. Lock guards and the resource temporaries listed in section 7.3
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.

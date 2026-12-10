@@ -1,0 +1,23 @@
+short
+5 0 -1
+drop 4
+drop 4
+40
+loop 0
+loop 2
+drop 0
+drop 0
+drop 2
+drop 2
+drop 4
+drop 4
+total 4
+ys 3
+drop 7
+kept 7
+stash 2
+nested 3 3
+else arm
+direct 3
+end
+drop 7

@@ -113,16 +113,11 @@ cpu)
 --asan)
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
     export IRON_CFLAGS
-    # Leak checking stays on for the create/destroy loop, which must free
-    # every handle. The other programs match on a returned MlResult whose
-    # payload is a list, and the compiler leaks such a temporary payload
-    # (not an ml leak); they run with detect_leaks=0.
-    for name in acceptance shape_error view_lifetime ownership element_types; do
-        RUN_ASAN_OPTIONS=detect_leaks=0
+    # With leak checking: every program frees every handle and payload.
+    RUN_ASAN_OPTIONS=detect_leaks=1
+    for name in acceptance shape_error view_lifetime ownership loop element_types; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
-    RUN_ASAN_OPTIONS=detect_leaks=1
-    build loop "$HERE/loop.iron" && check loop
     ;;
 --gpu)
     build gpu "$HERE/gpu/gpu.iron" || exit 1

@@ -1,0 +1,10 @@
+drop 3
+res 3
+drop 4
+obj 4
+drop 4
+drop 4
+elem 2
+place e5
+get 5
+end
