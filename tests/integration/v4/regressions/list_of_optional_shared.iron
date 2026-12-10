@@ -1,0 +1,30 @@
+// A list of `shared T?` or of `Map[K, shared T]`: its methods are named
+// after the element struct (Iron_Optional_Iron_P_), not after a list of
+// handles (Iron_List_rc_Iron_P); the calls named functions that did not
+// exist (#1229, shape fuzzer).
+
+object P {
+    val n: Int
+}
+func show(x: shared P?) -> String {
+    val y = x
+    if y != null {
+        return "P({y.n})"
+    }
+    return "N"
+}
+func main() {
+    var xs: [shared P?] = []
+    xs.push(shared P(1))
+    xs.push(null)
+    val ys = xs.copy()
+    println("{ys.len()} " + show(ys[0]) + " " + show(xs.pop()))
+    var ms: [Map[String, shared P]] = []
+    var m = Map[String, shared P]()
+    m.put("a", shared P(2))
+    ms.push(m.take())
+    val y = ms.pop()
+    println("{ms.len()} {y.len()} {y.get("a").n}")
+    var ss: [Map[String, shared P?]] = []
+    println("{ss.len()}")
+}

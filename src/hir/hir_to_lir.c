@@ -1046,6 +1046,25 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
 
 /* The Iron_List_<suffix> runtime name part for a list of `elem` (the C
  * element type, or rc_ / weakrc_ plus the object for rc elements). */
+static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem);
+
+/* The name part of a `shared T` or `weak T` inside an optional or a map,
+ * whose struct names take the handle's C type (`Iron_T*` as Iron_T_,
+ * Iron_Optional_Iron_T_); a list of handles alone is Iron_List_rc_Iron_T. */
+static const char *component_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
+    if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) {
+        const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+        if (in && in->kind == IRON_TYPE_OBJECT && in->object.decl && in->object.decl->name) {
+            size_t slen = 7 + strlen(in->object.decl->name);
+            char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
+            if (!s) iron_oom_abort("hir_to_lir.c:component_suffix");
+            snprintf(s, slen, "Iron_%s_", in->object.decl->name);
+            return s;
+        }
+    }
+    return list_elem_suffix(ctx, t);
+}
+
 static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
     const char *elem_suffix = "int64_t";
     /* A list element that is itself a list: its C type, Iron_List_<suffix>
@@ -1125,8 +1144,8 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
                      strcmp(elem->object.decl->name, "Set") == 0) &&
                     (strcmp(elem->object.decl->name, "Set") == 0 || elem->object.elem2)) {
                     bool is_map = strcmp(elem->object.decl->name, "Map") == 0;
-                    const char *k = list_elem_suffix(ctx, elem->object.elem);
-                    const char *v = is_map ? list_elem_suffix(ctx, elem->object.elem2) : "";
+                    const char *k = component_suffix(ctx, elem->object.elem);
+                    const char *v = is_map ? component_suffix(ctx, elem->object.elem2) : "";
                     size_t slen = 10 + strlen(k) + 1 + strlen(v) + 1;
                     char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
                     if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix table");
@@ -1174,7 +1193,7 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
                 /* `[T?]`: Iron_List_Iron_Optional_<T>, matching
                  * emit_optional_struct_name. */
                 if (elem->nullable.inner) {
-                    const char *inner = list_elem_suffix(ctx, elem->nullable.inner);
+                    const char *inner = component_suffix(ctx, elem->nullable.inner);
                     size_t slen = 15 + strlen(inner) + 1;
                     char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
                     if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix nullable");
