@@ -1504,7 +1504,9 @@ def classify(g, ironc, d, name, build=None):
         src = ''.join(f'import {m}\n' for m in imports) + '\n' + src
     if getattr(g, 'own_build', False):
         build = None
-    return settle(g, pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build))
+    import borrow_model
+    return settle(g, pf_borrow.classify(ironc, d, name, src, safe=g.safe, build=build,
+                                        model=g.family in borrow_model.FAMILIES))
 
 
 def settle(g, res):
