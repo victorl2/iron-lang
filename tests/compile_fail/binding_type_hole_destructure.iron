@@ -1,0 +1,11 @@
+// An unannotated destructuring takes the initializer's type; Mb.No has no
+// type argument of its own, so 'a' would be an Mb[<null>] (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    val (a, b) = (Mb.No, 1)
+    println("{b}")
+}

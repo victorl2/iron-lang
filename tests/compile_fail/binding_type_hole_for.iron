@@ -1,0 +1,11 @@
+// The loop variable would take an element type nothing decided (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    for x in [Mb.No] {
+        println("-")
+    }
+}

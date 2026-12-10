@@ -1,0 +1,5 @@
+// `null` alone gives a binding no type (#1208).
+func main() {
+    val x = null
+    println("{x}")
+}

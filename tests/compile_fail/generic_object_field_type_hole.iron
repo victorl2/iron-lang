@@ -1,0 +1,14 @@
+// A field of a generic object constructed from Mb.No alone (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+object Gb[T] {
+    val v: T
+}
+
+func main() {
+    val g = Gb(Mb.No)
+    println("-")
+}

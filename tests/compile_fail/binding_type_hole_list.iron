@@ -1,0 +1,10 @@
+// No element of the list decides its element type (#1208).
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    val xs = [Mb.No, Mb.No]
+    println("{xs.len()}")
+}

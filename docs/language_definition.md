@@ -334,6 +334,17 @@ is either written after a colon or inferred from its initializer. There are
 no implicit conversions between numeric types, and none between numbers and
 strings.
 
+Some values have no complete type of their own and take it from where they
+are used: `null`, an empty list `[]`, `weak null` and a variant without
+payload of a generic enum (`Maybe.Nothing` of `enum Maybe[T] { Nothing,
+Just(T) }`). An unannotated binding whose initializer is or contains such
+a value, with nothing else deciding its type, is an error (`E0229`):
+`val x = null`, `val o = Maybe.Nothing`, `val (a, b) = (null, 1)` and
+`for x in [Maybe.Nothing]` need a written type
+(`val o: Maybe[Int] = Maybe.Nothing`, `val (a, b): (Int?, Int) = (null, 1)`).
+Another element of a list decides it (`[Maybe.Nothing, Maybe.Just(1)]` is a
+`[Maybe[Int]]`), and so does another argument of a generic call (2.8).
+
 ### 2.1 Primitive types
 
 | Type | Description |
@@ -525,6 +536,10 @@ of an optional type (`[1, 2]` where an `[Int?]` is expected, `[t]` for a
 (`[[1], []]` as an `[[Int?]]`), and `[]` is an empty list of the expected
 type. Without an expected type a literal has the type of its elements,
 and an empty literal `[]` needs a type annotation on the binding (`E0229`).
+In a literal without an expected type, an element without a type of its
+own (`null`, `[]`, `weak null`, a variant without payload) takes the type
+of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
+`[Maybe[Int]]`, `[1, null]` an `[Int?]`.
 `fill(n, v)` builds a list of `n` copies of `v`.
 
 A list has exactly one owner. Assigning a list binding to another binding,
@@ -817,8 +832,12 @@ Functions, objects and enums may take type parameters in square brackets:
 `[T: Hashable]`, which every type argument must satisfy (`E0206`). Type
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
-`val r: Result[Int, String]`). A type argument written in an expression
-may be any type: a function type, a tuple, a `shared`, `weak` or pointer
+`val r: Result[Int, String]`). An argument without a complete type of its
+own (`null`, `[]`, `weak null`, `Maybe.Nothing`) decides no type argument:
+for `func both[T](a: T, b: T)`, `both(Maybe.Nothing, Maybe.Just(2))` takes
+`T` from the second argument, and `Pair(null, 1)` needs `A` written
+(`Pair[Int?, Int](null, 1)`) or an expected type. A type argument written
+in an expression may be any type: a function type, a tuple, a `shared`, `weak` or pointer
 type (`id[func(Int) -> Int](twice)`, `Box[shared Node](n)`,
 `Stack[(Int, String)]()`, `p.first[*Node](a, b)`). Generic code is
 instantiated per set of type arguments at compile time. A type parameter's
@@ -7105,7 +7124,7 @@ codes cited in this manual:
 | E0223 | circular by-value type (an object that contains itself, also through `T?`) |
 | E0222 | mixing `Int` and `Float` |
 | E0224, E0225, E0226, E0227, E0228 | non-exhaustive match; pattern arity; unreachable arm; pattern binding shadows a name; unknown variant |
-| E0229 | empty list literal without a type |
+| E0229 | a binding whose type cannot be inferred (`[]`, `null`, `weak null` or a variant without payload with nothing deciding its type) |
 | E0230, E0231, E0232 | comptime step limit; unsupported comptime construct; comptime error |
 | E0233 | bitwise operator on a non-integer |
 | E0237 | method name reserved by a `pub` field accessor, or a method named `drop` (the destructor is `drop { ... }`) |

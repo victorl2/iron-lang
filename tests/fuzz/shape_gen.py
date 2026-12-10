@@ -20,7 +20,10 @@ builds (shape_fuzz.py, parity), not with the model.
 A probe may carry ill-typed variants: the same program with one written
 type (an annotation, a destructuring pattern's type, a return type, the
 element type of a list that is pushed to) changed so that the value it
-describes no longer has it. `ironc check` must reject each one.
+describes no longer has it. `ironc check` must reject each one. A binding
+whose value has a part with no type of its own (`null`, `[]`, `weak null`,
+`Mb.No`) that nothing else in it decides also gets a variant without its
+annotation, which must be rejected with E0229 (#1208).
 """
 import os
 import random
@@ -38,6 +41,11 @@ SHAPES = ('scalar', 'list', 'map', 'opt', 'tuple', 'object', 'dropobj', 'enum', 
           'closure', 'shared', 'weak', 'sharedlist', 'generic')
 OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'push',
        'return', 'capture', 'defer', 'assign')
+
+
+# the kind of the ill-typed variant that drops the annotation of a binding
+# whose value has no complete type of its own: rejected with E0229 (#1208)
+UNANNOTATED = 'unannotated binding'
 
 
 class Bail(Exception):
@@ -610,6 +618,26 @@ class Gen:
             return v[0] == 'So' and self.self_typed(t[1], v[1])
         return False
 
+    def holed(self, t, v):
+        """Whether expr(t, v) without an expected type certainly leaves a
+        part of its type undecided: a `null`, `[]`, `weak null` or `Mb.No`
+        that no other part of it decides. False when unsure (a list whose
+        elements are partly such values takes the type of the others).
+        Arguments of constructions have their field types, so the holes
+        that count are those outside any construction."""
+        k = t[0]
+        if k == 'Opt':
+            return v is None or self.holed(t[1], v[1])
+        if k == 'Weak':
+            return v[1] is None
+        if k == 'Mb':
+            return v[0] == 'No' or self.holed(t[1], v[1])
+        if k == 'Tup':
+            return any(self.holed(x, y) for x, y in zip(t[1:], v[1]))
+        if k in ('List', 'SList'):
+            return all(self.holed(t[1], e) for e in v[1])
+        return False
+
     def esc(self, t, v):
         """v as it is after the function that made it returned: a weak
         handle whose strong handle was a local of that function is dead."""
@@ -713,6 +741,8 @@ class Gen:
         mt = self.mutate(t, v)
         if mt:
             alts.append((len(pre), f'val {x}: {self.syn(mt)} = {e}', 'binding annotation'))
+        if self.holed(t, v):
+            alts.append((len(pre), f'val {x} = {e}', UNANNOTATED))
         return Probe('literal', [t], code, [self.show(t, v)], alts)
 
     def p_destructure(self):
@@ -742,6 +772,8 @@ class Gen:
                 if mt:
                     alts.append((len(pre), f'val {pat}: {self.syn(mt)} = {e}',
                                  'destructuring annotation'))
+                if self.holed(tt, tv):
+                    alts.append((len(pre), f'val {pat} = {e}', UNANNOTATED))
         elif how == 'call':
             f = self.fresh('mk')
             tv = self.esc(tt, tv)
