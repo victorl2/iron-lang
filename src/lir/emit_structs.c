@@ -1895,6 +1895,33 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
     }
 }
 
+/* Whether a value of resolved type t, stored inline, holds an interface
+ * union: directly, through an optional, a fixed array or a tuple, or as an
+ * object or ADT enum already known to (needs_iface). */
+static bool resolved_embeds_iface(IronLIR_Module *module, const bool *needs_iface,
+                                  const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return false;
+    if (t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_NULLABLE)
+        return resolved_embeds_iface(module, needs_iface, t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY)
+        return t->array.size >= 0 &&
+               resolved_embeds_iface(module, needs_iface, t->array.elem, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (resolved_embeds_iface(module, needs_iface, t->tuple.elem_types[i], depth + 1))
+                return true;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_ENUM) return false;
+    const char *name = t->kind == IRON_TYPE_OBJECT
+        ? (t->object.decl ? t->object.decl->name : NULL)
+        : (t->enu.mangled_name ? t->enu.mangled_name
+                               : (t->enu.decl ? t->enu.decl->name : NULL));
+    int idx = name ? find_ir_type_decl_idx(module, name) : -1;
+    return idx >= 0 && needs_iface[idx];
+}
+
 void emit_type_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
 
@@ -1986,6 +2013,20 @@ void emit_type_decls(EmitCtx *ctx) {
                     for (int j = 0; j < ed->variant_count && !needs_iface[i]; j++) {
                         Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
                         for (int k = 0; k < ev->payload_count && !needs_iface[i]; k++) {
+                            /* The resolved payload type: an instance of a
+                             * generic enum (`Mb[Shape]`, payload `T`) has no
+                             * annotation naming the interface. */
+                            const Iron_Type *pt = td->type->enu.variant_payload_types &&
+                                                  td->type->enu.variant_payload_types[j]
+                                                  ? td->type->enu.variant_payload_types[j][k] : NULL;
+                            bool boxed = td->type->enu.payload_is_boxed &&
+                                         td->type->enu.payload_is_boxed[j] &&
+                                         td->type->enu.payload_is_boxed[j][k];
+                            if (!boxed && resolved_embeds_iface(module, needs_iface, pt, 0)) {
+                                needs_iface[i] = true;
+                                changed = true;
+                                break;
+                            }
                             Iron_Node *ann = ev->payload_type_anns ? ev->payload_type_anns[k] : NULL;
                             if (!ann || ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
                             Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;

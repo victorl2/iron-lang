@@ -1,0 +1,81 @@
+// A generic enum instantiated with an interface type (directly, optional
+// or in a tuple), and an enum with a tuple payload holding one, hold the
+// interface value inline: their structs come after the interface's (shape
+// fuzzer: `Mb[Shape]` was emitted first, an incomplete type). A concrete
+// implementor in an interface component of a tuple literal is wrapped into
+// the interface.
+interface Shape {
+    readonly func show() -> String
+}
+
+object Sq impl Shape {
+    val s: Int
+    readonly func show() -> String {
+        return "sq{self.s}"
+    }
+}
+
+object Name impl Shape {
+    val n: String
+    readonly func show() -> String {
+        return self.n
+    }
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+enum Pair {
+    Two((Shape, Int)),
+    Zero,
+}
+
+func pick(b: Bool) -> Mb[Shape?] {
+    if b {
+        return Mb.So(Name("named"))
+    }
+    return Mb.So(null)
+}
+
+func main() {
+    val e: Mb[Shape] = Mb.So(Sq(3))
+    match e {
+        Mb.So(x) -> println(x.show())
+        Mb.No -> println("no")
+    }
+    for b in [true, false] {
+        match pick(b) {
+            Mb.So(x) -> {
+                if x != null {
+                    println(x.show())
+                } else {
+                    println("null")
+                }
+            }
+            Mb.No -> println("no")
+        }
+    }
+    val t: Mb[(Shape, Int)] = Mb.So((Sq(2), 5))
+    match t {
+        Mb.So(p) -> {
+            val (s, n) = p
+            println("{s.show()} {n}")
+        }
+        Mb.No -> println("no")
+    }
+    val xs: [Mb[Shape]] = [Mb.So(Name("a")), Mb.No]
+    println("{xs.len()}")
+    val tn: (Shape, String) = (Name("n" + "m"), "s")
+    val (a, b) = tn
+    println(a.show() + " " + b)
+    val pr: Pair = Pair.Two((Name("p" + "q"), 7))
+    match pr {
+        Pair.Two(q) -> {
+            val (s2, n2) = q
+            println("{s2.show()} {n2}")
+        }
+        Pair.Zero -> println("zero")
+    }
+}
