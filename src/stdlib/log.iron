@@ -6,8 +6,10 @@ object Log {
   val ERROR: Int
 }
 
-func Log.debug(msg: String) {}
-func Log.info(msg: String) {}
-func Log.warn(msg: String) {}
-func Log.error(msg: String) {}
-func Log.set_level(level: Int) {}
+patch object Log {
+    static func debug(msg: String) {}
+    static func info(msg: String) {}
+    static func warn(msg: String) {}
+    static func error(msg: String) {}
+    static func set_level(level: Int) {}
+}

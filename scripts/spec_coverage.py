@@ -473,7 +473,7 @@ def main() -> int:
     negative = positive_sources([r for r in neg_roots if os.path.exists(r)])
     # The standard library is the prelude every compile parses (and the
     # grammar_stdlib ctest keeps it within the grammar): its declarations
-    # are the only uses of type_method_decl and array_ext_decl. Syntax only;
+    # are the only uses of array_ext_decl. Syntax only;
     # its calls are not library coverage.
     stdlib = positive_sources([os.path.join(ROOT, "src", "stdlib")])
     syn_units, syn_cov = syntax_coverage(args.manual, sources + negative + stdlib)

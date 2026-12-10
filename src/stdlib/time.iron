@@ -1,16 +1,18 @@
 -- time.iron -- Iron wrapper for the Time stdlib module
 object Time {}
 
-func Time.now() -> Float {}
--- now_ms and now_ns read a monotonic clock (unaffected by wall-clock
--- changes, with an arbitrary origin): use them to measure durations.
--- unix_ms is wall-clock time, milliseconds since the Unix epoch.
-func Time.now_ms() -> Int {}
-func Time.now_ns() -> Int {}
-func Time.unix_ms() -> Int {}
-func Time.sleep(ms: Int) {}
-func Time.since(start: Float) -> Float {}
-func Time.Timer(duration: Float) -> Timer {}
+patch object Time {
+    static func now() -> Float {}
+    -- now_ms and now_ns read a monotonic clock (unaffected by wall-clock
+    -- changes, with an arbitrary origin): use them to measure durations.
+    -- unix_ms is wall-clock time, milliseconds since the Unix epoch.
+    static func now_ms() -> Int {}
+    static func now_ns() -> Int {}
+    static func unix_ms() -> Int {}
+    static func sleep(ms: Int) {}
+    static func since(start: Float) -> Float {}
+    static func Timer(duration: Float) -> Timer {}
+}
 
 object Timer {
   val elapsed_ms: Int
@@ -37,15 +39,17 @@ object Duration {
   val ms: Int
 }
 
--- Positional construction: Iron's object literal syntax is positional
--- (e.g. `NetError(0)`, `Url(scheme, userinfo, ...)`), not the brace-field
--- `Duration { ms: n }` form that was in the first draft of this file and
--- which the parser has never supported. Since Duration has a single Int
--- field, `Duration(n)` cleanly binds `n` to `ms`.
-func Duration.millis(n: Int) -> Duration { return Duration(n) }
-func Duration.seconds(n: Int) -> Duration { return Duration(n * 1000) }
-func Duration.minutes(n: Int) -> Duration { return Duration(n * 60 * 1000) }
-func Duration.from_ms(n: Int) -> Duration { return Duration(n) }
+patch object Duration {
+    -- Positional construction: Iron's object literal syntax is positional
+    -- (e.g. `NetError(0)`, `Url(scheme, userinfo, ...)`), not the brace-field
+    -- `Duration { ms: n }` form that was in the first draft of this file and
+    -- which the parser has never supported. Since Duration has a single Int
+    -- field, `Duration(n)` cleanly binds `n` to `ms`.
+    static func millis(n: Int) -> Duration { return Duration(n) }
+    static func seconds(n: Int) -> Duration { return Duration(n * 1000) }
+    static func minutes(n: Int) -> Duration { return Duration(n * 60 * 1000) }
+    static func from_ms(n: Int) -> Duration { return Duration(n) }
+}
 patch object Duration {
     readonly func to_ms() -> Int { return self.ms }
 }

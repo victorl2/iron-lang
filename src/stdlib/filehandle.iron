@@ -22,10 +22,12 @@ nocopy object FileHandle {
     }
 }
 
--- FileHandle.open(path: String) -> FileHandle
--- Opens (creating if needed) `path` and returns an owning FileHandle.
-func FileHandle.open(path: String) -> FileHandle {}
+patch object FileHandle {
+    -- FileHandle.open(path: String) -> FileHandle
+    -- Opens (creating if needed) `path` and returns an owning FileHandle.
+    static func open(path: String) -> FileHandle {}
 
--- fh.close()   (receiver-form): explicitly closes the fd. After close(), drop is a
--- no-op (fd set to -1). Faster than relying on the implicit scope-exit drop.
-func FileHandle.close() {}
+    -- fh.close()   (receiver-form): explicitly closes the fd. After close(), drop is a
+    -- no-op (fd set to -1). Faster than relying on the implicit scope-exit drop.
+    func close() {}
+}

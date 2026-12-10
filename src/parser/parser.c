@@ -4956,115 +4956,20 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
     if (iron_check(p, IRON_TOK_DOT)) {
         iron_advance(p);  /* consume '.' */
 
-        /* Phase 98 PATCH-03: the standalone form `func TypeName.method()` is
-         * removed in v3.2. The stdlib migration in Plan 98-01 rewrote every
-         * standalone decl in src.stdlib (string.iron, math.iron, raylib.iron)
-         * to the `patch object T { ... }` form, so the parser can now reject
-         * the standalone form universally.
-         *
-         * Stdlib carve-out (2026-07 diagnostics remediation): primarily keyed
-         * on the token's from_stdlib_prepend bit, stamped by the lexer for
-         * regions introduced by the `-- @file: "<path>" @line: 1` markers
-         * build.c / check.c wrap around each prepended stdlib file. The old
-         * line-threshold test (`name_tok->line >= p->user_source_start_line`)
-         * relied on concatenated-TU line numbering, which the line-mapping
-         * markers deliberately abolished (user tokens now carry the user
-         * file's own 1-based lines, i.e. small numbers below the threshold).
-         *
-         * Whether markers are active for THIS token stream is read off
-         * tokens[0]: in a marker-mapped TU the very first physical line is a
-         * stdlib marker, so the first token (that marker line's NEWLINE) is
-         * flagged. When markers are inactive (unit-test parser fixtures,
-         * emit-archive builds, or the build.c/check.c OOM fallback that
-         * prepends without markers) the legacy line-threshold gate applies
-         * unchanged.
-         *
-         * The primary lock is Plan 98-01's grep assertion (no `^func [A-Z]`
-         * lines in the migrated stdlib files); the carve-out is a defensive
-         * belt-and-suspenders so that stdlib files that legitimately still
-         * use the standalone form (box.iron, channel.iron, filehandle.iron,
-         * ptr.iron — generic patch targets are locked-rejected) never
-         * error, while the user-code path always does. */
-        bool markers_active =
-            p->token_count > 0 && p->tokens[0].from_stdlib_prepend;
-        bool stdlib_exempt =
-            name_tok->from_stdlib_prepend ||
-            (!markers_active &&
-             (int)name_tok->line < p->user_source_start_line);
-        if (!stdlib_exempt) {
-            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
-                           IRON_ERR_STANDALONE_METHOD_FORM,
-                           iron_token_span(p, start),
-                           "the standalone form `func TypeName.method()` is "
-                           "removed in v3.2",
-                           "rewrite as `patch object TypeName { func method() "
-                           "{ ... } }`; use `patch object` for new code");
-            p->in_error_recovery = true;
-            iron_parser_sync_toplevel(p);
-            return iron_make_error(p);
-        }
-
-        /* Phase 85 INIT: accept IRON_TOK_INIT as the method name in classic
-         * `func Type.init(...)` form so stdlib `func Window.init(...)` and
-         * `func Audio.init()` continue to parse under pure-superset.
-         * Phase 16: also accept IRON_TOK_COPY + IRON_TOK_DROP so that
-         * `func Image.copy() -> Image { ... }` declarations parse correctly. */
-        if (!iron_check_method_name_decl(p)) {
-            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
-                           IRON_ERR_UNEXPECTED_TOKEN,
-                           iron_token_span(p, iron_current(p)),
-                           "expected method name after '.'", NULL);
-            return iron_make_error(p);
-        }
-        Iron_Token *method_tok = iron_advance(p);
-
-        /* Method may also have generic params after its name */
-        if (iron_check(p, IRON_TOK_LBRACKET) && generic_count == 0) {
-            generic_params = iron_parse_generic_params(p, &generic_count, p->arena);
-        }
-
-        int param_count = 0;
-        Iron_Node **params = iron_parse_param_list(p, &param_count);
-
-        Iron_Node *ret = NULL;
-        if (iron_match(p, IRON_TOK_ARROW)) {
-            ret = iron_parse_type_annotation(p);
-        }
-
-        Iron_Node *body = iron_parse_block(p);
-
-        Iron_MethodDecl *m      = ARENA_ALLOC(p->arena, Iron_MethodDecl);
-        if (!m) { /* HARD-09 REPLACE (iron_parse_func_or_method MethodDecl) */ p->in_error_recovery = true; return iron_make_error(p); }
-        m->kind                 = IRON_NODE_METHOD_DECL;
-        m->span                 = iron_span_merge(iron_token_span(p, start), body->span);
-        m->type_name            = iron_arena_strdup(p->arena, name_tok->value,
-                                                     strlen(name_tok->value));
-        if (!m->type_name) { /* HARD-09 REPLACE (iron_parse_func_or_method type_name) */ m->type_name = "?"; }
-        m->method_name          = iron_arena_strdup(p->arena, method_tok->value,
-                                                     strlen(method_tok->value));
-        if (!m->method_name) { /* HARD-09 REPLACE (iron_parse_func_or_method method_name) */ m->method_name = "?"; }
-        m->params               = params;
-        m->param_count          = param_count;
-        m->return_type          = ret;
-        m->body                 = body;
-        m->is_private           = is_private;
-        /* Phase 93 VIS-01: classic-form `func Type.method()` carries the
-         * top-level pub bit through to the method AST node. */
-        m->is_pub               = is_pub;
-        m->generic_params       = generic_params;
-        m->generic_param_count  = generic_count;
-        m->resolved_return_type = NULL;  /* set by type checker */
-        m->owner_sym            = NULL;  /* set by resolver */
-        m->is_array_extension   = false;
-        m->elem_type_name       = NULL;
-        m->is_receiver_form     = false;
-        m->is_synth_accessor    = false;  /* Phase 83-01: default; 83-02 writes */
-        m->is_readonly          = false;  /* Phase 84: classic Type.method has no tier modifier */
-        m->is_pure              = false;
-        m->is_init              = false;  /* Phase 85: classic Type.method is never init */
-        m->init_name            = NULL;
-        m->is_patch_member      = false;  /* Phase 94 LIB-02 */
-        return (Iron_Node *)m;
+        /* The standalone form `func TypeName.method()` was removed in v3.2.
+         * It is rejected everywhere, the prepended standard library
+         * included: a type's functions go in its body or in a `patch object`
+         * (`static func` for one without a receiver). */
+        iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
+                       IRON_ERR_STANDALONE_METHOD_FORM,
+                       iron_token_span(p, start),
+                       "the standalone form `func TypeName.method()` is "
+                       "removed in v3.2",
+                       "rewrite as `patch object TypeName { func method() "
+                       "{ ... } }`; use `patch object` for new code");
+        p->in_error_recovery = true;
+        iron_parser_sync_toplevel(p);
+        return iron_make_error(p);
     }
 
     /* Regular function */

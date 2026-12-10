@@ -150,13 +150,6 @@ typedef enum {
  *   the lexer's `-- @file: <name>` directive (Phase 93 multi-file fixture
  *   support) so concatenated test sources can carry per-decl source
  *   identity for the resolver's cross-module check.
- * - from_stdlib_prepend: true when the token originates from a synthetic
- *   prepend region introduced by a `-- @file: <name> @line: <n>` marker
- *   whose <name> differs from the lexer's entry filename (2026-07
- *   diagnostics remediation: build.c / check.c wrap each prepended stdlib
- *   file in such a marker). The parser's E0321 standalone-method-form
- *   carve-out keys on this bit instead of the old TU-wide line threshold,
- *   which per-file line numbering made meaningless.
  */
 typedef struct {
     Iron_TokenKind  kind;
@@ -168,7 +161,6 @@ typedef struct {
      * (`\0`, `\x00`, #453); 0 means strlen(value). */
     uint32_t        value_len;
     const char     *filename;  /* NULL = inherit from parser */
-    bool            from_stdlib_prepend; /* token lies in a stdlib prepend region */
     /* Comments. Iron has one comment form, `//` to the end of the line
      * (`--` and `///` are still accepted while code migrates; see
      * docs/language_definition.md section 1.2). A line comment never makes
@@ -220,12 +212,6 @@ typedef struct {
                                          * multi-file harness) resync `line` to
                                          * this value, preserving their original
                                          * TU-wide numbering semantics. */
-    const char         *entry_filename; /* filename passed to iron_lexer_create;
-                                         * a `@line:`-carrying marker naming this
-                                         * exact string re-enters user code
-                                         * (from_stdlib_prepend = false). */
-    bool                in_stdlib_prepend; /* current region is a synthetic
-                                            * stdlib prepend (see Iron_Token) */
     /* Optional source ranges within interpolated strings. For a legacy
      * backslash-quoted nested literal the range includes both delimiters. */
     void (*on_interpolation)(void *context, size_t start, size_t end, bool quoted_literal);

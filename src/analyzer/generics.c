@@ -78,7 +78,7 @@ static bool is_user_decl(Iron_Node *d) {
             return true;
     }
     /* So is a generic function of a stdlib module object written in Iron
-     * (`func Json.encode_list[T: JsonEncodable](xs: [T])`, #452); Box's
+     * (`Json.encode_list[T: JsonEncodable](xs: [T])`, #452); Box's
      * empty-bodied functions stay compiler builtins. */
     if (d->kind == IRON_NODE_METHOD_DECL) {
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
@@ -314,12 +314,9 @@ static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
         if (off + vlen > srclen || strncmp(src + off, t->value, vlen) != 0) continue;
 
         int pidx = -1;
-        /* The header: `object Name[`, `func name[`, or a stdlib module
-         * function's `func Type.name[`. */
+        /* The header: `object Name[` or `func name[`. */
         bool header = !header_done && strcmp(t->value, name) == 0 && i > 0 &&
-            (toks[i - 1].kind == IRON_TOK_OBJECT || toks[i - 1].kind == IRON_TOK_FUNC ||
-             (i >= 3 && toks[i - 1].kind == IRON_TOK_DOT &&
-              toks[i - 2].kind == IRON_TOK_IDENTIFIER && toks[i - 3].kind == IRON_TOK_FUNC));
+            (toks[i - 1].kind == IRON_TOK_OBJECT || toks[i - 1].kind == IRON_TOK_FUNC);
         if (header) {
             header_done = true;
             iron_strbuf_appendf(&out, "%.*s%s", (int)(off - cursor), src + cursor, gi->mangled);
@@ -482,10 +479,9 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
     }
     if (gi->decl->kind == IRON_NODE_METHOD_DECL &&
         ((Iron_MethodDecl *)gi->decl)->is_receiver_form) {
-        /* A generic method is printed inside `patch object T { ... }` so
-         * the instance is a method of the same type. (A stdlib module
-         * function, `func Json.encode_list[T](...)`, prints in that
-         * standalone form, which its file's marker keeps legal.) */
+        /* A generic method or static function is printed inside
+         * `patch object T { ... }` so the instance belongs to the same
+         * type. */
         Iron_ObjectDecl *patch = ARENA_ALLOC(arena, Iron_ObjectDecl);
         if (!patch) { arrfree(decls); return 0; }
         memset(patch, 0, sizeof(*patch));
@@ -531,14 +527,6 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
     Iron_Lexer lexer = iron_lexer_create(snippet, file, arena, diags);
     /* Line 1 is the marker written above; the instance starts on line 2. */
     iron_lexer_set_user_start_line(&lexer, 2);
-    /* An instance of a stdlib module function is stdlib code: its `@file`
-     * marker opens a stdlib region (which allows the standalone
-     * `func Type.name` form) only when it names a file other than the
-     * entry one. */
-    if (gi->decl->kind == IRON_NODE_METHOD_DECL &&
-        !((Iron_MethodDecl *)gi->decl)->is_receiver_form &&
-        gi->decl->span.filename && iron_stdlib_origin_classify(gi->decl->span.filename) == 1)
-        lexer.entry_filename = "<generic>";
     Iron_Token *tokens = iron_lex_all(&lexer);
     int token_count = (int)arrlen(tokens);
     Iron_Parser parser = iron_parser_create(tokens, token_count, snippet, file,

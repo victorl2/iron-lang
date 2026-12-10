@@ -1144,12 +1144,14 @@ def emit_iron(ops: List[Op]) -> str:
     out.append("}")
     out.append("")
     out.append("// Native entry points (src/stdlib/iron_ml_ops_glue.h).")
+    out.append("patch object MlNative {")
     for op in ops:
         ps = []
         for base, lo, e in native_slots(op):
             for suffix, ty in lo.stub:
                 ps.append("%s%s: %s" % (base, suffix, ty))
-        out.append("func MlNative.op_%s(%s) -> %s {}" % (c_ident(op), ", ".join(ps), op.result.stub_type))
+        out.append("    static func op_%s(%s) -> %s {}" % (c_ident(op), ", ".join(ps), op.result.stub_type))
+    out.append("}")
     return "\n".join(out) + "\n"
 
 

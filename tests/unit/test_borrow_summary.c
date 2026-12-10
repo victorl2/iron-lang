@@ -1174,9 +1174,10 @@ void test_recursive_rotation_reaches_every_result_parameter(void) {
 void test_alias_of_implicit_receiver_carries_its_loans(void) {
     const char *src =
         "object Holder {\n    val p: *Int\n}\n"
-        "func Holder.again() -> Holder {\n    val other = self\n    return other\n}\n"
+        "patch object Holder {\n"
+        "    func again() -> Holder {\n        val other = self\n        return other\n    }\n"
+        "}\n"
         "func main() {}\n";
-    /* The dotted method form is accepted in the compiler's prepended source. */
     Iron_AnalyzeResult r = iron_analyze_buffer(src, strlen(src), "prelude.iron",
                                               IRON_ANALYSIS_MODE_CLI, &arena, &diags, NULL, 8);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);

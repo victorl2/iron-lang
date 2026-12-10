@@ -714,113 +714,117 @@ object MysqlPool {
 
 object Mysql {}
 
-func Mysql.connect(config: MysqlConfig) -> MysqlConn {
-    val h = MysqlNative.connect(config)
-    return MysqlConn(h, MysqlNative.conn_error(h))
-}
-
--- mysql://user:password@host:port/database?option=value&...
--- Options: tls (disabled, preferred, required, verify_ca, verify_identity;
--- also ssl-mode), ca, server_public_key, allow_public_key_retrieval,
--- allow_cleartext_password, collation, connect_timeout, timeout,
--- multi_statements, max_allowed_packet. User, password, database and
--- values are percent-decoded. An IPv6 host is written in brackets.
-func Mysql.connect_url(url: String) -> MysqlConn {
-    val (config, err) = MysqlNative.parse_url(url)
-    if err.code != 0 {
-        return MysqlConn(0, err)
+patch object Mysql {
+    static func connect(config: MysqlConfig) -> MysqlConn {
+        val h = MysqlNative.connect(config)
+        return MysqlConn(h, MysqlNative.conn_error(h))
     }
-    val h = MysqlNative.connect(config)
-    return MysqlConn(h, MysqlNative.conn_error(h))
-}
 
-func Mysql.parse_url(url: String) -> (MysqlConfig, MysqlError) {
-    return MysqlNative.parse_url(url)
-}
-
-func Mysql.open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> shared MysqlPool {
-    val h = MysqlNative.pool_open(config, options)
-    return shared MysqlPool(h, MysqlNative.pool_error(h))
-}
-
-func Mysql.open_pool_url(url: String, options: MysqlPoolOptions) -> shared MysqlPool {
-    val (config, err) = MysqlNative.parse_url(url)
-    if err.code != 0 {
-        return shared MysqlPool(0, err)
+    -- mysql://user:password@host:port/database?option=value&...
+    -- Options: tls (disabled, preferred, required, verify_ca, verify_identity;
+    -- also ssl-mode), ca, server_public_key, allow_public_key_retrieval,
+    -- allow_cleartext_password, collation, connect_timeout, timeout,
+    -- multi_statements, max_allowed_packet. User, password, database and
+    -- values are percent-decoded. An IPv6 host is written in brackets.
+    static func connect_url(url: String) -> MysqlConn {
+        val (config, err) = MysqlNative.parse_url(url)
+        if err.code != 0 {
+            return MysqlConn(0, err)
+        }
+        val h = MysqlNative.connect(config)
+        return MysqlConn(h, MysqlNative.conn_error(h))
     }
-    val h = MysqlNative.pool_open(config, options)
-    return shared MysqlPool(h, MysqlNative.pool_error(h))
-}
 
--- Escape for a quoted literal assuming backslash escapes (the server
--- default); MysqlConn.escape follows the session's mode.
-func Mysql.escape(s: String) -> String {
-    return MysqlNative.escape(0, s)
-}
+    static func parse_url(url: String) -> (MysqlConfig, MysqlError) {
+        return MysqlNative.parse_url(url)
+    }
 
--- Quote an identifier (table or column name) in backticks.
-func Mysql.quote_identifier(name: String) -> String {
-    return MysqlNative.quote_identifier(name)
-}
+    static func open_pool(config: MysqlConfig, options: MysqlPoolOptions) -> shared MysqlPool {
+        val h = MysqlNative.pool_open(config, options)
+        return shared MysqlPool(h, MysqlNative.pool_error(h))
+    }
 
-func Mysql.date(year: Int, month: Int, day: Int) -> MysqlDateTime {
-    return MysqlDateTime(year, month, day, 0, 0, 0, 0)
-}
+    static func open_pool_url(url: String, options: MysqlPoolOptions) -> shared MysqlPool {
+        val (config, err) = MysqlNative.parse_url(url)
+        if err.code != 0 {
+            return shared MysqlPool(0, err)
+        }
+        val h = MysqlNative.pool_open(config, options)
+        return shared MysqlPool(h, MysqlNative.pool_error(h))
+    }
 
-func Mysql.datetime(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) -> MysqlDateTime {
-    return MysqlDateTime(year, month, day, hour, minute, second, 0)
+    -- Escape for a quoted literal assuming backslash escapes (the server
+    -- default); MysqlConn.escape follows the session's mode.
+    static func escape(s: String) -> String {
+        return MysqlNative.escape(0, s)
+    }
+
+    -- Quote an identifier (table or column name) in backticks.
+    static func quote_identifier(name: String) -> String {
+        return MysqlNative.quote_identifier(name)
+    }
+
+    static func date(year: Int, month: Int, day: Int) -> MysqlDateTime {
+        return MysqlDateTime(year, month, day, 0, 0, 0, 0)
+    }
+
+    static func datetime(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) -> MysqlDateTime {
+        return MysqlDateTime(year, month, day, hour, minute, second, 0)
+    }
 }
 
 -- Native entry points (src/stdlib/iron_mysql.c). Handles are opaque; use
 -- the objects above.
 object MysqlNative {}
 
-func MysqlNative.connect(config: MysqlConfig) -> Int {}
-func MysqlNative.parse_url(url: String) -> (MysqlConfig, MysqlError) {}
-func MysqlNative.conn_error(h: Int) -> MysqlError {}
-func MysqlNative.conn_free(h: Int) {}
-func MysqlNative.conn_close(h: Int) {}
-func MysqlNative.conn_set(h: Int, what: Int, value: Int) {}
-func MysqlNative.conn_info(h: Int, what: Int) -> Int {}
-func MysqlNative.server_version(h: Int) -> String {}
-func MysqlNative.auth_plugin(h: Int) -> String {}
-func MysqlNative.query(h: Int, sql: String) -> Int {}
-func MysqlNative.exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
-func MysqlNative.run(h: Int, sql: String) -> MysqlError {}
-func MysqlNative.command(h: Int, what: Int, arg: String) -> MysqlError {}
-func MysqlNative.escape(h: Int, s: String) -> String {}
-func MysqlNative.quote_identifier(name: String) -> String {}
-func MysqlNative.prepare(h: Int, sql: String) -> Int {}
-func MysqlNative.stmt_error(h: Int) -> MysqlError {}
-func MysqlNative.stmt_exec(h: Int, params: [MysqlValue]) -> Int {}
-func MysqlNative.stmt_reset(h: Int) -> MysqlError {}
-func MysqlNative.stmt_close(h: Int) {}
-func MysqlNative.stmt_free(h: Int) {}
-func MysqlNative.stmt_info(h: Int, what: Int) -> Int {}
-func MysqlNative.res_error(h: Int) -> MysqlError {}
-func MysqlNative.res_free(h: Int) {}
-func MysqlNative.res_info(h: Int, what: Int) -> Int {}
-func MysqlNative.res_info_text(h: Int) -> String {}
-func MysqlNative.res_next(h: Int) -> Bool {}
-func MysqlNative.res_column(h: Int, index: Int) -> MysqlColumn {}
-func MysqlNative.res_col(h: Int, name: String) -> Int {}
-func MysqlNative.res_is_null(h: Int, row: Int, col: Int) -> Bool {}
-func MysqlNative.res_int(h: Int, row: Int, col: Int) -> (Int, MysqlError) {}
-func MysqlNative.res_uint(h: Int, row: Int, col: Int) -> (UInt, MysqlError) {}
-func MysqlNative.res_float(h: Int, row: Int, col: Int) -> (Float, MysqlError) {}
-func MysqlNative.res_text(h: Int, row: Int, col: Int) -> (String, MysqlError) {}
-func MysqlNative.res_bool(h: Int, row: Int, col: Int) -> (Bool, MysqlError) {}
-func MysqlNative.res_datetime(h: Int, row: Int, col: Int) -> (MysqlDateTime, MysqlError) {}
-func MysqlNative.res_time(h: Int, row: Int, col: Int) -> (MysqlTime, MysqlError) {}
-func MysqlNative.res_value(h: Int, row: Int, col: Int) -> MysqlValue {}
-func MysqlNative.format_datetime(v: MysqlDateTime) -> String {}
-func MysqlNative.format_date(v: MysqlDateTime) -> String {}
-func MysqlNative.format_time(v: MysqlTime) -> String {}
-func MysqlNative.pool_open(config: MysqlConfig, options: MysqlPoolOptions) -> Int {}
-func MysqlNative.pool_error(h: Int) -> MysqlError {}
-func MysqlNative.pool_acquire(h: Int) -> Int {}
-func MysqlNative.pool_query(h: Int, sql: String) -> Int {}
-func MysqlNative.pool_exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
-func MysqlNative.pool_close(h: Int) {}
-func MysqlNative.pool_free(h: Int) {}
-func MysqlNative.pool_info(h: Int, what: Int) -> Int {}
+patch object MysqlNative {
+    static func connect(config: MysqlConfig) -> Int {}
+    static func parse_url(url: String) -> (MysqlConfig, MysqlError) {}
+    static func conn_error(h: Int) -> MysqlError {}
+    static func conn_free(h: Int) {}
+    static func conn_close(h: Int) {}
+    static func conn_set(h: Int, what: Int, value: Int) {}
+    static func conn_info(h: Int, what: Int) -> Int {}
+    static func server_version(h: Int) -> String {}
+    static func auth_plugin(h: Int) -> String {}
+    static func query(h: Int, sql: String) -> Int {}
+    static func exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
+    static func run(h: Int, sql: String) -> MysqlError {}
+    static func command(h: Int, what: Int, arg: String) -> MysqlError {}
+    static func escape(h: Int, s: String) -> String {}
+    static func quote_identifier(name: String) -> String {}
+    static func prepare(h: Int, sql: String) -> Int {}
+    static func stmt_error(h: Int) -> MysqlError {}
+    static func stmt_exec(h: Int, params: [MysqlValue]) -> Int {}
+    static func stmt_reset(h: Int) -> MysqlError {}
+    static func stmt_close(h: Int) {}
+    static func stmt_free(h: Int) {}
+    static func stmt_info(h: Int, what: Int) -> Int {}
+    static func res_error(h: Int) -> MysqlError {}
+    static func res_free(h: Int) {}
+    static func res_info(h: Int, what: Int) -> Int {}
+    static func res_info_text(h: Int) -> String {}
+    static func res_next(h: Int) -> Bool {}
+    static func res_column(h: Int, index: Int) -> MysqlColumn {}
+    static func res_col(h: Int, name: String) -> Int {}
+    static func res_is_null(h: Int, row: Int, col: Int) -> Bool {}
+    static func res_int(h: Int, row: Int, col: Int) -> (Int, MysqlError) {}
+    static func res_uint(h: Int, row: Int, col: Int) -> (UInt, MysqlError) {}
+    static func res_float(h: Int, row: Int, col: Int) -> (Float, MysqlError) {}
+    static func res_text(h: Int, row: Int, col: Int) -> (String, MysqlError) {}
+    static func res_bool(h: Int, row: Int, col: Int) -> (Bool, MysqlError) {}
+    static func res_datetime(h: Int, row: Int, col: Int) -> (MysqlDateTime, MysqlError) {}
+    static func res_time(h: Int, row: Int, col: Int) -> (MysqlTime, MysqlError) {}
+    static func res_value(h: Int, row: Int, col: Int) -> MysqlValue {}
+    static func format_datetime(v: MysqlDateTime) -> String {}
+    static func format_date(v: MysqlDateTime) -> String {}
+    static func format_time(v: MysqlTime) -> String {}
+    static func pool_open(config: MysqlConfig, options: MysqlPoolOptions) -> Int {}
+    static func pool_error(h: Int) -> MysqlError {}
+    static func pool_acquire(h: Int) -> Int {}
+    static func pool_query(h: Int, sql: String) -> Int {}
+    static func pool_exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
+    static func pool_close(h: Int) {}
+    static func pool_free(h: Int) {}
+    static func pool_info(h: Int, what: Int) -> Int {}
+}

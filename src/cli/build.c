@@ -495,12 +495,10 @@ static char *make_path(const char *base, const char *rel) {
  * TU-wide numbering) for the multi-file harness and .iron-stub files.
  *
  * The marker filename is QUOTED (`-- @file: "<path>" @line: 1`) so paths
- * containing spaces round-trip; the lexer strips the quotes and — for the
- * user marker — compares the name byte-for-byte against its entry filename.
+ * containing spaces round-trip; the lexer strips the quotes.
  * Paths containing '"' or a newline cannot be quoted; markers are skipped
  * entirely in that case (legacy TU-wide numbering, still-correct file
- * names, and the parser's E0321 gate falls back to the legacy line
- * threshold — see parser.c). Marker lines are counted in
+ * names). Marker lines are counted in
  * stdlib_prepended_lines so the resolver's carve-out threshold stays the
  * physical prefix height. */
 

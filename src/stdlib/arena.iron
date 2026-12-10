@@ -20,10 +20,7 @@
 -- the instance methods (save / restore / reset / used / capacity) are receiver-style calls
 -- (`arena.save()`, `arena.restore(point)`) where the patch-body func injects the implicit
 -- `self: Arena` receiver, so the explicit `a: Arena` first parameter of the old standalone
--- form is dropped. NOTE: src/stdlib/box.iron remains on the removed standalone form and its
--- migration (plus the null/free keyword-as-method-name parser allowance) is deferred to the
--- Phase 33 stdlib container rewrite per the user decision; box.iron is still co-prepended, so
--- the positive arena corpus stays gated on box.iron until then.
+-- form is dropped.
 --
 -- CLOSED-POLICY (ARENA-08): `shared T(...)` and `weak T(...)` allocation inside an
 -- `in arena { ... }` block is a compile error (E0301) — refcount discipline conflicts

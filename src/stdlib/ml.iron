@@ -1024,45 +1024,47 @@ object Ml {
 // success) and the message of a failure.
 object MlNative {}
 
-func MlNative.tensor_release(h: Int) {}
-func MlNative.from_floats(values: [Float], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.from_float32s(values: [Float32], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.from_ints(values: [Int], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.from_bools(values: [Bool], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.generator_new(device_type: Int, device_index: Int, seed: Int) -> (Int, Int, String) {}
-func MlNative.generator_release(g: Int) {}
-func MlNative.generator_seed(g: Int) -> Int {}
-func MlNative.defined(h: Int) -> Bool {}
-func MlNative.dim(h: Int) -> Int {}
-func MlNative.numel(h: Int) -> Int {}
-func MlNative.sizes(h: Int) -> [Int] {}
-func MlNative.strides(h: Int) -> [Int] {}
-func MlNative.storage_offset(h: Int) -> Int {}
-func MlNative.is_contiguous(h: Int) -> Bool {}
-func MlNative.is_alias_of(a: Int, b: Int) -> Bool {}
-func MlNative.device_index(h: Int) -> Int {}
-func MlNative.dtype_name(h: Int) -> String {}
-func MlNative.to_floats(h: Int) -> ([Float], Int, String) {}
-func MlNative.to_float32s(h: Int) -> ([Float32], Int, String) {}
-func MlNative.to_ints(h: Int) -> ([Int], Int, String) {}
-func MlNative.to_bools(h: Int) -> ([Bool], Int, String) {}
-func MlNative.host_view(h: Int, host_type: Int) -> (Int, Int, Bool, Int, String) {}
-func MlNative.view_float(data: Int, i: Int) -> Float {}
-func MlNative.view_float32(data: Int, i: Int) -> Float32 {}
-func MlNative.view_int(data: Int, i: Int) -> Int {}
-func MlNative.view_bool(data: Int, i: Int) -> Bool {}
-func MlNative.requires_grad(h: Int) -> Bool {}
-func MlNative.backward(h: Int) -> (Int, String) {}
-func MlNative.grad(h: Int) -> (Int, Int, String) {}
-func MlNative.to_device(a: Int, device_type: Int, device_index: Int) -> (Int, Int, String) {}
-func MlNative.device_type(h: Int) -> Int {}
-func MlNative.dtype(h: Int) -> Int {}
-func MlNative.cuda_is_available() -> Bool {}
-func MlNative.cuda_device_count() -> Int {}
-func MlNative.cuda_device_name(index: Int) -> (String, Int, String) {}
-func MlNative.synchronize(device_type: Int, device_index: Int) -> (Int, String) {}
-func MlNative.manual_seed(seed: Int) {}
-func MlNative.backend_kind() -> String {}
-func MlNative.backend_version() -> String {}
-func MlNative.abi_version() -> Int {}
-func MlNative.live_tensors() -> Int {}
+patch object MlNative {
+    static func tensor_release(h: Int) {}
+    static func from_floats(values: [Float], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func from_float32s(values: [Float32], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func from_ints(values: [Int], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func from_bools(values: [Bool], sizes: [Int], device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func generator_new(device_type: Int, device_index: Int, seed: Int) -> (Int, Int, String) {}
+    static func generator_release(g: Int) {}
+    static func generator_seed(g: Int) -> Int {}
+    static func defined(h: Int) -> Bool {}
+    static func dim(h: Int) -> Int {}
+    static func numel(h: Int) -> Int {}
+    static func sizes(h: Int) -> [Int] {}
+    static func strides(h: Int) -> [Int] {}
+    static func storage_offset(h: Int) -> Int {}
+    static func is_contiguous(h: Int) -> Bool {}
+    static func is_alias_of(a: Int, b: Int) -> Bool {}
+    static func device_index(h: Int) -> Int {}
+    static func dtype_name(h: Int) -> String {}
+    static func to_floats(h: Int) -> ([Float], Int, String) {}
+    static func to_float32s(h: Int) -> ([Float32], Int, String) {}
+    static func to_ints(h: Int) -> ([Int], Int, String) {}
+    static func to_bools(h: Int) -> ([Bool], Int, String) {}
+    static func host_view(h: Int, host_type: Int) -> (Int, Int, Bool, Int, String) {}
+    static func view_float(data: Int, i: Int) -> Float {}
+    static func view_float32(data: Int, i: Int) -> Float32 {}
+    static func view_int(data: Int, i: Int) -> Int {}
+    static func view_bool(data: Int, i: Int) -> Bool {}
+    static func requires_grad(h: Int) -> Bool {}
+    static func backward(h: Int) -> (Int, String) {}
+    static func grad(h: Int) -> (Int, Int, String) {}
+    static func to_device(a: Int, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func device_type(h: Int) -> Int {}
+    static func dtype(h: Int) -> Int {}
+    static func cuda_is_available() -> Bool {}
+    static func cuda_device_count() -> Int {}
+    static func cuda_device_name(index: Int) -> (String, Int, String) {}
+    static func synchronize(device_type: Int, device_index: Int) -> (Int, String) {}
+    static func manual_seed(seed: Int) {}
+    static func backend_kind() -> String {}
+    static func backend_version() -> String {}
+    static func abi_version() -> Int {}
+    static func live_tensors() -> Int {}
+}

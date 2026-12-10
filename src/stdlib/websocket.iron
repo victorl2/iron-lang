@@ -28,43 +28,59 @@ object WebSocketMessage {
     val error_message: String
 }
 
--- Kept for source compatibility: strings are freed with the value that
--- holds them, so these do nothing.
-func WebSocketResult.release(result: WebSocketResult) {}
-func WebSocketMessage.release(message: WebSocketMessage) {}
+patch object WebSocketResult {
+    -- Kept for source compatibility: strings are freed with the value that
+    -- holds them, so these do nothing.
+    static func release(result: WebSocketResult) {}
+}
+patch object WebSocketMessage {
+    static func release(message: WebSocketMessage) {}
+}
 
--- `connect` accepts ws:// and wss://. WSS verifies the certificate chain and
--- hostname using system roots. Custom headers are useful for Authorization or
--- Cookie; handshake-owned headers cannot be overridden.
-func WebSocket.connect(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func WebSocket.connect_with_ca(url: String, headers: String, ca_file: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func WebSocket.connect_insecure(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+patch object WebSocket {
+    -- `connect` accepts ws:// and wss://. WSS verifies the certificate chain and
+    -- hostname using system roots. Custom headers are useful for Authorization or
+    -- Cookie; handshake-owned headers cannot be overridden.
+    static func connect(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_with_ca(url: String, headers: String, ca_file: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_insecure(url: String, headers: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
 
--- Request subprotocols in preference order. The server may select zero or one;
--- a multiple or unsolicited response is rejected. Handshake-owned raw headers
--- remain forbidden. The CA/insecure variants mirror the basic connect calls.
-func WebSocket.connect_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func WebSocket.connect_with_ca_and_protocols(url: String, headers: String, ca_file: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func WebSocket.connect_insecure_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    -- Request subprotocols in preference order. The server may select zero or one;
+    -- a multiple or unsolicited response is rejected. Handshake-owned raw headers
+    -- remain forbidden. The CA/insecure variants mirror the basic connect calls.
+    static func connect_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_with_ca_and_protocols(url: String, headers: String, ca_file: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+    static func connect_insecure_with_protocols(url: String, headers: String, protocols: [String], max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+}
 
--- Read the HTTP upgrade request first, then transfer the connection by calling
--- upgrade_websocket. On success, do not close the original HTTP connection;
--- the WebSocket owns it. On failure, ownership stays with the caller.
-func HttpConnection.upgrade_websocket(connection: HttpConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func HttpsConnection.upgrade_websocket(connection: HttpsConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+patch object HttpConnection {
+    -- Read the HTTP upgrade request first, then transfer the connection by calling
+    -- upgrade_websocket. On success, do not close the original HTTP connection;
+    -- the WebSocket owns it. On failure, ownership stays with the caller.
+    static func upgrade_websocket(connection: HttpConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+}
+patch object HttpsConnection {
+    static func upgrade_websocket(connection: HttpsConnection, request: HttpRequest, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+}
 
--- Select exactly one protocol offered by the client, or pass "" to select
--- none. Unsupported extension offers are ignored and never negotiated.
-func HttpConnection.upgrade_websocket_protocol(connection: HttpConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
-func HttpsConnection.upgrade_websocket_protocol(connection: HttpsConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+patch object HttpConnection {
+    -- Select exactly one protocol offered by the client, or pass "" to select
+    -- none. Unsupported extension offers are ignored and never negotiated.
+    static func upgrade_websocket_protocol(connection: HttpConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+}
+patch object HttpsConnection {
+    static func upgrade_websocket_protocol(connection: HttpsConnection, request: HttpRequest, protocol: String, max_message_bytes: Int, timeout: Int) -> WebSocketResult {}
+}
 
-func WebSocket.send_text(socket: WebSocket, data: String, timeout: Int) -> Int {}
-func WebSocket.send_bytes(socket: WebSocket, data: String, timeout: Int) -> Int {}
-func WebSocket.ping(socket: WebSocket, data: String, timeout: Int) -> Int {}
-func WebSocket.receive(socket: WebSocket, timeout: Int) -> WebSocketMessage {}
+patch object WebSocket {
+    static func send_text(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func send_bytes(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func ping(socket: WebSocket, data: String, timeout: Int) -> Int {}
+    static func receive(socket: WebSocket, timeout: Int) -> WebSocketMessage {}
 
--- close performs the closing handshake until the deadline, then always closes
--- the transport. abort closes immediately. Use either operation exactly once.
-func WebSocket.close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Int {}
-func WebSocket.abort(socket: WebSocket) {}
-func WebSocket.is_open(socket: WebSocket) -> Bool {}
+    -- close performs the closing handshake until the deadline, then always closes
+    -- the transport. abort closes immediately. Use either operation exactly once.
+    static func close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Int {}
+    static func abort(socket: WebSocket) {}
+    static func is_open(socket: WebSocket) -> Bool {}
+}

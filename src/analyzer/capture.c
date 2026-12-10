@@ -245,7 +245,7 @@ static ArgVerdict lambda_arg_verdict(CaptureCtx *ctx, Iron_Node *call, int argi,
     Iron_MethodDecl *md = find_method(ctx, type_name, m);
     if (!md || body_is_empty(md->body)) return storing ? VERDICT_LIST : VERDICT_KEEPS;
     return param_escapes(ctx, md->params, md->param_count,
-                         md->is_receiver_form ? argi + 1 : argi)
+                         argi + iron_method_recv_count(md))
                ? VERDICT_KEEPS : VERDICT_BORROWS;
 }
 
