@@ -1181,16 +1181,16 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 return NULL;
             }
 
-            /* Create tmp var for the tuple init. A tuple that a call, a
-             * method call or an await produced belongs to nothing else, so
-             * its elements move into the bindings (`__tuple_mv_`, see
-             * hir_to_lir.c). A tuple binding (`val (a, b) = t`) keeps its
-             * elements: they are copied, or destructuring `t` twice freed
-             * them twice. */
-            bool moves = init_expr &&
-                         (init_expr->kind == IRON_HIR_EXPR_CALL ||
-                          init_expr->kind == IRON_HIR_EXPR_METHOD_CALL ||
-                          init_expr->kind == IRON_HIR_EXPR_AWAIT);
+            /* Create tmp var for the tuple init. A tuple that is not a
+             * place (a tuple literal, a call's or an await's result, a
+             * field of a temporary) belongs to nothing else, so its
+             * elements move into the bindings (`__tuple_mv_`, see
+             * hir_to_lir.c). A tuple binding (`val (a, b) = t`), field or
+             * element keeps its elements: they are copied, or
+             * destructuring `t` twice freed them twice. A tuple literal
+             * was copied too, and the temporary then freed what the
+             * bindings held: a list in it was freed twice (#1184). */
+            bool moves = init_expr && !iron_hir_expr_is_place(init_expr);
             char tmp_name[64];
             snprintf(tmp_name, sizeof(tmp_name), "%s%d",
                      moves ? "__tuple_mv_" : "__tuple_tmp_",

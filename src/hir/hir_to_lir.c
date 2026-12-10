@@ -304,18 +304,6 @@ static bool type_is_rc_like(Iron_Type *t) {
  *                          way a call's does; the handle hands it over
  * Everything else (ident/field aliasing an existing binding) is a BORROWED
  * view; storing it into a binding requires its own retain. */
-static bool hir_expr_is_place(IronHIR_Expr *e);
-
-/* The temporary of `val (a, b) = f()` (hir_lower.c names it `__tuple_mv_`
- * when the tuple came from a call, method call or await): nothing else owns
- * it, so its elements move into the bindings. The temporary of
- * `val (a, b) = t` is a copy of the binding t, whose elements stay owned
- * by t and are copied. */
-static bool tuple_base_moves(const IronHIR_Expr *base) {
-    return base && base->kind == IRON_HIR_EXPR_IDENT && base->ident.name &&
-           strncmp(base->ident.name, "__tuple_mv_", 11) == 0;
-}
-
 static bool rc_expr_transfers_ownership(IronHIR_Expr *e) {
     if (!e) return false;
     /* A field or element read off an owned temporary (`make().handle`):
@@ -326,11 +314,12 @@ static bool rc_expr_transfers_ownership(IronHIR_Expr *e) {
         IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
                            ? e->field_access.object : e->index.array;
         if (!base || !base->type || base->kind == IRON_HIR_EXPR_STRING_LIT) return false;
-        /* Destructuring a call's tuple moves each element out of the
-         * temporary; destructuring a tuple binding copies them. */
-        if (base->type->kind == IRON_TYPE_TUPLE) return tuple_base_moves(base);
+        /* Destructuring a tuple literal or a call's tuple moves each
+         * element out of the temporary; destructuring a tuple binding
+         * copies them. */
+        if (base->type->kind == IRON_TYPE_TUPLE) return iron_hir_tuple_temp_moves(base);
         if (type_is_rc_like(base->type)) return rc_expr_transfers_ownership(base);
-        return !hir_expr_is_place(e);
+        return !iron_hir_expr_is_place(e);
     }
     /* if-chain (not switch) to stay clear of -Werror=switch-enum. */
     return e->kind == IRON_HIR_EXPR_RC ||
@@ -802,53 +791,6 @@ static void emit_drop_glue_call(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot,
     emit_lifecycle_glue_call(ctx, "$drop", slot, span);
 }
 
-/* An expression naming existing storage: copying out of it duplicates what
- * the storage owns, so the new owner needs a copy fixup. Constructors,
- * calls and other value-producing expressions hand over fresh values. */
-/* A list `get` / `get_unchecked` result is an element the list keeps
- * owning: the caller borrows it like a place. */
-static bool hir_expr_is_borrowed_elem(IronHIR_Expr *e) {
-    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
-    /* `m.get(k)` on a Map hands out an owned copy (#193), not a view. */
-    if (e->method_call.object && e->method_call.object->type &&
-        e->method_call.object->type->kind != IRON_TYPE_ARRAY) return false;
-    return strcmp(e->method_call.method, "get") == 0 ||
-           strcmp(e->method_call.method, "get_unchecked") == 0;
-}
-
-/* An expression whose value another holder owns: a binding, a borrowed
- * element, or a field / element path rooted at one. A path rooted at a
- * temporary (`make_probe().name`) is not a place: lowering copies the
- * field out and drops the temporary, so the read is an owned value. */
-static bool hir_expr_is_place(IronHIR_Expr *e) {
-    /* An element of a call's tuple is owned by whoever reads it: the tuple
-     * is only taken apart (`val (a, b) = f()`, every position bound, see
-     * hir_lower.c), and the temporary holding it is never dropped. An
-     * element of a tuple binding is a place like any field. */
-    if (e && e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
-        e->field_access.object->type &&
-        e->field_access.object->type->kind == IRON_TYPE_TUPLE &&
-        tuple_base_moves(e->field_access.object))
-        return false;
-    /* A cast (an interface view, an unwrap) of a place still names it. */
-    while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
-                 e->kind == IRON_HIR_EXPR_CAST)) {
-        /* A field reached through a pointer belongs to the pointee, even
-         * when a call produced the pointer. */
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && e->field_access.object &&
-            e->field_access.object->type && e->field_access.object->type->kind == IRON_TYPE_PTR)
-            return true;
-        /* A view borrows its elements even when the descriptor is temporary. */
-        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array &&
-            e->index.array->type && e->index.array->type->kind == IRON_TYPE_VIEW)
-            return true;
-        e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
-          : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
-                                                   : e->cast.value;
-    }
-    return e && (e->kind == IRON_HIR_EXPR_IDENT || hir_expr_is_borrowed_elem(e));
-}
-
 /* A type that owns a list buffer or a hash table, directly or through
  * object fields (the analyzer's E0328 rule, list_ownership.c): copying its
  * bytes shares the storage, so a second owner would free it twice. */
@@ -872,7 +814,7 @@ static bool hir_type_owns_list(const Iron_Type *t, int depth) {
 static void emit_copy_fixup_at(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src,
                                Iron_Type *t, IronLIR_ValueId slot,
                                Iron_Span span) {
-    if (hir_expr_is_place(src) && type_needs_copy_fixup(t, ctx->program))
+    if (iron_hir_expr_is_place(src) && type_needs_copy_fixup(t, ctx->program))
         emit_lifecycle_glue_call(ctx, "$copy", slot, span);
 }
 
@@ -927,7 +869,7 @@ static IronLIR_ValueId copy_for_new_owner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src
         v = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
                               v, gen_source, t, span)->id;
     }
-    if (!hir_expr_is_place(src) || !type_needs_copy_fixup(t, ctx->program))
+    if (!iron_hir_expr_is_place(src) || !type_needs_copy_fixup(t, ctx->program))
         return v;
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
     IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, t, "__copy", span);
@@ -1089,7 +1031,7 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             TempOwned to = { av, at, false, false };
             arrput(*temps, to);
         }
-    } else if (!hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
+    } else if (!iron_hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
         /* A loan of a temporary lasts through the caller's full expression. */
@@ -3141,7 +3083,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             for (int i = 0; i < 2; i++) {
                 if (!ops[i] || !ops[i]->type) continue;
                 if (type_is_rc_like(ops[i]->type) ? rc_expr_transfers_ownership(ops[i])
-                                                  : !hir_expr_is_place(ops[i]))
+                                                  : !iron_hir_expr_is_place(ops[i]))
                     note_owned_temp(ctx, &temps, ops[i], vals[i], span);
             }
             release_owned_temps(ctx, &temps, span);
@@ -4751,7 +4693,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * object result) was never dropped. */
         if (v && v->type &&
             (type_is_rc_like(v->type) ? rc_expr_transfers_ownership(v)
-                                      : !hir_expr_is_place(v))) {
+                                      : !iron_hir_expr_is_place(v))) {
             TempOwned *temps = NULL;
             note_owned_temp(ctx, &temps, v, val, span);
             release_owned_temps(ctx, &temps, span);
@@ -5281,11 +5223,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                     /* a nocopy payload has the subject as its
                                      * single owner, likewise */
                                     iron_type_nocopy_part(type) != NULL);
-            /* The temporary of `val (a, b) = f()`: its elements move into
-             * the bindings, which drop them; the temporary is not dropped. */
+            /* The temporary of `val (a, b) = f()` or `= (xs, 1)`: its
+             * elements move into the bindings, which drop them; the
+             * temporary is not dropped. */
             const char *let_name = iron_hir_var_name(ctx->hir, vid);
-            bool tuple_moved = type && type->kind == IRON_TYPE_TUPLE && let_name &&
-                               strncmp(let_name, "__tuple_mv_", 11) == 0;
+            bool tuple_moved = type && type->kind == IRON_TYPE_TUPLE &&
+                               iron_hir_tuple_temp_name_moves(let_name);
             bool needs_drop_alloca = stmt->let.init && !tuple_moved &&
                                      !init_is_heap_or_rc && !enum_borrows && !pattern_borrows &&
                                      type_needs_drop(type, ctx->program) &&

@@ -1,0 +1,172 @@
+// Destructuring a tuple literal moves its elements into the bindings, as
+// destructuring a call's result does (#1184): the temporary holding the
+// literal is not dropped. It was, so a list in it was freed twice (an
+// interface list crashed), and a value with a drop block was dropped once
+// for the temporary and once for the binding.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Circ impl Shape {
+    val r: Int
+    val name: String
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Res {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+object Tex {
+    val path: String
+    drop { println("free {self.path}") }
+}
+object Bag {
+    var items: [String]
+    init(items: [String]) { self.items = items.copy() }
+}
+object P {
+    val s: String
+    readonly func two() -> ([String], String) { return ([self.s + "1"], self.s + "2") }
+}
+
+func pair() -> ([String], Int) {
+    return (["x" + "y"], 1)
+}
+
+func early(c: Bool) -> Int {
+    val (a, n) = (["x" + "y"], 1)
+    if c { return a.len() + 10 }
+    return n
+}
+
+func lists() {
+    val (a, n) = (["x" + "y"], 1)
+    val (b, m) = ([1, 2], 2)
+    val (c, k) = ([["x" + "y"], ["z"]], 3)
+    val line = "a,b" + ",c"
+    val (parts, j) = (line.split(","), 4)
+    println("lists {a.len()} {n} {b.len()} {m} {c.len()} {c[0].len()} {k} {parts.len()} {j}")
+}
+
+func copies_and_takes() {
+    var xs = ["a" + "b"]
+    val (c, n) = (xs.copy(), 1)
+    val (t, m) = (xs.take(), 2)
+    println("copy {c.len()} take {t.len()} left {xs.len()} {n} {m}")
+}
+
+func interfaces() {
+    val t: Shape = Sq(2)
+    val c: Shape = Circ(5, "fi" + "ve")
+    val (xs, n) = ([t, c], 1)
+    var tot = 0
+    for x in xs { tot += x.area() }
+    val (s, k) = (c, 2)
+    println("iface {xs.len()} {tot} {n} {s.area()} {c.area()} {k}")
+}
+
+func closures() {
+    val k = "a" + "b"
+    val (f, n) = (func(x: Int) -> String { return "{k}{x}" }, 1)
+    val (fs, m) = ([func(x: Int) -> String { return "{k}-{x}" }], 2)
+    println("closures {f(n)} {fs[0](m)} {fs.len()}")
+}
+
+func strings() {
+    val (s, n) = ("x" + "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", 1)
+    val k = "p" + "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    val (s2, _) = (k, 2)
+    val (q, r) = (("x" + "y", "a" + "b"), 3)
+    val (q1, q2) = q
+    println("strings {s} {n} {s2} {k} {q1} {q2} {r}")
+}
+
+func nullables() {
+    val (s, n): ([String]?, Int) = (["x" + "y"], 1)
+    val (t, m): (String?, Int) = ("x" + "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", 2)
+    println("nullables {n} {m}")
+}
+
+func containers() {
+    var m = Map[String, String]()
+    m.put("k" + "1", "v" + "1")
+    val (a, n) = (m.copy(), 1)
+    var st = Set[String]()
+    st.add("k" + "2")
+    val (b, k) = (st.copy(), 2)
+    val (g, j) = (Bag(["x" + "y"]), 3)
+    println("containers {a.len()} {m.len()} {n} {b.len()} {k} {g.items.len()} {j}")
+}
+
+func drops() {
+    val (r, n) = (Res("fresh"), 1)
+    val o = Res("place")
+    val (r2, m) = (o, 2)
+    println("drops {r.name} {n} {r2.name} {o.name} {m}")
+}
+
+func wildcards() {
+    val (_, n) = (["x" + "y"], 1)
+    val (a, _) = (["p" + "q"], "z" + "w")
+    val (_, k) = (Res("skipped"), 2)
+    println("wildcards {n} {a.len()} {k}")
+}
+
+func shared_handles() {
+    val (t, n) = (shared Tex("fresh"), 1)
+    val h = shared Tex("place")
+    val (t2, m) = (h, 2)
+    println("shared {t.path} {n} {t2.path} {h.path} {m}")
+}
+
+func three() {
+    val (a, b, c) = (["x" + "y"], "s" + "t", [1, 2, 3])
+    println("three {a.len()} {b} {c.len()}")
+}
+
+func in_loop_and_match() {
+    var tot = 0
+    for i in range(3) {
+        val (a, n) = (["x" + "y", "z"], i)
+        tot += a.len() + n
+    }
+    val k = 2
+    match k {
+        2 -> {
+            val (a, n) = (["x" + "y"], k)
+            tot += a.len() + n
+        }
+        else -> println("other")
+    }
+    println("loop and match {tot}")
+}
+
+func calls_and_bindings() {
+    val (a, n) = pair()
+    val p = P("a" + "b")
+    val (b, s) = p.two()
+    val t = ("x" + "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", 1)
+    val (c, _) = t
+    val (d, _) = t
+    println("calls {a.len()} {n} {b.len()} {s} {c} {d}")
+}
+
+func main() {
+    lists()
+    copies_and_takes()
+    interfaces()
+    closures()
+    strings()
+    nullables()
+    containers()
+    drops()
+    wildcards()
+    shared_handles()
+    three()
+    in_loop_and_match()
+    calls_and_bindings()
+    println("early {early(true)} {early(false)}")
+}

@@ -1,0 +1,58 @@
+// An enum payload that is a tuple owns the tuple's elements: the enum's drop
+// and copy glue apply the tuple's. They did not, so a list in the tuple
+// leaked and an object with a drop block in it was never dropped.
+object Res {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+enum E {
+    A(([String], Int)),
+    B,
+}
+enum D {
+    A((Res, Int)),
+    B,
+}
+enum S {
+    A((String, Int)),
+    B,
+}
+enum Opt[T] {
+    No,
+    So(T),
+}
+
+func mk() -> ([String], Int) { return (["x" + "y"], 1) }
+
+func count(e: E) -> Int {
+    match e {
+        E.A(t) -> return 1
+        E.B -> return 0
+    }
+}
+
+func show(s: S) -> String {
+    match s {
+        S.A(t) -> {
+            val (x, n) = t
+            return "{x}{n}"
+        }
+        S.B -> return "b"
+    }
+}
+
+func main() {
+    val e = E.A((["x" + "y"], 1))
+    val f = E.A(mk())
+    val i = Opt.So(([1, 2], 3))
+    val o: Opt[([String], Int)] = Opt.So((["p" + "q"], 2))
+    println("{count(e)} {count(f)} {count(E.B)}")
+    val s = S.A(("x" + "yyyyyyyyyyyyyyyyyyyyyyyyyyyyy", 1))
+    val s2 = s
+    println("{show(s)} {show(s2)}")
+    {
+        val d = D.A((Res("payload"), 1))
+        println("made")
+    }
+    println("end")
+}
