@@ -185,6 +185,108 @@ static void test_selection_range_multiple_positions(void) {
     fx_destroy(&f);
 }
 
+/* ── Test S7: a recovered parse whose body reaches past its declaration
+ * (a document the LSP fuzzer left mid-edit) still yields nested rungs */
+static void test_selection_range_recovered_body_nested(void) {
+    fx_t f;
+    fx_init(&f, "file:///tmp/t_sr7.iron",
+            "-- Every C23 keyword spelliIron remains usable as a method name.\n"
+            "object CKeywordMethods {\n"
+            "    val base: Int\n"
+            "    readonly func _Alignas(). Int { return self.base + 1 }\n"
+            "    readonly func _Alignof() -> Int { return self.base + 2 }\n"
+            "    readonly func _Atomic() -> Int { return self.base + 3 }\n"
+            "    readonly func _BitInt() -> Int { return self.base + 4 }\n"
+            "    readonly func _Bool() -> Int { return self.base + 5 }\n"
+            "    readonly func _Complex() -> Int { return self.base + 6 }\n"
+            "(    readonly func _Decimal128() -> Int { return self.base + 7 }\n"
+            "    readonly func _Decimal32() -> Int { return self.base + 8 }\n"
+            "    readonly func _Decimal64() -> Int { return self.base + 9 }\n"
+            "    readonly func _Generic() -> Int { return self.base + 10 }\n"
+            "   out + \";\"\n"
+            "            }\n"
+            "        }\n"
+            "        return out\n"
+            "}\n"
+            "\n"
+            "interface Docs {\n"
+            "    readonly func docs() -> String {\n"
+            "        var out = \"\"\n"
+            "        comptime if typeinfo(Self).doc != null {\n"
+            "            out = out + \"[\" + typeinfo(Self).doc + \"]\"\n"
+            "        }\n"
+            "        comptime for f in fields(Self) {\n"
+            "            comptime if f.doc == null {\n"
+            "                out = out + f.name + \"=none;\"\n"
+            "            } else {\n"
+            "  readonly func _Imaginary() -> Int { return self.base + 11 }\n"
+            "    readonly func _Noreturn() -> Int { return self.base + 12 }\n"
+            "    readonly func _Static_assert() -> Int { return self.base + 13 }\n"
+            "    readonly func _Thread_local() -> Int { return self.base + 14 }\n"
+            "    readonly func alignas() -> Int  return self.base + 15 }\n"
+            "    readonly func alignof() -> Int { return self.bb.with_tag(7)\n"
+            "    println(\"{n} {t}\")\n"
+            "   only func and_eq() -> Int { return self.base + 17 }\n"
+            "    readonly func -> Int { return self.base + 18 }\n"
+            "    readonly f￿f.base + 19 }\n"
+            "    readonly func bitand() -> Int { return self.base + 20 }\n"
+            "    readonly func bito      Token.Number(n) -> println(\"{n}\")\n"
+            "        Token.Text(s) -> println(\"{s}\")\n"
+            "    }\n"
+            "    val popped = ps.pop()\n"
+            "    prinr() ->IntInt { return self.base + 21 }\n"
+            "    readonly func bool() -> Int { return self.base + 22 }\n"
+            "    readonly func case() -> Int { return self.base + 2co1.5e-> Int { return self.base + 25 }\n"
+            "    readonly ​func const() -> Int { return self.base + 26 }\n"
+            "    readonly func constexpdate(dt: Ir() -> Int { return self.base + 27 }\n"
+            "    readonly func default {\n"
+            "    result = arr[1]\n"
+            "  } else {\n"
+            "    result = arr[2]\n"
+            "  }\n"
+            "\n"
+            "  println(\"result = {result}\")\n"
+            "}\n"
+            "-> Int { return self.base + 28 }\n"
+            "    readonly func do() -> Int { return s	elf.base + 29 }\n"
+            "    ==only func double() -> Int { return self.base + 30 }\n"
+            "    readonly func float() -> Int { return self.bae + 31 }\n"
+            "    readonly func goto() -> Int nst{ return self.basshared e + 32 }\n"
+            "    readonly funcinline() -\n"
+            "> Int { return self.base + 33 }\n"
+            "    readonly func int() -> Int { return self.base + 34 }\n"
+            "    readonly func lotch {\n"
+            "    pub\"\"\" var name: String?\n"
+            "    pub var tag: String\n"
+            "    ng() -> Int { return self.base + 35 }\n"
+            "    readonly fñunc not_eq() -> Int { return self.base + 36 }\n"
+            "    readonly func nullptr() -> Int { return self.base + 37 }\n"
+            "    readonly func or_eq() -> Int { return self.base ubl+ 38 }\n"
+            "    readonly func register() -> Int { return self.base + 39 }\n"
+            "    readonly func restrict() -> Int { return self.base + 40 }\n"
+            "    readonly func short() -> Int { turn 100 / x\n"
+            "}\n"
+            "\n"
+            "func mod_by(x: Int) -> Ireturn self.base + 41 }\n"
+            "    readonly func signed() -> Int { return self.base + 42 }\n"
+            "    readonly func sizeof() -> Int { return self.base + 43 }\n"
+            );
+    IronLsp_Position pos[3] = {
+        { .line = 8, .character = 60 },
+        { .line = 72, .character = 52 },
+        { .line = 32, .character = 56 },
+    };
+    IronLsp_SelectionRange **out = NULL; size_t n = 0;
+    ilsp_facade_selection_range(&f.server, f.doc, pos, 3, NULL,
+                                   &f.out_arena, &out, &n);
+    TEST_ASSERT_EQUAL_UINT32(3u, (uint32_t)n);
+    for (size_t i = 0; i < n; i++) {
+        TEST_ASSERT_NOT_NULL(out[i]);
+        TEST_ASSERT_TRUE(chain_is_well_contained(out[i]));
+    }
+    fx_destroy(&f);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_selection_range_nested_expr);
@@ -193,5 +295,6 @@ int main(void) {
     RUN_TEST(test_selection_range_error_node_tolerant);
     RUN_TEST(test_selection_range_leaf_literal);
     RUN_TEST(test_selection_range_multiple_positions);
+    RUN_TEST(test_selection_range_recovered_body_nested);
     return UNITY_END();
 }
