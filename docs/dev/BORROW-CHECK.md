@@ -1136,17 +1136,35 @@ take 1.5 times it, about 1 now). Each is the fastest of nine rounds.
 
 ## Witnesses: `--emit-witness`
 
-`cli/borrow_witness.c` builds a single file with the hints that enable the
-checker blanked out and `--borrow-audit` on, runs it once with
+`cli/borrow_witness.c` builds the program (a file, or the packed source of
+a package with `--packed-source`) with the hints that enable the checker
+blanked out and `--borrow-audit` on, runs it once with
 `IRON_PANIC_FORMAT=json` and reads the `borrow_audit` line (function and
 rule, `runtime/iron_panic.c`), then once in text for the panic message.
-`check.c` marks confirmed the first borrow-check error of that rule in that
-function, or failing that one whose function reaches the stopping function
-through calls (or is reached by it, four calls deep at most; `iron_borrow_
-callee_of`) or names the type of a stopping `T.drop`, and with a directory stores the trap, its `.expected` and the
-runnable sibling under `witness/` (`run_tests.sh` skips `witness/` in
-`compile_fail`). `tests/integration/borrow_witness.py`
+Processes are `posix_spawn` with a poll for the time limit, or
+`CreateProcess` with `WaitForSingleObject` on Windows. `check.c`
+(`witness_pass`) marks confirmed the first borrow-check error of that rule
+in that function, or failing that one whose function reaches the stopping
+function through calls (or is reached by it, four calls deep at most;
+`iron_borrow_callee_of`) or names the type of a stopping `T.drop`. Each
+error still open in another function than `main` then gets its own runs:
+every test that reaches the function (`reachable`, a search over the
+resolved calls; one `--test` build per test, run with `--iron-test <n>`,
+reused by the other errors), then a harness (`iron_witness_harness`: a
+`main` appended to the function's file, the program's own `func main(`
+renamed in place so lines keep their numbers). A test or harness run
+confirms only a stop in the function or one it calls, never in its
+callers, which are the test or the harness. A run confirms one error. An
+error with no run says "not reachable" with the reason the harness gave.
+With a directory, `check.c` stores the trap, its `.expected` and the
+runnable sibling (`iron_witness_program_text`: with the harness, when one
+confirmed it) under `witness/` for a single file (`run_tests.sh` skips
+`witness/` in `compile_fail`). `tests/integration/borrow_witness.py`
 (`test_borrow_witness`) checks every trap of `tests/compile_fail/borrow`,
 records the confirmed ones in `tests/integration/borrow_witness/
 confirmed.txt` (none may be lost), runs the stored runnable witnesses, and
 checks that `--emit-witness=DIR` stores all three files.
+`tests/integration/borrow_witness_runs.py` (`test_borrow_witness_runs`,
+Windows included) checks a package whose errors are confirmed from `main`,
+a test and a harness, a single file with a harness and a "not reachable"
+error, and a stored harness run.

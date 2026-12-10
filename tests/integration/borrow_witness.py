@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Failing runs for borrow-check rejections (#1125).
+"""Failing runs for borrow-check rejections (#1125, #1156).
 
 1. Every trap of tests/compile_fail/borrow is checked with
    `ironc check --emit-witness --format=json`: each borrow-check error has a
    `witness` that is either confirmed, with the run-time check that stopped
-   the program, or none, with the reason and the note that the rejection
-   may be conservative. The share of traps with a confirmed witness is
-   printed; it may not fall below the count recorded in
-   tests/integration/borrow_witness/confirmed.txt (`--update` rewrites it).
+   the program and where the run started (`via`: `main`, a test, a harness
+   that calls the function), or none, with the reason and the note that
+   the rejection may be conservative. A run confirms one error at most.
+   The share of traps with a confirmed witness is printed; it may not fall
+   below the count recorded in tests/integration/borrow_witness/confirmed.txt
+   (`--update` rewrites it).
 2. Every runnable witness in tests/compile_fail/borrow/witness/ still stops
    with the message of its `@expect-panic:` marker, and its trap exists.
 3. `--emit-witness=DIR` stores a confirmed trap, its .expected and the
@@ -65,11 +67,11 @@ def main():
             if w["status"] == "confirmed":
                 if not w["panic"].startswith("iron: ") or d["rule"] not in w["rule"].split("/"):
                     return path, None, f"{path}: a confirmed witness that does not match: {w}"
-                confirmed.append(d["code"])
+                confirmed.append(w.get("via"))
             elif "conservative" not in w["note"] or "noborrow" not in w["note"]:
                 return path, None, f"{path}: no conservative note: {w}"
-        if len(confirmed) > 1:
-            return path, None, f"{path}: one run confirmed {len(confirmed)} errors"
+        if len(confirmed) != len(set(confirmed)):
+            return path, None, f"{path}: one run confirmed more than one error: {confirmed}"
         return path, bool(errors) and bool(confirmed), None
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:

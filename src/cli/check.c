@@ -119,15 +119,45 @@ static bool file_text(const Recheck *r, const char *file, const char **text, siz
     return true;
 }
 
-/* `--emit-witness`: one run of the program, and for each diagnostic
- * whether it confirms it (1), does not (0), or it is no borrow-check error
- * (-1). A run stops at its first failing check, so it confirms one
- * rejection at most: the first of the rule and function the audit names. */
+/* `--emit-witness`: runs of the program, and for each diagnostic whether
+ * one confirms it (1), none does (0), or it is no borrow-check error (-1).
+ * A run stops at its first failing check, so it confirms one rejection at
+ * most. The program runs from its `main`; a rejection in another function
+ * that run does not confirm is run from a test that calls the function, or
+ * from a harness that calls it (borrow_witness.h). */
 typedef struct {
-    IronWitnessRun run;
-    signed char   *status;
-    char          *fixture;   /* the stored trap, malloc'd, or NULL */
+    signed char           status;
+    const IronWitnessRun *run;        /* the run that decided it, or NULL */
+    char                  via[300];   /* how that run started the function */
+    char                  reason[512];/* why there was no run, when none */
+    char                 *fixture;    /* the stored trap, malloc'd, or NULL */
+} WitnessOf;
+
+typedef struct {
+    WitnessOf       *of;              /* one per diagnostic */
+    IronWitnessRun **runs;
+    int              run_count, run_cap;
 } Witness;
+
+static IronWitnessRun *witness_new_run(Witness *w) {
+    if (w->run_count == w->run_cap) {
+        int cap = w->run_cap ? w->run_cap * 2 : 8;
+        IronWitnessRun **grown = (IronWitnessRun **)realloc(w->runs, (size_t)cap * sizeof(*grown));
+        if (!grown) return NULL;
+        w->runs = grown;
+        w->run_cap = cap;
+    }
+    IronWitnessRun *run = (IronWitnessRun *)calloc(1, sizeof(*run));
+    if (run) w->runs[w->run_count++] = run;
+    return run;
+}
+
+static void witness_free(Witness *w, int count) {
+    for (int i = 0; w->of && i < count; i++) free(w->of[i].fixture);
+    for (int i = 0; i < w->run_count; i++) free(w->runs[i]);
+    free(w->runs);
+    free(w->of);
+}
 
 /* ── Is the stop on the same chain of calls as the rejection? ─────────────
  * The check fires where the stale pointer is read, which is often not the
@@ -177,6 +207,42 @@ static bool reaches(const Iron_BorrowResult *b, const char *from, const char *to
     return false;
 }
 
+/* Does `from` call `to`, at any depth? The calls the checker resolves: a
+ * function passed as a value is not followed. */
+static bool reachable(const Iron_BorrowResult *b, const char *from, const char *to) {
+    if (!b || !from || !to || b->count <= 0) return false;
+    if (strcmp(from, to) == 0) return true;
+    const Iron_BorrowFunc *start = func_named(b, from);
+    if (!start) return false;
+    bool *seen = (bool *)calloc((size_t)b->count, sizeof(bool));
+    int *queue = (int *)malloc((size_t)b->count * sizeof(int));
+    bool hit = false;
+    if (seen && queue) {
+        int head = 0, tail = 0;
+        queue[tail++] = (int)(start - b->funcs);
+        seen[start - b->funcs] = true;
+        while (head < tail && !hit) {
+            const Iron_BorrowFunc *f = &b->funcs[queue[head++]];
+            if (!f->decl) continue;
+            const char *found[256];
+            Callees c = { b, found, 0, 256 };
+            Iron_Visitor v = { &c, callee_visit, NULL };
+            iron_ast_walk((Iron_Node *)f->decl, &v);
+            for (int i = 0; i < c.count && !hit; i++) {
+                if (strcmp(found[i], to) == 0) { hit = true; break; }
+                const Iron_BorrowFunc *g = func_named(b, found[i]);
+                if (g && !seen[g - b->funcs]) {
+                    seen[g - b->funcs] = true;
+                    queue[tail++] = (int)(g - b->funcs);
+                }
+            }
+        }
+    }
+    free(seen);
+    free(queue);
+    return hit;
+}
+
 /* `T.drop` runs for a value of type T the function holds: the type is
  * named in its body. */
 static bool drops_in(const char *stopped, const Iron_Diagnostic *d, const Recheck *r) {
@@ -191,56 +257,198 @@ static bool drops_in(const char *stopped, const Iron_Diagnostic *d, const Rechec
     return text && d && strstr(text, type) != NULL;
 }
 
+/* The stop is a check of the rule in `fn`, in a function it calls, in a
+ * `drop` block, or (`callers`: a run from the program's own `main`) in a
+ * function that calls it. A test or a harness that calls `fn` is never
+ * the place: what stops there is not `fn`'s failure. */
 static bool same_chain(const IronWitnessRun *run, const Iron_Diagnostic *d, const char *fn,
-                       const Iron_BorrowResult *b, const Recheck *r) {
+                       const Iron_BorrowResult *b, const Recheck *r, bool callers) {
     if (!run->stopped || !fn) return false;
     IronWitnessRun exact = *run;
     snprintf(exact.function, sizeof(exact.function), "%s", fn);
     if (!iron_witness_confirms(&exact, iron_borrow_rule_of_code(d->code), fn)) return false;
-    return reaches(b, fn, run->function, 4) || reaches(b, run->function, fn, 4) ||
+    return reaches(b, fn, run->function, 4) || (callers && reaches(b, run->function, fn, 4)) ||
            drops_in(run->function, d, r);
 }
+
+/* The rejection a run confirms among the open ones: the one in the
+ * function that stopped first, then one on the same chain of calls. */
+static int confirmed_by(const IronWitnessRun *run, const Iron_DiagList *diags, const bool *open,
+                        const Iron_AnalyzeResult *result, const Recheck *r, bool callers) {
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < diags->count; i++) {
+            if (!open[i]) continue;
+            const Iron_Diagnostic *d = &diags->items[i];
+            const char *fn = iron_borrow_unit_at(result->borrow, d->span);
+            bool ok = pass == 0
+                          ? iron_witness_confirms(run, iron_borrow_rule_of_code(d->code), fn)
+                          : same_chain(run, d, fn, result->borrow, r, callers);
+            if (ok) return i;
+        }
+    return -1;
+}
+
+static void witness_confirm(const IronCheckOpts *opts, const char *source_path,
+                            const Iron_DiagList *diags, const Recheck *r,
+                            const IronWitnessProgram *prog, const IronWitnessRun *run,
+                            Witness *w, int i, const char *via) {
+    const Iron_Diagnostic *d = &diags->items[i];
+    WitnessOf *of = &w->of[i];
+    of->status = 1;
+    of->run = run;
+    if (via != of->via) snprintf(of->via, sizeof(of->via), "%s", via);
+    /* A fixture is one file that runs from its `main`: not a package or
+     * a test. */
+    if (opts->witness_dir && !r->packed && !prog->test) {
+        char expected[1024];
+        snprintf(expected, sizeof(expected), "error[E%04d]: %s", d->code,
+                 d->message ? d->message : "");
+        size_t len = 0;
+        char *runnable = iron_witness_program_text(prog, &len);
+        of->fixture = iron_witness_store(opts->witness_dir, source_path, r->original,
+                                         r->original_len, expected, runnable, len, run);
+        free(runnable);
+    }
+}
+
+typedef struct {
+    const char           *test;       /* the test's name */
+    const IronWitnessRun *run;
+} TestRun;
 
 static void witness_pass(const IronCheckOpts *opts, const char *source_path,
                          const Iron_DiagList *diags, const Iron_AnalyzeResult *result,
                          const Recheck *r, Witness *w) {
     memset(w, 0, sizeof(*w));
-    w->status = (signed char *)calloc((size_t)(diags->count ? diags->count : 1), 1);
+    int count = diags->count;
+    w->of = (WitnessOf *)calloc((size_t)(count ? count : 1), sizeof(WitnessOf));
+    bool *open = (bool *)calloc((size_t)(count ? count : 1), sizeof(bool));
+    if (!w->of || !open) { free(open); return; }
     bool any = false;
-    for (int i = 0; i < diags->count; i++) {
+    for (int i = 0; i < count; i++) {
         const Iron_Diagnostic *d = &diags->items[i];
-        w->status[i] = (iron_borrow_rule_of_code(d->code) && d->level == IRON_DIAG_ERROR) ? 0 : -1;
-        any |= w->status[i] == 0;
+        open[i] = iron_borrow_rule_of_code(d->code) && d->level == IRON_DIAG_ERROR;
+        w->of[i].status = open[i] ? 0 : -1;
+        any |= open[i];
     }
-    if (!any) return;
-    if (r->packed)
-        snprintf(w->run.why_not, sizeof(w->run.why_not),
-                 "witness runs are made for a single file, not a package");
-    else
-        iron_witness_run(source_path, r->original, r->original_len, &w->run);
-    /* The rejection in the function that stopped first, then one on the
-     * same chain of calls. */
-    int pick = -1;
-    for (int pass = 0; pass < 2 && pick < 0; pass++)
-        for (int i = 0; i < diags->count && pick < 0; i++) {
-            if (w->status[i] != 0) continue;
-            const Iron_Diagnostic *d = &diags->items[i];
-            const char *fn = iron_borrow_unit_at(result->borrow, d->span);
-            bool ok = pass == 0
-                          ? iron_witness_confirms(&w->run, iron_borrow_rule_of_code(d->code), fn)
-                          : same_chain(&w->run, d, fn, result->borrow, r);
-            if (ok) pick = i;
+    if (!any) { free(open); return; }
+    const Iron_BorrowResult *b = result->borrow;
+    IronWitnessProgram whole = { source_path, r->original, r->original_len, r->packed,
+                                 NULL, NULL, NULL };
+
+    /* 1. The program from its own `main`. */
+    bool has_main = func_named(b, "main") != NULL;
+    const IronWitnessRun *main_run = NULL;
+    if (has_main) {
+        IronWitnessRun *run = witness_new_run(w);
+        if (run) {
+            iron_witness_run(&whole, run);
+            main_run = run;
+            int pick = confirmed_by(run, diags, open, result, r, true);
+            if (pick >= 0) {
+                witness_confirm(opts, source_path, diags, r, &whole, run, w, pick, "main");
+                open[pick] = false;
+            }
         }
-    if (pick < 0) return;
-    const Iron_Diagnostic *d = &diags->items[pick];
-    w->status[pick] = 1;
-    if (opts->witness_dir) {
-        char expected[1024];
-        snprintf(expected, sizeof(expected), "error[E%04d]: %s", d->code,
-                 d->message ? d->message : "");
-        w->fixture = iron_witness_store(opts->witness_dir, source_path, r->original,
-                                        r->original_len, expected, &w->run);
     }
+
+    /* 2. The rejections the run from `main` did not confirm, in another
+     * function than `main`: a test that calls the function, then a harness
+     * that calls it. */
+    TestRun *tests = NULL;
+    int test_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (!open[i]) continue;
+        WitnessOf *of = &w->of[i];
+        const Iron_Diagnostic *d = &diags->items[i];
+        const char *fn = iron_borrow_unit_at(b, d->span);
+        /* `main` itself ran. */
+        bool from_main = main_run && fn && reachable(b, "main", fn);
+        if (from_main && strcmp(fn, "main") == 0) {
+            of->run = main_run;
+            snprintf(of->via, sizeof(of->via), "main");
+            continue;
+        }
+        const IronWitnessRun *last = NULL;
+        /* Each test that calls it, until one stops there. */
+        for (int t = 0; fn && b && t < b->count && of->status != 1; t++) {
+            const Iron_BorrowFunc *f = &b->funcs[t];
+            if (!f->decl || f->decl->kind != IRON_NODE_FUNC_DECL ||
+                !((const Iron_FuncDecl *)f->decl)->is_test || !reachable(b, f->name, fn))
+                continue;
+            const char *name = ((const Iron_FuncDecl *)f->decl)->test_name;
+            const IronWitnessRun *run = NULL;
+            for (int k = 0; k < test_count; k++)
+                if (strcmp(tests[k].test, name) == 0) run = tests[k].run;
+            IronWitnessProgram prog = whole;
+            prog.test = name;
+            if (!run) {
+                IronWitnessRun *fresh = witness_new_run(w);
+                TestRun *grown = (TestRun *)realloc(tests, (size_t)(test_count + 1) * sizeof(*tests));
+                if (!fresh || !grown) break;
+                tests = grown;
+                iron_witness_run(&prog, fresh);
+                tests[test_count++] = (TestRun){ name, fresh };
+                run = fresh;
+            }
+            last = run;
+            snprintf(of->via, sizeof(of->via), "test \"%s\"", name);
+            bool used = false;
+            for (int k = 0; k < count && !used; k++) used = w->of[k].status == 1 && w->of[k].run == run;
+            if (!used && same_chain(run, d, fn, b, r, false)) {
+                witness_confirm(opts, source_path, diags, r, &prog, run, w, i, of->via);
+                open[i] = false;
+            }
+        }
+        if (of->status == 1) continue;
+        /* A harness. */
+        char why[256] = "";
+        const Iron_BorrowFunc *f = func_named(b, fn);
+        char *harness = f ? iron_witness_harness(result->program, f->decl, why, sizeof(why))
+                          : NULL;
+        if (harness) {
+            IronWitnessRun *run = witness_new_run(w);
+            IronWitnessProgram prog = whole;
+            prog.harness = harness;
+            prog.harness_file = r->packed ? d->span.filename : NULL;
+            if (run) {
+                iron_witness_run(&prog, run);
+                last = run;
+                snprintf(of->via, sizeof(of->via), "a harness that calls `%s`", fn);
+                if (same_chain(run, d, fn, b, r, false)) {
+                    witness_confirm(opts, source_path, diags, r, &prog, run, w, i, of->via);
+                    open[i] = false;
+                }
+            }
+            free(harness);
+        }
+        if (of->status == 1) continue;
+        /* A function `main` calls answers with that run. */
+        if (from_main) {
+            of->run = main_run;
+            snprintf(of->via, sizeof(of->via), "main");
+            continue;
+        }
+        of->run = last;
+        if (!last)
+            snprintf(of->reason, sizeof(of->reason),
+                     "not reachable: %s, no test calls `%s`, and no harness calls it (%s)",
+                     has_main ? "`main` does not call it" : "the program has no `main`",
+                     fn ? fn : "the function", why[0] ? why : "the function is not known");
+    }
+    free(tests);
+    free(open);
+}
+
+/* Why a diagnostic has no witness. */
+static void witness_reason(const WitnessOf *of, char *buf, size_t size) {
+    const IronWitnessRun *run = of->run;
+    if (!run) snprintf(buf, size, "%s", of->reason[0] ? of->reason : "no run was made");
+    else if (run->why_not[0]) snprintf(buf, size, "%s", run->why_not);
+    else if (run->stopped)
+        snprintf(buf, size, "the run from %s stopped at a check of another rule or function",
+                 of->via);
+    else snprintf(buf, size, "the run from %s did not stop at a run-time check", of->via);
 }
 
 static const char *witness_conservative(const Iron_Diagnostic *d, const Iron_BorrowResult *b) {
@@ -252,33 +460,40 @@ static const char *witness_conservative(const Iron_Diagnostic *d, const Iron_Bor
 
 static void witness_json(FILE *out, const Witness *w, int i, const Iron_Diagnostic *d,
                          const Iron_BorrowResult *b) {
-    if (!w->status || w->status[i] < 0) return;
+    if (!w->of || w->of[i].status < 0) return;
+    const WitnessOf *of = &w->of[i];
+    const IronWitnessRun *run = of->run;
     fputs(", \"witness\": {\"status\": ", out);
-    if (w->status[i] == 1) {
+    if (of->status == 1) {
         fputs("\"confirmed\", \"panic\": ", out);
-        iron_json_string(out, w->run.panic);
+        iron_json_string(out, run->panic);
         fputs(", \"function\": ", out);
-        iron_json_string(out, w->run.function);
+        iron_json_string(out, run->function);
         fputs(", \"rule\": ", out);
-        iron_json_string(out, w->run.rule);
+        iron_json_string(out, run->rule);
+        fputs(", \"via\": ", out);
+        iron_json_string(out, of->via);
         fputs(", \"fixture\": ", out);
-        if (w->fixture) iron_json_string(out, w->fixture);
+        if (of->fixture) iron_json_string(out, of->fixture);
         else fputs("null", out);
     } else {
+        char reason[768];
+        witness_reason(of, reason, sizeof(reason));
         fputs("\"none\", \"reason\": ", out);
-        iron_json_string(out, w->run.why_not[0] ? w->run.why_not
-                              : w->run.stopped ? "the run stopped at a check of another rule or function"
-                                               : "the run did not stop at a run-time check");
+        iron_json_string(out, reason);
+        fputs(", \"via\": ", out);
+        if (run) iron_json_string(out, of->via);
+        else fputs("null", out);
         fputs(", \"note\": ", out);
         iron_json_string(out, witness_conservative(d, b));
         /* What stopped the run instead, when something did. */
-        if (w->run.stopped) {
+        if (run && run->stopped) {
             fputs(", \"stopped\": {\"panic\": ", out);
-            iron_json_string(out, w->run.panic);
+            iron_json_string(out, run->panic);
             fputs(", \"function\": ", out);
-            iron_json_string(out, w->run.function);
+            iron_json_string(out, run->function);
             fputs(", \"rule\": ", out);
-            iron_json_string(out, w->run.rule);
+            iron_json_string(out, run->rule);
             fputc('}', out);
         }
     }
@@ -330,23 +545,23 @@ static void witness_text(const Iron_DiagList *diags, const Iron_AnalyzeResult *r
     iron_borrow_cache_config_disable();
     Iron_Arena arena = iron_arena_create(64 * 1024);
     for (int i = 0; i < diags->count; i++) {
-        if (w->status[i] < 0) continue;
+        if (!w->of || w->of[i].status < 0) continue;
+        const WitnessOf *of = &w->of[i];
         const Iron_Diagnostic *d = &diags->items[i];
         const char *file = d->span.filename ? d->span.filename : "";
-        if (w->status[i] == 1) {
-            fprintf(stderr, "witness: E%04d at %s:%u is confirmed: the program stops with `%s` "
-                            "(a %s check in `%s`)\n",
-                    d->code, file, (unsigned)d->span.line, w->run.panic, w->run.rule,
-                    w->run.function);
-            if (w->fixture) fprintf(stderr, "  stored as %s\n", w->fixture);
+        if (of->status == 1) {
+            fprintf(stderr, "witness: E%04d at %s:%u is confirmed: the run from %s stops with "
+                            "`%s` (a %s check in `%s`)\n",
+                    d->code, file, (unsigned)d->span.line, of->via, of->run->panic,
+                    of->run->rule, of->run->function);
+            if (of->fixture) fprintf(stderr, "  stored as %s\n", of->fixture);
             continue;
         }
+        char reason[768];
+        witness_reason(of, reason, sizeof(reason));
         fprintf(stderr, "witness: none for E%04d at %s:%u (%s): the rejection may be "
                         "conservative\n",
-                d->code, file, (unsigned)d->span.line,
-                w->run.why_not[0] ? w->run.why_not
-                : w->run.stopped  ? "the run stopped at a check of another rule or function"
-                                  : "the run did not stop at a run-time check");
+                d->code, file, (unsigned)d->span.line, reason);
         const char *text = NULL;
         size_t len = 0;
         Iron_BorrowFix *fixes = NULL;
@@ -452,10 +667,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
             iron_diag_print_all(&diags, source);
             witness_text(&diags, &result, &r, &w);
         }
-        if (witness) {
-            free(w.status);
-            free(w.fixture);
-        }
+        if (witness) witness_free(&w, diags.count);
     } else {
         iron_diag_print_all(&diags, source);
     }
