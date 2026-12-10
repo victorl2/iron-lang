@@ -1,5 +1,5 @@
 // #1232: a shared [..] argument of a generic function with an explicit
-// type argument keeps its element type.
+// type argument kept its element type.
 interface I1 {
     readonly func show() -> String
 }

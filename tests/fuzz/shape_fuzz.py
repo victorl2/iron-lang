@@ -69,7 +69,6 @@ KNOWN = [
     ('drops', r'^assign', 1234),
     ('cc', r"incomplete type 'Iron_\w+'", 1239),
     ('reject', r"unknown type 'Null'", 1240),
-    ('reject', r"expected '[^']*shared \[[^']*', got '[^']*shared \[", 1232),
 ]
 
 

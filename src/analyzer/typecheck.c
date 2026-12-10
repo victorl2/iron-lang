@@ -7253,7 +7253,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (gs && gs->decl_node && ctx->program &&
                     iron_generics_is_template(tc_objects(ctx), gs->decl_node) &&
                     !redirect_generic_call(ctx, ce, expd)) {
-                    for (int i = 0; i < ce->arg_count; i++) check_expr(ctx, ce->args[i]);
+                    /* An argument that takes its type from the parameter
+                     * waits for the instance: typed now, `shared [A(3)]`
+                     * became an `__RcList[A]` for good, and a later round
+                     * could not give it the `shared [I1]` of `f[shared
+                     * [I1]]` (#1232). */
+                    for (int i = 0; i < ce->arg_count; i++)
+                        if (!arg_waits_for_param(ctx, ce->args[i]) &&
+                            !shared_list_or_weak_null(ce->args[i]))
+                            check_expr(ctx, ce->args[i]);
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     ce->resolved_type = result;
                     break;
