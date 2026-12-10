@@ -666,6 +666,84 @@ time, so a rate is an upper bound on over-rejection, not an estimate of
 it; what matters over time is the `false` column and a rate that moves
 without a rule change.
 
+## The reference model
+
+`tests/fuzz/borrow_model.py` states the rules of manual 6.9 a second time,
+as a small abstract interpreter in Python, separate from the C
+implementation (#1130). It covers what the `life`, `iter` and `consume`
+families of `pf_borrow.py` generate: locals and blocks, `heap` and `free`,
+arenas (reset, save, restore, the arena's block), checked pointers kept in
+optionals, objects, lists, closures and a global, `shared` handles and
+their copies, lists iterated by `for` or by a callee and elements lent to
+a call that runs a callback, task handles, calls read through summaries,
+and `//iron:noborrow`. For each function it computes the stamp, the
+violations of the body as (line, code), and the summary in the syntax of
+`--report-borrow`.
+
+**The oracle.** `pf_borrow.classify` runs the model on every program of
+those families and compares it with `ironc check --report-borrow=json`:
+every stamp and every summary must be equal, and an unverified function's
+reason must be one of the model's violations. `prog_fuzz.py borrow` counts
+`agree`, `known` (only differences listed below), `outside` (a construct
+the model states no rule for) and `disagree`; a `disagree` fails the run
+like a disagreement with the run time, and the counts are in
+`borrow_summary.json` and the job summary. `prog_fuzz_borrow` (seeds 1 to
+200) runs it in every suite.
+
+**The rules as the model states them.** A summary item is inferred as in
+6.9.9; what is not obvious from the manual:
+
+- A use of a holder is any read of it, including `q != null`, passing it,
+  calling a method on it and `len()` of a list; a field that cannot hold a
+  pointer, read from an object held by value, is not. The destination of a
+  direct store (a function whose whole body is `a.f = b`) is written, not
+  read, and when `f` is the only field of `a` that can hold a pointer the
+  store replaces what `a` held; any other store by a call adds, unless the
+  summary says `replaces`.
+- `val c2 = c` of a `heap` value copies the value: `c2` is a local of its
+  own.
+- A pointer to a local, to a value `heap` gave a local, to an arena
+  allocation or into a followed `shared` object, stored in a global, is
+  `E0378`; a pointer to a lent element is `E0376` there. Stored in a `var`
+  parameter by a callee, it is `E0376` at the call; left there by a method
+  of the parameter itself (`h.set(c)`, `ps.push(...)`), it is `E0376` at
+  the function's line when the function returns.
+- An element of a list is lent to a pointer parameter, a `var` parameter
+  and a parameter of a `nocopy` type; a plain parameter of an object type
+  gets a copy. The list is pinned while the callee may run a callback and
+  then use the parameter (`calls(f: p)`), or iterates it with `for`. The
+  result of a call that carries a lent element is reported where it is
+  used, or at once when it is passed straight to another call.
+- A loop's state is joined with the state before it unless its count is a
+  literal 1 (or 0). A `shared` handle that holds different objects on two
+  joined paths, or that a closure of the function mentions anywhere, is no
+  longer followed (6.9.12).
+- A global handed to a `var` parameter counts as written. A named
+  function passed as a value contributes its globals, shared list types
+  and tasks to the summary of the function that passes it.
+
+**Known differences.** `KNOWN` in the model; each is set aside when it is
+the only difference:
+
+| Name | What the checker does | Where it is tracked |
+|---|---|---|
+| `spawn_detaches` | every `spawn` makes its function `detaches`, also when the task is awaited on every path | #1140 |
+| `rc_list` | a list that holds a pointer into a `shared` object a weak handle was taken from is not followed when the object is released | #1110, "a pointer into a `shared` object kept in a list" |
+| `shared_len` | `len()` of a list that borrows from a released `shared` object is not a use, while it is one after any other storage ended | #1110, same row |
+
+**What it found.** Two summaries were incomplete and are fixed with this
+model (rules version 94): a list of a global or behind a handle passed to a
+function that restructures it (`grow(gxs)`) did not make the caller
+`restructures-shared`, and a named function passed as a value
+(`apply(mutate)`) did not bring its globals into the caller's summary, so
+`scenario` could write `gxs` without saying so.
+
+A run of 11,097 programs (seeds 200000 to 211096, 2026-12-10, with the
+two fixes) compared 3,145 `life`, `iter` and `consume` programs that
+compiled: 3,018 `agree`, 127 `known` (`spawn_detaches` 119, `shared_len`
+5, `rc_list` 3), 0 `outside` and 0 `disagree`. The run time agreed as
+well: no `disagree` and no `missed` among the 11,097.
+
 ## Nothing set changes nothing
 
 With no flag, manifest key or hint the compiler must behave as it did

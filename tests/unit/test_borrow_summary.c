@@ -304,6 +304,40 @@ void test_a_stale_element_left_in_caller_storage_is_inferred(void) {
     TEST_ASSERT_NOT_NULL(strstr(find(res, "pick")->summary, "stale(t)"));
 }
 
+/* A global list handed to a function that restructures it, and a named
+ * function passed as a value: both reach the caller's summary (#1130). */
+void test_shared_list_and_function_value_effects_reach_the_caller(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell {\n"
+        "    val v: Int\n"
+        "}\n"
+        "var gxs: [Cell] = [Cell(1)]\n"
+        "func grow(var xs: [Cell]) {\n"
+        "    xs.push(Cell(2))\n"
+        "}\n"
+        "func mutate() {\n"
+        "    grow(gxs)\n"
+        "}\n"
+        "func apply(f: func()) {\n"
+        "    f()\n"
+        "}\n"
+        "func scenario() {\n"
+        "    apply(mutate)\n"
+        "}\n"
+        "func main() {\n"
+        "    scenario()\n"
+        "}\n",
+        "src/main.iron");
+    for (int i = 0; i < diags.count; i++)
+        if (diags.items[i].level == IRON_DIAG_ERROR) TEST_MESSAGE(diags.items[i].message);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("restructures-shared(Cell), globals(r: gxs), globals(w: gxs)",
+                             find(res, "mutate")->summary);
+    TEST_ASSERT_EQUAL_STRING("restructures-shared(Cell), globals(r: gxs), globals(w: gxs)",
+                             find(res, "scenario")->summary);
+    TEST_ASSERT_EQUAL_STRING("calls(f)", find(res, "apply")->summary);
+}
+
 /* ── Declared summaries ──────────────────────────────────────────────────── */
 
 void test_every_item_is_read(void) {
@@ -1255,6 +1289,7 @@ int main(void) {
     RUN_TEST(test_main_thread_is_read_printed_and_inferred);
     RUN_TEST(test_calls_names_parameters);
     RUN_TEST(test_a_stale_element_left_in_caller_storage_is_inferred);
+    RUN_TEST(test_shared_list_and_function_value_effects_reach_the_caller);
     RUN_TEST(test_every_item_is_read);
     RUN_TEST(test_default_and_none);
     RUN_TEST(test_methods_of_a_stub);

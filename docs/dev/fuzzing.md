@@ -57,9 +57,12 @@ A second job, `borrow`, builds `ironc` and runs 4,000 programs of the
 borrow checker's differential test (`prog_fuzz.py borrow`, seeds from
 1,000,000 plus 4,000 times the run number). Its job summary has the
 outcomes and, by rule, the rejected programs that never stopped at a
-run-time check; `borrow_summary.json`, `borrow_results.jsonl` and any
-failing program are uploaded as `fuzz-borrow-<run>`, and a disagreement
-fails the job (docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle").
+run-time check, and how the stamps and summaries of the `life`, `iter`
+and `consume` programs compare with the reference model of the rules;
+`borrow_summary.json`, `borrow_results.jsonl` and any failing program are
+uploaded as `fuzz-borrow-<run>`, and a disagreement with the run or with
+the model fails the job (docs/dev/BORROW-CHECK.md, "Run-time checks as an
+oracle" and "The reference model").
 
 ## Running locally
 

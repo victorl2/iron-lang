@@ -4062,8 +4062,13 @@ Parameters are referred to by name, with `self` for the receiver and
 The summary of a function with an Iron body is **inferred** from the body,
 whatever its stamp, for the whole program at once: callees before callers,
 and functions that call each other until nothing changes. A call through an
-interface uses what any of its implementors may do. Nothing is written in
-the source; `--report-borrow` shows what was inferred.
+interface uses what any of its implementors may do. A named function passed
+as a value (`apply(refill)`) may be called by whoever receives it, so what
+it does to globals, to shared lists and to tasks is in the summary of the
+function that passes it. A list of a global or behind a `shared` handle,
+passed to a function that `restructures` it, makes the caller
+`restructures-shared` of its element type. Nothing is written in the
+source; `--report-borrow` shows what was inferred.
 
 A function with no Iron body (an `extern func`, a function of the runtime,
 a declaration of a library stub) cannot be analyzed, so the checker assumes

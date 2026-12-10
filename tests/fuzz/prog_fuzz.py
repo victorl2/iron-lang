@@ -762,9 +762,16 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
            'functions': 0, 'verified_functions': 0}
     log = open(os.path.join(outdir, 'borrow_results.jsonl'), 'a', encoding='utf-8')
     kept, gaps, mismatch = [], {}, 0
+    models, model_known = {}, {}
     for seed, res in results:
         st = res['status']
         counts[st] = counts.get(st, 0) + 1
+        mo = res.get('model')
+        if mo:
+            models[mo] = models.get(mo, 0) + 1
+            if mo == 'known':
+                for kn in res.get('model_detail', '').split(','):
+                    model_known[kn] = model_known.get(kn, 0) + 1
         kept.append({k: res.get(k) for k in ('status', 'rules', 'panic', 'executed', 'safe',
                                              'must')})
         if st == 'known_gap':
@@ -788,6 +795,13 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
             print(f'borrow seed {seed}: {st.upper()} {os.path.join(outdir, keep, k + ".iron")}\n'
                   + '\n'.join('    ' + l for l in str(res.get('detail', '')).splitlines()[:12]),
                   flush=True)
+        if mo == 'disagree':
+            # the checker and the reference model of the rules differ
+            bad += 1
+            keep = 'fail'
+            print(f'borrow seed {seed}: MODEL {os.path.join(outdir, keep, k + ".iron")}\n'
+                  + '\n'.join('    ' + l for l in res.get('model_detail', '').splitlines()[:12]),
+                  flush=True)
         if keep:
             kd = os.path.join(outdir, keep)
             os.makedirs(kd, exist_ok=True)
@@ -803,9 +817,14 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     print('borrow: rejected without a run-time stop, by rule: ' + '; '.join(text), flush=True)
     if mismatch:
         print(f'borrow: {mismatch} disagreements the run\'s own audit did not report', flush=True)
+    model_line = ', '.join(f'{k} {v}' for k, v in sorted(models.items()))
+    if model_known:
+        model_line += ' (' + ', '.join(f'{k} {v}' for k, v in sorted(model_known.items())) + ')'
+    if models:
+        print('borrow: reference model: ' + model_line, flush=True)
     summary = {'seeds': [min(seeds), max(seeds)] if len(seeds) else [], 'totals': tot,
                'outcomes': counts, 'known_gaps': gaps, 'audit_mismatch': mismatch,
-               'rejections': metric}
+               'rejections': metric, 'model': models, 'model_known': model_known}
     with open(os.path.join(outdir, 'borrow_summary.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1, sort_keys=True)
     step = os.environ.get('GITHUB_STEP_SUMMARY')
@@ -815,7 +834,10 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
                     + ', '.join(f'{k} {v}' for k, v in sorted(counts.items())) + '\n\n'
                     + 'Programs a rule rejects that never stopped at a run-time check '
                     '(docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle"):\n\n'
-                    + '\n'.join(md) + '\n\n')
+                    + '\n'.join(md) + '\n\n'
+                    + ('The reference model of the rules against the stamps and summaries '
+                       '(`life`, `iter` and `consume` programs): ' + model_line + '\n\n'
+                       if models else ''))
     return bad
 
 

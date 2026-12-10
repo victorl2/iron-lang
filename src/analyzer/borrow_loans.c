@@ -3389,6 +3389,17 @@ static void scan_call(Loans *c, Iron_Node *n) {
             int to = root_slot(c, x, &shared);
             if (to >= 0 && p->restructures)
                 fact(c, to, IRON_BORROW_FACT_RESTRUCTURES, -1, false, n->span);
+            /* A list of a global or behind a handle, handed to a callee
+             * that restructures it: a shared list of that type changes. */
+            if (to < 0 && shared && p->restructures) {
+                const Iron_Node *list = x;
+                if (list->kind == IRON_NODE_UNARY &&
+                    ((const Iron_UnaryExpr *)list)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+                    list = ((const Iron_UnaryExpr *)list)->operand;
+                const Iron_Type *lt = strip(expr_type(list));
+                if (lt && lt->kind == IRON_TYPE_PTR) lt = strip(lt->ptr.pointee);
+                if (is_growable_list(lt)) shared_change(c, lt);
+            }
             if (p->resets) {
                 /* ArenaSave is passed by value. Only an incoming save
                  * point can rewind storage allocated before this call. */
@@ -3966,6 +3977,23 @@ static void rc_list_use(Loans *c, Iron_FlowBinding b, const Iron_Node *id) {
     hmput(c->rc_list_pushes, b.decl, direct && t && t->kind == IRON_TYPE_RC && seen == 0 ? 1 : -1);
 }
 
+/* A named function passed as a value may be called by whoever receives
+ * it: what it does to globals, to shared lists and to tasks, this function
+ * may do through what it calls (6.9.9). Running on the main thread is not
+ * passed on, as for a lambda. */
+static void fn_value_effects(Loans *c, const Iron_Node *decl) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
+    if (!s || !c->own) return;
+    if (s->reads_globals) own_flag(c, &c->own->reads_globals);
+    if (s->writes_globals) own_flag(c, &c->own->writes_globals);
+    if (s->detaches) own_flag(c, &c->own->detaches);
+    if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+    if (iron_borrow_summary_join_globals(c->own, s, c->keep)) c->own_changed = true;
+    for (int i = 0; i < s->shared_type_count; i++)
+        if (iron_borrow_summary_add_shared(c->own, s->shared_types[i], c->keep))
+            c->own_changed = true;
+}
+
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     switch ((int)n->kind) {
@@ -3977,6 +4005,9 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (c->infer && sym && sym->is_mutable && is_global_var(c, n) &&
                     hmgeti(c->nonuse, (const Iron_Node *)n) < 0)
                     own_global(c, n, false);
+                if (c->infer && sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
+                    hmgeti(c->callee_ids, (const Iron_Node *)n) < 0)
+                    fn_value_effects(c, sym->decl_node);
                 break;
             }
             if (idx >= c->n) {      /* the implicit `self` */

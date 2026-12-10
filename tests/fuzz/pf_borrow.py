@@ -30,7 +30,9 @@ it needs. The families:
 There is no model of the output: the oracle (prog_fuzz.py, check_borrow)
 compares the stamps of `ironc check --report-borrow=json` with the run.
 A run that stops at a pointer check while every function of the program
-is stamped `verified` is a disagreement. The source uses neither `&` nor
+is stamped `verified` is a disagreement. The stamps and summaries of the
+`life`, `iter` and `consume` programs are also compared with the reference
+model of the rules (borrow_model.py). The source uses neither `&` nor
 `*var`: places are passed to `*T` parameters directly and changed through
 `var` parameters.
 """
@@ -760,7 +762,7 @@ def run_cmd(cmd, timeout=120, cwd=None):
         return None, '', 'timeout'
 
 
-def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
+def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=False):
     """Build and run one program and compare the run with the stamps.
     Returns a dict: status, and what the report needs (see BORROW-CHECK.md,
     "The randomized differential test")."""
@@ -782,6 +784,12 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None):
         return res
     res['stamps'] = stamps
     res['functions'] = len(stamps)
+    if model:
+        # the reference model of the rules against the report (#1130)
+        import borrow_model
+        res['model'], why = borrow_model.check(src_text, out)
+        if why:
+            res['model_detail'] = why
     unverified = [f for f in stamps if f[2] == 'unverified']
     res['rules'] = rules_of(unverified)
     res['verified'] = sum(1 for f in stamps if f[2] == 'verified')
