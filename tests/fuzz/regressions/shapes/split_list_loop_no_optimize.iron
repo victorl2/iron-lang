@@ -1,4 +1,4 @@
-// #1221: with --no-optimize, the loop in sh_LI3_ reads a split-layout
+// #1221: with --no-optimize, the loop in sh_LI3_ read a split-layout
 // [I3] as a plain list. Reduced from seed 168.
 
 func sh_S(x: String) -> String {

@@ -13527,10 +13527,13 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
      * remove it from split_collection_ids so it falls through to the plain
      * typed array emission path. */
     if (ctx->monomorphic_collections && ctx->split_collection_ids) {
+        int fn_index = 0;
+        while (fn_index < ctx->module->func_count && ctx->module->funcs[fn_index] != fn)
+            fn_index++;
         IronLIR_ValueId *to_unsplit = NULL;
         for (ptrdiff_t i = 0; i < hmlen(ctx->split_collection_ids); i++) {
             IronLIR_ValueId vid = ctx->split_collection_ids[i].key;
-            ptrdiff_t mi = hmgeti(ctx->monomorphic_collections, vid);
+            ptrdiff_t mi = hmgeti(ctx->monomorphic_collections, emit_mono_key(fn_index, vid));
             if (mi >= 0) {
                 arrput(to_unsplit, vid);
             }
@@ -14317,6 +14320,14 @@ void emit_program_main(EmitCtx *ctx) {
 
 /* Whether every element of an interface list literal is a concrete object,
  * so the literal's implementors are known. */
+/* A list literal of an interface type: a split collection
+ * (emit_prescan_split_collections). */
+static bool iface_list_literal(const IronLIR_Instr *in) {
+    return in->kind == IRON_LIR_ARRAY_LIT && in->array_lit.elem_type &&
+           in->array_lit.elem_type->kind == IRON_TYPE_INTERFACE &&
+           in->array_lit.elem_type->interface.decl;
+}
+
 static bool array_lit_elems_all_objects(IronLIR_Func *fn, IronLIR_Instr *lit) {
     for (int i = 0; i < lit->array_lit.element_count; i++) {
         Iron_Type *et = emit_get_value_type(fn, lit->array_lit.elements[i]);
@@ -14446,8 +14457,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                 IronLIR_Block *blk = fn->blocks[bi];
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in2 = blk->instrs[ii];
-                    if (in2->kind == IRON_LIR_ARRAY_LIT &&
-                        hmgeti(ctx.split_collection_ids, in2->id) >= 0) {
+                    if (iface_list_literal(in2)) {
                         hmput(vid_origin, in2->id, in2->id);
                     }
                 }
@@ -14522,18 +14532,23 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     }
 
     /* ── Phase 49: Monomorphic collection detection ─────────────────────────
-     * Whole-program scan: for each interface-typed ARRAY_LIT in split_collection_ids,
-     * determine the set of concrete types pushed to it.  If exactly one concrete type
-     * is found, mark the collection as monomorphic.
+     * Whole-program scan: for each interface-typed ARRAY_LIT, determine the
+     * set of concrete types pushed to it.  If exactly one concrete type is
+     * found, mark the collection as monomorphic.  Collections passed as CALL
+     * args escape (conservative for args).  Collections returned from a
+     * function are NOT escaped when tracked.
      *
-     * Phase 53 extension: CALL results from functions with known return types
-     * are also tracked as collections with the callee's concrete type set.
-     * Collections passed as CALL args still escape (conservative for args).
-     * Collections returned from a function are NOT escaped when tracked. */
+     * ValueIds are numbered per function: every map here keys a value with
+     * its function (emit_mono_key). Keyed by ValueId alone, a literal of one
+     * function marked the value with the same id in every other one: with
+     * --no-optimize, an [I3] parameter (id 1) was emitted as a plain list
+     * while it arrives as a split list (#1221). (So were CALL results
+     * matched, with the id of a literal elsewhere: a CALL is never a
+     * literal, and only the literals are tracked.) */
     if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
-        /* Tracking map: collection ValueId -> set of concrete type names.
-         * We use a simple approach: track (vid, type_name) pairs. */
-        struct { IronLIR_ValueId key; const char **value; } *coll_types = NULL;
+        /* Tracking map: collection (function, ValueId) -> set of concrete
+         * type names. */
+        struct { uint64_t key; const char **value; } *coll_types = NULL;
 
         for (int fi = 0; fi < module->func_count; fi++) {
             IronLIR_Func *fn = module->funcs[fi];
@@ -14548,9 +14563,9 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                 IronLIR_Block *blk = fn->blocks[bi];
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in2 = blk->instrs[ii];
-                    if (in2->kind == IRON_LIR_ARRAY_LIT &&
-                        hmgeti(ctx.split_collection_ids, in2->id) >= 0) {
+                    if (iface_list_literal(in2)) {
                         hmput(vid_origin, in2->id, in2->id);
+                        uint64_t ck = emit_mono_key(fi, in2->id);
 
                         /* Record concrete types from ARRAY_LIT elements; a
                          * literal with an interface-typed element (any
@@ -14561,11 +14576,11 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                             Iron_Type *et = emit_get_value_type(fn, eid);
                             if (et && et->kind == IRON_TYPE_OBJECT && et->object.decl) {
                                 /* Initialize type set for this collection if needed */
-                                ptrdiff_t ct_idx = hmgeti(coll_types, in2->id);
+                                ptrdiff_t ct_idx = hmgeti(coll_types, ck);
                                 if (ct_idx < 0) {
                                     const char **types = NULL;
-                                    hmput(coll_types, in2->id, types);
-                                    ct_idx = hmgeti(coll_types, in2->id);
+                                    hmput(coll_types, ck, types);
+                                    ct_idx = hmgeti(coll_types, ck);
                                 }
                                 /* Add type if not already present */
                                 const char *tname = et->object.decl->name;
@@ -14581,46 +14596,6 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            /* Phase A.1: Add CALL results from split_collection_ids using func_return_types */
-            for (int bi = 0; bi < fn->block_count; bi++) {
-                IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in2 = blk->instrs[ii];
-                    if (in2->kind != IRON_LIR_CALL) continue;
-                    if (hmgeti(ctx.split_collection_ids, in2->id) < 0) continue;
-                    /* This CALL result is a split collection. Resolve callee name. */
-                    const char *callee_name = NULL;
-                    if (in2->call.func_decl)
-                        callee_name = in2->call.func_decl->name;
-                    else if (in2->call.func_ptr != IRON_LIR_VALUE_INVALID &&
-                             in2->call.func_ptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                             fn->value_table[in2->call.func_ptr] &&
-                             fn->value_table[in2->call.func_ptr]->kind == IRON_LIR_FUNC_REF)
-                        callee_name = fn->value_table[in2->call.func_ptr]->func_ref.func_name;
-                    if (!callee_name) continue;
-                    ptrdiff_t rt_idx = shgeti(func_return_types, callee_name);
-                    if (rt_idx < 0) continue;
-                    /* Copy callee's return type set into coll_types for this CALL vid */
-                    hmput(vid_origin, in2->id, in2->id);
-                    const char **ret_types = func_return_types[rt_idx].value;
-                    ptrdiff_t ct_idx = hmgeti(coll_types, in2->id);
-                    if (ct_idx < 0) {
-                        const char **types = NULL;
-                        hmput(coll_types, in2->id, types);
-                        ct_idx = hmgeti(coll_types, in2->id);
-                    }
-                    for (int rti = 0; rti < (int)arrlen(ret_types); rti++) {
-                        bool found = false;
-                        for (int ti = 0; ti < (int)arrlen(coll_types[ct_idx].value); ti++) {
-                            if (strcmp(coll_types[ct_idx].value[ti], ret_types[rti]) == 0) {
-                                found = true; break;
-                            }
-                        }
-                        if (!found) arrput(coll_types[ct_idx].value, ret_types[rti]);
                     }
                 }
             }
@@ -14678,10 +14653,11 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             /* Remove escaped collections from coll_types */
             if (escaped) {
                 for (ptrdiff_t i = 0; i < hmlen(escaped); i++) {
-                    ptrdiff_t ct_idx = hmgeti(coll_types, escaped[i].key);
+                    uint64_t ek = emit_mono_key(fi, escaped[i].key);
+                    ptrdiff_t ct_idx = hmgeti(coll_types, ek);
                     if (ct_idx >= 0) {
                         arrfree(coll_types[ct_idx].value);
-                        hmdel(coll_types, escaped[i].key);
+                        hmdel(coll_types, ek);
                     }
                 }
                 hmfree(escaped);
@@ -14746,7 +14722,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                     for (int ai = 0; ai < in2->call.arg_count; ai++) {
                         IronLIR_ValueId arg_vid = in2->call.args[ai];
                         /* Check if this argument has known monomorphic type */
-                        ptrdiff_t mc_idx = hmgeti(ctx.monomorphic_collections, arg_vid);
+                        ptrdiff_t mc_idx = hmgeti(ctx.monomorphic_collections,
+                                                  emit_mono_key(fi, arg_vid));
                         if (mc_idx >= 0) {
                             /* Argument is a monomorphic collection with a known type */
                             const char *concrete_type = ctx.monomorphic_collections[mc_idx].value;
@@ -14883,8 +14860,11 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             IronLIR_ValueId alloca_vid = (IronLIR_ValueId)(callee_fn->param_count + param_idx + 1);
 
             /* Propagate: mark both the param and its alloca chain */
-            hmput(ctx.monomorphic_collections, param_vid, concrete_type);
-            hmput(ctx.monomorphic_collections, alloca_vid, concrete_type);
+            int callee_fi = 0;
+            while (callee_fi < module->func_count && module->funcs[callee_fi] != callee_fn)
+                callee_fi++;
+            hmput(ctx.monomorphic_collections, emit_mono_key(callee_fi, param_vid), concrete_type);
+            hmput(ctx.monomorphic_collections, emit_mono_key(callee_fi, alloca_vid), concrete_type);
 
             /* Also try to find LOAD from alloca in the callee's entry block */
             if (callee_fn->block_count > 0) {
@@ -14892,7 +14872,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                 for (int ii = 0; ii < entry_blk->instr_count; ii++) {
                     IronLIR_Instr *in2 = entry_blk->instrs[ii];
                     if (in2->kind == IRON_LIR_LOAD && in2->load.ptr == alloca_vid) {
-                        hmput(ctx.monomorphic_collections, in2->id, concrete_type);
+                        hmput(ctx.monomorphic_collections, emit_mono_key(callee_fi, in2->id),
+                              concrete_type);
                     }
                 }
             }

@@ -1,0 +1,67 @@
+// A split list parameter stays a split list in a function whose ValueIds
+// match those of another function (#1221). ValueIds are numbered per
+// function, and the monomorphic collection analysis keyed values by ValueId
+// alone: the inner literal `[A(1), A(2)]` of `probe` holds only A values, a
+// call in `use` passes a value with the same id to `pick`, so `pick`'s
+// parameter (id 1) was taken for a list of A in every function, and `g`'s
+// [I] parameter was read as a plain list (--no-optimize).
+
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int { return self.v }
+}
+
+object B impl I {
+    val v: Int
+    readonly func n() -> Int { return self.v * 10 }
+}
+
+enum E {
+    One(Int),
+    Two(Int),
+}
+
+func pick(e: E) -> Int {
+    match e {
+        E.One(v) -> return v
+        E.Two(v) -> return v * 2
+    }
+}
+
+func g(ys: [I]) -> Int {
+    var t = 0
+    for y in ys {
+        t = t + y.n()
+    }
+    return t
+}
+
+func h(zs: [[I]]) -> Int {
+    var t = 0
+    for z in zs {
+        t = t + g(z)
+    }
+    return t
+}
+
+func use() {
+    val a = 1
+    val b = 2
+    val c = a + b
+    val d = c + a
+    println("{pick(E.One(d))}")
+}
+
+func probe() {
+    val x: [[I]] = [[A(1), A(2)], [A(3), B(4)]]
+    println("{h(x)}")
+}
+
+func main() {
+    use()
+    probe()
+}
